@@ -130,6 +130,11 @@ impl UpdateDriver for DesktopUpdater {
                 match install(&app, &core, update, &progress, proceed).await {
                     Ok(()) => {
                         std::mem::forget(installing);
+                        #[cfg(target_os = "macos")]
+                        if open_after_exit().is_ok() {
+                            app.exit(0);
+                            return;
+                        }
                         app.restart();
                     }
                     Err(message) => progress.failed(message),
@@ -186,6 +191,37 @@ async fn install(
     }
     Ok(())
 }
+
+/// Opens this app again once this process is gone. Tauri opens the new copy while the old one still
+/// runs, and the Dock gives a second running copy its own icon next to the one the user keeps there.
+/// The arguments are the ones Tauri passes on, too.
+#[cfg(target_os = "macos")]
+fn open_after_exit() -> std::io::Result<()> {
+    use std::{os::unix::process::CommandExt, process::Stdio};
+
+    let program = std::env::current_exe()?;
+    let bundle = program
+        .ancestors()
+        .find(|path| path.extension().is_some_and(|extension| extension == "app"))
+        .ok_or(std::io::ErrorKind::NotFound)?;
+    std::process::Command::new("/bin/sh")
+        .args(["-c", OPEN_AFTER_EXIT, "sh"])
+        .arg(std::process::id().to_string())
+        .arg(bundle)
+        .args(std::env::args_os().skip(1))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map(drop)
+}
+
+/// Waits at most 30 seconds for the process in `$1`, then opens the bundle in `$2`.
+#[cfg(target_os = "macos")]
+const OPEN_AFTER_EXIT: &str = r#"pid=$1 app=$2; shift 2
+i=0; while [ $i -lt 300 ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; i=$((i+1)); done
+exec /usr/bin/open -n -g "$app" --args "$@""#;
 
 /// Whether Verre is only in the tray: no window of it, including those of other hosts, is shown.
 fn window_hidden(app: &AppHandle) -> bool {
