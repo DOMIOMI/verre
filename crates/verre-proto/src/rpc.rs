@@ -1536,6 +1536,9 @@ pub struct RemoteStatus {
     /// Paired devices may connect. The server listens on loopback, plus a selected
     /// private/VPN IPv4 address while direct HTTP access is on.
     pub enabled: bool,
+    /// Remote access is wanted but not up yet; Verre keeps trying until the user stops it.
+    #[serde(default)]
+    pub restoring: bool,
     pub port: u16,
     pub tailscale: TailscaleStatus,
     #[serde(default)]
@@ -1546,7 +1549,7 @@ pub struct RemoteStatus {
     /// Available private/VPN IPv4 interfaces on this computer (local clients only).
     #[serde(default)]
     pub lan_interfaces: Vec<LanInterface>,
-    /// Why turning remote access back on at launch failed.
+    /// Why the last attempt to bring remote access back failed.
     #[serde(default)]
     pub resume_error: Option<String>,
     #[serde(default)]

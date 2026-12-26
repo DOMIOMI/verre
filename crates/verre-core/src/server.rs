@@ -175,13 +175,9 @@ impl Server {
         let rate_limits = tokio::spawn(core.clone().rate_limits_worker());
         let push = tokio::spawn(core.clone().push_worker());
         let updates = tokio::spawn(core.clone().update_worker());
-        let serve_watch = tokio::spawn({
+        let remote = tokio::spawn({
             let state = state.clone();
-            async move { state.auth.watch_serve(&state).await }
-        });
-        let resume = tokio::spawn({
-            let state = state.clone();
-            async move { state.auth.resume(&state).await }
+            async move { state.auth.keep_up(&state).await }
         });
         let result = axum::serve(
             self.listener,
@@ -192,10 +188,8 @@ impl Server {
             self.stop.send_replace(true);
         })
         .await;
-        resume.abort();
-        let _ = resume.await;
-        serve_watch.abort();
-        let _ = serve_watch.await;
+        remote.abort();
+        let _ = remote.await;
         state.lan_router.lock().unwrap().take();
         state.auth.stop().await;
         history.abort();

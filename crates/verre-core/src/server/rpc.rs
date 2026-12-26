@@ -704,7 +704,12 @@ async fn call(
             if !client.manages_host(&core.home) || !management_patch(&params.patch) {
                 client.desktop()?;
             }
-            output(settings_for(client, core.update_settings(params).await?))
+            let resume_changed = params.patch.get("remoteResume").is_some();
+            let settings = core.update_settings(params).await?;
+            if resume_changed {
+                state.auth.changed();
+            }
+            output(settings_for(client, settings))
         }
         "remote.status" => {
             if !client.remote() {

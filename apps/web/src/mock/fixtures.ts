@@ -1373,6 +1373,7 @@ export const settings: Settings = {
 
 export const remote: RemoteStatus = {
   enabled: true,
+  restoring: false,
   port: 47600,
   externalUrl: null,
   lanUrl: null,

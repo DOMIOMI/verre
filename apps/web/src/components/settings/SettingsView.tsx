@@ -1132,7 +1132,7 @@ function CloseToTraySetting() {
   );
 }
 
-function RemoteResumeSetting({ error }: { error: string | null }) {
+function RemoteResumeSetting({ onSaved }: { onSaved: () => void }) {
   const t = useT();
   const { settings, update } = useSettings();
   const [saving, setSaving] = useState(false);
@@ -1140,10 +1140,7 @@ function RemoteResumeSetting({ error }: { error: string | null }) {
   return (
     <Row
       label={label}
-      hint={<>
-        {t("settings.remoteResumeHint")}
-        {error ? <span role="alert" className="mt-0.5 block text-destructive-foreground">{t("settings.remoteResumeFailed", { error })}</span> : null}
-      </>}
+      hint={t("settings.remoteResumeHint")}
     >
       <Switch
         aria-label={label}
@@ -1151,7 +1148,7 @@ function RemoteResumeSetting({ error }: { error: string | null }) {
         disabled={!settings || saving}
         onCheckedChange={(remoteResume) => {
           setSaving(true);
-          void update({ remoteResume }).finally(() => setSaving(false));
+          void update({ remoteResume }).then(onSaved).finally(() => setSaving(false));
         }}
       />
     </Row>
@@ -1539,6 +1536,17 @@ function RemoteSection() {
               {t("settings.remoteStop")}
             </Button>
           </Row> : null}
+          {remote.restoring ? <Row
+            label={t("settings.remoteRestoring")}
+            hint={<>
+              {t("settings.remoteRestoringHint")}
+              {remote.resumeError ? <span role="status" className="mt-0.5 block text-warning-foreground">{t("settings.remoteRestoringError", { error: remote.resumeError })}</span> : null}
+            </>}
+          >
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => set({ enabled: false, tailscaleServe: false, lan: false })}>
+              {t("settings.remoteStop")}
+            </Button>
+          </Row> : null}
           {!address ? <Row
             label={t("settings.tailscale")}
             hint={t("settings.remoteEnableHint")}
@@ -1610,7 +1618,7 @@ function RemoteSection() {
           </form> : null}
         </Group>
         <Group className="mt-4">
-          <RemoteResumeSetting error={remote.resumeError} />
+          <RemoteResumeSetting onSaved={refresh} />
         </Group>
       </div> : null}
 
