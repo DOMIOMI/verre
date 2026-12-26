@@ -1,6 +1,7 @@
 mod autostart;
 #[cfg(any(target_os = "windows", target_os = "macos", test))]
 mod badge;
+mod clipboard;
 mod core;
 mod files;
 mod fonts;
@@ -104,6 +105,7 @@ pub fn run() -> Result<()> {
             files::save_download,
             files::open_host,
             files::desktop_recovery,
+            clipboard::clipboard_image,
             list_font_families,
             launch_at_login,
             set_launch_at_login

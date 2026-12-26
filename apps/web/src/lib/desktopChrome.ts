@@ -198,6 +198,14 @@ export async function pickSystemFiles(): Promise<string[]> {
   }
 }
 
+/** The image on the clipboard when the webview withholds it from the page, as WebKitGTK does before 2.54.1. */
+export async function readClipboardImage(): Promise<File | null> {
+  const invoke = state.platform === "linux" ? window.__TAURI_INTERNALS__?.invoke : undefined;
+  if (!invoke) return null;
+  const png = await invoke("clipboard_image");
+  return png instanceof ArrayBuffer && png.byteLength > 0 ? new File([png], "image.png", { type: "image/png" }) : null;
+}
+
 export type FileDropEvent = { kind: "over" } | { kind: "leave" } | { kind: "drop"; paths: string[] };
 
 /**

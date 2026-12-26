@@ -5786,6 +5786,7 @@ version = "0.8.7"
 dependencies = [
  "anyhow",
  "auto-launch",
+ "gtk",
  "libc",
  "objc2",
  "objc2-app-kit",

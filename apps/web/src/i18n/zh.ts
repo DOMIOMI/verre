@@ -255,6 +255,7 @@ export const zh: Record<MessageKey, string> = {
   "composer.slashCommand": "斜杠命令",
   "composer.imageTooLarge": "单张图片最大 20 MB，一条消息里的图片合计最大 24 MB。",
   "composer.imageType": "只能添加 PNG、JPEG、GIF 和 WebP 图片。",
+  "composer.pasteImageFailed": "无法读取剪贴板里的图片：{error}",
   "composer.imageUpload": "图片上传失败。请检查连接后再发送一次。",
   "composer.noImages": "{agent} 不支持图片",
   "composer.filesNeedDesktop": "非图片文件要在本机桌面端添加，Verre 会以 @路径 的形式交给代理。",
