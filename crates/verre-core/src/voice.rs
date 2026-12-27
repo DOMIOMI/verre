@@ -3960,6 +3960,7 @@ mod tests {
                     )
                     .await
                     .unwrap();
+                let polish = Instant::now();
                 manager
                     .cleanup(
                         || Ok(voice_root.clone()),
@@ -3973,8 +3974,9 @@ mod tests {
                     .await
                     .unwrap();
                 eprintln!(
-                    "cycle {cycle} clip {index} ({} ms): {}",
+                    "cycle {cycle} clip {index} (asr {} ms, cleanup {} ms): {}",
                     asr.duration_ms,
+                    polish.elapsed().as_millis(),
                     process_usage()
                 );
                 // Longer than the blocking pool's keep-alive, as between real dictations.
