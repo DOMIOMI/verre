@@ -21,6 +21,11 @@ use crate::{
 
 const AUTO_DENY_AFTER: Duration = Duration::from_secs(120);
 const DORMANT_THREADS: usize = 64;
+/// Transcripts nobody views stay in memory for a quick return while those that can be read again
+/// take no more than this together.
+const DORMANT_BYTES: usize = 32 * 1024 * 1024;
+/// One just left stays whatever its size, so going straight back is instant.
+const DORMANT_GRACE: Duration = Duration::from_secs(60);
 const RETAINED_EVENTS: usize = 256;
 const RETAINED_SENDS: usize = 256;
 const RETAINED_SIDE_ANSWERS: usize = 20;
@@ -86,6 +91,8 @@ struct Timeline {
     last_activity: Instant,
     last_access: Instant,
     raw_saved_at: Option<Instant>,
+    /// Since when no client or task has held the thread, and the size its items had then.
+    unviewed: Option<(tokio::time::Instant, u64, usize)>,
     status: ThreadStatus,
     /// Requests the agent waits on.
     pending: HashMap<String, usize>,
@@ -172,22 +179,46 @@ impl Sessions {
         thread
     }
 
+    /// Forgets dormant threads beyond `DORMANT_THREADS`, the longest untouched first, then the
+    /// largest transcripts until the rest fit `DORMANT_BYTES`. A forgotten thread is read from
+    /// its agent's history again when asked for.
     fn trim(threads: &mut HashMap<String, Arc<Thread>>) {
-        let mut dormant: Vec<_> = threads
-            .iter()
-            .filter(|(_, thread)| Arc::strong_count(thread) == 1)
-            .filter_map(|(id, thread)| {
-                let state = thread.state.lock().unwrap();
-                (state.session.is_none() && state.questions.is_empty() && state.queue.is_empty())
-                    .then(|| (state.last_access.max(state.last_activity), id.clone()))
-            })
-            .collect();
-        let evict = dormant.len().saturating_sub(DORMANT_THREADS);
-        if evict > 0 {
-            dormant.sort_unstable();
-            for (_, id) in dormant.into_iter().take(evict) {
-                threads.remove(&id);
+        let now = tokio::time::Instant::now();
+        let mut dormant = Vec::new();
+        for (id, thread) in threads.iter() {
+            let held = Arc::strong_count(thread) > 1;
+            let mut state = thread.state.lock().unwrap();
+            if held {
+                state.unviewed = None;
+                continue;
             }
+            if state.session.is_some() || !state.questions.is_empty() || !state.queue.is_empty() {
+                continue;
+            }
+            let touched = state.last_access.max(state.last_activity);
+            let replaceable = state.replaceable().then(|| state.unviewed_size(now));
+            dormant.push((touched, id.clone(), replaceable));
+        }
+        dormant.sort_unstable();
+        let evict = dormant.len().saturating_sub(DORMANT_THREADS);
+        for (_, id, _) in dormant.drain(..evict) {
+            threads.remove(&id);
+        }
+        // Those still within the grace period neither count nor go: one just left that is too
+        // large to keep would otherwise push out the small ones first.
+        let mut settled: Vec<_> = dormant
+            .into_iter()
+            .filter_map(|(_, id, size)| size.map(|(since, bytes)| (bytes, since, id)))
+            .filter(|(_, since, _)| now.duration_since(*since) >= DORMANT_GRACE)
+            .collect();
+        settled.sort_unstable_by_key(|(bytes, ..)| std::cmp::Reverse(*bytes));
+        let mut kept: usize = settled.iter().map(|(bytes, ..)| bytes).sum();
+        for (bytes, _, id) in settled {
+            if kept <= DORMANT_BYTES {
+                break;
+            }
+            kept -= bytes;
+            threads.remove(&id);
         }
     }
 
@@ -870,6 +901,11 @@ impl Thread {
 
     /// The thread's projection when it changed, and the key its items are filed under when they
     /// cover only part of the thread.
+    /// Whether `take_projection` has something to give.
+    pub(crate) fn index_pending(&self) -> bool {
+        self.state.lock().unwrap().index_dirty
+    }
+
     pub(crate) fn take_projection(&self) -> Option<(ThreadSummary, Projection, Option<String>)> {
         let mut state = self.state.lock().unwrap();
         if !std::mem::take(&mut state.index_dirty) {
@@ -2624,6 +2660,7 @@ impl Timeline {
             last_activity: Instant::now(),
             last_access: Instant::now(),
             raw_saved_at: None,
+            unviewed: None,
             pending: HashMap::new(),
             auto_denials: HashMap::new(),
             questions: HashMap::new(),
@@ -2659,6 +2696,36 @@ impl Timeline {
             session_items: false,
             tool_updates: HashMap::new(),
         }
+    }
+
+    /// Whether reading the history again gives back everything this thread holds. Delivery
+    /// receipts, what a session streamed and state not yet saved exist only here.
+    fn replaceable(&self) -> bool {
+        self.generation == 0
+            && self.accepted_sends.is_empty()
+            && self.side_questions == 0
+            && !self.history_reload_needed
+            && !self.index_dirty
+            && !self.options_dirty
+            && !self.awaiting_title_write
+    }
+
+    /// Since when the thread has been unheld, and about how many bytes its items take.
+    fn unviewed_size(&mut self, now: tokio::time::Instant) -> (tokio::time::Instant, usize) {
+        // A visit shorter than the maintenance interval shows only in `last_access`.
+        let since = self.unviewed.map_or(now, |(since, ..)| {
+            since.max(tokio::time::Instant::from_std(self.last_access))
+        });
+        let bytes = match self.unviewed {
+            Some((_, seq, bytes)) if seq == self.seq => bytes,
+            _ => self
+                .items
+                .iter()
+                .map(|item| estimated_item_bytes(item, usize::MAX))
+                .sum(),
+        };
+        self.unviewed = Some((since, self.seq, bytes));
+        (since, bytes)
     }
 
     fn record_send(&mut self, attempt: Option<(String, String)>) {
@@ -3910,6 +3977,58 @@ mod tests {
             .iter()
             .filter(|item| matches!(item.kind, ItemKind::UserMessage { .. }))
             .count()
+    }
+
+    fn viewed(core: &Arc<Core>, id: &str, bytes: usize) -> Arc<Thread> {
+        let mut state = Timeline::new(new_summary("codex", id, id.into(), None));
+        state.item(user("message", None, &"x".repeat(bytes)));
+        core.sessions.insert(Arc::new(Thread::new(core, state)))
+    }
+
+    /// Runs maintenance on both sides of the grace period. The paused clock stands still while
+    /// the real one, which stamps visits, runs on, hence the margin.
+    async fn after_grace(core: &Arc<Core>) {
+        core.sessions.maintenance(None).await;
+        tokio::time::advance(DORMANT_GRACE * 2).await;
+        core.sessions.maintenance(None).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn large_transcripts_nobody_views_are_read_again_later() {
+        let (_root, core) = test_core();
+        let large = DORMANT_BYTES * 3 / 4;
+        drop(viewed(&core, "small", 1024));
+        drop(viewed(&core, "large", large));
+        drop(viewed(&core, "larger", large + 1024));
+        let open = viewed(&core, "open", DORMANT_BYTES);
+        let sent = viewed(&core, "sent", DORMANT_BYTES);
+        sent.state
+            .lock()
+            .unwrap()
+            .record_send(Some(("device".into(), "attempt".into())));
+        drop(sent);
+        let released = viewed(&core, "released", DORMANT_BYTES);
+        released.state.lock().unwrap().generation = 1;
+        drop(released);
+        let kept = |id: &str| core.sessions.get(&format!("codex:{id}")).is_some();
+
+        core.sessions.maintenance(None).await;
+        assert!(kept("larger"), "just left");
+        after_grace(&core).await;
+        assert!(!kept("larger"), "the largest goes first");
+        assert!(kept("large"), "the rest fits");
+        assert!(kept("small"));
+        assert!(kept("open"), "a client views it");
+        assert!(kept("sent"), "only this copy knows the message arrived");
+        assert!(
+            kept("released"),
+            "only this copy holds what a session streamed"
+        );
+
+        drop(open);
+        after_grace(&core).await;
+        assert!(!kept("open"));
+        assert!(kept("large"));
     }
 
     #[test]

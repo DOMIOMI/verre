@@ -1200,6 +1200,10 @@ impl Core {
         loop {
             interval.tick().await;
             for actor in self.sessions.snapshot() {
+                // Most have nothing new, which needs no blocking thread to find out.
+                if !actor.index_pending() {
+                    continue;
+                }
                 let _history_guard = self.history_edits.read().await;
                 let store = self.store.clone();
                 let core = self.clone();
