@@ -1,0 +1,64 @@
+# Porting notes for the native app
+
+Practical rules for anyone adding a screen or feature to `apps/native`. Read `AGENTS.md`
+(product rules) and the relevant `docs/native/inventory/*.md` first; the inventory lists every
+behaviour to reproduce, with web source lines.
+
+## Layout
+
+- `crates/verre-client`: UI state and rules with no I/O, ported from `apps/web/src/state` and
+  friends. Put logic here with unit tests; views only render and forward input.
+- `apps/native/src`: GPUI views (`ui/`), theme, window placement, desktop integration.
+- The core runs in-process (`backend.rs`). UI code talks to it through `Model`:
+  `model.update(cx, |m, cx| m.act(cx, |store| ...))`, or `model.ask::<T>(cx, "method", params)`
+  for a one-off answer. Store methods send RPCs; see `store/*.rs` before adding new ones.
+- Settings pages live in `ui/settings/`: one file per section, `impl SettingsView { fn x(&mut self,
+  window, cx) -> AnyElement }`, wired in `settings/mod.rs` (`page`, `commit`, per-section
+  `State`). Use `parts.rs` (`section_title`, `subtitle`, `group`, `row`, `switch`, `segmented`,
+  `select`, `note`) and `SettingsView::field` for text inputs.
+
+## Conventions and traps
+
+- Sizes are design pixels: `widgets::dp(n)` (= web `px`, scales with zoom). `px()` only where the
+  API demands `Pixels` (dialog widths, popup menu sizes, list overdraw, window options).
+- Colours come from the palette: `theme::color(cx, "mutedForeground")`, role names as in
+  `themes.ts`. Component colours are set through `Theme::update`, never `Theme::global_mut`.
+- Text: `store.tr("key")` / `store.trv("key", &[("n", "1")])`. Keys come from
+  `crates/verre-client/assets/i18n.json` (generated from the web; never invent one). A missing key
+  panics in debug. Native-only strings go in `assets/native-i18n.json`, all 8 locales.
+- Icons: `widgets::icon(name, size, color)` / `widgets::lucide(name)`. Lucide icons outside the
+  kit's default bundle must be listed in `assets.rs` (`icon_assets!`); a test checks this.
+- Keys: shortcuts are matched in `ui/shell.rs` against saved bindings
+  (`verre_client::keyboard`). Do not add global GPUI key bindings. A control that records a key
+  sets `keys::Capture`.
+- Controls inside a window drag region (`chrome::drag_region`) need `.occlude()` or Windows treats
+  the click as a title bar drag.
+- Dialogs: `dialogs::confirm` / `confirm_closing`, or `window.open_dialog`.
+- Component APIs: read the crate source under
+  `~/.cargo/registry/src/*/gpui-component-1.1.0`, `gpui-base-1.1.0`, `gpui-fast-0.1.24`.
+- Keep web behaviour exactly (order of items, defaults, confirmations, toasts, disabled states).
+  A web bug may be fixed in native, but report it.
+
+## Verifying
+
+```powershell
+$env:PATH="$env:USERPROFILE\.cargo\bin;$env:PATH"
+cargo build -p verre-native --features driver
+cargo clippy -p verre-native -p verre-client --all-targets -- -D warnings
+cargo test -p verre-client -p verre-native
+```
+
+Screenshots: run `target\debug\verre-native.exe` with `VERRE_HOME` set to a temporary folder
+(never `~/.verre`), `GPUI_KIT_DRIVER=stdin`, `GPUI_KIT_DRIVER_SIZE=1280x820`, and pipe one command
+per line: `wait 3000`, `key ctrl-,`, `click 360 137`, `scroll 800 500 0 -700`, `type text`,
+`screenshot <abs.png>`, `quit`. Click coordinates are logical; screenshots may be 1.5x. The
+helper `%TEMP%\verre-native-run\drive.ps1 -Commands "...","..."` does this with `{shots}` expanded.
+Look at the screenshots. Never send a prompt to a real agent; do not sign in, pair devices or
+change files of any agent. A running release app (`D:\Software\Verre`) must not be touched.
+
+## Git
+
+Only the `native` branch in this worktree. Small commits, no AI attribution:
+`git -c user.name=EveningStudy -c user.email=137997172+EveningStudy@users.noreply.github.com commit -m "..."`.
+Never push, tag, merge to main or create branches. Run `cargo fmt --all` before committing.
+Stop any app you started and delete temporary files you made.
