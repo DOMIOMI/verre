@@ -594,6 +594,7 @@ export class MockTransport implements Transport {
         origin: "verre",
         status: "running",
         unseenFailureId: null,
+        autoDeny: false,
         openQuestion: false,
         live: true,
         resumable: true,
@@ -923,6 +924,7 @@ export class MockTransport implements Transport {
       const thread = this.thread(params.threadId);
       if (params.title !== undefined) thread.summary.title = params.title;
       if (params.archived !== undefined) thread.summary.archived = params.archived;
+      if (params.autoDeny !== undefined) thread.summary.autoDeny = params.autoDeny;
       if (params.pinned !== undefined) thread.summary.pinned = params.pinned;
       this.threadEvent(params.threadId, { type: "summary", thread: thread.summary });
       this.emit({ event: "threads.upserted", data: { threads: [thread.summary] } });

@@ -599,6 +599,7 @@ export const ja: Record<MessageKey, string> = {
   "thread.pin": "スレッドを固定",
   "thread.unpin": "固定を解除",
   "thread.pinned": "固定済み",
+  "thread.autoDeny": "2 分後にツールの許可要求を自動拒否",
   "thread.markUnread": "未読にする",
   "thread.markRead": "既読にする",
   "thread.renameDblClick": "ダブルクリックで名前を変更",

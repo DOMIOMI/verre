@@ -599,6 +599,7 @@ export const zh: Record<MessageKey, string> = {
   "thread.pin": "置顶对话",
   "thread.unpin": "取消置顶",
   "thread.pinned": "已置顶",
+  "thread.autoDeny": "2 分钟后自动拒绝工具许可请求",
   "thread.markUnread": "标为未读",
   "thread.markRead": "标为已读",
   "thread.renameDblClick": "双击重命名",

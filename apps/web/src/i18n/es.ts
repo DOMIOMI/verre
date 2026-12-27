@@ -599,6 +599,7 @@ export const es: Record<MessageKey, string> = {
   "thread.pin": "Fijar hilo",
   "thread.unpin": "Desfijar hilo",
   "thread.pinned": "Fijado",
+  "thread.autoDeny": "Rechazar solicitudes de herramientas tras 2 min",
   "thread.markUnread": "Marcar como no leído",
   "thread.markRead": "Marcar como leído",
   "thread.renameDblClick": "Doble clic para renombrar",

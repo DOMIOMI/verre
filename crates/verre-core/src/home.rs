@@ -146,6 +146,8 @@ pub(crate) struct ThreadOverlay {
     pub archived_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pinned: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_deny: bool,
     #[serde(default)]
     pub options: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

@@ -597,6 +597,7 @@ export const en = {
   "thread.pin": "Pin thread",
   "thread.unpin": "Unpin thread",
   "thread.pinned": "Pinned",
+  "thread.autoDeny": "Auto-deny tool requests after 2 min",
   "thread.markUnread": "Mark as unread",
   "thread.markRead": "Mark as read",
   "thread.renameDblClick": "Double-click to rename",

@@ -599,6 +599,7 @@ export const ko: Record<MessageKey, string> = {
   "thread.pin": "스레드 고정",
   "thread.unpin": "고정 해제",
   "thread.pinned": "고정됨",
+  "thread.autoDeny": "2분 후 도구 권한 요청 자동 거부",
   "thread.markUnread": "읽지 않음으로 표시",
   "thread.markRead": "읽음으로 표시",
   "thread.renameDblClick": "더블클릭하여 이름 바꾸기",

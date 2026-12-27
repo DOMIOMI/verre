@@ -1668,6 +1668,7 @@ impl Core {
                     thread.archived = archived;
                 }
             }
+            thread.auto_deny = overlay.auto_deny;
             if let Some(pinned) = overlay.pinned {
                 thread.pinned = pinned;
             }
@@ -1683,6 +1684,15 @@ impl Core {
                 "Could not remember {id} as created in Verre: {error}"
             ));
         }
+    }
+
+    pub(crate) fn auto_deny(&self, id: &str) -> bool {
+        self.home.read_state(|state| {
+            state
+                .threads
+                .get(id)
+                .is_some_and(|overlay| overlay.auto_deny)
+        })
     }
 
     pub(crate) fn created_here(&self, id: &str) -> bool {
@@ -1746,6 +1756,9 @@ impl Core {
             if let Some(archived) = params.archived {
                 overlay.archived = Some(archived);
                 overlay.archived_at = archived.then_some(current_updated_at);
+            }
+            if let Some(enabled) = params.auto_deny {
+                overlay.auto_deny = enabled;
             }
             if params.pinned.is_some() {
                 overlay.pinned = params.pinned;
@@ -2559,6 +2572,7 @@ pub(crate) fn summary(agent_id: &str, record: SessionRecord) -> ThreadSummary {
         origin: record.origin,
         status: ThreadStatus::Idle,
         unseen_failure_id: None,
+        auto_deny: false,
         open_question: false,
         live: false,
         resumable: record.resumable,
@@ -2950,6 +2964,7 @@ mod tests {
             core.store.attached(&thread, &thread.title).unwrap();
             if pinned {
                 core.update_thread(ThreadUpdateParams {
+                    auto_deny: None,
                     thread_id: thread.id,
                     pinned: Some(true),
                     archived: None,
@@ -2981,6 +2996,7 @@ mod tests {
         }
         let restored = core
             .update_thread(ThreadUpdateParams {
+                auto_deny: None,
                 thread_id: "deepseek:first".into(),
                 pinned: None,
                 archived: Some(false),
@@ -3057,6 +3073,7 @@ mod tests {
         let mut events = core.events.subscribe();
         let update = |core: &Core, pinned| {
             core.update_thread(ThreadUpdateParams {
+                auto_deny: None,
                 thread_id: thread.id.clone(),
                 pinned,
                 title: None,
@@ -3359,6 +3376,7 @@ mod tests {
             (2, Some(13))
         );
         core.update_thread(ThreadUpdateParams {
+            auto_deny: None,
             thread_id: "codex:root".into(),
             title: None,
             archived: Some(true),

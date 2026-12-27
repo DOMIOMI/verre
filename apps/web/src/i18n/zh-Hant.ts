@@ -599,6 +599,7 @@ export const zhHant: Record<MessageKey, string> = {
   "thread.pin": "釘選對話",
   "thread.unpin": "取消釘選",
   "thread.pinned": "已釘選",
+  "thread.autoDeny": "2 分鐘後自動拒絕工具權限請求",
   "thread.markUnread": "標為未讀",
   "thread.markRead": "標為已讀",
   "thread.renameDblClick": "雙擊重新命名",

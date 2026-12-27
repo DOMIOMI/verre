@@ -599,6 +599,7 @@ export const de: Record<MessageKey, string> = {
   "thread.pin": "Thread anheften",
   "thread.unpin": "Thread lösen",
   "thread.pinned": "Angeheftet",
+  "thread.autoDeny": "Tool-Anfragen nach 2 Min. automatisch ablehnen",
   "thread.markUnread": "Als ungelesen markieren",
   "thread.markRead": "Als gelesen markieren",
   "thread.renameDblClick": "Doppelklick zum Umbenennen",

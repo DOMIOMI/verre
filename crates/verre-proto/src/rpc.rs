@@ -702,6 +702,7 @@ pub struct ThreadUpdateParams {
     pub title: Option<String>,
     pub archived: Option<bool>,
     pub pinned: Option<bool>,
+    pub auto_deny: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

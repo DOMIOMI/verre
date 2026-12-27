@@ -112,6 +112,9 @@ pub struct AgentCapabilities {
     pub mention_targets: bool,
     #[serde(default)]
     pub session_management: SessionManagement,
+    // Some tool approvals can be declined without cancelling the turn.
+    #[serde(default)]
+    pub auto_deny: bool,
 }
 
 /// What the agent's own interface lets Verre do to a stored session.
@@ -371,6 +374,8 @@ pub struct ThreadSummary {
     /// an idle thread can have one.
     #[serde(default)]
     pub open_question: bool,
+    #[serde(default)]
+    pub auto_deny: bool,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -617,6 +622,10 @@ pub struct InteractionRequest {
     /// as a user message, and the request can still be answered after the turn ends.
     #[serde(default = "default_true")]
     pub blocking: bool,
+    /// Adapter opt-in for this specific live request. The host owns the deadline.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub can_auto_deny: bool,
     /// Unix timestamp in milliseconds when the host will auto-deny this request if unanswered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number | null")]

@@ -599,6 +599,7 @@ export const fr: Record<MessageKey, string> = {
   "thread.pin": "Épingler le fil",
   "thread.unpin": "Désépingler le fil",
   "thread.pinned": "Épinglé",
+  "thread.autoDeny": "Refuser automatiquement les demandes d’outils après 2 min",
   "thread.markUnread": "Marquer comme non lu",
   "thread.markRead": "Marquer comme lu",
   "thread.renameDblClick": "Double-cliquer pour renommer",

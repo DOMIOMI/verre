@@ -49,7 +49,7 @@ import { FolderBrowser } from "../FolderBrowser";
 import { useNow } from "../hooks";
 import { ProjectMonogram } from "../ProjectMonogram";
 import { RenameDialog } from "../RenameDialog";
-import { ThreadConnectionMenuItem, ThreadCopyMarkdownMenuItem, ThreadDeleteMenuItem, ThreadResumeMenuItem, ThreadUnreadMenuItem, toggleThreadArchive } from "../ThreadMenuActions";
+import { ThreadAutoDenyMenuItem, ThreadConnectionMenuItem, ThreadCopyMarkdownMenuItem, ThreadDeleteMenuItem, ThreadResumeMenuItem, ThreadUnreadMenuItem, toggleThreadArchive } from "../ThreadMenuActions";
 import { Button } from "../ui/button";
 import {
   ContextMenu,
@@ -196,6 +196,7 @@ function ThreadMenuItems({ thread }: { thread: ThreadSummary }) {
         <ScrollTextIcon />
         {t("thread.rawLog")}
       </MenuItem>
+      <ThreadAutoDenyMenuItem thread={thread} />
       <ThreadConnectionMenuItem thread={thread} />
       <ThreadDeleteMenuItem thread={thread} onDelete={remove} />
     </>

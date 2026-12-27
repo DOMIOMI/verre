@@ -2266,7 +2266,7 @@ export const actions = {
     }
   },
 
-  async updateThread(threadId: string, patch: { title?: string; archived?: boolean; pinned?: boolean }): Promise<boolean> {
+  async updateThread(threadId: string, patch: { title?: string; archived?: boolean; pinned?: boolean; autoDeny?: boolean }): Promise<boolean> {
     try {
       const { thread } = await client().request("threads.update", { threadId, ...patch });
       mergeSummaries([thread]);
