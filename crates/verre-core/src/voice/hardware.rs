@@ -7,12 +7,13 @@ use std::{
 };
 
 use libloading::Library;
+use serde::{Deserialize, Serialize};
 use verre_agent_api::{AgentError, Result};
 use verre_proto::rpc::ErrorCode;
 
 use crate::bad_request;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Accelerator {
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     Cuda,
@@ -50,25 +51,38 @@ impl Accelerator {
     }
 }
 
+/// Asks the CUDA driver, which loads it into the calling process: only the voice worker may.
 pub(super) fn detect_accelerator() -> Accelerator {
     static DETECTED: OnceLock<Accelerator> = OnceLock::new();
-    *DETECTED.get_or_init(probe_host_accelerator)
+    *DETECTED.get_or_init(|| {
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        if has_live_cuda_gpu() {
+            return Accelerator::Cuda;
+        }
+        accelerator_without_cuda()
+    })
 }
 
-fn probe_host_accelerator() -> Accelerator {
+/// The accelerator, when it can be told without loading the CUDA driver.
+pub(super) fn accelerator_without_driver() -> Option<Accelerator> {
+    #[cfg(target_os = "windows")]
+    let may_have_cuda = has_windows_system_dll("nvcuda.dll");
+    #[cfg(target_os = "linux")]
+    let may_have_cuda = true;
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    let may_have_cuda = false;
+    (!may_have_cuda).then(accelerator_without_cuda)
+}
+
+/// What the host offers apart from CUDA, found without loading any library.
+pub(super) fn accelerator_without_cuda() -> Accelerator {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         Accelerator::Metal
     }
-    #[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
-    {
-        Accelerator::Cpu
-    }
     #[cfg(target_os = "windows")]
     {
-        if has_live_cuda_gpu() {
-            Accelerator::Cuda
-        } else if has_windows_system_dll("vulkan-1.dll") {
+        if has_windows_system_dll("vulkan-1.dll") {
             Accelerator::Vulkan
         } else {
             Accelerator::Cpu
@@ -76,15 +90,17 @@ fn probe_host_accelerator() -> Accelerator {
     }
     #[cfg(target_os = "linux")]
     {
-        if has_live_cuda_gpu() {
-            Accelerator::Cuda
-        } else if has_linux_shared_lib("libvulkan.so.1") {
+        if has_linux_shared_lib("libvulkan.so.1") {
             Accelerator::Vulkan
         } else {
             Accelerator::Cpu
         }
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    #[cfg(not(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        target_os = "windows",
+        target_os = "linux"
+    )))]
     {
         Accelerator::Cpu
     }

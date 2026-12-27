@@ -28,6 +28,7 @@ pub mod workspace;
 
 pub use hostname::hostname;
 pub use service::{Core, WindowTheme};
+pub use voice::run_voice_worker_if_requested;
 
 fn internal(error: impl std::fmt::Display) -> AgentError {
     AgentError::new(ErrorCode::Internal, error.to_string())

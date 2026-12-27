@@ -188,7 +188,7 @@ pub(super) fn find_library(runtime_dir: &Path) -> Option<PathBuf> {
 
 pub(super) struct CrispAsrEngine {
     session: *mut CrispSession,
-    model_label: &'static str,
+    model_label: String,
     vad_model_path: Option<CString>,
     set_hotwords: Option<SessionSetHotwordsFn>,
     transcribe_lang: SessionTranscribeLangFn,
@@ -221,7 +221,7 @@ impl CrispAsrEngine {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn load(
         lib: Arc<CrispLibrary>,
-        model_label: &'static str,
+        model_label: &str,
         model_path: &Path,
         vad_model_path: Option<&Path>,
         expected_accel: Accelerator,
@@ -335,7 +335,7 @@ impl CrispAsrEngine {
 
         Ok(Self {
             session,
-            model_label,
+            model_label: model_label.to_owned(),
             vad_model_path,
             set_hotwords,
             transcribe_lang,

@@ -12,8 +12,9 @@ use std::{
 
 use base64::Engine;
 use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::sync::{Mutex as AsyncMutex, RwLock};
+use tokio::sync::{OnceCell, RwLock};
 use verre_agent_api::{
     process::{Process, SpawnSpec},
     AgentError, Result, WireLog,
@@ -27,17 +28,23 @@ use verre_proto::{
 };
 
 use crate::{bad_request, internal, locations::Moved};
-use engine_thread::{EngineThread, Pinned};
+use client::{Hold, Launcher, VoiceWorker};
+use protocol::{AsrKey, CleanupKey, Op, Output};
 
+mod client;
 mod crispasr;
 mod engine_thread;
+mod engines;
 mod hardware;
 mod native;
 mod postprocess;
+mod protocol;
 #[cfg(windows)]
 mod windows;
+mod worker;
 
 pub(crate) use postprocess::fold_legacy_terms;
+pub use worker::run_voice_worker_if_requested;
 
 const MAX_AUDIO_BYTES: usize = 16 * 1024 * 1024;
 const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -116,9 +123,6 @@ const CLEANUP_LOCAL_MODEL: Asset = Asset {
     archive: ArchiveKind::RawFile("Qwen3-4B-Instruct-2507-Q4_K_M.gguf"),
 };
 
-const ASR_GPU_HEADROOM_BYTES: u64 = 3_500 * 1024 * 1024;
-const CLEANUP_GPU_HEADROOM_BYTES: u64 = 3_400 * 1024 * 1024;
-const WARMUP_COEXIST_VRAM_BYTES: u64 = 3_600 * 1024 * 1024;
 const LOCAL_CLEANUP_TIMEOUT: Duration = Duration::from_secs(15);
 const ENDPOINT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -295,10 +299,10 @@ fn find_cleanup_model(root: &Path) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-fn runtime_asset_for(engine: EngineKind) -> Option<Asset> {
+fn runtime_asset_for(engine: EngineKind, detected: hardware::Accelerator) -> Option<Asset> {
     match engine {
         EngineKind::SherpaOnnx => sherpa_runtime_asset(),
-        EngineKind::CrispAsr => crispasr_runtime_asset(),
+        EngineKind::CrispAsr => crispasr_runtime_asset(detected),
     }
 }
 
@@ -354,10 +358,17 @@ fn sherpa_runtime_asset() -> Option<Asset> {
     }
 }
 
-fn crispasr_runtime_asset() -> Option<Asset> {
+#[cfg_attr(
+    not(any(
+        all(target_os = "windows", target_arch = "x86_64"),
+        all(target_os = "linux", target_env = "gnu")
+    )),
+    allow(unused_variables)
+)]
+fn crispasr_runtime_asset(detected: hardware::Accelerator) -> Option<Asset> {
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     {
-        match hardware::detect_accelerator() {
+        match detected {
             hardware::Accelerator::Cuda => Some(Asset {
                 name: "runtime",
                 url: "https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.60/crispasr-windows-x86_64-cuda.zip",
@@ -393,9 +404,7 @@ fn crispasr_runtime_asset() -> Option<Asset> {
     }
     #[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
     {
-        if hardware::detect_accelerator() == hardware::Accelerator::Cuda
-            && hardware::has_system_cuda12_runtime()
-        {
+        if detected == hardware::Accelerator::Cuda && hardware::has_system_cuda12_runtime() {
             Some(Asset {
                 name: "runtime",
                 url: "https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.60/libcrispasr-linux-x86_64-cuda.tar.gz",
@@ -423,9 +432,7 @@ fn crispasr_runtime_asset() -> Option<Asset> {
     }
     #[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "aarch64"))]
     {
-        if hardware::detect_accelerator() == hardware::Accelerator::Cuda
-            && hardware::has_system_cuda12_runtime()
-        {
+        if detected == hardware::Accelerator::Cuda && hardware::has_system_cuda12_runtime() {
             Some(Asset {
                 name: "runtime",
                 url: "https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.60/libcrispasr-linux-arm64-cuda.tar.gz",
@@ -454,8 +461,10 @@ fn crispasr_runtime_asset() -> Option<Asset> {
     }
 }
 
-fn expected_accelerator_for(engine: EngineKind) -> hardware::Accelerator {
-    let detected = hardware::detect_accelerator();
+fn expected_accelerator_for(
+    engine: EngineKind,
+    detected: hardware::Accelerator,
+) -> hardware::Accelerator {
     match engine {
         EngineKind::SherpaOnnx => hardware::Accelerator::Cpu,
         EngineKind::CrispAsr => {
@@ -479,81 +488,29 @@ pub(crate) struct VoiceManager {
     assets: Arc<RwLock<()>>,
     installing: AtomicBool,
     last_error: Mutex<Option<String>>,
-    accel_state: Arc<Mutex<AccelReport>>,
-    crisp_lib: Arc<Mutex<Option<Arc<crispasr::CrispLibrary>>>>,
-    warm: Arc<AsyncMutex<Option<WarmAsr>>>,
-    warm_cleanup: Arc<AsyncMutex<Option<WarmCleanup>>>,
-    asr_thread: Arc<EngineThread>,
-    cleanup_thread: Arc<EngineThread>,
+    worker: Arc<VoiceWorker>,
+    /// Found once, by the worker when it takes the CUDA driver to tell.
+    accelerator: OnceCell<hardware::Accelerator>,
 }
 
-impl Default for VoiceManager {
-    fn default() -> Self {
+impl VoiceManager {
+    /// `log` receives the worker's failures, never what was said or typed.
+    pub(crate) fn new(log: impl Fn(&str) + Send + Sync + 'static) -> Self {
         Self {
             assets: Default::default(),
             installing: Default::default(),
             last_error: Default::default(),
-            accel_state: Default::default(),
-            crisp_lib: Default::default(),
-            warm: Default::default(),
-            warm_cleanup: Default::default(),
-            asr_thread: Arc::new(EngineThread::new("verre-voice-asr")),
-            cleanup_thread: Arc::new(EngineThread::new("verre-voice-cleanup")),
+            worker: Arc::new(VoiceWorker::new(Launcher::default(), Arc::new(log))),
+            accelerator: OnceCell::new(),
         }
     }
 }
 
-#[derive(Default, Clone)]
-struct AccelReport {
-    asr_backend: Option<hardware::Accelerator>,
-    asr_warning: Option<String>,
-    cleanup_backend: Option<hardware::Accelerator>,
-    cleanup_warning: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum WarmAsrKey {
-    Sherpa {
-        lib_path: PathBuf,
-        model_id: &'static str,
-        files: Vec<PathBuf>,
-        punct_model: Option<PathBuf>,
-        vad_model: Option<PathBuf>,
-        language: Option<&'static str>,
-        hotwords: String,
-        threads: i32,
-    },
-    CrispAsr {
-        lib_path: PathBuf,
-        model_label: &'static str,
-        model_path: PathBuf,
-        vad_model: Option<PathBuf>,
-        threads: i32,
-    },
-}
-
-enum WarmAsrEngine {
-    Sherpa(native::NativeEngine),
-    CrispAsr(crispasr::CrispAsrEngine),
-}
-
-struct WarmAsr {
-    key: WarmAsrKey,
-    engine: Pinned<WarmAsrEngine>,
-    last_used: Instant,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-struct WarmCleanupKey {
-    lib_path: PathBuf,
-    model_path: PathBuf,
-    threads: i32,
-}
-
-struct WarmCleanup {
-    key: WarmCleanupKey,
-    engine: Pinned<crispasr::CrispChatEngine>,
-    last_used: Instant,
+#[cfg(test)]
+impl Default for VoiceManager {
+    fn default() -> Self {
+        Self::new(|line| eprintln!("{line}"))
+    }
 }
 
 struct Runtime {
@@ -561,7 +518,7 @@ struct Runtime {
     lib_dirs: Vec<PathBuf>,
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum ModelFiles {
     SenseVoice {
         model: PathBuf,
@@ -635,11 +592,15 @@ fn missing_model_assets(root: &Path, model: &ModelPreset) -> (bool, bool) {
     (missing_primary, missing_companion)
 }
 
-fn remaining_download_bytes(root: &Path, model: &ModelPreset) -> u64 {
+fn remaining_download_bytes(
+    root: &Path,
+    model: &ModelPreset,
+    detected: hardware::Accelerator,
+) -> u64 {
     let runtime_extra = if has_runtime(root, model.engine) {
         0
     } else {
-        runtime_asset_for(model.engine).map_or(0, |a| a.bytes)
+        runtime_asset_for(model.engine, detected).map_or(0, |a| a.bytes)
     };
     let vad_extra = if find_vad_model(root, model.engine).is_some() {
         0
@@ -657,12 +618,34 @@ fn remaining_download_bytes(root: &Path, model: &ModelPreset) -> u64 {
 }
 
 impl VoiceManager {
-    pub(crate) fn status(&self, root: &Path, settings: &VoiceSettings) -> VoiceStatus {
+    async fn accelerator(&self) -> Result<hardware::Accelerator> {
+        if let Some(known) = hardware::accelerator_without_driver() {
+            return Ok(known);
+        }
+        self.accelerator
+            .get_or_try_init(|| async {
+                match self.worker.call(Op::Probe, &[], None).await? {
+                    Output::Accelerator(found) => Ok(found),
+                    _ => Err(internal("Unexpected reply from the voice engine")),
+                }
+            })
+            .await
+            .copied()
+    }
+
+    pub(crate) async fn status(&self, root: &Path, settings: &VoiceSettings) -> VoiceStatus {
+        let (detected, probe_failure) = match self.accelerator().await {
+            Ok(detected) => (detected, None),
+            Err(error) => (
+                hardware::accelerator_without_cuda(),
+                Some(format!("Could not check for a CUDA GPU: {}", error.message)),
+            ),
+        };
         let active = active_preset(settings);
         let models: Vec<_> = MODELS
             .iter()
             .filter(|model| {
-                runtime_asset_for(model.engine).is_some()
+                runtime_asset_for(model.engine, detected).is_some()
                     || is_model_files_installed(root, model)
                     || dir_size(&model.dir(root)) > 0
             })
@@ -673,7 +656,7 @@ impl VoiceManager {
                 let download_bytes = if files_ready && runtime_ready {
                     model.download_bytes()
                 } else {
-                    remaining_download_bytes(root, model)
+                    remaining_download_bytes(root, model, detected)
                 };
                 VoiceModelInfo {
                     id: model.id.into(),
@@ -693,7 +676,7 @@ impl VoiceManager {
         let active_files = is_model_files_installed(root, active);
         let installed = active_files && active_runtime;
         let active_vad = find_vad_model(root, active.engine).is_some();
-        let active_runtime_asset = runtime_asset_for(active.engine);
+        let active_runtime_asset = runtime_asset_for(active.engine, detected);
         let endpoint = postprocess::non_empty(&settings.endpoint_url);
         let mode = if endpoint.is_some() {
             "endpoint"
@@ -705,7 +688,7 @@ impl VoiceManager {
 
         let cleanup_mode = postprocess::CleanupMode::resolve(settings);
         let cleanup_provider = postprocess::CleanupProvider::resolve(settings);
-        let crisp_runtime_asset = crispasr_runtime_asset();
+        let crisp_runtime_asset = crispasr_runtime_asset(detected);
         let crisp_runtime_ready = has_runtime(root, EngineKind::CrispAsr);
         let cleanup_model_ready = is_raw_asset_complete(&cleanup_dir(root), &CLEANUP_LOCAL_MODEL);
         let cleanup_installed = crisp_runtime_ready && cleanup_model_ready;
@@ -730,19 +713,22 @@ impl VoiceManager {
             }
         };
 
-        let accel_report = self.accel_state.lock().unwrap().clone();
+        let accel_report = self.worker.report();
         let (reported_accel, accelerator_verified) = if active.gpu_accelerated() {
             match accel_report.asr_backend {
                 Some(verified) => (verified, true),
-                None => (expected_accelerator_for(active.engine), false),
+                None => (expected_accelerator_for(active.engine, detected), false),
             }
         } else if cleanup_ready && cleanup_provider == postprocess::CleanupProvider::Local {
             match accel_report.cleanup_backend {
                 Some(verified) => (verified, true),
-                None => (expected_accelerator_for(EngineKind::CrispAsr), false),
+                None => (
+                    expected_accelerator_for(EngineKind::CrispAsr, detected),
+                    false,
+                ),
             }
         } else {
-            (hardware::detect_accelerator(), false)
+            (detected, false)
         };
         let accelerator_warning = match (accel_report.asr_warning, accel_report.cleanup_warning) {
             (Some(a), Some(b)) if a != b => Some(format!("{a} {b}")),
@@ -750,6 +736,7 @@ impl VoiceManager {
             (None, Some(b)) => Some(b),
             (None, None) => None,
         };
+        let accelerator_warning = probe_failure.or(accelerator_warning);
 
         VoiceStatus {
             supported: active_runtime_asset.is_some(),
@@ -758,7 +745,7 @@ impl VoiceManager {
             ready: endpoint.is_some() || installed,
             mode: mode.into(),
             model_name: active.name.into(),
-            download_bytes: remaining_download_bytes(root, active),
+            download_bytes: remaining_download_bytes(root, active, detected),
             installed_bytes: dir_size(root),
             error: self.last_error.lock().unwrap().clone(),
             active_model_id: active.id.into(),
@@ -805,7 +792,8 @@ impl VoiceManager {
             };
             (model.engine, Some(model))
         };
-        let runtime = runtime_asset_for(engine).ok_or_else(|| {
+        let detected = self.accelerator().await?;
+        let runtime = runtime_asset_for(engine, detected).ok_or_else(|| {
             bad_request("Automatic local voice installation is not available for this platform")
         })?;
         let _guard = self.assets.try_write().map_err(|_| assets_busy())?;
@@ -831,7 +819,7 @@ impl VoiceManager {
                     done: true,
                     error: None,
                 });
-                Ok(self.status(&root, settings))
+                Ok(self.status(&root, settings).await)
             }
             Err(error) => {
                 *self.last_error.lock().unwrap() = Some(error.message.clone());
@@ -942,14 +930,12 @@ impl VoiceManager {
         } else {
             remove_dir(root).map_err(internal)?;
         }
-        Ok(self.status(root, settings))
+        Ok(self.status(root, settings).await)
     }
 
+    /// Returns once no process holds a voice library or model.
     pub(crate) async fn unload(&self) {
-        *self.warm.lock().await = None;
-        *self.warm_cleanup.lock().await = None;
-        *self.crisp_lib.lock().unwrap() = None;
-        *self.accel_state.lock().unwrap() = AccelReport::default();
+        self.worker.unload().await;
     }
 
     /// Runs `move_files` while nothing reads or writes the voice files, reporting its progress.
@@ -997,33 +983,7 @@ impl VoiceManager {
     }
 
     pub(crate) async fn evict_idle(&self, max_idle: Duration) {
-        let mut evicted_any = false;
-        if let Ok(mut warm) = self.warm.try_lock() {
-            if warm
-                .as_ref()
-                .is_some_and(|engine| engine.last_used.elapsed() >= max_idle)
-            {
-                *warm = None;
-                evicted_any = true;
-            }
-        }
-        if let Ok(mut cleanup) = self.warm_cleanup.try_lock() {
-            if cleanup
-                .as_ref()
-                .is_some_and(|engine| engine.last_used.elapsed() >= max_idle)
-            {
-                *cleanup = None;
-                evicted_any = true;
-            }
-        }
-        // Release shared CrispASR DLL handle once neither ASR nor cleanup holds a session.
-        if evicted_any {
-            let asr_free = self.warm.try_lock().is_ok_and(|g| g.is_none());
-            let cleanup_free = self.warm_cleanup.try_lock().is_ok_and(|g| g.is_none());
-            if asr_free && cleanup_free {
-                *self.crisp_lib.lock().unwrap() = None;
-            }
-        }
+        self.worker.evict_idle(max_idle).await;
     }
 
     pub(crate) fn warmup(
@@ -1051,106 +1011,16 @@ impl VoiceManager {
             return;
         }
 
-        let asr_needs_load = match &asr_target {
-            Some((key, _, _)) => match self.warm.try_lock() {
-                Ok(mut guard) => match guard.as_mut() {
-                    Some(existing) if existing.key == *key => {
-                        existing.last_used = Instant::now();
-                        false
-                    }
-                    _ => true,
-                },
-                Err(_) => false,
-            },
-            None => false,
-        };
-        let cleanup_needs_load = match &cleanup_target {
-            Some(key) => match self.warm_cleanup.try_lock() {
-                Ok(mut guard) => match guard.as_mut() {
-                    Some(existing) if existing.key == *key => {
-                        existing.last_used = Instant::now();
-                        false
-                    }
-                    _ => true,
-                },
-                Err(_) => false,
-            },
-            None => false,
-        };
-        if !asr_needs_load && !cleanup_needs_load {
-            return;
-        }
-
-        let warm = Arc::clone(&self.warm);
-        let warm_cleanup = Arc::clone(&self.warm_cleanup);
-        let crisp_lib = Arc::clone(&self.crisp_lib);
-        let accel_state = Arc::clone(&self.accel_state);
-        let asr_thread = Arc::clone(&self.asr_thread);
-        let cleanup_thread = Arc::clone(&self.cleanup_thread);
-        let asset_guard = Arc::new(asset_guard);
+        let worker = Arc::clone(&self.worker);
+        let hold: Hold = Arc::new(asset_guard);
+        // A failed load is not reported here: the request that needs the model repeats it.
         tokio::spawn(async move {
-            if let (true, Some((key, files, engine_kind))) = (asr_needs_load, asr_target) {
-                if let WarmAsrKey::CrispAsr { lib_path, .. } = &key {
-                    if let Some(dir) = lib_path.parent() {
-                        if hardware::cuda_free_vram_bytes(dir)
-                            .is_some_and(|free| free < ASR_GPU_HEADROOM_BYTES)
-                        {
-                            *warm_cleanup.lock().await = None;
-                        }
-                    }
-                }
-                let mut guard = warm.lock_owned().await;
-                if guard.as_ref().is_none_or(|existing| existing.key != key) {
-                    *guard = None;
-                    let guard_ref = Arc::clone(&asset_guard);
-                    let crisp_ref = Arc::clone(&crisp_lib);
-                    let accel_ref = Arc::clone(&accel_state);
-                    let owner = Arc::clone(&asr_thread);
-                    let loaded = asr_thread
-                        .run(move || {
-                            let _asset_guard = guard_ref;
-                            load_warm_asr(key, files, engine_kind, &owner, &crisp_ref, &accel_ref)
-                        })
-                        .await;
-                    if let Ok(Ok(engine)) = loaded {
-                        *guard = Some(engine);
-                    }
-                } else if let Some(existing) = guard.as_mut() {
-                    existing.last_used = Instant::now();
-                }
+            if let Some(key) = asr_target {
+                let op = Op::WarmAsr { key };
+                let _ = worker.call(op, &[], Some(Arc::clone(&hold))).await;
             }
-            if let (true, Some(cleanup_key)) = (cleanup_needs_load, cleanup_target) {
-                // Only co-load the local polishing model during warmup when plenty of free VRAM
-                // remains after ASR; otherwise let cleanup swap in on demand without WDDM spill.
-                let can_coexist = cleanup_key
-                    .lib_path
-                    .parent()
-                    .and_then(hardware::cuda_free_vram_bytes)
-                    .is_none_or(|free| free >= WARMUP_COEXIST_VRAM_BYTES);
-                if can_coexist {
-                    let mut guard = warm_cleanup.lock_owned().await;
-                    if guard
-                        .as_ref()
-                        .is_none_or(|existing| existing.key != cleanup_key)
-                    {
-                        *guard = None;
-                        let guard_ref = Arc::clone(&asset_guard);
-                        let crisp_ref = Arc::clone(&crisp_lib);
-                        let accel_ref = Arc::clone(&accel_state);
-                        let owner = Arc::clone(&cleanup_thread);
-                        let loaded = cleanup_thread
-                            .run(move || {
-                                let _asset_guard = guard_ref;
-                                load_warm_cleanup(cleanup_key, &owner, &crisp_ref, &accel_ref)
-                            })
-                            .await;
-                        if let Ok(Ok(engine)) = loaded {
-                            *guard = Some(engine);
-                        }
-                    } else if let Some(existing) = guard.as_mut() {
-                        existing.last_used = Instant::now();
-                    }
-                }
+            if let Some(key) = cleanup_target {
+                let _ = worker.call(Op::WarmCleanup { key }, &[], Some(hold)).await;
             }
         });
     }
@@ -1186,7 +1056,7 @@ impl VoiceManager {
             )
             .await?
         } else {
-            let asset_guard = Arc::new(
+            let asset_guard: Hold = Arc::new(
                 Arc::clone(&self.assets)
                     .try_read_owned()
                     .map_err(|_| assets_busy())?,
@@ -1206,14 +1076,15 @@ impl VoiceManager {
                 EngineKind::CrispAsr => {
                     let lib_path = crispasr::find_library(&runtime_dir(root, EngineKind::CrispAsr))
                         .ok_or_else(unavailable)?;
-                    let (_, pcm) = hardware::decode_wav_pcm16_f32(&bytes)?;
+                    // Refuse audio the engine cannot read before starting a worker for it.
+                    hardware::decode_wav_pcm16_f32(&bytes)?;
                     let model_path = match &files {
                         ModelFiles::Qwen3Asr17B { model } => model.clone(),
                         _ => return Err(unavailable()),
                     };
-                    let key = WarmAsrKey::CrispAsr {
+                    let key = AsrKey::CrispAsr {
                         lib_path,
-                        model_label: model.name,
+                        model_label: model.name.into(),
                         model_path,
                         vad_model: find_vad_model(root, EngineKind::CrispAsr),
                         threads: default_threads(),
@@ -1225,13 +1096,10 @@ impl VoiceManager {
                         24,
                         Some(postprocess::ASR_DEFAULT_HOTWORDS_LIMIT),
                     );
-                    self.transcribe_in_process(
+                    self.transcribe_in_worker(
                         Arc::clone(&asset_guard),
                         key,
-                        files,
-                        EngineKind::CrispAsr,
-                        bytes,
-                        Some(pcm),
+                        &bytes,
                         language,
                         vocabulary,
                     )
@@ -1243,24 +1111,21 @@ impl VoiceManager {
                         .then(|| find_punctuation_model(&dir))
                         .flatten();
                     if let Some(lib_path) = native::find_c_api_lib(&runtime) {
-                        let key = WarmAsrKey::Sherpa {
+                        let key = AsrKey::Sherpa {
                             lib_path,
-                            model_id: model.id,
-                            files: files.paths(),
+                            model_id: model.id.into(),
+                            files: files.clone(),
                             punct_model,
                             vad_model: find_vad_model(root, EngineKind::SherpaOnnx),
-                            language,
+                            language: language.map(str::to_owned),
                             hotwords: model_hotwords(&files, settings, &context_terms),
                             threads: default_threads(),
                         };
                         match self
-                            .transcribe_in_process(
+                            .transcribe_in_worker(
                                 Arc::clone(&asset_guard),
                                 key,
-                                files.clone(),
-                                EngineKind::SherpaOnnx,
-                                bytes.clone(),
-                                None,
+                                &bytes,
                                 language,
                                 Vec::new(),
                             )
@@ -1380,7 +1245,7 @@ impl VoiceManager {
                 }
             }
             postprocess::CleanupProvider::Local => {
-                let asset_guard = Arc::new(
+                let asset_guard: Hold = Arc::new(
                     Arc::clone(&self.assets)
                         .try_read_owned()
                         .map_err(|_| assets_busy())?,
@@ -1399,23 +1264,26 @@ impl VoiceManager {
                         "Local voice polishing model is not installed",
                     )
                 })?;
+                let original_chars = params.text.chars().count() as i32;
+                let op = Op::Polish {
+                    key: CleanupKey {
+                        lib_path,
+                        model_path,
+                        threads: default_threads(),
+                    },
+                    prompt,
+                    input: framed_input,
+                    max_tokens: (original_chars * 3 / 2 + 96).clamp(128, 768),
+                };
+                // Past this the transcript is used as it is, while the worker finishes loading
+                // so that the next one is polished.
                 match tokio::time::timeout(
                     LOCAL_CLEANUP_TIMEOUT,
-                    self.run_local_cleanup(
-                        asset_guard,
-                        WarmCleanupKey {
-                            lib_path,
-                            model_path,
-                            threads: default_threads(),
-                        },
-                        prompt,
-                        framed_input,
-                        params.text.chars().count(),
-                    ),
+                    self.worker.call(op, &[], Some(asset_guard)),
                 )
                 .await
                 {
-                    Ok(res) => res?,
+                    Ok(res) => text_output(res?)?,
                     Err(_) => {
                         return Ok(VoiceCleanupResult {
                             text: params.text,
@@ -1448,265 +1316,41 @@ impl VoiceManager {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn transcribe_in_process(
+    async fn transcribe_in_worker(
         &self,
-        asset_guard: Arc<tokio::sync::OwnedRwLockReadGuard<()>>,
-        key: WarmAsrKey,
-        files: ModelFiles,
-        engine_kind: EngineKind,
-        wav_bytes: Vec<u8>,
-        pcm: Option<Vec<f32>>,
+        asset_guard: Hold,
+        key: AsrKey,
+        wav_bytes: &[u8],
         language: Option<&'static str>,
         vocabulary: Vec<String>,
     ) -> Result<String> {
-        // Free idle local polishing model before loading GPU ASR when VRAM is tight so neither
-        // spills into slow Windows WDDM shared system memory. Never hold both locks at once.
-        if let WarmAsrKey::CrispAsr { lib_path, .. } = &key {
-            let needs_load = self
-                .warm
-                .lock()
-                .await
-                .as_ref()
-                .is_none_or(|warm| warm.key != key);
-            if needs_load {
-                if let Some(dir) = lib_path.parent() {
-                    if hardware::cuda_free_vram_bytes(dir)
-                        .is_some_and(|free| free < ASR_GPU_HEADROOM_BYTES)
-                    {
-                        *self.warm_cleanup.lock().await = None;
-                    }
-                }
+        let op = Op::Transcribe {
+            key,
+            language: language.map(str::to_owned),
+            vocabulary,
+        };
+        let call = self.worker.call(op, wav_bytes, Some(asset_guard));
+        match tokio::time::timeout(TRANSCRIBE_TIMEOUT, call).await {
+            Ok(result) => text_output(result?),
+            Err(_) => {
+                self.worker.end_stuck("transcribe").await;
+                Err(AgentError::new(
+                    ErrorCode::AgentUnavailable,
+                    "Voice transcription timed out",
+                ))
             }
         }
-        let mut guard = Arc::clone(&self.warm).lock_owned().await;
-        if guard.as_ref().is_none_or(|warm| warm.key != key) {
-            *guard = None;
-            let loaded_key = key.clone();
-            let load_asset = Arc::clone(&asset_guard);
-            let crisp_lib = Arc::clone(&self.crisp_lib);
-            let accel_state = Arc::clone(&self.accel_state);
-            let owner = Arc::clone(&self.asr_thread);
-            let (out_guard, load_result) = self
-                .asr_thread
-                .run(move || {
-                    let _asset_guard = load_asset;
-                    match load_warm_asr(
-                        loaded_key,
-                        files,
-                        engine_kind,
-                        &owner,
-                        &crisp_lib,
-                        &accel_state,
-                    ) {
-                        Ok(engine) => {
-                            *guard = Some(engine);
-                            (guard, Ok(()))
-                        }
-                        Err(error) => (guard, Err(error)),
-                    }
-                })
-                .await?;
-            guard = out_guard;
-            load_result?;
-        }
-
-        let accel_state = Arc::clone(&self.accel_state);
-        let (_guard, result) = self
-            .asr_thread
-            .run(move || {
-                let _asset_guard = asset_guard;
-                let Some(warm) = guard.as_mut() else {
-                    return (guard, Err(internal("Warm voice engine missing")));
-                };
-                let res = match &mut *warm.engine {
-                    WarmAsrEngine::Sherpa(engine) => engine.transcribe(&wav_bytes),
-                    WarmAsrEngine::CrispAsr(engine) => {
-                        let samples = pcm.as_deref().unwrap_or(&[]);
-                        let out = engine.transcribe(samples, language, &vocabulary);
-                        if let Some(warning) = engine.fallback_warning() {
-                            accel_state.lock().unwrap().asr_warning = Some(warning.to_owned());
-                        }
-                        out
-                    }
-                };
-                warm.last_used = Instant::now();
-                (guard, res)
-            })
-            .await?;
-        result
-    }
-
-    async fn run_local_cleanup(
-        &self,
-        asset_guard: Arc<tokio::sync::OwnedRwLockReadGuard<()>>,
-        key: WarmCleanupKey,
-        prompt: String,
-        framed_input: String,
-        original_chars: usize,
-    ) -> Result<String> {
-        // Free idle GPU ASR before loading the local polishing model when VRAM is tight so
-        // Qwen3-4B stays inside real GPU VRAM rather than spilling into shared RAM.
-        let needs_load = self
-            .warm_cleanup
-            .lock()
-            .await
-            .as_ref()
-            .is_none_or(|warm| warm.key != key);
-        if needs_load {
-            if let Some(dir) = key.lib_path.parent() {
-                if hardware::cuda_free_vram_bytes(dir)
-                    .is_some_and(|free| free < CLEANUP_GPU_HEADROOM_BYTES)
-                {
-                    *self.warm.lock().await = None;
-                }
-            }
-        }
-        let mut guard = Arc::clone(&self.warm_cleanup).lock_owned().await;
-        if guard.as_ref().is_none_or(|warm| warm.key != key) {
-            *guard = None;
-            let loaded_key = key.clone();
-            let load_asset = Arc::clone(&asset_guard);
-            let crisp_lib = Arc::clone(&self.crisp_lib);
-            let accel_state = Arc::clone(&self.accel_state);
-            let owner = Arc::clone(&self.cleanup_thread);
-            let (out_guard, load_result) = self
-                .cleanup_thread
-                .run(move || {
-                    let _asset_guard = load_asset;
-                    match load_warm_cleanup(loaded_key, &owner, &crisp_lib, &accel_state) {
-                        Ok(warm) => {
-                            *guard = Some(warm);
-                            (guard, Ok(()))
-                        }
-                        Err(error) => (guard, Err(error)),
-                    }
-                })
-                .await?;
-            guard = out_guard;
-            load_result?;
-        }
-
-        let max_tokens = (original_chars as i32 * 3 / 2 + 96).clamp(128, 768);
-        let (_guard, result) = self
-            .cleanup_thread
-            .run(move || {
-                let _asset_guard = asset_guard;
-                let Some(warm) = guard.as_mut() else {
-                    return (guard, Err(internal("Warm voice cleanup engine missing")));
-                };
-                let res = warm.engine.polish(&prompt, &framed_input, max_tokens);
-                warm.last_used = Instant::now();
-                (guard, res)
-            })
-            .await?;
-        result
     }
 }
 
-fn acquire_crisp_lib(
-    slot: &Mutex<Option<Arc<crispasr::CrispLibrary>>>,
-    lib_path: &Path,
-) -> Result<Arc<crispasr::CrispLibrary>> {
-    let mut guard = slot.lock().unwrap();
-    if let Some(existing) = guard.as_ref() {
-        if existing.path() == lib_path {
-            return Ok(Arc::clone(existing));
-        }
+fn text_output(output: Output) -> Result<String> {
+    match output {
+        Output::Text(text) => Ok(text),
+        _ => Err(internal("Unexpected reply from the voice engine")),
     }
-    let loaded = crispasr::CrispLibrary::load(lib_path)?;
-    *guard = Some(Arc::clone(&loaded));
-    Ok(loaded)
 }
 
-fn load_warm_asr(
-    key: WarmAsrKey,
-    files: ModelFiles,
-    engine_kind: EngineKind,
-    owner: &Arc<EngineThread>,
-    crisp_lib: &Mutex<Option<Arc<crispasr::CrispLibrary>>>,
-    accel_state: &Mutex<AccelReport>,
-) -> Result<WarmAsr> {
-    let engine = match &key {
-        WarmAsrKey::Sherpa {
-            lib_path,
-            punct_model,
-            vad_model,
-            language,
-            hotwords,
-            threads,
-            ..
-        } => {
-            let loaded = native::NativeEngine::load(
-                lib_path,
-                &files,
-                punct_model.as_deref(),
-                vad_model.as_deref(),
-                *language,
-                hotwords,
-                *threads,
-            )?;
-            {
-                let mut report = accel_state.lock().unwrap();
-                report.asr_backend = Some(hardware::Accelerator::Cpu);
-                report.asr_warning = loaded.vad_warning().map(str::to_owned);
-            }
-            WarmAsrEngine::Sherpa(loaded)
-        }
-        WarmAsrKey::CrispAsr {
-            lib_path,
-            model_label,
-            model_path,
-            vad_model,
-            threads,
-        } => {
-            let lib = acquire_crisp_lib(crisp_lib, lib_path)?;
-            let expected = expected_accelerator_for(engine_kind);
-            let loaded = crispasr::CrispAsrEngine::load(
-                lib,
-                model_label,
-                model_path,
-                vad_model.as_deref(),
-                expected,
-                *threads,
-            )?;
-            {
-                let mut report = accel_state.lock().unwrap();
-                report.asr_backend = Some(loaded.active_backend());
-                report.asr_warning = loaded.fallback_warning().map(str::to_owned);
-            }
-            WarmAsrEngine::CrispAsr(loaded)
-        }
-    };
-    Ok(WarmAsr {
-        key,
-        engine: Pinned::new(engine, Arc::clone(owner)),
-        last_used: Instant::now(),
-    })
-}
-
-fn load_warm_cleanup(
-    key: WarmCleanupKey,
-    owner: &Arc<EngineThread>,
-    crisp_lib: &Mutex<Option<Arc<crispasr::CrispLibrary>>>,
-    accel_state: &Mutex<AccelReport>,
-) -> Result<WarmCleanup> {
-    let lib = acquire_crisp_lib(crisp_lib, &key.lib_path)?;
-    let expected = expected_accelerator_for(EngineKind::CrispAsr);
-    let engine = crispasr::CrispChatEngine::load(lib, &key.model_path, expected, key.threads)?;
-    {
-        let mut report = accel_state.lock().unwrap();
-        report.cleanup_backend = Some(engine.active_backend());
-        report.cleanup_warning = engine.fallback_warning().map(str::to_owned);
-    }
-    Ok(WarmCleanup {
-        key,
-        engine: Pinned::new(engine, Arc::clone(owner)),
-        last_used: Instant::now(),
-    })
-}
-
-fn warm_cleanup_key(root: &Path, settings: &VoiceSettings) -> Option<WarmCleanupKey> {
+fn warm_cleanup_key(root: &Path, settings: &VoiceSettings) -> Option<CleanupKey> {
     if postprocess::CleanupMode::resolve(settings) == postprocess::CleanupMode::Off
         || postprocess::CleanupProvider::resolve(settings) != postprocess::CleanupProvider::Local
     {
@@ -1714,13 +1358,12 @@ fn warm_cleanup_key(root: &Path, settings: &VoiceSettings) -> Option<WarmCleanup
     }
     let lib_path = crispasr::find_library(&runtime_dir(root, EngineKind::CrispAsr))?;
     let model_path = find_cleanup_model(root)?;
-    Some(WarmCleanupKey {
+    Some(CleanupKey {
         lib_path,
         model_path,
         threads: default_threads(),
     })
 }
-
 fn prune_unused_runtimes(root: &Path) -> Result<()> {
     let any_sherpa = MODELS
         .iter()
@@ -1776,37 +1419,6 @@ pub(crate) fn cleanup_stale_temp(root: &Path, min_age: Option<Duration>) {
     }
 }
 
-impl ModelFiles {
-    fn paths(&self) -> Vec<PathBuf> {
-        match self {
-            Self::SenseVoice { model, tokens } => vec![model.clone(), tokens.clone()],
-            Self::Qwen3Asr {
-                frontend,
-                encoder,
-                decoder,
-                tokenizer,
-            } => vec![
-                frontend.clone(),
-                encoder.clone(),
-                decoder.clone(),
-                tokenizer.clone(),
-            ],
-            Self::FunAsrNano {
-                encoder_adaptor,
-                llm,
-                embedding,
-                tokenizer,
-            } => vec![
-                encoder_adaptor.clone(),
-                llm.clone(),
-                embedding.clone(),
-                tokenizer.clone(),
-            ],
-            Self::Qwen3Asr17B { model } => vec![model.clone()],
-        }
-    }
-}
-
 fn default_threads() -> i32 {
     std::thread::available_parallelism()
         .map(|n| n.get().clamp(1, 4) as i32)
@@ -1818,7 +1430,7 @@ fn warm_asr_key(
     settings: &VoiceSettings,
     language: Option<&'static str>,
     context_terms: &[String],
-) -> Option<(WarmAsrKey, ModelFiles, EngineKind)> {
+) -> Option<AsrKey> {
     let model = active_preset(settings);
     let dir = model.dir(root);
     let files = find_model(&dir, model.kind)?;
@@ -1829,35 +1441,34 @@ fn warm_asr_key(
             let punct_model = matches!(files, ModelFiles::SenseVoice { .. })
                 .then(|| find_punctuation_model(&dir))
                 .flatten();
-            WarmAsrKey::Sherpa {
+            let hotwords = model_hotwords(&files, settings, context_terms);
+            AsrKey::Sherpa {
                 lib_path,
-                model_id: model.id,
-                files: files.paths(),
+                model_id: model.id.into(),
+                files,
                 punct_model,
                 vad_model: find_vad_model(root, EngineKind::SherpaOnnx),
-                language,
-                hotwords: model_hotwords(&files, settings, context_terms),
+                language: language.map(str::to_owned),
+                hotwords,
                 threads: default_threads(),
             }
         }
         EngineKind::CrispAsr => {
             let lib_path = crispasr::find_library(&runtime_dir(root, EngineKind::CrispAsr))?;
-            let model_path = match &files {
-                ModelFiles::Qwen3Asr17B { model } => model.clone(),
-                _ => return None,
+            let ModelFiles::Qwen3Asr17B { model: model_path } = files else {
+                return None;
             };
-            WarmAsrKey::CrispAsr {
+            AsrKey::CrispAsr {
                 lib_path,
-                model_label: model.name,
+                model_label: model.name.into(),
                 model_path,
                 vad_model: find_vad_model(root, EngineKind::CrispAsr),
                 threads: default_threads(),
             }
         }
     };
-    Some((key, files, model.engine))
+    Some(key)
 }
-
 pub(crate) fn validate_settings(previous: &VoiceSettings, voice: &VoiceSettings) -> Result<()> {
     if voice.model_id != previous.model_id {
         model_preset(voice.model_id.as_deref())?;
@@ -3225,7 +2836,7 @@ mod tests {
             &voice.join("runtime/bin"),
             &executable("sherpa-onnx-offline"),
         );
-        let status = manager.status(&voice, &settings);
+        let status = manager.status(&voice, &settings).await;
         assert_eq!(status.active_model_id, "sense-voice");
         assert!(!status.installed);
         assert!(!status.ready);
@@ -3248,7 +2859,7 @@ mod tests {
         ] {
             asset_file(&qwen, name);
         }
-        let status = manager.status(&voice, &settings);
+        let status = manager.status(&voice, &settings).await;
         assert!(status.installed && status.ready);
         let qwen_info = status.models.iter().find(|m| m.id == "qwen3-asr").unwrap();
         assert!(qwen_info.installed && qwen_info.native_punctuation);
@@ -3509,10 +3120,8 @@ mod tests {
             model_id: Some("sense-voice".into()),
             ..Default::default()
         };
-        let k_empty = warm_asr_key(root, &settings, None, &[]).unwrap().0;
-        let k_ctx = warm_asr_key(root, &settings, None, &["Verre".into(), "Codex".into()])
-            .unwrap()
-            .0;
+        let k_empty = warm_asr_key(root, &settings, None, &[]).unwrap();
+        let k_ctx = warm_asr_key(root, &settings, None, &["Verre".into(), "Codex".into()]).unwrap();
         assert_eq!(
             k_empty, k_ctx,
             "SenseVoice warm key must not reload when context terms change"
@@ -3528,8 +3137,8 @@ mod tests {
             ..Default::default()
         };
         let ctx = vec!["Verre".into(), "Codex".into()];
-        let k_warm = warm_asr_key(root, &qwen_settings, None, &ctx).unwrap().0;
-        let k_transcribe = warm_asr_key(root, &qwen_settings, None, &ctx).unwrap().0;
+        let k_warm = warm_asr_key(root, &qwen_settings, None, &ctx).unwrap();
+        let k_transcribe = warm_asr_key(root, &qwen_settings, None, &ctx).unwrap();
         assert_eq!(k_warm, k_transcribe);
     }
 
@@ -3549,7 +3158,7 @@ mod tests {
         asset_file(&sense_dir, "tokens.txt");
         asset_file(&sense_dir, "punct/model.onnx");
         let settings = VoiceSettings::default();
-        let st = manager.status(root, &settings);
+        let st = manager.status(root, &settings).await;
         assert!(st.installed);
         assert!(!st.vad_installed);
         assert_eq!(st.download_bytes, SILERO_VAD_ONNX.bytes);
@@ -3557,7 +3166,7 @@ mod tests {
         // Simulate a partial Qwen3-ASR 1.7B download where the GGUF file exists with incomplete bytes
         let q17_dir = model_preset(Some("qwen3-asr-1.7b")).unwrap().dir(root);
         asset_file(&q17_dir, "qwen3-asr-1.7b-q8_0.gguf");
-        let st2 = manager.status(root, &settings);
+        let st2 = manager.status(root, &settings).await;
         let q17_info = st2
             .models
             .iter()
@@ -3570,7 +3179,7 @@ mod tests {
             .uninstall(|| Ok(root.to_path_buf()), &settings, Some("qwen3-asr-1.7b"))
             .await
             .unwrap();
-        let st3 = manager.status(root, &settings);
+        let st3 = manager.status(root, &settings).await;
         let q17_after = st3
             .models
             .iter()
@@ -3680,7 +3289,7 @@ mod tests {
             );
         }
 
-        let mut status = manager.status(&voice_root, &settings);
+        let mut status = manager.status(&voice_root, &settings).await;
         if !status.installed {
             eprintln!(
                 "Installing qwen3-asr-1.7b (Q8_0) from scratch into {} (estimated {} bytes)...",
@@ -3818,7 +3427,7 @@ mod tests {
                 )
                 .await
                 .unwrap();
-            let after_asr = manager.status(&voice_root, &settings);
+            let after_asr = manager.status(&voice_root, &settings).await;
             eprintln!(
                 "Qwen3-ASR 1.7B Q8_0 GPU (lead={lead_ms}ms): {}ms | accel={} (verified={}) | warning={:?} | text={:?}",
                 asr_res.duration_ms,
@@ -3882,10 +3491,9 @@ mod tests {
     }
 
     #[cfg(target_os = "windows")]
-    fn process_usage() -> String {
+    fn process_usage(pid: u32) -> String {
         let script = format!(
-            "$p = Get-Process -Id {}; '{{0}} threads, {{1:N0}} MB private' -f $p.Threads.Count, ($p.PrivateMemorySize64/1MB)",
-            std::process::id()
+            "$p = Get-Process -Id {pid}; '{{0}} threads, {{1:N0}} MB private' -f $p.Threads.Count, ($p.PrivateMemorySize64/1MB)"
         );
         let out = std::process::Command::new("powershell")
             .args(["-NoProfile", "-Command", &script])
@@ -3911,14 +3519,27 @@ mod tests {
             .filter(|path| path.extension().is_some_and(|ext| ext == "wav"))
             .collect();
         wavs.sort();
-        let manager = VoiceManager::default();
+        let mut manager = VoiceManager::default();
+        // A built `verre` or `verre-desktop` as the worker; otherwise the test harness serves.
+        if let Some(program) = std::env::var_os("VERRE_VOICE_TEST_WORKER") {
+            let launcher = Launcher {
+                program: program.into(),
+                args: vec![worker::WORKER_ARG.into()],
+                env: Default::default(),
+            };
+            manager.worker = Arc::new(VoiceWorker::new(
+                launcher,
+                Arc::new(|line| panic!("{line}")),
+            ));
+        }
         let settings = VoiceSettings {
             model_id: Some("qwen3-asr-1.7b".into()),
             cleanup_mode: Some("clean".into()),
             cleanup_provider: Some("local".into()),
             ..Default::default()
         };
-        eprintln!("start: {}", process_usage());
+        let core = std::process::id();
+        eprintln!("start: core {}", process_usage(core));
         // The running app keeps blocking-pool threads alive with history work, so each
         // dictation can land on a different one. An idle test pool would hide that.
         let churn = tokio::spawn(async {
@@ -3973,18 +3594,34 @@ mod tests {
                     )
                     .await
                     .unwrap();
+                let polished = polish.elapsed().as_millis();
+                let pid = manager
+                    .worker
+                    .running()
+                    .await
+                    .expect("a warm worker keeps running");
                 eprintln!(
-                    "cycle {cycle} clip {index} (asr {} ms, cleanup {} ms): {}",
+                    "cycle {cycle} clip {index} (asr {} ms, cleanup {polished} ms): core {}; worker {}",
                     asr.duration_ms,
-                    polish.elapsed().as_millis(),
-                    process_usage()
+                    process_usage(core),
+                    process_usage(pid)
                 );
                 // Longer than the blocking pool's keep-alive, as between real dictations.
                 tokio::time::sleep(pause).await;
             }
+            let pid = manager
+                .worker
+                .running()
+                .await
+                .expect("a warm worker keeps running");
             manager.evict_idle(Duration::ZERO).await;
+            assert_eq!(manager.worker.running().await, None);
+            assert!(!worker::tests::alive(pid), "the worker outlived eviction");
             tokio::time::sleep(Duration::from_secs(3)).await;
-            eprintln!("cycle {cycle} evicted: {}", process_usage());
+            eprintln!(
+                "cycle {cycle} evicted: core {}; no worker",
+                process_usage(core)
+            );
         }
         churn.abort();
     }

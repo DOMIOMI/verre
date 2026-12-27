@@ -110,7 +110,7 @@ impl Core {
             }
         }
         let external_rate_limits = rate_limits::load(home.root()).unwrap_or_default();
-        Arc::new(Self {
+        Arc::new_cyclic(|core: &std::sync::Weak<Self>| Self {
             home,
             registry: RwLock::new(Arc::new(registry)),
             registry_changed: watch::channel(()).0,
@@ -135,7 +135,14 @@ impl Core {
             push: crate::push::PushState::default(),
             project_refresh_requested: AtomicBool::new(false),
             shutting_down: AtomicBool::new(false),
-            voice: VoiceManager::default(),
+            voice: {
+                let core = core.clone();
+                VoiceManager::new(move |line| {
+                    if let Some(core) = core.upgrade() {
+                        core.home.log(line);
+                    }
+                })
+            },
             storage_change: Mutex::new(()),
             idle_options: Default::default(),
             agent_config_epochs: Default::default(),
@@ -2174,10 +2181,10 @@ impl Core {
         }
     }
 
-    pub(crate) fn voice_status(&self) -> Result<VoiceStatus> {
+    pub(crate) async fn voice_status(&self) -> Result<VoiceStatus> {
         let root = self.home.voice_root()?;
         let settings = self.home.settings();
-        Ok(self.voice.status(&root, &settings.voice))
+        Ok(self.voice.status(&root, &settings.voice).await)
     }
 
     pub(crate) async fn voice_install(

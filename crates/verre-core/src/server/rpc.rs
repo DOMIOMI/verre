@@ -769,7 +769,7 @@ async fn call(
             let params: HostIdParams = parse(params)?;
             output(hosts::check(state, &params.id).await?)
         }
-        "voice.status" => output(core.voice_status()?),
+        "voice.status" => output(core.voice_status().await?),
         "voice.install" => {
             client.desktop()?;
             output(core.voice_install(parse(params)?).await?)
