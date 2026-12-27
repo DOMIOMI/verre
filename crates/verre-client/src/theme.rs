@@ -2,6 +2,9 @@
 //! `scripts/gen-native-assets.mjs`), derivation of custom themes, and the CSS colour syntax they
 //! use.
 
+mod css_colors;
+pub mod edit;
+
 use std::{collections::BTreeMap, sync::OnceLock};
 
 use serde::Deserialize;
@@ -278,15 +281,15 @@ fn mix_part(part: &str) -> Option<(Rgba, Option<f32>)> {
     Some((parse_color(part)?, None))
 }
 
-/// The colour syntaxes themes use: hex, `rgb()`, `oklch()`, `oklab()`, `color-mix(in srgb, ...)`
-/// and the keywords `white`, `black` and `transparent`.
+/// The colour syntaxes themes use: hex, `rgb()`, `hsl()`, `hwb()`, `oklch()`, `oklab()`,
+/// `color-mix(in srgb, ...)`, named colours and `transparent`.
 pub fn parse_color(value: &str) -> Option<Rgba> {
     let value = value.trim();
-    match value {
-        "transparent" => return Some(Rgba::TRANSPARENT),
-        "white" => return Some(Rgba::opaque(1., 1., 1.)),
-        "black" => return Some(Rgba::opaque(0., 0., 0.)),
-        _ => {}
+    if value.eq_ignore_ascii_case("transparent") {
+        return Some(Rgba::TRANSPARENT);
+    }
+    if let Some(color) = css_colors::named(value).or_else(|| css_colors::functional(value)) {
+        return Some(color);
     }
     if value.starts_with('#') {
         return hex(value);
