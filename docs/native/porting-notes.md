@@ -43,10 +43,14 @@ behaviour to reproduce, with web source lines.
 
 ```powershell
 $env:PATH="$env:USERPROFILE\.cargo\bin;$env:PATH"
+$env:CARGO_PROFILE_DEV_DEBUG="0"   # debug symbols take ~40 GB; keep them off
 cargo build -p verre-native --features driver
 cargo clippy -p verre-native -p verre-client --all-targets -- -D warnings
 cargo test -p verre-client -p verre-native
 ```
+
+Disk is tight: keep the variable above set in every cargo command, and do not build release or
+add new target directories without need. Do not touch `prototypes/**/target`.
 
 Screenshots: run `target\debug\verre-native.exe` with `VERRE_HOME` set to a temporary folder
 (never `~/.verre`), `GPUI_KIT_DRIVER=stdin`, `GPUI_KIT_DRIVER_SIZE=1280x820`, and pipe one command
