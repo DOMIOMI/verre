@@ -10,7 +10,7 @@ The core owns its data directory exclusively. The on-disk SQLite index uses a WA
  desktop window (Tauri, system WebView)      browser / phone (private HTTPS)
               \                                   /
                \        HTTP + one WebSocket     /
-                +----------- verre-core --------+        one Rust process
+                +----------- verre-core --------+        one Rust process, plus the voice worker (see Voice)
                 |  server      (axum, embedded UI, auth, pairing)
                 |  sessions    (live threads, event log, subscriptions, idle release)
                 |  adapters    claude | codex | acp (22 built-in presets + custom ACP)
@@ -39,7 +39,7 @@ Verre writes under `~/.verre` (`VERRE_HOME` overrides), and in the quick chat an
 - `side/<sha256(thread-id)>.json`: the newest 20 side questions and answers of each thread (256 KiB at most). Agents do not record them, so Verre keeps them until the user clears them or the thread goes away.
 - `logs/core.log`: Verre's own diagnostic log. A message that could not be delivered, or took over 5 seconds, adds a line with the agent, the time and the reason, never the text. Lines are appended; at 256 KiB the file becomes `core.log.1`, replacing the previous one. Each voice transcription adds a line with the clip length, its peak level, the engine, the time taken and the number of characters, never the words.
 - `scratch/<date>-<title>-<id>/`: the working folder of each quick chat started without a project, unless the user chose another folder for new quick chats. A quick chat keeps running in the folder it started in, because each agent resumes a session by its working folder, so earlier quick chat folders stay where they are and are still listed in `AppInfo.quickChatDirs`.
-- `voice/`: offline voice runtimes (`sherpa-onnx` and `CrispASR`), Silero VAD weights, ASR models, and the optional built-in local polishing model, installed only on request and evicted from memory after idle. A chosen voice folder replaces it; the files move with it, renamed on the same drive and copied otherwise.
+- `voice/`: offline voice runtimes (`sherpa-onnx` and `CrispASR`), Silero VAD weights, ASR models, and the optional built-in local polishing model, installed only on request, loaded only by the [voice worker](#voice) and evicted from memory after idle. A chosen voice folder replaces it; the files move with it, renamed on the same drive and copied otherwise.
 - `webview/` and `webview-instances/<tag>/`: the desktop window's WebView profile on Windows and Linux. The HTTP cache is capped at 16 MiB on Windows. At startup the main build removes `webview-instances/<tag>/` profiles of side-by-side builds that nobody opened for two weeks.
 
 A chosen folder must be empty or new and outside every folder Verre already uses, so Verre's files are never mixed with others.
@@ -188,6 +188,16 @@ A link sets `ThreadSummary.parent` on the child and adds the child to `ToolCall.
 Matching prefers exact evidence, then prompts, then matching directories and execution windows. Known timestamps rule out a child that started before the parent call. Ambiguous matches at the strongest tier stay unlinked unless the native store identifies a parent. Native sub-agent sessions appear under their parents when that relationship is available. Inline sidechains remain timeline items.
 
 `verre threads` lists indexed roots, including archived roots. `verre threads --children-of <id>` lists children. `verre threads --search <phrase>` searches titles and messages. Both leave out automated and internal sessions unless `--include-internal` is given. `verre links` lists the tier and both thread IDs and titles.
+
+## Voice
+
+Local transcription and polishing run in a **voice worker**: the same executable (`verre` or `verre-desktop`) started with a hidden argument, which each `main` handles before anything else (`run_voice_worker_if_requested`). The core loads neither the speech libraries nor the CUDA driver. A transcription or polishing endpoint needs no worker.
+
+- The core starts the worker for the first warmup, transcription or polishing that needs it and ends it once it holds no model: after 120 s of idle eviction, after a failed load, and before voice files are installed, moved or removed, which waits for it to exit. Ending the process is what returns the libraries' memory. Unloading CrispASR in place kept about 52 MB per load, and loading it twice on one thread aborts the process.
+- Requests and replies are length-prefixed frames on the worker's stdin and stdout (`voice/protocol.rs`), with audio as raw bytes. Before loading any library the worker keeps a private copy of its output pipe and points standard output at standard error, so native printing cannot reach the frames. The core passes that standard error on to its own.
+- Requests run concurrently, so a transcription does not wait behind a polishing model load. The free-VRAM swapping rules run inside the worker (`voice/engines.rs`).
+- A worker that crashes fails the requests in progress and adds one line to `core.log` with the exit status and the kind of request, never the words. The next request starts a new one. A transcription unanswered for 120 s ends the worker as well. Sherpa models fall back to the sherpa-onnx command line.
+- The worker is owned like an agent process (Job Object, or the Unix watchdog group), so it does not outlive Verre.
 
 ## Server and remote access
 
