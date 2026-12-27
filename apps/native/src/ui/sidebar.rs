@@ -12,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
     format::{RelativeTime, relative_time},
+    keyboard::Command,
     prefs::{SidebarScope, THREAD_SOURCES, source_name},
     sidebar::{self, Group, Heading, Note, Row, ViewState},
     store::{Route, SettingsSection},
@@ -20,7 +21,7 @@ use verre_client::{
 use verre_proto::ThreadSummary;
 
 use super::widgets::dp;
-use super::{actions as app_actions, dialogs, widgets};
+use super::{actions as app_actions, dialogs, keys, widgets};
 use crate::{
     model::{Model, now_ms},
     theme,
@@ -1110,8 +1111,8 @@ impl Render for SidebarView {
         let muted = theme::color(cx, "sidebarMutedForeground");
         let hover = theme::color(cx, "sidebarRowHover");
         let search = store.tr("sidebar.search");
-        let new_thread = store.tr("sidebar.newThread");
-        let collapse = store.tr("sidebar.collapse");
+        let new_thread = keys::hint(model, store.tr("sidebar.newThread"), Command::NewThread);
+        let collapse = keys::hint(model, store.tr("sidebar.collapse"), Command::Sidebar);
         let settings = store.tr("sidebar.settings");
         let lost = store.tr("conn.lost");
         let connection = store.connection;

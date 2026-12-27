@@ -7,72 +7,8 @@ use verre_client::store::{RightDrawer, Route};
 use super::{dialogs, export, widgets};
 use crate::model::Model;
 
-gpui_kit::actions!(
-    verre,
-    [
-        OpenPalette,
-        NewThread,
-        ToggleSidebar,
-        FocusComposer,
-        FindInThread,
-        ToggleRawLog,
-        ToggleChanges,
-        PreviousThread,
-        NextThread,
-        ZoomIn,
-        ZoomOut,
-        ZoomReset,
-        GoBack,
-        GoForward,
-        StopTurn,
-        CloseDrawer,
-        OpenSettings,
-        Quit,
-    ]
-);
-
-#[derive(Clone, PartialEq, serde::Deserialize, gpui_kit::Action)]
-#[action(namespace = verre, no_json)]
-pub struct JumpToActive(pub usize);
-
-pub fn bind_keys(cx: &mut App) {
-    // Bindings keep their keystrokes for the life of the app, so these are leaked once.
-    let primary = |key: &str| -> &'static str {
-        let modifier = if cfg!(target_os = "macos") {
-            "cmd"
-        } else {
-            "ctrl"
-        };
-        Box::leak(format!("{modifier}-{key}").into_boxed_str())
-    };
-    let mut bindings = vec![
-        KeyBinding::new(primary("k"), OpenPalette, Some("Verre")),
-        KeyBinding::new(primary("n"), NewThread, Some("Verre")),
-        KeyBinding::new(primary("b"), ToggleSidebar, Some("Verre")),
-        KeyBinding::new(primary("l"), FocusComposer, Some("Verre")),
-        KeyBinding::new(primary("f"), FindInThread, Some("Verre")),
-        KeyBinding::new(primary("shift-l"), ToggleRawLog, Some("Verre")),
-        KeyBinding::new(primary("shift-d"), ToggleChanges, Some("Verre")),
-        KeyBinding::new("alt-up", PreviousThread, Some("Verre")),
-        KeyBinding::new("alt-down", NextThread, Some("Verre")),
-        KeyBinding::new("alt-left", GoBack, Some("Verre")),
-        KeyBinding::new("alt-right", GoForward, Some("Verre")),
-        KeyBinding::new(primary("="), ZoomIn, Some("Verre")),
-        KeyBinding::new(primary("+"), ZoomIn, Some("Verre")),
-        KeyBinding::new(primary("-"), ZoomOut, Some("Verre")),
-        KeyBinding::new(primary("0"), ZoomReset, Some("Verre")),
-        KeyBinding::new(primary(","), OpenSettings, Some("Verre")),
-        KeyBinding::new("escape", StopTurn, Some("Composer")),
-        KeyBinding::new("escape", CloseDrawer, Some("Verre")),
-    ];
-    const JUMPS: [&str; 9] = [
-        "alt-1", "alt-2", "alt-3", "alt-4", "alt-5", "alt-6", "alt-7", "alt-8", "alt-9",
-    ];
-    for (index, key) in JUMPS.into_iter().enumerate() {
-        bindings.push(KeyBinding::new(key, JumpToActive(index), Some("Verre")));
-    }
-    cx.bind_keys(bindings);
-}
+// Dispatched by buttons; keys are matched against the saved shortcuts by the shell.
+gpui_kit::actions!(verre, [OpenPalette, NewThread]);
 
 pub fn navigate(model: &Entity<Model>, route: Route, cx: &mut App) {
     model.update(cx, |model, cx| {

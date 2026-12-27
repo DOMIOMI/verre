@@ -10,6 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
     format::path_key,
+    keyboard::{self, COMMANDS, Command, Press},
     prefs::{
         DRAWER_DEFAULT, DRAWER_MIN, SIDEBAR_DEFAULT, SIDEBAR_MIN, clamp_drawer_width,
         clamp_sidebar_width, clamp_zoom,
@@ -22,6 +23,7 @@ use verre_client::{
 use super::{
     actions as app, chrome, dialogs,
     drawer::Drawer,
+    keys,
     new_thread::NewThreadView,
     sidebar::SidebarView,
     thread::ThreadView,
@@ -158,6 +160,26 @@ impl Shell {
             ];
         let weak = model.clone();
         window.on_window_should_close(cx, move |window, cx| may_close(&weak, window, cx));
+        let (shell, own) = (cx.weak_entity(), window.window_handle());
+        let intercept = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() != own {
+                return;
+            }
+            let press = keys::press(&event.keystroke);
+            if let Some(capture) = cx.global::<keys::Capture>().0.clone() {
+                capture(&press, window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            let handled = shell
+                .update(cx, |shell, cx| shell.intercept(&press, window, cx))
+                .unwrap_or(false);
+            if handled {
+                cx.stop_propagation();
+            }
+        });
+        let mut subscriptions = subscriptions;
+        subscriptions.push(intercept);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let collapsed = model.read(cx).store.ui.sidebar_collapsed;
@@ -285,7 +307,7 @@ impl Shell {
 
     // --- actions --------------------------------------------------------------------------------
 
-    fn new_thread(&mut self, _: &app::NewThread, _: &mut Window, cx: &mut Context<Self>) {
+    fn new_thread(&mut self, cx: &mut Context<Self>) {
         let store = &self.model.read(cx).store;
         let cwd = store
             .route
@@ -320,21 +342,7 @@ impl Shell {
         });
     }
 
-    fn toggle_drawer(&mut self, drawer: RightDrawer, cx: &mut Context<Self>) {
-        if self.model.read(cx).store.route.thread().is_some() {
-            self.act(cx, |store| store.toggle_drawer(drawer));
-        }
-    }
-
-    fn close_drawer(&mut self, _: &app::CloseDrawer, window: &mut Window, cx: &mut Context<Self>) {
-        if window.has_active_dialog(cx) || !chrome::drawer_shown(self.model.read(cx)) {
-            cx.propagate();
-            return;
-        }
-        self.act(cx, |store| store.close_drawer());
-    }
-
-    fn stop_turn(&mut self, _: &app::StopTurn, window: &mut Window, cx: &mut Context<Self>) {
+    fn stop_turn(&mut self, cx: &mut Context<Self>) -> bool {
         let store = &self.model.read(cx).store;
         let running = store.route.thread().and_then(|id| {
             let summary = store
@@ -344,10 +352,120 @@ impl Shell {
                 .or_else(|| store.threads.get(id))?;
             thread_state::is_busy(summary.status).then(|| id.to_owned())
         });
-        match running {
-            Some(id) if !window.has_active_dialog(cx) => self.act(cx, |store| store.interrupt(&id)),
-            _ => cx.propagate(),
+        let Some(id) = running else {
+            return false;
+        };
+        self.act(cx, |store| store.interrupt(&id));
+        true
+    }
+
+    // --- keys -----------------------------------------------------------------------------------
+
+    /// Modified shortcuts run before text fields see the key, as a web page's handler overrides
+    /// the field's own.
+    fn intercept(&mut self, press: &Press, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if press.is_bare() {
+            return false;
         }
+        let quiet = !window.has_active_dialog(cx);
+        if press.primary && !press.alt && !press.ctrl {
+            match press.key.as_str() {
+                "=" | "+" => self.zoom(Some(0.1), cx),
+                "-" => self.zoom(Some(-0.1), cx),
+                "0" if !press.shift => self.zoom(None, cx),
+                "," if !press.shift && quiet => self.open_settings(cx),
+                _ => return self.command(press, quiet, window, cx),
+            }
+            return true;
+        }
+        if press.alt
+            && !press.primary
+            && !press.ctrl
+            && !press.shift
+            && quiet
+            && let [digit @ b'1'..=b'9'] = press.key.as_bytes()
+        {
+            let index = usize::from(digit - b'1');
+            self.act(cx, |store| store.jump_to_active(index));
+            return true;
+        }
+        self.command(press, quiet, window, cx)
+    }
+
+    fn bound(&self, press: &Press, cx: &App) -> Option<Command> {
+        let overrides = &self.model.read(cx).store.ui.keybindings;
+        COMMANDS
+            .into_iter()
+            .find(|command| press.matches(keyboard::binding(overrides, *command)))
+    }
+
+    /// Bare keys reach the app only after the focused view passed them on.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let press = keys::press(&event.keystroke);
+        if !press.is_bare() {
+            return;
+        }
+        let contexts = window.context_stack();
+        let typing = contexts.iter().any(|context| context.contains("Input"));
+        let composing = contexts.iter().any(|context| context.contains("Composer"));
+        let quiet = !window.has_active_dialog(cx);
+        let handled = match self.bound(&press, cx) {
+            // A bare stop key belongs to the message box.
+            Some(Command::Stop) => composing && quiet && self.stop_turn(cx),
+            Some(_) if !typing => self.command(&press, quiet, window, cx),
+            _ => false,
+        };
+        let close =
+            !handled && press.key == "escape" && quiet && chrome::drawer_shown(self.model.read(cx));
+        if close {
+            self.act(cx, |store| store.close_drawer());
+        }
+        if handled || close {
+            cx.stop_propagation();
+        }
+    }
+
+    /// Runs the command bound to `press`; false leaves the key to whoever else wants it.
+    fn command(
+        &mut self,
+        press: &Press,
+        quiet: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(command) = self.bound(press, cx) else {
+            return false;
+        };
+        let thread = self.model.read(cx).store.route.thread().is_some();
+        match command {
+            Command::Palette => window.dispatch_action(Box::new(app::OpenPalette), cx),
+            Command::Sidebar => app::toggle_sidebar(&self.model, cx),
+            Command::NewThread => self.new_thread(cx),
+            Command::Changes if thread => {
+                self.act(cx, |store| store.toggle_drawer(RightDrawer::Changes))
+            }
+            Command::RawLog if thread => {
+                self.act(cx, |store| store.toggle_drawer(RightDrawer::Raw))
+            }
+            Command::PreviousThread if quiet => self.act(cx, |store| store.cycle_thread(-1)),
+            Command::NextThread if quiet => self.act(cx, |store| store.cycle_thread(1)),
+            Command::NavBack if quiet => {
+                self.act(cx, |store| store.go_back());
+            }
+            Command::NavForward if quiet => {
+                self.act(cx, |store| store.go_forward());
+            }
+            Command::FocusComposer if quiet => self.focus_composer(window, cx),
+            Command::Stop if thread && quiet => return self.stop_turn(cx),
+            _ => return false,
+        }
+        true
+    }
+
+    fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.act(cx, |store| {
+            store.navigate(Route::Settings(SettingsSection::General), false)
+        });
     }
 
     fn zoom(&mut self, step: Option<f64>, cx: &mut Context<Self>) {
@@ -543,11 +661,7 @@ impl Shell {
         let title = store.tr("empty.title");
         let new_thread = store.tr("sidebar.newThread");
         let search = store.tr("sidebar.search");
-        let shortcut = if cfg!(target_os = "macos") {
-            "⌘K"
-        } else {
-            "Ctrl K"
-        };
+        let shortcut = keys::label(self.model.read(cx), Command::Palette);
         div()
             .size_full()
             .flex()
@@ -756,50 +870,8 @@ impl Render for Shell {
             .text_color(theme::color(cx, "foreground"))
             .key_context("Verre")
             .track_focus(&self.focus)
-            .on_action(cx.listener(Self::new_thread))
-            .on_action(cx.listener(Self::close_drawer))
-            .on_action(cx.listener(Self::stop_turn))
-            .on_action(cx.listener(|this, _: &app::ToggleSidebar, _, cx| {
-                app::toggle_sidebar(&this.model, cx)
-            }))
-            .on_action(cx.listener(|this, _: &app::FocusComposer, window, cx| {
-                this.focus_composer(window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &app::ToggleRawLog, _, cx| {
-                this.toggle_drawer(RightDrawer::Raw, cx)
-            }))
-            .on_action(cx.listener(|this, _: &app::ToggleChanges, _, cx| {
-                this.toggle_drawer(RightDrawer::Changes, cx)
-            }))
-            .on_action(cx.listener(|this, _: &app::PreviousThread, _, cx| {
-                this.act(cx, |store| store.cycle_thread(-1))
-            }))
-            .on_action(cx.listener(|this, _: &app::NextThread, _, cx| {
-                this.act(cx, |store| store.cycle_thread(1))
-            }))
-            .on_action(cx.listener(|this, action: &app::JumpToActive, _, cx| {
-                let index = action.0;
-                this.act(cx, |store| store.jump_to_active(index))
-            }))
-            .on_action(cx.listener(|this, _: &app::GoBack, _, cx| {
-                this.act(cx, |store| store.go_back());
-            }))
-            .on_action(cx.listener(|this, _: &app::GoForward, _, cx| {
-                this.act(cx, |store| store.go_forward());
-            }))
-            .on_action(cx.listener(|this, _: &app::ZoomIn, _, cx| this.zoom(Some(0.1), cx)))
-            .on_action(cx.listener(|this, _: &app::ZoomOut, _, cx| this.zoom(Some(-0.1), cx)))
-            .on_action(cx.listener(|this, _: &app::ZoomReset, _, cx| this.zoom(None, cx)))
-            .on_action(cx.listener(|this, _: &app::OpenSettings, _, cx| {
-                this.act(cx, |store| {
-                    store.navigate(Route::Settings(SettingsSection::General), false)
-                })
-            }))
-            .on_action(cx.listener(|this, _: &app::Quit, window, cx| {
-                if may_close(&this.model, window, cx) {
-                    cx.quit();
-                }
-            }))
+            .on_action(cx.listener(|this, _: &app::NewThread, _, cx| this.new_thread(cx)))
+            .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|this, _, _, cx| {

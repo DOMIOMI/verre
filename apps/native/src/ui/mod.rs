@@ -6,6 +6,7 @@ mod composer;
 mod dialogs;
 mod drawer;
 mod export;
+mod keys;
 mod markdown;
 mod new_thread;
 mod requests;
@@ -46,7 +47,7 @@ fn window_options(restore: &placement::Restore, show: bool) -> WindowOptions {
 }
 
 pub fn open_main_window(backend: Arc<Backend>, autostart: bool, cx: &mut App) {
-    actions::bind_keys(cx);
+    cx.set_global(keys::Capture::default());
     let model = cx.new(|cx| Model::new(backend.clone(), !autostart, cx));
     let system_dark = matches!(
         cx.window_appearance(),

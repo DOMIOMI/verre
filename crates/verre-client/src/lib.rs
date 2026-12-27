@@ -6,6 +6,7 @@ pub mod drafts;
 pub mod export;
 pub mod format;
 pub mod i18n;
+pub mod keyboard;
 pub mod notify;
 pub mod prefs;
 pub mod questions;

@@ -3,8 +3,9 @@
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use verre_client::keyboard::Command;
 
-use super::{actions as app_actions, widgets};
+use super::{actions as app_actions, keys, widgets};
 use crate::{model::Model, theme};
 
 pub const TOPBAR: f32 = 48.;
@@ -68,7 +69,7 @@ pub fn expand_button(model: &Entity<Model>, cx: &App) -> Option<Div> {
     if !store.ui.sidebar_collapsed {
         return None;
     }
-    let label = store.tr("sidebar.expand");
+    let label = keys::hint(model.read(cx), store.tr("sidebar.expand"), Command::Sidebar);
     let model = model.clone();
     Some(
         div().occlude().flex_none().child(
