@@ -3,6 +3,7 @@
 
 pub mod composer;
 pub mod drafts;
+pub mod export;
 pub mod format;
 pub mod i18n;
 pub mod notify;

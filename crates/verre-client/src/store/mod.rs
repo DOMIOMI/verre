@@ -7,6 +7,7 @@
 mod actions;
 mod compose;
 mod lists;
+mod new_thread;
 mod open;
 #[cfg(test)]
 mod tests;
@@ -31,6 +32,7 @@ use verre_proto::{
 pub use actions::SideQuestion;
 pub use compose::{AttachmentSource, DraftNotice, Outgoing, SendKind, Stage, UploadError};
 pub use lists::{compare_active, is_active_root};
+pub use new_thread::NewThread;
 
 use crate::{
     drafts::Draft,
@@ -253,6 +255,15 @@ pub struct Toast {
     pub id: u64,
     pub kind: ToastKind,
     pub text: String,
+    pub undo: Option<Undo>,
+}
+
+/// What a toast's button takes back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Undo {
+    pub thread_id: String,
+    /// Archiving cleared this mark; undoing brings it back.
+    pub unread: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -360,6 +371,7 @@ pub struct Store {
     opening: open::Opening,
     compose: compose::Compose,
     actions: actions::Inflight,
+    pub new_thread: new_thread::NewThread,
 }
 
 impl Default for Badge {
@@ -999,7 +1011,13 @@ impl Store {
         if self.toasts.len() >= 4 {
             self.toasts.remove(0);
         }
-        self.toasts.push(Toast { id, kind, text });
+        let undo = None;
+        self.toasts.push(Toast {
+            id,
+            kind,
+            text,
+            undo,
+        });
         let delay = if kind == ToastKind::Error { 6000 } else { 3000 };
         self.schedule(delay, Timer::Toast(id));
         self.touch();
@@ -1015,6 +1033,45 @@ impl Store {
 
     pub fn toast_success(&mut self, text: impl Into<String>) {
         self.push_toast(ToastKind::Success, text.into());
+    }
+
+    /// A success message offering to unarchive the thread.
+    pub fn toast_undo(&mut self, text: impl Into<String>, thread_id: String, unread: bool) {
+        self.next_request += 1;
+        let id = self.next_request;
+        if self.toasts.len() >= 4 {
+            self.toasts.remove(0);
+        }
+        self.toasts.push(Toast {
+            id,
+            kind: ToastKind::Success,
+            text: text.into(),
+            undo: Some(Undo { thread_id, unread }),
+        });
+        self.schedule(5500, Timer::Toast(id));
+        self.touch();
+    }
+
+    pub fn undo(&mut self, toast: u64) {
+        let Some(undo) = self
+            .toasts
+            .iter()
+            .find(|t| t.id == toast)
+            .and_then(|t| t.undo.clone())
+        else {
+            return;
+        };
+        self.dismiss_toast(toast);
+        let id = undo.thread_id.clone();
+        self.update_thread(
+            &undo.thread_id,
+            json!({ "archived": false }),
+            move |store, ok| {
+                if ok && undo.unread {
+                    store.restore_unread(&id);
+                }
+            },
+        );
     }
 
     pub fn dismiss_toast(&mut self, id: u64) {
