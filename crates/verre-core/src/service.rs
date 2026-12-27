@@ -551,6 +551,7 @@ impl Core {
             if last_check.elapsed() >= Duration::from_secs(60) {
                 last_check = std::time::Instant::now();
                 self.refresh_binary_presence().await;
+                crate::memory::release_free();
             }
             if started.elapsed() >= Duration::from_secs(60)
                 && last_upkeep.is_none_or(|at| at.elapsed() >= Duration::from_secs(3600))

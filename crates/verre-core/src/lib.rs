@@ -12,6 +12,7 @@ mod hostname;
 mod links;
 mod locations;
 mod manage;
+mod memory;
 mod presence;
 mod push;
 mod rate_limits;
