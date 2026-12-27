@@ -62,10 +62,16 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>
 
 fn main() -> ExitCode {
     verre_core::run_voice_worker_if_requested();
-    start()
+    let runtime = match verre_core::runtime() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("verre: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    runtime.block_on(start())
 }
 
-#[tokio::main]
 async fn start() -> ExitCode {
     match run(Cli::parse()).await {
         Ok(()) => ExitCode::SUCCESS,

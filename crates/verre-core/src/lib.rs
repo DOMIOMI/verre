@@ -31,6 +31,20 @@ pub use hostname::hostname;
 pub use service::{Core, WindowTheme};
 pub use voice::run_voice_worker_if_requested;
 
+/// Requests, events and timers need few threads, and anything that takes long runs on the blocking
+/// pool. Four leave room for a worker held up by a slow disk while others serve. The default of one
+/// per logical processor costs dozens of threads on a large machine and buys nothing here.
+const RUNTIME_WORKERS: usize = 4;
+
+/// The runtime every Verre executable runs the core on.
+pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    let processors = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(processors.min(RUNTIME_WORKERS))
+        .enable_all()
+        .build()
+}
+
 fn internal(error: impl std::fmt::Display) -> AgentError {
     AgentError::new(ErrorCode::Internal, error.to_string())
 }
@@ -52,4 +66,17 @@ fn now() -> i64 {
 
 fn page_limit(limit: Option<u32>, default: u32, max: u32) -> usize {
     limit.unwrap_or(default).clamp(1, max) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_runtime_has_a_few_workers_however_many_processors() {
+        let runtime = super::runtime().unwrap();
+        let processors = std::thread::available_parallelism().unwrap().get();
+        assert_eq!(
+            runtime.metrics().num_workers(),
+            processors.min(super::RUNTIME_WORKERS)
+        );
+    }
 }

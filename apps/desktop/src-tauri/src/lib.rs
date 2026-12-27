@@ -91,6 +91,10 @@ async fn set_launch_at_login(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() -> Result<()> {
+    // Tauri would otherwise start a runtime of its own with a thread per logical processor. It
+    // keeps only a handle, so the runtime lives as long as the process.
+    let runtime = Box::leak(Box::new(verre_core::runtime()?));
+    tauri::async_runtime::set(runtime.handle().clone());
     let tag = side_by_side_tag();
     let mut builder = tauri::Builder::default();
     if tag.is_none() {

@@ -1,4 +1,10 @@
-use std::{collections::HashSet, fs, path::Path, sync::Mutex, time::Duration};
+use std::{
+    collections::HashSet,
+    fs,
+    path::Path,
+    sync::{Mutex, MutexGuard, TryLockError},
+    time::Duration,
+};
 
 use rusqlite::{
     params, Connection, ErrorCode, OptionalExtension, Row, Transaction, TransactionBehavior,
@@ -93,6 +99,22 @@ impl Drop for Index {
         // Close the read-only connection first so the writer is the last handle and SQLite
         // checkpoints and removes the WAL cleanly on shutdown.
         self.2.take();
+    }
+}
+
+/// Waits for an index connection. Indexing holds the writer for whole transcripts, so a runtime
+/// worker that has to wait first hands its other tasks to another thread.
+fn lock(connection: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
+    match connection.try_lock() {
+        Ok(guard) => guard,
+        Err(TryLockError::WouldBlock)
+            if tokio::runtime::Handle::try_current().is_ok_and(|handle| {
+                handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
+            }) =>
+        {
+            tokio::task::block_in_place(|| connection.lock().unwrap())
+        }
+        Err(_) => connection.lock().unwrap(),
     }
 }
 
@@ -209,7 +231,7 @@ impl Index {
         if self.2.is_none() {
             return Ok(0);
         }
-        let conn = self.0.lock().unwrap();
+        let conn = lock(&self.0);
         let pragma = |name: &str| -> Result<i64> {
             conn.query_row(&format!("PRAGMA {name}"), [], |row| row.get(0))
                 .map_err(internal)
@@ -230,8 +252,8 @@ impl Index {
         Ok(u64::try_from((pages - pragma("page_count")?) * size).unwrap_or(0))
     }
 
-    fn reader(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.2.as_ref().unwrap_or(&self.0).lock().unwrap()
+    fn reader(&self) -> MutexGuard<'_, Connection> {
+        lock(self.2.as_ref().unwrap_or(&self.0))
     }
 
     pub fn get(&self, id: &str) -> Result<Option<ThreadSummary>> {
@@ -380,11 +402,11 @@ impl Index {
     }
 
     pub fn set_archived(&self, id: &str, archived: bool) -> Result<()> {
-        set_archived(&self.0.lock().unwrap(), id, archived)
+        set_archived(&lock(&self.0), id, archived)
     }
 
     pub fn set_native_title(&self, id: &str, title: &str) -> Result<()> {
-        let conn = self.0.lock().unwrap();
+        let conn = lock(&self.0);
         let updated = conn
             .execute(
                 "UPDATE threads SET summary=json_set(summary,'$.title',?2) WHERE id=?1",
@@ -398,7 +420,7 @@ impl Index {
     }
 
     pub fn sync_deepseek_archive(&self, archived: &HashSet<String>) -> Result<Vec<ThreadSummary>> {
-        let mut conn = self.0.lock().unwrap();
+        let mut conn = lock(&self.0);
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
@@ -471,7 +493,7 @@ impl Index {
     /// Records that already indexed transcripts match these content marks, without re-reading
     /// them. Used when the mark format changes but the transcripts did not.
     pub fn retag_indexed(&self, threads: &[(String, String)]) -> Result<()> {
-        let mut conn = self.0.lock().unwrap();
+        let mut conn = lock(&self.0);
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
@@ -493,7 +515,7 @@ impl Index {
 
     #[cfg(test)]
     pub(crate) fn execute_for_test(&self, sql: &str) {
-        self.0.lock().unwrap().execute_batch(sql).unwrap();
+        lock(&self.0).execute_batch(sql).unwrap();
     }
 
     pub fn attached(&self, thread: &ThreadSummary, title: &str) -> Result<()> {
@@ -508,7 +530,7 @@ impl Index {
         title: &str,
         part: Option<&str>,
     ) -> Result<Changes> {
-        let mut conn = self.0.lock().unwrap();
+        let mut conn = lock(&self.0);
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
@@ -637,7 +659,7 @@ impl Index {
     }
 
     pub fn remove(&self, ids: Vec<String>) -> Result<Changes> {
-        let mut conn = self.0.lock().unwrap();
+        let mut conn = lock(&self.0);
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
@@ -695,7 +717,7 @@ impl Index {
     }
 
     pub fn rename(&self, id: &str, title: &str) -> Result<()> {
-        set_title(&self.0.lock().unwrap(), id, title)
+        set_title(&lock(&self.0), id, title)
     }
 
     pub fn children(&self, id: &str) -> Result<Vec<(String, ThreadParent)>> {
@@ -1403,6 +1425,31 @@ mod tests {
                 .unwrap(),
             0
         );
+    }
+
+    #[test]
+    fn waiting_for_the_index_leaves_the_runtime_worker_to_other_tasks() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .build()
+            .unwrap();
+        let index = std::sync::Arc::new(Index::temporary());
+        let busy = index.0.lock().unwrap();
+        let (waiting_tx, waiting) = std::sync::mpsc::channel();
+        let reader = runtime.spawn({
+            let index = index.clone();
+            async move {
+                waiting_tx.send(()).unwrap();
+                index.get("codex:missing").unwrap()
+            }
+        });
+        waiting.recv().unwrap();
+        let (ran_tx, ran) = std::sync::mpsc::channel();
+        runtime.spawn(async move { ran_tx.send(()).unwrap() });
+        ran.recv_timeout(Duration::from_secs(5))
+            .expect("the only worker stayed with the waiting task");
+        drop(busy);
+        assert!(runtime.block_on(reader).unwrap().is_none());
     }
 
     #[test]
