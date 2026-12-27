@@ -1,0 +1,21 @@
+{
+  "candidate": "nsh web",
+  "date": "2026-12-27T23:37:13.1264371+08:00",
+  "method": "nsh package --target web, served uncompressed by python http.server; headless Edge emulating a 390x844 phone on the same desktop (web-probe.ps1)",
+  "files": {
+    "wasmBytes": 5777988,
+    "wasmBrotliBytes": 1778244,
+    "jsBytes": 298897,
+    "jsBrotliBytes": 87594,
+    "allBrotliFilesBytes": 2872527
+  },
+  "page": {
+    "firstPaintMs": 896,
+    "firstContentfulPaintMs": 1376,
+    "transferredBytes": 7009010,
+    "domNodes": 527,
+    "jsHeapUsedMB": 2.8,
+    "composer": "TEXTAREA",
+    "userSelectOfMessageText": "text"
+  }
+}

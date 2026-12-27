@@ -1,0 +1,290 @@
+{
+  "candidate": "gpui-kit main",
+  "commit": "205a0ad6448374b10870cc8ab582d9ca85912375",
+  "date": "2026-12-27T23:29:20.2994128+08:00",
+  "note": "Built with fancy-regex: gpui-component main does not compile with Oniguruma.",
+  "runs": [
+    {
+      "first": 900,
+      "last": 1150,
+      "messages": 251,
+      "rowsRenderedBefore": 7,
+      "drag": {
+        "seconds": 11.9529467,
+        "vsSourceJoinedByLf": {
+          "identical": false,
+          "expectedBytes": 255774,
+          "actualBytes": 0,
+          "commonPrefixBytes": 0,
+          "expectedAt": "如果用户向上滚动，就不要再自动跳到底部。 `~/.verre/index.db`\n\n(m0900)\n## Performance notes\n\n$$\n\\sum_{k=1}^{n} ",
+          "actualAt": ""
+        },
+        "vsSourceJoinedByBlankLine": {
+          "identical": false,
+          "expectedBytes": 256024,
+          "actualBytes": 0,
+          "commonPrefixBytes": 0,
+          "expectedAt": "如果用户向上滚动，就不要再自动跳到底部。 `~/.verre/index.db`\n\n(m0900)\n\n## Performance notes\n\n$$\n\\sum_{k=1}^{n}",
+          "actualAt": ""
+        },
+        "coverage": {
+          "messages": 251,
+          "withMarker": 0,
+          "verbatimSource": 0
+        },
+        "scrollSteps": 562,
+        "maxSelectedBytes": 41704,
+        "firstEmptyAtStep": 109
+      },
+      "withinViewport": {
+        "messages": 1,
+        "vsSourceJoinedByLf": {
+          "identical": true,
+          "expectedBytes": 89,
+          "actualBytes": 89,
+          "commonPrefixBytes": 89
+        }
+      },
+      "jumpDrag": {
+        "selectedBytes": 0,
+        "coverage": {
+          "messages": 251,
+          "withMarker": 0,
+          "verbatimSource": 0
+        }
+      },
+      "jumpShiftClick": {
+        "selectedBytes": 0,
+        "coverage": {
+          "messages": 251,
+          "withMarker": 0,
+          "verbatimSource": 0
+        }
+      },
+      "appModel": {
+        "anchorOffset": 0,
+        "focusOffset": 80,
+        "focusLen": 80,
+        "newRowsRendered": 0,
+        "vsSource": {
+          "identical": true,
+          "expectedBytes": 256024,
+          "actualBytes": 256024,
+          "commonPrefixBytes": 256024
+        }
+      }
+    },
+    {
+      "first": 1150,
+      "last": 1390,
+      "messages": 241,
+      "rowsRenderedBefore": 7,
+      "drag": {
+        "seconds": 1.9416483,
+        "vsSourceJoinedByLf": {
+          "identical": false,
+          "expectedBytes": 94131,
+          "actualBytes": 94121,
+          "commonPrefixBytes": 681,
+          "expectedAt": "to the bottom. $\\frac{p}{1-p}$\n\n(m1152)\n$$\n\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}\n$$\n\n我们把渲染放在",
+          "actualAt": "to the bottom. $\\frac{p}{1-p}$\n\n(m1152)\n```\n\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}\n```\n\n我们把渲染"
+        },
+        "vsSourceJoinedByBlankLine": {
+          "identical": false,
+          "expectedBytes": 94371,
+          "actualBytes": 94121,
+          "commonPrefixBytes": 81,
+          "expectedAt": "es and resumes them on demand.\n\n(m1150)\n\nRendering runs on its own thread so input never s",
+          "actualAt": "es and resumes them on demand.\n\n(m1150)\nRendering runs on its own thread so input never st"
+        },
+        "coverage": {
+          "messages": 241,
+          "withMarker": 241,
+          "verbatimSource": 213
+        },
+        "scrollSteps": 256,
+        "maxSelectedBytes": 93965,
+        "firstEmptyAtStep": null
+      },
+      "withinViewport": {
+        "messages": 3,
+        "vsSourceJoinedByLf": {
+          "identical": true,
+          "expectedBytes": 680,
+          "actualBytes": 680,
+          "commonPrefixBytes": 680
+        }
+      },
+      "jumpDrag": {
+        "selectedBytes": 0,
+        "coverage": {
+          "messages": 241,
+          "withMarker": 0,
+          "verbatimSource": 0
+        }
+      },
+      "jumpShiftClick": {
+        "selectedBytes": 0,
+        "coverage": {
+          "messages": 241,
+          "withMarker": 0,
+          "verbatimSource": 0
+        }
+      },
+      "appModel": {
+        "anchorOffset": 0,
+        "focusOffset": 143,
+        "focusLen": 143,
+        "newRowsRendered": 0,
+        "vsSource": {
+          "identical": true,
+          "expectedBytes": 94371,
+          "actualBytes": 94371,
+          "commonPrefixBytes": 94371
+        }
+      }
+    },
+    {
+      "first": 150,
+      "last": 350,
+      "messages": 201,
+      "rowsRenderedBefore": 7,
+      "drag": {
+        "seconds": 1.8061791,
+        "vsSourceJoinedByLf": {
+          "identical": false,
+          "expectedBytes": 121422,
+          "actualBytes": 121388,
+          "commonPrefixBytes": 2260,
+          "expectedAt": "要按 Unicode 规则处理。\n\n(m0156)\n$$\n\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}\n$$\n\n1. The cache is cappe",
+          "actualAt": "要按 Unicode 规则处理。\n\n(m0156)\n```\n\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}\n```\n\n1. The cache is cap"
+        },
+        "vsSourceJoinedByBlankLine": {
+          "identical": false,
+          "expectedBytes": 121622,
+          "actualBytes": 121388,
+          "commonPrefixBytes": 86,
+          "expectedAt": "n estimated height. **重要**\n\n(m0150)\n\n```go\nfunc worker(ch <-chan Job, out chan<- Result) {",
+          "actualAt": "n estimated height. **重要**\n\n(m0150)\n```go\nfunc worker(ch <-chan Job, out chan<- Result) {\n"
+        },
+        "coverage": {
+          "messages": 201,
+          "withMarker": 201,
+          "verbatimSource": 174
+        },
+        "scrollSteps": 248,
+        "maxSelectedBytes": 121301,
+        "firstEmptyAtStep": null
+      },
+      "withinViewport": {
+        "messages": 3,
+        "vsSourceJoinedByLf": {
+          "identical": true,
+          "expectedBytes": 785,
+          "actualBytes": 785,
+          "commonPrefixBytes": 785
+        }
+      },
+      "jumpDrag": {
+        "selectedBytes": 0,
+        "coverage": {
+          "messages": 201,
+          "withMarker": 0,
+          "verbatimSource": 0
+        }
+      },
+      "jumpShiftClick": {
+        "selectedBytes": 0,
+        "coverage": {
+          "messages": 201,
+          "withMarker": 0,
+          "verbatimSource": 0
+        }
+      },
+      "appModel": {
+        "anchorOffset": 0,
+        "focusOffset": 86,
+        "focusLen": 86,
+        "newRowsRendered": 0,
+        "vsSource": {
+          "identical": true,
+          "expectedBytes": 121622,
+          "actualBytes": 121622,
+          "commonPrefixBytes": 121622
+        }
+      }
+    },
+    {
+      "first": 1151,
+      "last": 1154,
+      "messages": 4,
+      "rowsRenderedBefore": 7,
+      "drag": {
+        "seconds": 0.0704215,
+        "vsSourceJoinedByLf": {
+          "identical": false,
+          "expectedBytes": 987,
+          "actualBytes": 6,
+          "commonPrefixBytes": 0,
+          "expectedAt": "Rendering runs on its own thread so input never stalls behind layout. The session manager ",
+          "actualAt": "item-4"
+        },
+        "vsSourceJoinedByBlankLine": {
+          "identical": false,
+          "expectedBytes": 990,
+          "actualBytes": 6,
+          "commonPrefixBytes": 0,
+          "expectedAt": "Rendering runs on its own thread so input never stalls behind layout. The session manager ",
+          "actualAt": "item-4"
+        },
+        "coverage": {
+          "messages": 4,
+          "withMarker": 0,
+          "verbatimSource": 0
+        },
+        "scrollSteps": 1,
+        "maxSelectedBytes": 6,
+        "firstEmptyAtStep": null
+      },
+      "withinViewport": {
+        "messages": 3,
+        "vsSourceJoinedByLf": {
+          "identical": false,
+          "expectedBytes": 923,
+          "actualBytes": 925,
+          "commonPrefixBytes": 600,
+          "expectedAt": "to the bottom. $\\frac{p}{1-p}$\n\n(m1152)\n$$\n\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}\n$$\n\n我们把渲染放在",
+          "actualAt": "to the bottom. $\\frac{p}{1-p}$\n\n(m1152)\n```\n\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}\n```\n\n我们把渲染"
+        }
+      },
+      "jumpDrag": {
+        "selectedBytes": 6,
+        "coverage": {
+          "messages": 4,
+          "withMarker": 0,
+          "verbatimSource": 0
+        }
+      },
+      "jumpShiftClick": {
+        "selectedBytes": 989,
+        "coverage": {
+          "messages": 4,
+          "withMarker": 4,
+          "verbatimSource": 3
+        }
+      },
+      "appModel": {
+        "anchorOffset": 0,
+        "focusOffset": 63,
+        "focusLen": 63,
+        "newRowsRendered": 0,
+        "vsSource": {
+          "identical": true,
+          "expectedBytes": 990,
+          "actualBytes": 990,
+          "commonPrefixBytes": 990
+        }
+      }
+    }
+  ]
+}

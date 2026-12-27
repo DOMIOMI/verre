@@ -1,0 +1,211 @@
+{
+  "candidate": "drag-select the whole 108 KiB message (index 1001) while scrolling",
+  "date": "2026-12-27T23:42:10.9169362+08:00",
+  "results": {
+    "gpui-kit 1.1.0": {
+      "first": 1001,
+      "last": 1001,
+      "messages": 1,
+      "rowsRenderedBefore": 7,
+      "drag": {
+        "seconds": 16.8872956,
+        "vsSourceJoinedByLf": {
+          "identical": true,
+          "expectedBytes": 110592,
+          "actualBytes": 110592,
+          "commonPrefixBytes": 110592
+        },
+        "vsSourceJoinedByBlankLine": {
+          "identical": true,
+          "expectedBytes": 110592,
+          "actualBytes": 110592,
+          "commonPrefixBytes": 110592
+        },
+        "coverage": {
+          "messages": 1,
+          "withMarker": 1,
+          "verbatimSource": 1
+        },
+        "scrollSteps": 244,
+        "maxSelectedBytes": 109498,
+        "firstEmptyAtStep": null
+      },
+      "jumpDrag": {
+        "selectedBytes": 110592,
+        "coverage": {
+          "messages": 1,
+          "withMarker": 1,
+          "verbatimSource": 1
+        }
+      },
+      "jumpShiftClick": {
+        "selectedBytes": 110592,
+        "coverage": {
+          "messages": 1,
+          "withMarker": 1,
+          "verbatimSource": 1
+        }
+      },
+      "appModel": {
+        "anchorOffset": 2,
+        "focusOffset": 110592,
+        "focusLen": 110592,
+        "newRowsRendered": 0,
+        "vsSource": {
+          "identical": false,
+          "expectedBytes": 110592,
+          "actualBytes": 110590,
+          "commonPrefixBytes": 0,
+          "expectedAt": "# 108 KB report\n\n## Section 1 / 第 1 节\n\n日志里出现了超时，但请求实际上已经成功。 $O(n \\log n)$如果用户向上滚动，就不要再自动跳到",
+          "actualAt": "108 KB report\n\n## Section 1 / 第 1 节\n\n日志里出现了超时，但请求实际上已经成功。 $O(n \\log n)$如果用户向上滚动，就不要再自动跳到底部"
+        }
+      }
+    },
+    "gpui-kit main": {
+      "first": 1001,
+      "last": 1001,
+      "messages": 1,
+      "rowsRenderedBefore": 7,
+      "drag": {
+        "seconds": 17.0092168,
+        "vsSourceJoinedByLf": {
+          "identical": true,
+          "expectedBytes": 110592,
+          "actualBytes": 110592,
+          "commonPrefixBytes": 110592
+        },
+        "vsSourceJoinedByBlankLine": {
+          "identical": true,
+          "expectedBytes": 110592,
+          "actualBytes": 110592,
+          "commonPrefixBytes": 110592
+        },
+        "coverage": {
+          "messages": 1,
+          "withMarker": 1,
+          "verbatimSource": 1
+        },
+        "scrollSteps": 244,
+        "maxSelectedBytes": 109498,
+        "firstEmptyAtStep": null
+      },
+      "jumpDrag": {
+        "selectedBytes": 110592,
+        "coverage": {
+          "messages": 1,
+          "withMarker": 1,
+          "verbatimSource": 1
+        }
+      },
+      "jumpShiftClick": {
+        "selectedBytes": 110592,
+        "coverage": {
+          "messages": 1,
+          "withMarker": 1,
+          "verbatimSource": 1
+        }
+      },
+      "appModel": {
+        "anchorOffset": 2,
+        "focusOffset": 110592,
+        "focusLen": 110592,
+        "newRowsRendered": 0,
+        "vsSource": {
+          "identical": false,
+          "expectedBytes": 110592,
+          "actualBytes": 110590,
+          "commonPrefixBytes": 0,
+          "expectedAt": "# 108 KB report\n\n## Section 1 / 第 1 节\n\n日志里出现了超时，但请求实际上已经成功。 $O(n \\log n)$如果用户向上滚动，就不要再自动跳到",
+          "actualAt": "108 KB report\n\n## Section 1 / 第 1 节\n\n日志里出现了超时，但请求实际上已经成功。 $O(n \\log n)$如果用户向上滚动，就不要再自动跳到底部"
+        }
+      }
+    },
+    "nsh 0.11.1": {
+      "appModel": {
+        "endpoints": {
+          "anchor": {
+            "key": "1001",
+            "offset": 0
+          },
+          "focus": {
+            "key": "1001",
+            "offset": 79734
+          }
+        },
+        "offsetsAreRenderedTextUtf16": true,
+        "wholeMessagesVsSource": {
+          "actualBytes": 110592,
+          "commonPrefixBytes": 110592,
+          "expectedBytes": 110592,
+          "identical": true
+        }
+      },
+      "drag": {
+        "coverage": {
+          "messages": 1,
+          "verbatimSource": 0,
+          "withMarker": 1
+        },
+        "endpoints": {
+          "anchor": {
+            "key": "1001",
+            "offset": 0
+          },
+          "focus": {
+            "key": "1001",
+            "offset": 79734
+          }
+        },
+        "maxSelectedBytes": 521,
+        "scrollSteps": 293,
+        "seconds": 21.9298064,
+        "vsSourceJoinedByBlankLine": {
+          "actualAt": "108 KB report\n\nSection 1 / 第 1 节\n\n日志里出现了超时，但请求实际上已经成功。 $O(n \\log n)$如果用户向上滚动，就不要再自动跳到底部。 d",
+          "actualBytes": 101026,
+          "commonPrefixBytes": 0,
+          "expectedAt": "# 108 KB report\n\n## Section 1 / 第 1 节\n\n日志里出现了超时，但请求实际上已经成功。 $O(n \\log n)$如果用户向上滚动，就不要再自动跳到",
+          "expectedBytes": 110592,
+          "identical": false
+        },
+        "vsSourceJoinedByLf": {
+          "actualAt": "108 KB report\n\nSection 1 / 第 1 节\n\n日志里出现了超时，但请求实际上已经成功。 $O(n \\log n)$如果用户向上滚动，就不要再自动跳到底部。 d",
+          "actualBytes": 101026,
+          "commonPrefixBytes": 0,
+          "expectedAt": "# 108 KB report\n\n## Section 1 / 第 1 节\n\n日志里出现了超时，但请求实际上已经成功。 $O(n \\log n)$如果用户向上滚动，就不要再自动跳到",
+          "expectedBytes": 110592,
+          "identical": false
+        }
+      },
+      "first": 1001,
+      "jumpDrag": {
+        "coverage": {
+          "messages": 1,
+          "verbatimSource": 0,
+          "withMarker": 1
+        },
+        "endpoints": {
+          "anchor": {
+            "key": "1001",
+            "offset": 0
+          },
+          "focus": {
+            "key": "1001",
+            "offset": 79734
+          }
+        },
+        "selectedBytes": 101026
+      },
+      "last": 1001,
+      "messages": 1,
+      "rowsRenderedBefore": 8,
+      "selectAll": {
+        "coverage": {
+          "messages": 2000,
+          "verbatimSource": 1,
+          "withMarker": 5
+        },
+        "selectedBytes": 102974
+      }
+    }
+  }
+}

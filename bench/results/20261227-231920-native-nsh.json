@@ -1,0 +1,994 @@
+{
+  "candidate": "nsh",
+  "date": "2026-12-27T23:27:18.3940590+08:00",
+  "machine": {
+    "cpu": "AMD Ryzen 9 9955HX 16-Core Processor",
+    "gpus": [
+      "GameViewer Virtual Display Adapter 15.6.5.199",
+      "NVIDIA GeForce RTX 5070 Ti Laptop GPU 32.0.16.1742",
+      "AMD Radeon(TM) 610M 32.0.21032.5002"
+    ],
+    "os": "Microsoft Windows 11 家庭版 中文版 26300",
+    "display": "primary 1920x1080 at 300 Hz (DwmFlush period 3.9 ms)",
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)"
+  },
+  "runs": 3,
+  "size": {
+    "exeBytes": 14683136,
+    "lzmaBytes": 5230352
+  },
+  "medians": {
+    "idle": {
+      "firstFrameMs": 331.5082,
+      "firstContentMs": 339.7418,
+      "windowVisible": true,
+      "after15s": {
+        "privateWorkingSetMB": 58.4,
+        "privateBytesMB": 109.3,
+        "workingSetMB": 125.8,
+        "threads": 56,
+        "handles": 597
+      },
+      "idle30s": {
+        "seconds": 41.4,
+        "cpuMs": 328.1,
+        "cpuPercentOfCore": 0.793,
+        "contextSwitchesSec": 101.4
+      },
+      "imeModules": "MetasequoiaImeTsf.dll"
+    },
+    "idleNoComposer": {
+      "after15s": {
+        "privateWorkingSetMB": 25.4,
+        "privateBytesMB": 70.0,
+        "workingSetMB": 65.7,
+        "threads": 54,
+        "handles": 561
+      }
+    },
+    "stream": {
+      "firstFrameMs": 379.5085,
+      "firstContentMs": 389.5424,
+      "metrics": {
+        "chunks": 800,
+        "frameGapMs": {
+          "max": 47.19,
+          "medianOfSecondP50": 26.84,
+          "medianOfSecondP95": 33.18
+        },
+        "mainThreadMsPerFrame": {
+          "max": 3.88,
+          "medianOfSecondP50": 0.99,
+          "medianOfSecondP95": 1.94
+        },
+        "monitorSeconds": 19,
+        "pinned": {
+          "finalGapPx": 0.0,
+          "maxGapPx": 0.0,
+          "samplesOver1px": 0
+        },
+        "presentedFrames": 895.0,
+        "processCpuMs": 2078.125,
+        "scrolledUp": {
+          "after": {
+            "item": 1999,
+            "offset": 6659.9375
+          },
+          "before": {
+            "item": 1999,
+            "offset": 6659.9375
+          },
+          "chunks": 200,
+          "moved": false
+        },
+        "seconds": 20.0203933,
+        "viewport": 763.0
+      },
+      "after": {
+        "privateWorkingSetMB": 88.9,
+        "privateBytesMB": 142.5,
+        "workingSetMB": 157.3,
+        "threads": 58,
+        "handles": 601
+      }
+    },
+    "scroll": {
+      "firstFrameMs": 357.2395,
+      "firstContentMs": 366.0262,
+      "metrics": {
+        "endPosition": 0,
+        "frameGapMs": {
+          "max": 25.54,
+          "medianOfSecondP50": 3.42,
+          "medianOfSecondP95": 5.93
+        },
+        "mainThreadMsPerFrame": {
+          "max": 6.0,
+          "medianOfSecondP50": 1.25,
+          "medianOfSecondP95": 2.28
+        },
+        "monitorSeconds": 7,
+        "presentedFrames": 1971.0,
+        "processCpuMs": 5062.5,
+        "rows": 2000,
+        "rowsRendered": 2000,
+        "seconds": 7.3518244,
+        "stepPx": 400.0,
+        "steps": 1921,
+        "viewport": 763.0
+      },
+      "after": {
+        "privateWorkingSetMB": 103.6,
+        "privateBytesMB": 161.9,
+        "workingSetMB": 172.1,
+        "threads": 58,
+        "handles": 601
+      }
+    },
+    "big": {
+      "firstFrameMs": 489.9262,
+      "firstContentMs": 498.962,
+      "metrics": {
+        "endPosition": 0,
+        "frameGapMs": {
+          "max": 8.96,
+          "medianOfSecondP50": 3.41,
+          "medianOfSecondP95": 6.09
+        },
+        "mainThreadMsPerFrame": {
+          "max": 4.64,
+          "medianOfSecondP50": 2.16,
+          "medianOfSecondP95": 3.43
+        },
+        "monitorSeconds": 6,
+        "presentedFrames": 1653.0,
+        "processCpuMs": 4500.0,
+        "rows": 1,
+        "rowsRendered": 1,
+        "seconds": 6.3794193,
+        "stepPx": 40.0,
+        "steps": 1754,
+        "viewport": 763.0
+      },
+      "after": {
+        "privateWorkingSetMB": 148.2,
+        "privateBytesMB": 205.4,
+        "workingSetMB": 216.4,
+        "threads": 191,
+        "handles": 735
+      }
+    }
+  },
+  "accessibility": {
+    "elements": 106,
+    "controlTypes": {
+      "Edit": 1,
+      "Group": 9,
+      "Pane": 13,
+      "Text": 82,
+      "Window": 1
+    },
+    "messageText": true,
+    "codeText": true,
+    "mathSource": true,
+    "headingText": true,
+    "roleLabel": true,
+    "composerNames": [
+      ""
+    ],
+    "namedTextElements": 82
+  },
+  "selection": {
+    "appModel": {
+      "endpoints": {
+        "anchor": {
+          "key": "900",
+          "offset": 0
+        },
+        "focus": {
+          "key": "1150",
+          "offset": 80
+        }
+      },
+      "offsetsAreRenderedTextUtf16": true,
+      "wholeMessagesVsSource": {
+        "actualBytes": 256024,
+        "commonPrefixBytes": 256024,
+        "expectedBytes": 256024,
+        "identical": true
+      }
+    },
+    "drag": {
+      "coverage": {
+        "messages": 251,
+        "verbatimSource": 1,
+        "withMarker": 11
+      },
+      "endpoints": {
+        "anchor": {
+          "key": "900",
+          "offset": 0
+        },
+        "focus": {
+          "key": "1150",
+          "offset": 80
+        }
+      },
+      "maxSelectedBytes": 418,
+      "scrollSteps": 673,
+      "seconds": 47.753578,
+      "vsSourceJoinedByBlankLine": {
+        "actualAt": "动，就不要再自动跳到底部。 ~/.verre/index.db\n\n(m0900)\n\nPerformance notes\n\n\n\n\n\nThe root cause is a missi",
+        "actualBytes": 3838,
+        "commonPrefixBytes": 61,
+        "expectedAt": "动，就不要再自动跳到底部。 `~/.verre/index.db`\n\n(m0900)\n\n## Performance notes\n\n$$\n\\sum_{k=1}^{n} k = \\f",
+        "expectedBytes": 256024,
+        "identical": false
+      },
+      "vsSourceJoinedByLf": {
+        "actualAt": "动，就不要再自动跳到底部。 ~/.verre/index.db\n\n(m0900)\n\nPerformance notes\n\n\n\n\n\nThe root cause is a missi",
+        "actualBytes": 3838,
+        "commonPrefixBytes": 61,
+        "expectedAt": "动，就不要再自动跳到底部。 `~/.verre/index.db`\n\n(m0900)\n## Performance notes\n\n$$\n\\sum_{k=1}^{n} k = \\fr",
+        "expectedBytes": 255774,
+        "identical": false
+      }
+    },
+    "first": 900,
+    "jumpDrag": {
+      "coverage": {
+        "messages": 251,
+        "verbatimSource": 1,
+        "withMarker": 11
+      },
+      "endpoints": {
+        "anchor": {
+          "key": "900",
+          "offset": 0
+        },
+        "focus": {
+          "key": "1150",
+          "offset": 80
+        }
+      },
+      "selectedBytes": 3838
+    },
+    "last": 1150,
+    "messages": 251,
+    "rowsRenderedBefore": 8,
+    "selectAll": {
+      "coverage": {
+        "messages": 2000,
+        "verbatimSource": 3,
+        "withMarker": 15
+      },
+      "selectedBytes": 4712
+    },
+    "withinViewport": {
+      "endpoints": {
+        "anchor": {
+          "key": "900",
+          "offset": 0
+        },
+        "focus": {
+          "key": "901",
+          "offset": 592
+        }
+      },
+      "messages": 2,
+      "vsSourceJoinedByBlankLine": {
+        "actualAt": "动，就不要再自动跳到底部。 ~/.verre/index.db\n\n(m0900)\n\nPerformance notes\n\n\n\n\n\nThe root cause is a missi",
+        "actualBytes": 681,
+        "commonPrefixBytes": 61,
+        "expectedAt": "动，就不要再自动跳到底部。 `~/.verre/index.db`\n\n(m0900)\n\n## Performance notes\n\n$$\n\\sum_{k=1}^{n} k = \\f",
+        "expectedBytes": 833,
+        "identical": false
+      }
+    }
+  },
+  "selectionShort": {
+    "appModel": {
+      "endpoints": {
+        "anchor": {
+          "key": "1151",
+          "offset": 0
+        },
+        "focus": {
+          "key": "1154",
+          "offset": 63
+        }
+      },
+      "offsetsAreRenderedTextUtf16": true,
+      "wholeMessagesVsSource": {
+        "actualBytes": 990,
+        "commonPrefixBytes": 990,
+        "expectedBytes": 990,
+        "identical": true
+      }
+    },
+    "drag": {
+      "coverage": {
+        "messages": 4,
+        "verbatimSource": 2,
+        "withMarker": 4
+      },
+      "endpoints": {
+        "anchor": {
+          "key": "1151",
+          "offset": 0
+        },
+        "focus": {
+          "key": "1154",
+          "offset": 63
+        }
+      },
+      "maxSelectedBytes": 430,
+      "scrollSteps": 1,
+      "seconds": 0.3972722,
+      "vsSourceJoinedByBlankLine": {
+        "actualAt": " view must not jump back to the bottom.\n项目\tValue\t状态\nitem-0\t1739 ms\t待定\nitem-1\t1984 ms\t待定\nit",
+        "actualBytes": 872,
+        "commonPrefixBytes": 302,
+        "expectedAt": " view must not jump back to the bottom.\n\n| 项目 | Value | 状态 |\n| --- | ---: | :---: |\n| item",
+        "expectedBytes": 990,
+        "identical": false
+      },
+      "vsSourceJoinedByLf": {
+        "actualAt": " view must not jump back to the bottom.\n项目\tValue\t状态\nitem-0\t1739 ms\t待定\nitem-1\t1984 ms\t待定\nit",
+        "actualBytes": 872,
+        "commonPrefixBytes": 302,
+        "expectedAt": " view must not jump back to the bottom.\n\n| 项目 | Value | 状态 |\n| --- | ---: | :---: |\n| item",
+        "expectedBytes": 987,
+        "identical": false
+      }
+    },
+    "first": 1151,
+    "jumpDrag": {
+      "coverage": {
+        "messages": 4,
+        "verbatimSource": 2,
+        "withMarker": 4
+      },
+      "endpoints": {
+        "anchor": {
+          "key": "1151",
+          "offset": 0
+        },
+        "focus": {
+          "key": "1154",
+          "offset": 63
+        }
+      },
+      "selectedBytes": 872
+    },
+    "last": 1154,
+    "messages": 4,
+    "rowsRenderedBefore": 8,
+    "selectAll": {
+      "coverage": {
+        "messages": 2000,
+        "verbatimSource": 4,
+        "withMarker": 9
+      },
+      "selectedBytes": 2676
+    },
+    "withinViewport": {
+      "endpoints": {
+        "anchor": {
+          "key": "1151",
+          "offset": 0
+        },
+        "focus": {
+          "key": "1153",
+          "offset": 118
+        }
+      },
+      "messages": 3,
+      "vsSourceJoinedByBlankLine": {
+        "actualAt": " view must not jump back to the bottom.\n项目\tValue\t状态\nitem-0\t1739 ms\t待定\nitem-1\t1984 ms\t待定\nit",
+        "actualBytes": 807,
+        "commonPrefixBytes": 302,
+        "expectedAt": " view must not jump back to the bottom.\n\n| 项目 | Value | 状态 |\n| --- | ---: | :---: |\n| item",
+        "expectedBytes": 925,
+        "identical": false
+      }
+    }
+  },
+  "raw": {
+    "idle": [
+      {
+        "firstFrameMs": 331.5082,
+        "firstContentMs": 339.7418,
+        "windowVisible": true,
+        "after15s": {
+          "privateWorkingSetMB": 58.5,
+          "privateBytesMB": 109.3,
+          "workingSetMB": 126.0,
+          "threads": 56,
+          "handles": 597
+        },
+        "idle30s": {
+          "seconds": 42.3,
+          "cpuMs": 296.9,
+          "cpuPercentOfCore": 0.702,
+          "contextSwitchesSec": 93.3,
+          "busiestThreads": [
+            {
+              "name": "",
+              "module": "nvwgf2umx.dll",
+              "perSec": 64.8
+            },
+            {
+              "name": "",
+              "module": "MetasequoiaImeTsf.dll",
+              "perSec": 16.2
+            },
+            {
+              "name": "nsh-ui",
+              "module": "verre-eval-nsh.exe",
+              "perSec": 7.1
+            },
+            {
+              "name": "",
+              "module": "ntdll.dll",
+              "perSec": 5.0
+            },
+            {
+              "name": "",
+              "module": "nvwgf2umx.dll",
+              "perSec": 0.2
+            }
+          ]
+        },
+        "imeModules": [
+          "MetasequoiaImeTsf.dll",
+          "msime_host_api_tip.dll"
+        ]
+      },
+      {
+        "firstFrameMs": 471.5083,
+        "firstContentMs": 481.8365,
+        "windowVisible": true,
+        "after15s": {
+          "privateWorkingSetMB": 58.1,
+          "privateBytesMB": 109.0,
+          "workingSetMB": 125.6,
+          "threads": 56,
+          "handles": 599
+        },
+        "idle30s": {
+          "seconds": 41.4,
+          "cpuMs": 390.6,
+          "cpuPercentOfCore": 0.943,
+          "contextSwitchesSec": 195.8,
+          "busiestThreads": [
+            {
+              "name": "",
+              "module": "ntdll.dll",
+              "perSec": 105.4
+            },
+            {
+              "name": "",
+              "module": "nvwgf2umx.dll",
+              "perSec": 64.5
+            },
+            {
+              "name": "",
+              "module": "MetasequoiaImeTsf.dll",
+              "perSec": 16.1
+            },
+            {
+              "name": "nsh-ui",
+              "module": "verre-eval-nsh.exe",
+              "perSec": 8.0
+            },
+            {
+              "name": "",
+              "module": "ntdll.dll",
+              "perSec": 1.6
+            }
+          ]
+        }
+      },
+      {
+        "firstFrameMs": 321.5573,
+        "firstContentMs": 329.2816,
+        "windowVisible": true,
+        "after15s": {
+          "privateWorkingSetMB": 58.4,
+          "privateBytesMB": 110.0,
+          "workingSetMB": 125.8,
+          "threads": 56,
+          "handles": 597
+        },
+        "idle30s": {
+          "seconds": 41.4,
+          "cpuMs": 328.1,
+          "cpuPercentOfCore": 0.793,
+          "contextSwitchesSec": 101.4,
+          "busiestThreads": [
+            {
+              "name": "",
+              "module": "nvwgf2umx.dll",
+              "perSec": 64.8
+            },
+            {
+              "name": "",
+              "module": "MetasequoiaImeTsf.dll",
+              "perSec": 16.2
+            },
+            {
+              "name": "nsh-ui",
+              "module": "verre-eval-nsh.exe",
+              "perSec": 12.3
+            },
+            {
+              "name": "",
+              "module": "ntdll.dll",
+              "perSec": 6.8
+            },
+            {
+              "name": "",
+              "module": "ntdll.dll",
+              "perSec": 0.5
+            }
+          ]
+        }
+      }
+    ],
+    "idleNoComposer": [
+      {
+        "after15s": {
+          "privateWorkingSetMB": 26.2,
+          "privateBytesMB": 72.2,
+          "workingSetMB": 66.4,
+          "threads": 54,
+          "handles": 561
+        }
+      },
+      {
+        "after15s": {
+          "privateWorkingSetMB": 25.4,
+          "privateBytesMB": 70.0,
+          "workingSetMB": 65.7,
+          "threads": 54,
+          "handles": 562
+        }
+      },
+      {
+        "after15s": {
+          "privateWorkingSetMB": 25.4,
+          "privateBytesMB": 69.8,
+          "workingSetMB": 65.7,
+          "threads": 54,
+          "handles": 561
+        }
+      }
+    ],
+    "stream": [
+      {
+        "firstFrameMs": 382.2365,
+        "firstContentMs": 391.4132,
+        "metrics": {
+          "chunks": 800,
+          "frameGapMs": {
+            "max": 62.33,
+            "medianOfSecondP50": 26.64,
+            "medianOfSecondP95": 33.36
+          },
+          "mainThreadMsPerFrame": {
+            "max": 4.08,
+            "medianOfSecondP50": 1.03,
+            "medianOfSecondP95": 1.94
+          },
+          "monitorLines": [
+            "fps 54/300 frame 0.89/0.90/1.66/1.85 gap 17.80/15.77/30.68/33.76 over 0% tick 0.01/0.01/0.04/0.04 drain 0.29/0.23/0.88/1.10 paint 0.63/0.64/0.98/1.09 present 0.15/0.14/0.22/0.41 canvas 0.01/0.01/0.04/0.08 commits 65 js 0.34/0.19/0.70/9.01 core 0.42/0.40/0.95/1.20 items 7 engine 6% cpu 25% mem 138.6 MB heap - objects - nodes - ids - drawn 59% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 47/300 frame 0.92/0.91/1.66/2.15 gap 19.32/16.92/33.15/33.81 over 0% tick 0.01/0.01/0.02/0.02 drain 0.37/0.29/0.98/1.11 paint 0.74/0.78/1.20/1.24 present 0.15/0.15/0.22/0.30 canvas 0.01/0.01/0.07/0.10 commits 44 js 0.39/0.26/0.82/9.01 core 0.39/0.32/0.91/2.41 items 10 engine 4% cpu 6% mem 140.1 MB heap - objects - nodes - ids - drawn 66% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 46/300 frame 0.99/1.00/1.66/2.15 gap 21.09/26.66/33.56/38.16 over 0% tick 0.01/0.01/0.02/0.02 drain 0.28/0.26/0.71/0.76 paint 0.76/0.75/1.15/1.54 present 0.17/0.14/0.34/0.42 canvas 0.01/0.01/0.01/0.17 commits 63 js 0.34/0.26/0.78/9.01 core 0.39/0.32/0.85/2.41 items 10 engine 4% cpu 5% mem 141.1 MB heap - objects - nodes - ids - drawn 66% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 45/300 frame 0.92/0.87/1.57/2.15 gap 21.88/27.87/33.81/38.16 over 0% tick 0.01/0.01/0.01/0.01 drain 0.28/0.23/0.59/0.79 paint 0.55/0.47/0.88/1.35 present 0.14/0.13/0.24/0.25 canvas 0.00/0.00/0.01/0.05 commits 42 js 0.36/0.30/0.80/9.01 core 0.36/0.29/0.85/2.41 items 9 engine 3% cpu 11% mem 142.1 MB heap - objects - nodes - ids - drawn 40% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 51/300 frame 0.92/0.89/1.60/2.24 gap 20.33/20.04/33.54/35.08 over 0% tick 0.01/0.01/0.02/0.02 drain 0.31/0.26/0.83/2.22 paint 0.89/0.91/1.39/1.96 present 0.15/0.14/0.22/0.28 canvas 0.02/0.01/0.08/0.09 commits 57 js 0.35/0.30/0.73/9.01 core 0.36/0.30/0.84/2.41 items 10 engine 4% cpu 6% mem 143.9 MB heap - objects - nodes - ids - drawn 76% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 45/300 frame 1.03/1.01/2.01/2.34 gap 20.77/25.21/33.47/34.67 over 0% tick 0.01/0.01/0.01/0.01 drain 0.36/0.26/0.78/1.24 paint 0.91/0.93/1.51/1.54 present 0.15/0.14/0.23/0.33 canvas 0.02/0.01/0.09/0.14 commits 46 js 0.36/0.34/0.82/2.14 core 0.33/0.27/0.80/2.41 items 11 engine 4% cpu 6% mem 145.1 MB heap - objects - nodes - ids - drawn 59% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 51/300 frame 1.05/1.04/2.01/2.34 gap 20.09/17.88/33.47/34.20 over 0% tick 0.01/0.01/0.02/0.02 drain 0.35/0.33/0.73/0.75 paint 0.82/0.87/1.45/1.54 present 0.15/0.14/0.27/0.28 canvas 0.01/0.01/0.07/0.13 commits 47 js 0.34/0.34/0.71/1.56 core 0.32/0.25/0.79/1.04 items 10 engine 4% cpu 5% mem 146.2 MB heap - objects - nodes - ids - drawn 52% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 49/300 frame 0.93/0.84/1.70/2.19 gap 20.11/17.76/33.82/34.11 over 0% tick 0.01/0.01/0.01/0.01 drain 0.39/0.34/0.67/0.89 paint 0.72/0.63/1.28/1.42 present 0.14/0.13/0.19/0.24 canvas 0.01/0.00/0.05/0.06 commits 40 js 0.39/0.37/0.82/1.65 core 0.30/0.21/0.68/1.04 items 9 engine 4% cpu 0% mem 146.8 MB heap - objects - nodes - ids - drawn 40% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 47/300 frame 0.94/0.89/1.57/4.08 gap 20.36/18.86/33.27/34.01 over 1% tick 0.01/0.01/0.02/0.02 drain 0.38/0.29/0.85/2.32 paint 0.79/0.82/1.23/1.75 present 0.14/0.14/0.21/0.24 canvas 0.01/0.01/0.07/0.07 commits 40 js 0.42/0.40/0.81/1.65 core 0.35/0.22/0.68/9.49 items 10 engine 5% cpu 6% mem 147.1 MB heap - objects - nodes - ids - drawn 52% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 47/300 frame 1.11/1.03/2.12/4.08 gap 21.21/26.70/33.33/35.55 over 1% tick 0.01/0.01/0.02/0.02 drain 0.37/0.30/0.78/1.21 paint 1.16/1.29/1.85/2.29 present 0.16/0.14/0.29/0.30 canvas 0.02/0.02/0.08/0.09 commits 40 js 0.48/0.44/0.89/1.65 core 0.35/0.23/0.67/9.49 items 10 engine 4% cpu 2% mem 148.3 MB heap - objects - nodes - ids - drawn 62% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 45/300 frame 1.18/1.06/2.13/4.08 gap 21.82/27.31/33.33/35.55 over 1% tick 0.01/0.01/0.01/0.01 drain 0.33/0.28/0.79/1.00 paint 0.93/0.96/1.69/1.70 present 0.15/0.14/0.32/0.33 canvas 0.01/0.00/0.02/0.03 commits 50 js 0.48/0.45/0.89/1.65 core 0.36/0.24/0.68/9.49 items 10 engine 4% cpu 8% mem 148.8 MB heap - objects - nodes - ids - drawn 48% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 47/300 frame 1.21/1.17/2.09/3.04 gap 21.44/29.16/33.36/36.85 over 0% tick 0.01/0.01/0.02/0.02 drain 0.32/0.27/0.90/1.32 paint 0.84/0.69/1.55/1.75 present 0.16/0.14/0.25/0.44 canvas 0.00/0.00/0.01/0.02 commits 57 js 0.45/0.44/0.82/1.65 core 0.36/0.25/0.73/9.49 items 9 engine 4% cpu 8% mem 149.3 MB heap - objects - nodes - ids - drawn 48% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 47/300 frame 1.14/1.04/1.92/3.00 gap 21.35/28.01/33.40/36.85 over 0% tick 0.01/0.01/0.01/0.01 drain 0.34/0.30/0.74/1.05 paint 0.91/0.83/2.33/2.62 present 0.15/0.14/0.32/0.33 canvas 0.01/0.01/0.06/0.14 commits 40 js 0.46/0.45/0.82/1.44 core 0.37/0.28/0.75/9.49 items 10 engine 4% cpu 19% mem 150.1 MB heap - objects - nodes - ids - drawn 49% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 47/300 frame 1.22/1.11/2.49/4.03 gap 21.18/26.19/33.29/36.85 over 1% tick 0.01/0.01/0.02/0.02 drain 0.37/0.33/0.94/1.42 paint 1.22/1.13/2.11/2.78 present 0.18/0.16/0.34/0.40 canvas 0.01/0.01/0.05/0.09 commits 49 js 0.44/0.42/0.86/1.44 core 0.35/0.29/0.79/1.06 items 11 engine 5% cpu 16% mem 151.7 MB heap - objects - nodes - ids - drawn 71% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 50/300 frame 1.21/1.17/2.34/4.03 gap 20.81/26.19/32.41/46.07 over 1% tick 0.01/0.01/0.01/0.01 drain 0.33/0.33/0.57/0.68 paint 0.96/0.91/1.77/2.23 present 0.16/0.15/0.28/0.31 canvas 0.01/0.01/0.05/0.08 commits 41 js 0.42/0.40/0.81/1.44 core 0.34/0.23/0.78/1.06 items 11 engine 4% cpu 2% mem 152.2 MB heap - objects - nodes - ids - drawn 55% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 43/300 frame 1.23/1.19/2.14/4.03 gap 21.82/27.58/32.91/62.33 over 1% tick 0.01/0.01/0.02/0.02 drain 0.23/0.24/0.50/0.75 paint 0.95/0.95/1.50/1.59 present 0.15/0.14/0.23/0.30 canvas 0.01/0.01/0.06/0.08 commits 59 js 0.38/0.39/0.73/1.40 core 0.33/0.24/0.77/1.06 items 11 engine 4% cpu 22% mem 153.1 MB heap - objects - nodes - ids - drawn 57% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 44/300 frame 1.20/1.17/1.87/2.63 gap 22.30/27.73/34.58/62.33 over 0% tick 0.01/0.01/0.01/0.01 drain 0.30/0.26/0.95/1.49 paint 0.96/0.92/1.57/1.66 present 0.14/0.13/0.20/0.22 canvas 0.01/0.01/0.02/0.09 commits 60 js 0.39/0.40/0.80/1.40 core 0.34/0.25/0.78/1.06 items 11 engine 4% cpu 3% mem 153.7 MB heap - objects - nodes - ids - drawn 53% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 48/300 frame 1.17/1.05/1.94/2.63 gap 22.16/26.95/33.39/45.48 over 0% tick 0.01/0.01/0.01/0.01 drain 0.28/0.23/0.72/1.04 paint 0.88/0.79/1.61/1.64 present 0.15/0.13/0.23/0.32 canvas 0.00/0.00/0.01/0.01 commits 49 js 0.35/0.35/0.72/1.36 core 0.34/0.24/0.78/1.06 items 9 engine 4% cpu 11% mem 154.1 MB heap - objects - nodes - ids - drawn 40% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 46/300 frame 1.11/1.02/1.96/2.63 gap 21.02/26.64/33.35/34.58 over 0% tick 0.01/0.01/0.01/0.01 drain 0.31/0.28/0.54/1.14 paint 0.99/0.92/1.60/1.62 present 0.16/0.15/0.26/0.46 canvas 0.01/0.01/0.06/0.11 commits 41 js 0.36/0.37/0.68/1.25 core 0.33/0.23/0.72/0.95 items 9 engine 4% cpu 45% mem 155.0 MB heap - objects - nodes - ids - drawn 54% whole 0 gc 0/0.0 auto 0/0.0"
+          ],
+          "monitorSeconds": 19,
+          "pinned": {
+            "finalGapPx": 0.0,
+            "maxGapPx": 0.0,
+            "samplesOver1px": 0
+          },
+          "presentedFrames": 899.0,
+          "processCpuMs": 2000.0,
+          "scrolledUp": {
+            "after": {
+              "item": 1999,
+              "offset": 6660.6875
+            },
+            "before": {
+              "item": 1999,
+              "offset": 6660.6875
+            },
+            "chunks": 200,
+            "moved": false
+          },
+          "seconds": 20.0203933,
+          "viewport": [
+            1100.0,
+            763.0
+          ]
+        },
+        "after": {
+          "privateWorkingSetMB": 88.5,
+          "privateBytesMB": 142.5,
+          "workingSetMB": 156.9,
+          "threads": 58,
+          "handles": 601
+        }
+      },
+      {
+        "firstFrameMs": 374.2134,
+        "firstContentMs": 380.5175,
+        "metrics": {
+          "chunks": 800,
+          "frameGapMs": {
+            "max": 46.42,
+            "medianOfSecondP50": 26.84,
+            "medianOfSecondP95": 32.88
+          },
+          "mainThreadMsPerFrame": {
+            "max": 2.98,
+            "medianOfSecondP50": 0.99,
+            "medianOfSecondP95": 1.89
+          },
+          "monitorSeconds": 19,
+          "pinned": {
+            "finalGapPx": 0.0,
+            "maxGapPx": 0.0,
+            "samplesOver1px": 0
+          },
+          "presentedFrames": 895.0,
+          "processCpuMs": 2093.75,
+          "scrolledUp": {
+            "after": {
+              "item": 1999,
+              "offset": 6659.125
+            },
+            "before": {
+              "item": 1999,
+              "offset": 6659.125
+            },
+            "chunks": 200,
+            "moved": false
+          },
+          "seconds": 20.0227806,
+          "viewport": [
+            1100.0,
+            763.0
+          ]
+        },
+        "after": {
+          "privateWorkingSetMB": 89.2,
+          "privateBytesMB": 142.0,
+          "workingSetMB": 157.5,
+          "threads": 58,
+          "handles": 601
+        }
+      },
+      {
+        "firstFrameMs": 379.5085,
+        "firstContentMs": 389.5424,
+        "metrics": {
+          "chunks": 800,
+          "frameGapMs": {
+            "max": 47.19,
+            "medianOfSecondP50": 26.96,
+            "medianOfSecondP95": 33.18
+          },
+          "mainThreadMsPerFrame": {
+            "max": 3.88,
+            "medianOfSecondP50": 0.94,
+            "medianOfSecondP95": 1.97
+          },
+          "monitorSeconds": 19,
+          "pinned": {
+            "finalGapPx": 0.0,
+            "maxGapPx": 0.0,
+            "samplesOver1px": 0
+          },
+          "presentedFrames": 883.0,
+          "processCpuMs": 2078.125,
+          "scrolledUp": {
+            "after": {
+              "item": 1999,
+              "offset": 6659.9375
+            },
+            "before": {
+              "item": 1999,
+              "offset": 6659.9375
+            },
+            "chunks": 200,
+            "moved": false
+          },
+          "seconds": 20.0151703,
+          "viewport": [
+            1100.0,
+            763.0
+          ]
+        },
+        "after": {
+          "privateWorkingSetMB": 88.9,
+          "privateBytesMB": 143.2,
+          "workingSetMB": 157.3,
+          "threads": 59,
+          "handles": 606
+        }
+      }
+    ],
+    "scroll": [
+      {
+        "firstFrameMs": 366.5879,
+        "firstContentMs": 374.2018,
+        "metrics": {
+          "endPosition": [
+            0,
+            0.0
+          ],
+          "frameGapMs": {
+            "max": 20.01,
+            "medianOfSecondP50": 3.38,
+            "medianOfSecondP95": 5.46
+          },
+          "mainThreadMsPerFrame": {
+            "max": 4.97,
+            "medianOfSecondP50": 1.16,
+            "medianOfSecondP95": 1.95
+          },
+          "monitorLines": [
+            "fps 259/300 frame 1.52/1.43/3.00/3.40 gap 3.86/3.51/6.45/9.61 over 2% tick 0.02/0.01/0.03/0.26 drain 0.47/0.44/1.02/4.47 paint 0.86/0.85/1.50/2.17 present 0.13/0.12/0.23/0.43 canvas 0.06/0.05/0.17/0.30 commits 265 js 0.03/0.02/0.09/0.44 core 1.04/0.86/2.57/26.95 items 150 engine 31% cpu 91% mem 148.1 MB heap - objects - nodes - ids - drawn 99% whole 210 gc 0/0.0 auto 0/0.0",
+            "fps 287/300 frame 1.05/0.98/2.17/4.42 gap 3.48/3.27/5.41/20.01 over 1% tick 0.01/0.01/0.02/0.14 drain 0.37/0.35/0.79/1.27 paint 0.72/0.68/1.26/2.23 present 0.12/0.10/0.22/0.52 canvas 0.05/0.04/0.13/0.32 commits 281 js 0.03/0.02/0.08/0.44 core 0.97/0.77/2.34/26.95 items 140 engine 28% cpu 62% mem 153.3 MB heap - objects - nodes - ids - drawn 99% whole 209 gc 0/0.0 auto 0/0.0",
+            "fps 282/300 frame 0.98/0.91/1.84/3.21 gap 3.54/3.38/5.52/15.81 over 0% tick 0.01/0.01/0.02/0.05 drain 0.40/0.40/0.87/1.73 paint 0.70/0.67/1.18/1.49 present 0.11/0.10/0.19/0.33 canvas 0.04/0.04/0.12/0.35 commits 277 js 0.03/0.02/0.07/0.64 core 0.95/0.77/2.23/26.95 items 142 engine 27% cpu 69% mem 157.3 MB heap - objects - nodes - ids - drawn 99% whole 226 gc 0/0.0 auto 0/0.0",
+            "fps 275/300 frame 2.23/2.13/3.58/4.97 gap 3.64/3.46/6.06/7.81 over 8% tick 0.02/0.02/0.04/0.23 drain 0.28/0.22/0.80/1.91 paint 1.55/1.55/2.77/3.37 present 0.12/0.11/0.21/0.39 canvas 0.07/0.07/0.17/0.29 commits 361 js 0.03/0.02/0.06/0.74 core 0.88/0.51/2.14/101.20 items 129 engine 32% cpu 90% mem 231.7 MB heap - objects - nodes - ids - drawn 97% whole 69 gc 0/0.0 auto 0/0.0",
+            "fps 288/300 frame 1.17/1.20/1.72/2.24 gap 3.47/3.36/5.39/6.37 over 0% tick 0.01/0.01/0.02/0.11 drain 0.50/0.43/0.96/13.00 paint 0.79/0.75/1.28/2.07 present 0.11/0.10/0.19/0.28 canvas 0.05/0.05/0.15/0.23 commits 275 js 0.03/0.02/0.06/0.74 core 0.89/0.52/2.08/101.20 items 140 engine 31% cpu 70% mem 180.8 MB heap - objects - nodes - ids - drawn 100% whole 253 gc 0/0.0 auto 0/0.0",
+            "fps 292/300 frame 1.17/1.10/1.95/2.21 gap 3.42/3.35/5.46/6.17 over 0% tick 0.01/0.01/0.02/0.04 drain 0.43/0.42/0.97/1.79 paint 0.73/0.71/1.23/1.80 present 0.11/0.10/0.19/0.72 canvas 0.05/0.05/0.12/0.20 commits 281 js 0.03/0.02/0.07/0.74 core 0.89/0.51/2.10/101.20 items 141 engine 29% cpu 75% mem 184.4 MB heap - objects - nodes - ids - drawn 99% whole 229 gc 0/0.0 auto 0/0.0",
+            "fps 288/300 frame 1.14/1.16/1.90/2.45 gap 3.47/3.39/5.31/6.51 over 0% tick 0.01/0.01/0.02/0.03 drain 0.42/0.43/0.81/2.32 paint 0.74/0.72/1.28/2.20 present 0.11/0.10/0.19/0.54 canvas 0.05/0.05/0.12/0.36 commits 283 js 0.03/0.02/0.07/0.54 core 0.85/0.66/2.11/22.94 items 148 engine 29% cpu 62% mem 179.5 MB heap - objects - nodes - ids - drawn 99% whole 229 gc 0/0.0 auto 0/0.0"
+          ],
+          "monitorSeconds": 7,
+          "presentedFrames": 1971.0,
+          "processCpuMs": 5062.5,
+          "rows": 2000,
+          "rowsRendered": 2000,
+          "seconds": 7.0393652,
+          "stepPx": 400.0,
+          "steps": 1921,
+          "viewport": [
+            1100.0,
+            763.0
+          ]
+        },
+        "after": {
+          "privateWorkingSetMB": 102.8,
+          "privateBytesMB": 157.6,
+          "workingSetMB": 171.2,
+          "threads": 58,
+          "handles": 601
+        }
+      },
+      {
+        "firstFrameMs": 354.6357,
+        "firstContentMs": 358.637,
+        "metrics": {
+          "endPosition": [
+            0,
+            0.0
+          ],
+          "frameGapMs": {
+            "max": 25.54,
+            "medianOfSecondP50": 3.42,
+            "medianOfSecondP95": 5.93
+          },
+          "mainThreadMsPerFrame": {
+            "max": 6.0,
+            "medianOfSecondP50": 1.25,
+            "medianOfSecondP95": 2.28
+          },
+          "monitorSeconds": 7,
+          "presentedFrames": 1852.0,
+          "processCpuMs": 4968.75,
+          "rows": 2000,
+          "rowsRendered": 2000,
+          "seconds": 7.3518244,
+          "stepPx": 400.0,
+          "steps": 1921,
+          "viewport": [
+            1100.0,
+            763.0
+          ]
+        },
+        "after": {
+          "privateWorkingSetMB": 107.6,
+          "privateBytesMB": 170.7,
+          "workingSetMB": 175.9,
+          "threads": 58,
+          "handles": 601
+        }
+      },
+      {
+        "firstFrameMs": 357.2395,
+        "firstContentMs": 366.0262,
+        "metrics": {
+          "endPosition": [
+            0,
+            0.0
+          ],
+          "frameGapMs": {
+            "max": 29.72,
+            "medianOfSecondP50": 3.61,
+            "medianOfSecondP95": 6.36
+          },
+          "mainThreadMsPerFrame": {
+            "max": 8.9,
+            "medianOfSecondP50": 1.41,
+            "medianOfSecondP95": 3.06
+          },
+          "monitorSeconds": 8,
+          "presentedFrames": 2016.0,
+          "processCpuMs": 5656.25,
+          "rows": 2000,
+          "rowsRendered": 2000,
+          "seconds": 8.3650723,
+          "stepPx": 400.0,
+          "steps": 1924,
+          "viewport": [
+            1100.0,
+            763.0
+          ]
+        },
+        "after": {
+          "privateWorkingSetMB": 103.6,
+          "privateBytesMB": 161.9,
+          "workingSetMB": 172.1,
+          "threads": 56,
+          "handles": 600
+        }
+      }
+    ],
+    "big": [
+      {
+        "firstFrameMs": 526.9956,
+        "firstContentMs": 532.9216,
+        "metrics": {
+          "endPosition": [
+            0,
+            0.0
+          ],
+          "frameGapMs": {
+            "max": 8.96,
+            "medianOfSecondP50": 3.38,
+            "medianOfSecondP95": 6.12
+          },
+          "mainThreadMsPerFrame": {
+            "max": 5.37,
+            "medianOfSecondP50": 2.2,
+            "medianOfSecondP95": 3.44
+          },
+          "monitorLines": [
+            "fps 276/300 frame 2.45/2.49/3.88/4.45 gap 3.62/3.38/6.02/7.06 over 13% tick 0.04/0.03/0.08/0.34 drain 0.10/0.08/0.26/0.76 paint 2.67/2.57/4.00/5.26 present 0.15/0.14/0.24/0.38 canvas 0.02/0.01/0.11/0.32 commits 271 js 0.03/0.02/0.06/0.36 core 0.02/0.02/0.04/0.07 items 1 engine 5% cpu 69% mem 221.8 MB heap - objects - nodes - ids - drawn 96% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 278/300 frame 2.17/2.20/3.39/4.48 gap 3.59/3.30/6.12/8.96 over 8% tick 0.04/0.03/0.07/0.10 drain 0.09/0.07/0.19/0.73 paint 2.33/2.29/3.23/4.32 present 0.13/0.12/0.19/0.35 canvas 0.01/0.00/0.09/0.15 commits 280 js 0.03/0.02/0.07/0.49 core 0.02/0.02/0.04/0.07 items 1 engine 5% cpu 75% mem 222.9 MB heap - objects - nodes - ids - drawn 96% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 285/300 frame 1.92/1.90/2.79/3.81 gap 3.51/3.39/5.52/6.80 over 1% tick 0.03/0.03/0.06/0.08 drain 0.08/0.06/0.14/1.08 paint 1.98/1.92/2.80/4.35 present 0.13/0.12/0.20/0.38 canvas 0.02/0.01/0.09/0.16 commits 286 js 0.03/0.02/0.06/0.49 core 0.02/0.02/0.04/0.07 items 1 engine 5% cpu 59% mem 224.3 MB heap - objects - nodes - ids - drawn 96% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 274/300 frame 2.14/2.02/3.44/5.37 gap 3.65/3.38/6.21/7.28 over 8% tick 0.03/0.03/0.07/0.10 drain 0.09/0.06/0.22/0.53 paint 2.06/1.94/3.08/5.16 present 0.14/0.12/0.23/0.34 canvas 0.02/0.01/0.09/0.17 commits 282 js 0.03/0.02/0.07/0.60 core 0.02/0.02/0.04/0.10 items 1 engine 5% cpu 73% mem 225.5 MB heap - objects - nodes - ids - drawn 96% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 281/300 frame 1.76/1.83/2.86/3.74 gap 3.56/3.38/5.81/6.73 over 2% tick 0.03/0.03/0.06/0.16 drain 0.09/0.06/0.17/1.12 paint 2.08/2.03/2.94/3.64 present 0.14/0.12/0.24/0.83 canvas 0.02/0.01/0.07/0.24 commits 275 js 0.03/0.02/0.07/0.60 core 0.02/0.02/0.04/0.21 items 1 engine 4% cpu 73% mem 226.2 MB heap - objects - nodes - ids - drawn 96% whole 0 gc 0/0.0 auto 0/0.0",
+            "fps 259/300 frame 2.47/2.59/3.83/4.58 gap 3.86/3.62/6.49/7.87 over 14% tick 0.04/0.03/0.09/0.15 drain 0.11/0.07/0.26/1.16 paint 2.51/2.42/3.87/5.16 present 0.15/0.13/0.25/0.47 canvas 0.02/0.01/0.10/0.30 commits 252 js 0.03/0.02/0.07/1.12 core 0.02/0.02/0.04/0.21 items 1 engine 5% cpu 70% mem 227.0 MB heap - objects - nodes - ids - drawn 96% whole 0 gc 0/0.0 auto 0/0.0"
+          ],
+          "monitorSeconds": 6,
+          "presentedFrames": 1653.0,
+          "processCpuMs": 4500.0,
+          "rows": 1,
+          "rowsRendered": 1,
+          "seconds": 6.3794193,
+          "stepPx": 40.0,
+          "steps": 1754,
+          "viewport": [
+            1100.0,
+            763.0
+          ]
+        },
+        "after": {
+          "privateWorkingSetMB": 148.6,
+          "privateBytesMB": 201.6,
+          "workingSetMB": 216.6,
+          "threads": 190,
+          "handles": 735
+        }
+      },
+      {
+        "firstFrameMs": 450.7512,
+        "firstContentMs": 458.4057,
+        "metrics": {
+          "endPosition": [
+            0,
+            0.0
+          ],
+          "frameGapMs": {
+            "max": 8.22,
+            "medianOfSecondP50": 3.47,
+            "medianOfSecondP95": 6.09
+          },
+          "mainThreadMsPerFrame": {
+            "max": 4.64,
+            "medianOfSecondP50": 2.16,
+            "medianOfSecondP95": 3.43
+          },
+          "monitorSeconds": 6,
+          "presentedFrames": 1627.0,
+          "processCpuMs": 4765.625,
+          "rows": 1,
+          "rowsRendered": 1,
+          "seconds": 6.4082233,
+          "stepPx": 40.0,
+          "steps": 1754,
+          "viewport": [
+            1100.0,
+            763.0
+          ]
+        },
+        "after": {
+          "privateWorkingSetMB": 147.5,
+          "privateBytesMB": 205.4,
+          "workingSetMB": 215.7,
+          "threads": 191,
+          "handles": 735
+        }
+      },
+      {
+        "firstFrameMs": 489.9262,
+        "firstContentMs": 498.962,
+        "metrics": {
+          "endPosition": [
+            0,
+            0.0
+          ],
+          "frameGapMs": {
+            "max": 9.6,
+            "medianOfSecondP50": 3.41,
+            "medianOfSecondP95": 5.62
+          },
+          "mainThreadMsPerFrame": {
+            "max": 4.34,
+            "medianOfSecondP50": 1.93,
+            "medianOfSecondP95": 2.9
+          },
+          "monitorSeconds": 6,
+          "presentedFrames": 1670.0,
+          "processCpuMs": 4156.25,
+          "rows": 1,
+          "rowsRendered": 1,
+          "seconds": 6.3108691,
+          "stepPx": 40.0,
+          "steps": 1754,
+          "viewport": [
+            1100.0,
+            763.0
+          ]
+        },
+        "after": {
+          "privateWorkingSetMB": 148.2,
+          "privateBytesMB": 206.4,
+          "workingSetMB": 216.4,
+          "threads": 191,
+          "handles": 739
+        }
+      }
+    ]
+  }
+}

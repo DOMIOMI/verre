@@ -1,0 +1,1331 @@
+{
+  "candidate": "gpui",
+  "date": "2026-12-27T23:11:12.6190041+08:00",
+  "machine": {
+    "cpu": "AMD Ryzen 9 9955HX 16-Core Processor",
+    "gpus": [
+      "GameViewer Virtual Display Adapter 15.6.5.199",
+      "NVIDIA GeForce RTX 5070 Ti Laptop GPU 32.0.16.1742",
+      "AMD Radeon(TM) 610M 32.0.21032.5002"
+    ],
+    "os": "Microsoft Windows 11 家庭版 中文版 26300",
+    "display": "primary 1920x1080 at 300 Hz (DwmFlush period 3.9 ms)",
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)"
+  },
+  "runs": 3,
+  "size": {
+    "exeBytes": 15810560,
+    "lzmaBytes": 4934071
+  },
+  "medians": {
+    "idle": {
+      "firstFrameMs": 330.4977,
+      "firstContentMs": 335.7489,
+      "windowVisible": true,
+      "after15s": {
+        "privateWorkingSetMB": 26.0,
+        "privateBytesMB": 81.9,
+        "workingSetMB": 68.0,
+        "threads": 114,
+        "handles": 730
+      },
+      "idle30s": {
+        "seconds": 41.7,
+        "cpuMs": 890.6,
+        "cpuPercentOfCore": 2.137,
+        "contextSwitchesSec": 789.3
+      },
+      "imeModules": null
+    },
+    "idleNoComposer": {
+      "after15s": {
+        "privateWorkingSetMB": 26.2,
+        "privateBytesMB": 81.9,
+        "workingSetMB": 67.5,
+        "threads": 114,
+        "handles": 730
+      }
+    },
+    "stream": {
+      "firstFrameMs": 343.6511,
+      "firstContentMs": 349.7702,
+      "metrics": {
+        "frameCpuMs": {
+          "n": 997,
+          "p50": 2.224,
+          "p95": 3.746,
+          "p99": 4.582,
+          "max": 10.195,
+          "mean": 2.326
+        },
+        "frameIntervalMs": {
+          "n": 996,
+          "p50": 18.075,
+          "p95": 33.016,
+          "p99": 34.123,
+          "max": 36.304,
+          "mean": 20.057
+        },
+        "framesOver16ms": 0,
+        "processCpuMs": 4453.125,
+        "viewport": 745.0,
+        "seconds": 20.020785,
+        "chunks": 800,
+        "pinned": {
+          "maxGapPx": 0.0,
+          "samplesOver1px": 0,
+          "samplesNotFollowing": 0,
+          "samples": 800,
+          "finalGapPx": 0.0
+        },
+        "scrolledUp": {
+          "chunks": 200,
+          "before": {
+            "item": 1999,
+            "offset": 6937.0,
+            "tailTop": -6937.0
+          },
+          "after": {
+            "item": 1999,
+            "offset": 6937.0,
+            "tailTop": -6937.0
+          },
+          "moved": false
+        }
+      },
+      "after": {
+        "privateWorkingSetMB": 42.8,
+        "privateBytesMB": 98.6,
+        "workingSetMB": 85.0,
+        "threads": 115,
+        "handles": 737
+      }
+    },
+    "scroll": {
+      "firstFrameMs": 343.1075,
+      "firstContentMs": 348.7012,
+      "metrics": {
+        "frameCpuMs": {
+          "n": 1620,
+          "p50": 1.732,
+          "p95": 3.277,
+          "p99": 4.443,
+          "max": 20.812,
+          "mean": 1.885
+        },
+        "frameIntervalMs": {
+          "n": 1619,
+          "p50": 3.492,
+          "p95": 5.905,
+          "p99": 7.277,
+          "max": 25.825,
+          "mean": 3.739
+        },
+        "framesOver16ms": 6,
+        "processCpuMs": 4781.25,
+        "viewport": 745.0,
+        "steps": 1620,
+        "seconds": 6.0553523,
+        "stepPx": 400.0,
+        "rowsRendered": 2000,
+        "rows": 2000,
+        "endPosition": 0
+      },
+      "after": {
+        "privateWorkingSetMB": 73.1,
+        "privateBytesMB": 128.9,
+        "workingSetMB": 114.9,
+        "threads": 115,
+        "handles": 739
+      }
+    },
+    "big": {
+      "firstFrameMs": 418.4397,
+      "firstContentMs": 612.9061,
+      "metrics": {
+        "frameCpuMs": {
+          "n": 1815,
+          "p50": 30.148,
+          "p95": 41.635,
+          "p99": 46.997,
+          "max": 60.269,
+          "mean": 31.149
+        },
+        "frameIntervalMs": {
+          "n": 1814,
+          "p50": 33.65,
+          "p95": 46.49,
+          "p99": 52.248,
+          "max": 202.162,
+          "mean": 34.849
+        },
+        "framesOver16ms": 1815,
+        "processCpuMs": 62375.0,
+        "viewport": 745.0,
+        "steps": 1815,
+        "seconds": 63.2708561,
+        "stepPx": 40.0,
+        "rowsRendered": 1,
+        "rows": 1,
+        "endPosition": 0
+      },
+      "after": {
+        "privateWorkingSetMB": 76.4,
+        "privateBytesMB": 133.2,
+        "workingSetMB": 118.5,
+        "threads": 110,
+        "handles": 722
+      }
+    },
+    "bigChunked": {
+      "firstFrameMs": 418.1983,
+      "firstContentMs": 422.6463,
+      "metrics": {
+        "frameCpuMs": {
+          "n": 2282,
+          "p50": 0.913,
+          "p95": 1.634,
+          "p99": 2.064,
+          "max": 5.399,
+          "mean": 0.972
+        },
+        "frameIntervalMs": {
+          "n": 2281,
+          "p50": 3.363,
+          "p95": 6.327,
+          "p99": 7.512,
+          "max": 15.825,
+          "mean": 3.601
+        },
+        "framesOver16ms": 0,
+        "processCpuMs": 3281.25,
+        "viewport": 745.0,
+        "steps": 2282,
+        "seconds": 8.2166247,
+        "stepPx": 40.0,
+        "rowsRendered": 780,
+        "rows": 780,
+        "endPosition": 0
+      },
+      "after": {
+        "privateWorkingSetMB": 50.0,
+        "privateBytesMB": 105.1,
+        "workingSetMB": 91.8,
+        "threads": 114,
+        "handles": 733
+      }
+    }
+  },
+  "accessibility": {
+    "elements": 4,
+    "controlTypes": {
+      "Document": 2,
+      "Edit": 1,
+      "Window": 1
+    },
+    "messageText": true,
+    "codeText": true,
+    "mathSource": true,
+    "headingText": true,
+    "roleLabel": false,
+    "composerNames": [
+      "Message Assistant…"
+    ],
+    "namedTextElements": 0
+  },
+  "selection": {
+    "first": 900,
+    "last": 1150,
+    "messages": 251,
+    "rowsRenderedBefore": 7,
+    "drag": {
+      "seconds": 10.9866286,
+      "vsSourceJoinedByLf": {
+        "identical": false,
+        "expectedBytes": 255774,
+        "actualBytes": 0,
+        "commonPrefixBytes": 0,
+        "expectedAt": "如果用户向上滚动，就不要再自动跳到底部。 `~/.verre/index.db`\n\n(m0900)\n## Performance notes\n\n$$\n\\sum_{k=1}^{n} ",
+        "actualAt": ""
+      },
+      "vsSourceJoinedByBlankLine": {
+        "identical": false,
+        "expectedBytes": 256024,
+        "actualBytes": 0,
+        "commonPrefixBytes": 0,
+        "expectedAt": "如果用户向上滚动，就不要再自动跳到底部。 `~/.verre/index.db`\n\n(m0900)\n\n## Performance notes\n\n$$\n\\sum_{k=1}^{n}",
+        "actualAt": ""
+      },
+      "coverage": {
+        "messages": 251,
+        "withMarker": 0,
+        "verbatimSource": 0
+      },
+      "scrollSteps": 562,
+      "maxSelectedBytes": 0,
+      "firstEmptyAtStep": 0
+    },
+    "withinViewport": {
+      "messages": 1,
+      "vsSourceJoinedByLf": {
+        "identical": true,
+        "expectedBytes": 89,
+        "actualBytes": 89,
+        "commonPrefixBytes": 89
+      }
+    },
+    "jumpDrag": {
+      "selectedBytes": 0,
+      "coverage": {
+        "messages": 251,
+        "withMarker": 0,
+        "verbatimSource": 0
+      }
+    },
+    "jumpShiftClick": {
+      "selectedBytes": 0,
+      "coverage": {
+        "messages": 251,
+        "withMarker": 0,
+        "verbatimSource": 0
+      }
+    },
+    "appModel": {
+      "anchorOffset": 0,
+      "focusOffset": 80,
+      "focusLen": 80,
+      "newRowsRendered": 0,
+      "vsSource": {
+        "identical": true,
+        "expectedBytes": 256024,
+        "actualBytes": 256024,
+        "commonPrefixBytes": 256024
+      }
+    }
+  },
+  "selectionShort": {
+    "first": 1151,
+    "last": 1154,
+    "messages": 4,
+    "rowsRenderedBefore": 7,
+    "drag": {
+      "seconds": 0.0717652,
+      "vsSourceJoinedByLf": {
+        "identical": false,
+        "expectedBytes": 987,
+        "actualBytes": 6,
+        "commonPrefixBytes": 0,
+        "expectedAt": "Rendering runs on its own thread so input never stalls behind layout. The session manager ",
+        "actualAt": "item-4"
+      },
+      "vsSourceJoinedByBlankLine": {
+        "identical": false,
+        "expectedBytes": 990,
+        "actualBytes": 6,
+        "commonPrefixBytes": 0,
+        "expectedAt": "Rendering runs on its own thread so input never stalls behind layout. The session manager ",
+        "actualAt": "item-4"
+      },
+      "coverage": {
+        "messages": 4,
+        "withMarker": 0,
+        "verbatimSource": 0
+      },
+      "scrollSteps": 1,
+      "maxSelectedBytes": 6,
+      "firstEmptyAtStep": null
+    },
+    "withinViewport": {
+      "messages": 3,
+      "vsSourceJoinedByLf": {
+        "identical": false,
+        "expectedBytes": 923,
+        "actualBytes": 925,
+        "commonPrefixBytes": 600,
+        "expectedAt": "to the bottom. $\\frac{p}{1-p}$\n\n(m1152)\n$$\n\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}\n$$\n\n我们把渲染放在",
+        "actualAt": "to the bottom. $\\frac{p}{1-p}$\n\n(m1152)\n```\n\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}\n```\n\n我们把渲染"
+      }
+    },
+    "jumpDrag": {
+      "selectedBytes": 6,
+      "coverage": {
+        "messages": 4,
+        "withMarker": 0,
+        "verbatimSource": 0
+      }
+    },
+    "jumpShiftClick": {
+      "selectedBytes": 989,
+      "coverage": {
+        "messages": 4,
+        "withMarker": 4,
+        "verbatimSource": 3
+      }
+    },
+    "appModel": {
+      "anchorOffset": 0,
+      "focusOffset": 63,
+      "focusLen": 63,
+      "newRowsRendered": 0,
+      "vsSource": {
+        "identical": true,
+        "expectedBytes": 990,
+        "actualBytes": 990,
+        "commonPrefixBytes": 990
+      }
+    }
+  },
+  "raw": {
+    "idle": [
+      {
+        "firstFrameMs": 330.4977,
+        "firstContentMs": 335.7489,
+        "windowVisible": true,
+        "after15s": {
+          "privateWorkingSetMB": 26.0,
+          "privateBytesMB": 82.1,
+          "workingSetMB": 67.9,
+          "threads": 114,
+          "handles": 730
+        },
+        "idle30s": {
+          "seconds": 41.7,
+          "cpuMs": 890.6,
+          "cpuPercentOfCore": 2.137,
+          "contextSwitchesSec": 768.4,
+          "busiestThreads": [
+            {
+              "name": "main",
+              "module": "verre-eval-gpui.exe",
+              "perSec": 401.1
+            },
+            {
+              "name": "VSyncProvider",
+              "module": "verre-eval-gpui.exe",
+              "perSec": 301.3
+            },
+            {
+              "name": "",
+              "module": "nvwgf2umx.dll",
+              "perSec": 64.7
+            },
+            {
+              "name": "",
+              "module": "ntdll.dll",
+              "perSec": 0.7
+            },
+            {
+              "name": "",
+              "module": "nvwgf2umx.dll",
+              "perSec": 0.2
+            }
+          ]
+        },
+        "imeModules": []
+      },
+      {
+        "firstFrameMs": 394.1974,
+        "firstContentMs": 401.0637,
+        "windowVisible": true,
+        "after15s": {
+          "privateWorkingSetMB": 26.0,
+          "privateBytesMB": 81.5,
+          "workingSetMB": 68.0,
+          "threads": 114,
+          "handles": 730
+        },
+        "idle30s": {
+          "seconds": 41.3,
+          "cpuMs": 734.4,
+          "cpuPercentOfCore": 1.777,
+          "contextSwitchesSec": 834.8,
+          "busiestThreads": [
+            {
+              "name": "main",
+              "module": "verre-eval-gpui.exe",
+              "perSec": 447.3
+            },
+            {
+              "name": "VSyncProvider",
+              "module": "verre-eval-gpui.exe",
+              "perSec": 321.8
+            },
+            {
+              "name": "",
+              "module": "nvwgf2umx.dll",
+              "perSec": 64.5
+            },
+            {
+              "name": "",
+              "module": "ntdll.dll",
+              "perSec": 1.0
+            },
+            {
+              "name": "",
+              "module": "nvwgf2umx.dll",
+              "perSec": 0.2
+            }
+          ]
+        }
+      },
+      {
+        "firstFrameMs": 324.361,
+        "firstContentMs": 330.2505,
+        "windowVisible": true,
+        "after15s": {
+          "privateWorkingSetMB": 26.2,
+          "privateBytesMB": 81.9,
+          "workingSetMB": 68.1,
+          "threads": 114,
+          "handles": 730
+        },
+        "idle30s": {
+          "seconds": 42.1,
+          "cpuMs": 1000.0,
+          "cpuPercentOfCore": 2.377,
+          "contextSwitchesSec": 789.3,
+          "busiestThreads": [
+            {
+              "name": "main",
+              "module": "verre-eval-gpui.exe",
+              "perSec": 415.6
+            },
+            {
+              "name": "VSyncProvider",
+              "module": "verre-eval-gpui.exe",
+              "perSec": 308.0
+            },
+            {
+              "name": "",
+              "module": "nvwgf2umx.dll",
+              "perSec": 64.7
+            },
+            {
+              "name": "",
+              "module": "ntdll.dll",
+              "perSec": 0.6
+            },
+            {
+              "name": "",
+              "module": "nvwgf2umx.dll",
+              "perSec": 0.2
+            }
+          ]
+        }
+      }
+    ],
+    "idleNoComposer": [
+      {
+        "after15s": {
+          "privateWorkingSetMB": 26.2,
+          "privateBytesMB": 81.9,
+          "workingSetMB": 67.5,
+          "threads": 114,
+          "handles": 730
+        }
+      },
+      {
+        "after15s": {
+          "privateWorkingSetMB": 25.9,
+          "privateBytesMB": 81.7,
+          "workingSetMB": 67.3,
+          "threads": 114,
+          "handles": 730
+        }
+      },
+      {
+        "after15s": {
+          "privateWorkingSetMB": 26.8,
+          "privateBytesMB": 82.6,
+          "workingSetMB": 68.2,
+          "threads": 114,
+          "handles": 730
+        }
+      }
+    ],
+    "stream": [
+      {
+        "firstFrameMs": 343.6511,
+        "firstContentMs": 349.7702,
+        "metrics": {
+          "frameCpuMs": {
+            "n": 997,
+            "p50": 2.224,
+            "p95": 3.746,
+            "p99": 4.459,
+            "max": 10.584,
+            "mean": 2.326
+          },
+          "frameIntervalMs": {
+            "n": 996,
+            "p50": 18.075,
+            "p95": 33.057,
+            "p99": 34.115,
+            "max": 35.835,
+            "mean": 20.057
+          },
+          "framesOver16ms": 0,
+          "slowFrames": [],
+          "processCpuMs": 4453.125,
+          "viewport": [
+            1100.0,
+            745.0
+          ],
+          "seconds": 20.012628,
+          "chunks": 800,
+          "pinned": {
+            "maxGapPx": 0.0,
+            "samplesOver1px": 0,
+            "samplesNotFollowing": 0,
+            "samples": 800,
+            "finalGapPx": 0.0
+          },
+          "scrolledUp": {
+            "chunks": 200,
+            "before": {
+              "item": 1999,
+              "offset": 6937.0,
+              "tailTop": -6937.0
+            },
+            "after": {
+              "item": 1999,
+              "offset": 6937.0,
+              "tailTop": -6937.0
+            },
+            "moved": false
+          }
+        },
+        "after": {
+          "privateWorkingSetMB": 42.7,
+          "privateBytesMB": 98.6,
+          "workingSetMB": 84.8,
+          "threads": 115,
+          "handles": 738
+        }
+      },
+      {
+        "firstFrameMs": 334.8197,
+        "firstContentMs": 342.2677,
+        "metrics": {
+          "frameCpuMs": {
+            "n": 982,
+            "p50": 2.345,
+            "p95": 4.136,
+            "p99": 5.39,
+            "max": 10.195,
+            "mean": 2.473
+          },
+          "frameIntervalMs": {
+            "n": 981,
+            "p50": 19.103,
+            "p95": 32.773,
+            "p99": 34.123,
+            "max": 244.17,
+            "mean": 20.378
+          },
+          "framesOver16ms": 0,
+          "slowFrames": [],
+          "processCpuMs": 4562.5,
+          "viewport": [
+            1100.0,
+            745.0
+          ],
+          "seconds": 20.020785,
+          "chunks": 800,
+          "pinned": {
+            "maxGapPx": 0.0,
+            "samplesOver1px": 0,
+            "samplesNotFollowing": 0,
+            "samples": 800,
+            "finalGapPx": 0.0
+          },
+          "scrolledUp": {
+            "chunks": 200,
+            "before": {
+              "item": 1999,
+              "offset": 6937.0,
+              "tailTop": -6937.0
+            },
+            "after": {
+              "item": 1999,
+              "offset": 6937.0,
+              "tailTop": -6937.0
+            },
+            "moved": false
+          }
+        },
+        "after": {
+          "privateWorkingSetMB": 42.8,
+          "privateBytesMB": 98.4,
+          "workingSetMB": 85.0,
+          "threads": 114,
+          "handles": 737
+        }
+      },
+      {
+        "firstFrameMs": 353.1495,
+        "firstContentMs": 360.9437,
+        "metrics": {
+          "frameCpuMs": {
+            "n": 1010,
+            "p50": 2.19,
+            "p95": 3.686,
+            "p99": 4.582,
+            "max": 9.876,
+            "mean": 2.281
+          },
+          "frameIntervalMs": {
+            "n": 1009,
+            "p50": 17.788,
+            "p95": 33.016,
+            "p99": 34.305,
+            "max": 36.304,
+            "mean": 19.814
+          },
+          "framesOver16ms": 0,
+          "slowFrames": [],
+          "processCpuMs": 3984.375,
+          "viewport": [
+            1100.0,
+            745.0
+          ],
+          "seconds": 20.0211486,
+          "chunks": 800,
+          "pinned": {
+            "maxGapPx": 0.0,
+            "samplesOver1px": 0,
+            "samplesNotFollowing": 0,
+            "samples": 800,
+            "finalGapPx": 0.0
+          },
+          "scrolledUp": {
+            "chunks": 200,
+            "before": {
+              "item": 1999,
+              "offset": 6937.0,
+              "tailTop": -6937.0
+            },
+            "after": {
+              "item": 1999,
+              "offset": 6937.0,
+              "tailTop": -6937.0
+            },
+            "moved": false
+          }
+        },
+        "after": {
+          "privateWorkingSetMB": 43.2,
+          "privateBytesMB": 99.5,
+          "workingSetMB": 85.3,
+          "threads": 115,
+          "handles": 737
+        }
+      }
+    ],
+    "scroll": [
+      {
+        "firstFrameMs": 350.3814,
+        "firstContentMs": 357.4955,
+        "metrics": {
+          "frameCpuMs": {
+            "n": 1620,
+            "p50": 1.732,
+            "p95": 3.277,
+            "p99": 4.443,
+            "max": 17.454,
+            "mean": 1.885
+          },
+          "frameIntervalMs": {
+            "n": 1619,
+            "p50": 3.384,
+            "p95": 5.769,
+            "p99": 8.523,
+            "max": 174.871,
+            "mean": 3.739
+          },
+          "framesOver16ms": 6,
+          "slowFrames": [
+            [
+              7,
+              17.0
+            ],
+            [
+              28,
+              17.0
+            ],
+            [
+              247,
+              17.0
+            ],
+            [
+              478,
+              17.0
+            ],
+            [
+              715,
+              17.0
+            ],
+            [
+              1131,
+              17.0
+            ]
+          ],
+          "processCpuMs": 4781.25,
+          "viewport": [
+            1100.0,
+            745.0
+          ],
+          "steps": 1620,
+          "seconds": 6.0553523,
+          "stepPx": 400.0,
+          "rowsRendered": 2000,
+          "rows": 2000,
+          "endPosition": [
+            0,
+            0.0
+          ]
+        },
+        "after": {
+          "privateWorkingSetMB": 73.1,
+          "privateBytesMB": 129.1,
+          "workingSetMB": 115.1,
+          "threads": 116,
+          "handles": 739
+        }
+      },
+      {
+        "firstFrameMs": 336.0227,
+        "firstContentMs": 342.1629,
+        "metrics": {
+          "frameCpuMs": {
+            "n": 1620,
+            "p50": 1.656,
+            "p95": 3.259,
+            "p99": 4.399,
+            "max": 23.532,
+            "mean": 1.833
+          },
+          "frameIntervalMs": {
+            "n": 1619,
+            "p50": 3.492,
+            "p95": 5.946,
+            "p99": 7.277,
+            "max": 25.825,
+            "mean": 3.676
+          },
+          "framesOver16ms": 4,
+          "slowFrames": [
+            [
+              7,
+              23.0
+            ],
+            [
+              28,
+              21.0
+            ],
+            [
+              247,
+              24.0
+            ],
+            [
+              715,
+              21.0
+            ]
+          ],
+          "processCpuMs": 4343.75,
+          "viewport": [
+            1100.0,
+            745.0
+          ],
+          "steps": 1620,
+          "seconds": 5.9548679,
+          "stepPx": 400.0,
+          "rowsRendered": 2000,
+          "rows": 2000,
+          "endPosition": [
+            0,
+            0.0
+          ]
+        },
+        "after": {
+          "privateWorkingSetMB": 73.1,
+          "privateBytesMB": 128.3,
+          "workingSetMB": 114.8,
+          "threads": 115,
+          "handles": 739
+        }
+      },
+      {
+        "firstFrameMs": 343.1075,
+        "firstContentMs": 348.7012,
+        "metrics": {
+          "frameCpuMs": {
+            "n": 1620,
+            "p50": 1.796,
+            "p95": 3.466,
+            "p99": 4.615,
+            "max": 20.812,
+            "mean": 1.962
+          },
+          "frameIntervalMs": {
+            "n": 1619,
+            "p50": 3.604,
+            "p95": 5.905,
+            "p99": 6.876,
+            "max": 22.358,
+            "mean": 3.763
+          },
+          "framesOver16ms": 7,
+          "slowFrames": [
+            [
+              7,
+              19.0
+            ],
+            [
+              28,
+              19.0
+            ],
+            [
+              247,
+              20.0
+            ],
+            [
+              478,
+              17.0
+            ],
+            [
+              715,
+              20.0
+            ],
+            [
+              1131,
+              21.0
+            ],
+            [
+              1459,
+              19.0
+            ]
+          ],
+          "processCpuMs": 4875.0,
+          "viewport": [
+            1100.0,
+            745.0
+          ],
+          "steps": 1620,
+          "seconds": 6.0949892,
+          "stepPx": 400.0,
+          "rowsRendered": 2000,
+          "rows": 2000,
+          "endPosition": [
+            0,
+            0.0
+          ]
+        },
+        "after": {
+          "privateWorkingSetMB": 72.8,
+          "privateBytesMB": 128.9,
+          "workingSetMB": 114.9,
+          "threads": 115,
+          "handles": 739
+        }
+      }
+    ],
+    "big": [
+      {
+        "firstFrameMs": 375.7877,
+        "firstContentMs": 576.432,
+        "metrics": {
+          "frameCpuMs": {
+            "n": 1815,
+            "p50": 32.543,
+            "p95": 44.041,
+            "p99": 49.67,
+            "max": 61.048,
+            "mean": 33.376
+          },
+          "frameIntervalMs": {
+            "n": 1814,
+            "p50": 36.595,
+            "p95": 49.545,
+            "p99": 56.17,
+            "max": 207.437,
+            "mean": 37.453
+          },
+          "framesOver16ms": 1815,
+          "slowFrames": [
+            [
+              0,
+              40.0
+            ],
+            [
+              1,
+              46.0
+            ],
+            [
+              2,
+              45.0
+            ],
+            [
+              3,
+              41.0
+            ],
+            [
+              4,
+              41.0
+            ],
+            [
+              5,
+              30.0
+            ],
+            [
+              6,
+              36.0
+            ],
+            [
+              7,
+              33.0
+            ],
+            [
+              8,
+              37.0
+            ],
+            [
+              9,
+              37.0
+            ]
+          ],
+          "processCpuMs": 65296.875,
+          "viewport": [
+            1100.0,
+            745.0
+          ],
+          "steps": 1815,
+          "seconds": 67.9774788,
+          "stepPx": 40.0,
+          "rowsRendered": 1,
+          "rows": 1,
+          "endPosition": [
+            0,
+            0.0
+          ]
+        },
+        "after": {
+          "privateWorkingSetMB": 76.6,
+          "privateBytesMB": 133.5,
+          "workingSetMB": 118.7,
+          "threads": 110,
+          "handles": 722
+        }
+      },
+      {
+        "firstFrameMs": 431.3392,
+        "firstContentMs": 612.9061,
+        "metrics": {
+          "frameCpuMs": {
+            "n": 1815,
+            "p50": 30.148,
+            "p95": 41.635,
+            "p99": 46.997,
+            "max": 60.269,
+            "mean": 31.149
+          },
+          "frameIntervalMs": {
+            "n": 1814,
+            "p50": 33.65,
+            "p95": 46.49,
+            "p99": 52.248,
+            "max": 202.162,
+            "mean": 34.849
+          },
+          "framesOver16ms": 1815,
+          "slowFrames": [
+            [
+              0,
+              38.0
+            ],
+            [
+              1,
+              30.0
+            ],
+            [
+              2,
+              28.0
+            ],
+            [
+              3,
+              27.0
+            ],
+            [
+              4,
+              27.0
+            ],
+            [
+              5,
+              26.0
+            ],
+            [
+              6,
+              27.0
+            ],
+            [
+              7,
+              32.0
+            ],
+            [
+              8,
+              26.0
+            ],
+            [
+              9,
+              27.0
+            ]
+          ],
+          "processCpuMs": 60453.125,
+          "viewport": [
+            1100.0,
+            745.0
+          ],
+          "steps": 1815,
+          "seconds": 63.2708561,
+          "stepPx": 40.0,
+          "rowsRendered": 1,
+          "rows": 1,
+          "endPosition": [
+            0,
+            0.0
+          ]
+        },
+        "after": {
+          "privateWorkingSetMB": 75.8,
+          "privateBytesMB": 132.4,
+          "workingSetMB": 118.0,
+          "threads": 110,
+          "handles": 722
+        }
+      },
+      {
+        "firstFrameMs": 418.4397,
+        "firstContentMs": 635.8387,
+        "metrics": {
+          "frameCpuMs": {
+            "n": 1815,
+            "p50": 29.579,
+            "p95": 39.509,
+            "p99": 44.333,
+            "max": 53.009,
+            "mean": 30.471
+          },
+          "frameIntervalMs": {
+            "n": 1814,
+            "p50": 33.007,
+            "p95": 43.981,
+            "p99": 50.001,
+            "max": 191.599,
+            "mean": 34.121
+          },
+          "framesOver16ms": 1815,
+          "slowFrames": [
+            [
+              0,
+              41.0
+            ],
+            [
+              1,
+              42.0
+            ],
+            [
+              2,
+              38.0
+            ],
+            [
+              3,
+              40.0
+            ],
+            [
+              4,
+              38.0
+            ],
+            [
+              5,
+              34.0
+            ],
+            [
+              6,
+              33.0
+            ],
+            [
+              7,
+              31.0
+            ],
+            [
+              8,
+              31.0
+            ],
+            [
+              9,
+              31.0
+            ]
+          ],
+          "processCpuMs": 62375.0,
+          "viewport": [
+            1100.0,
+            745.0
+          ],
+          "steps": 1815,
+          "seconds": 61.9279114,
+          "stepPx": 40.0,
+          "rowsRendered": 1,
+          "rows": 1,
+          "endPosition": [
+            0,
+            0.0
+          ]
+        },
+        "after": {
+          "privateWorkingSetMB": 76.4,
+          "privateBytesMB": 133.2,
+          "workingSetMB": 118.5,
+          "threads": 110,
+          "handles": 724
+        }
+      }
+    ],
+    "bigChunked": [
+      {
+        "firstFrameMs": 456.4971,
+        "firstContentMs": 461.3793,
+        "metrics": {
+          "frameCpuMs": {
+            "n": 2282,
+            "p50": 0.76,
+            "p95": 1.439,
+            "p99": 1.986,
+            "max": 5.647,
+            "mean": 0.829
+          },
+          "frameIntervalMs": {
+            "n": 2281,
+            "p50": 3.363,
+            "p95": 6.45,
+            "p99": 7.679,
+            "max": 18.077,
+            "mean": 3.601
+          },
+          "framesOver16ms": 0,
+          "slowFrames": [],
+          "processCpuMs": 3187.5,
+          "viewport": [
+            1100.0,
+            745.0
+          ],
+          "steps": 2282,
+          "seconds": 8.2166247,
+          "stepPx": 40.0,
+          "rowsRendered": 780,
+          "rows": 780,
+          "endPosition": [
+            0,
+            0.0
+          ]
+        },
+        "after": {
+          "privateWorkingSetMB": 49.8,
+          "privateBytesMB": 104.6,
+          "workingSetMB": 91.8,
+          "threads": 114,
+          "handles": 731
+        }
+      },
+      {
+        "firstFrameMs": 418.1983,
+        "firstContentMs": 422.6463,
+        "metrics": {
+          "frameCpuMs": {
+            "n": 2282,
+            "p50": 0.931,
+            "p95": 1.664,
+            "p99": 2.126,
+            "max": 5.315,
+            "mean": 1.005
+          },
+          "frameIntervalMs": {
+            "n": 2281,
+            "p50": 3.494,
+            "p95": 6.327,
+            "p99": 7.512,
+            "max": 15.825,
+            "mean": 3.694
+          },
+          "framesOver16ms": 0,
+          "slowFrames": [],
+          "processCpuMs": 3812.5,
+          "viewport": [
+            1100.0,
+            745.0
+          ],
+          "steps": 2282,
+          "seconds": 8.4332403,
+          "stepPx": 40.0,
+          "rowsRendered": 780,
+          "rows": 780,
+          "endPosition": [
+            0,
+            0.0
+          ]
+        },
+        "after": {
+          "privateWorkingSetMB": 50.4,
+          "privateBytesMB": 105.3,
+          "workingSetMB": 92.5,
+          "threads": 114,
+          "handles": 733
+        }
+      },
+      {
+        "firstFrameMs": 378.2482,
+        "firstContentMs": 383.746,
+        "metrics": {
+          "frameCpuMs": {
+            "n": 2282,
+            "p50": 0.913,
+            "p95": 1.634,
+            "p99": 2.064,
+            "max": 5.399,
+            "mean": 0.972
+          },
+          "frameIntervalMs": {
+            "n": 2281,
+            "p50": 3.31,
+            "p95": 6.03,
+            "p99": 6.912,
+            "max": 9.808,
+            "mean": 3.47
+          },
+          "framesOver16ms": 0,
+          "slowFrames": [],
+          "processCpuMs": 3281.25,
+          "viewport": [
+            1100.0,
+            745.0
+          ],
+          "steps": 2282,
+          "seconds": 7.9171701,
+          "stepPx": 40.0,
+          "rowsRendered": 780,
+          "rows": 780,
+          "endPosition": [
+            0,
+            0.0
+          ]
+        },
+        "after": {
+          "privateWorkingSetMB": 50.0,
+          "privateBytesMB": 105.1,
+          "workingSetMB": 91.8,
+          "threads": 114,
+          "handles": 733
+        }
+      }
+    ]
+  }
+}
