@@ -1,0 +1,303 @@
+{
+  "schema": 1,
+  "label": "after-desktop",
+  "commit": "c61d758",
+  "binary": {
+    "name": "verre-desktop.exe",
+    "kind": "desktop",
+    "bytes": 15285760,
+    "sha256": "4e51b87cf58ed9d3e2dc1b505efd2c5c2a224d47739791df09ed0256463f403e"
+  },
+  "machine": {
+    "os": "Microsoft Windows 10.0.26300",
+    "cpu": "AMD Ryzen 9 9955HX 16-Core Processor",
+    "cores": 16,
+    "logicalProcessors": 32,
+    "ramBytes": 33485856768
+  },
+  "startedAt": "2026-12-27T12:07:37.7467078Z",
+  "settings": {
+    "samples": 5,
+    "idleSeconds": 120,
+    "closedWaitSeconds": 150,
+    "seeded": true
+  },
+  "phases": {
+    "warm": {
+      "summary": {
+        "threads": 19,
+        "privateBytes": 62627840,
+        "privateWorkingSet": 57450496,
+        "workingSet": 113709056,
+        "handles": 408,
+        "windowSeconds": 120.0,
+        "cpuSeconds": 1.109,
+        "cpuPercentOfOneCore": 0.924,
+        "readBytesPerSecond": 228060,
+        "contextSwitchesPerSecond": 48.6,
+        "children": [
+          "msedgewebview2.exe",
+          "msedgewebview2.exe",
+          "msedgewebview2.exe",
+          "msedgewebview2.exe",
+          "msedgewebview2.exe",
+          "msedgewebview2.exe"
+        ],
+        "childPrivateBytes": 205971456
+      },
+      "threadNames": {
+        "main": 1,
+        "tokio-rt-worker": 4,
+        "(unnamed)": 9,
+        "MojoThread": 1,
+        "notify-rs windows loop": 1
+      },
+      "switchesPerSecondByThread": {
+        "main": 8.4,
+        "tokio-rt-worker": 8.9,
+        "(unnamed)": 21.1,
+        "MojoThread": 0.1,
+        "notify-rs windows loop": 10.0
+      },
+      "memoryMap": {
+        "stackCommit": 864256,
+        "privateOtherCommit": 58245120,
+        "mappedCommit": 316874752,
+        "imageCommit": 158515200
+      },
+      "samples": [
+        {
+          "at": "2026-12-27T12:08:12.6902614Z",
+          "cpuSeconds": 3.047,
+          "readBytes": 709573951,
+          "writeBytes": 9760715,
+          "threads": 19,
+          "privateBytes": 62910464,
+          "privateWorkingSet": 57139200,
+          "workingSet": 113336320,
+          "handles": 408,
+          "contextSwitches": 3642,
+          "children": [
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 58,
+              "privateBytes": 66392064
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 12,
+              "privateBytes": 3715072
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 118,
+              "privateBytes": 93618176
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 24,
+              "privateBytes": 11771904
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 11,
+              "privateBytes": 7544832
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 26,
+              "privateBytes": 21209088
+            }
+          ]
+        },
+        {
+          "at": "2026-12-27T12:08:42.4457128Z",
+          "cpuSeconds": 3.484,
+          "readBytes": 721835681,
+          "writeBytes": 9760715,
+          "threads": 19,
+          "privateBytes": 60502016,
+          "privateWorkingSet": 57450496,
+          "workingSet": 113709056,
+          "handles": 411,
+          "contextSwitches": 5285,
+          "children": [
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 58,
+              "privateBytes": 65138688
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 11,
+              "privateBytes": 3391488
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 118,
+              "privateBytes": 94748672
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 24,
+              "privateBytes": 11784192
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 10,
+              "privateBytes": 7450624
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 27,
+              "privateBytes": 21692416
+            }
+          ]
+        },
+        {
+          "at": "2026-12-27T12:09:13.1709752Z",
+          "cpuSeconds": 3.609,
+          "readBytes": 723275404,
+          "writeBytes": 9760715,
+          "threads": 16,
+          "privateBytes": 60547072,
+          "privateWorkingSet": 57413632,
+          "workingSet": 113692672,
+          "handles": 408,
+          "contextSwitches": 6575,
+          "children": [
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 56,
+              "privateBytes": 64987136
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 11,
+              "privateBytes": 3391488
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 118,
+              "privateBytes": 94748672
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 24,
+              "privateBytes": 11546624
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 10,
+              "privateBytes": 7450624
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 27,
+              "privateBytes": 21692416
+            }
+          ]
+        },
+        {
+          "at": "2026-12-27T12:09:42.8977771Z",
+          "cpuSeconds": 3.953,
+          "readBytes": 735571435,
+          "writeBytes": 9760715,
+          "threads": 19,
+          "privateBytes": 62681088,
+          "privateWorkingSet": 58867712,
+          "workingSet": 115146752,
+          "handles": 411,
+          "contextSwitches": 8159,
+          "children": [
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 56,
+              "privateBytes": 66076672
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 11,
+              "privateBytes": 3391488
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 119,
+              "privateBytes": 93757440
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 23,
+              "privateBytes": 12808192
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 10,
+              "privateBytes": 7450624
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 27,
+              "privateBytes": 21114880
+            }
+          ]
+        },
+        {
+          "at": "2026-12-27T12:10:12.6572130Z",
+          "cpuSeconds": 4.156,
+          "readBytes": 736941095,
+          "writeBytes": 9760715,
+          "threads": 16,
+          "privateBytes": 62627840,
+          "privateWorkingSet": 58839040,
+          "workingSet": 115142656,
+          "handles": 408,
+          "contextSwitches": 9405,
+          "children": [
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 54,
+              "privateBytes": 67887104
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 9,
+              "privateBytes": 3284992
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 118,
+              "privateBytes": 93716480
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 23,
+              "privateBytes": 12517376
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 10,
+              "privateBytes": 7450624
+            },
+            {
+              "name": "msedgewebview2.exe",
+              "threads": 27,
+              "privateBytes": 21114880
+            }
+          ]
+        }
+      ],
+      "settle": {
+        "settled": true,
+        "seconds": 32.0,
+        "cpuSeconds": 3.047,
+        "indexLog": [
+          "History antigravity: 264 sessions, 5 transcripts indexed, 0 failed (1.10s)"
+        ]
+      },
+      "indexBytes": 193261568
+    }
+  },
+  "survivors": [],
+  "finishedAt": "2026-12-27T12:10:16.3549197Z"
+}

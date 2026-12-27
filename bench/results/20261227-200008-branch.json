@@ -1,0 +1,517 @@
+{
+  "schema": 1,
+  "label": "branch",
+  "commit": "eaeb464",
+  "binary": {
+    "name": "verre.exe",
+    "kind": "serve",
+    "bytes": 10283520,
+    "sha256": "a0bd0d6cb18ae1d8ed7140e9819a83443a759bda0b798c1635b23b334d675d46"
+  },
+  "machine": {
+    "os": "Microsoft Windows 10.0.26300",
+    "cpu": "AMD Ryzen 9 9955HX 16-Core Processor",
+    "cores": 16,
+    "logicalProcessors": 32,
+    "ramBytes": 33485856768
+  },
+  "startedAt": "2026-12-27T11:52:18.8472065Z",
+  "settings": {
+    "samples": 5,
+    "idleSeconds": 120,
+    "closedWaitSeconds": 150,
+    "seeded": true
+  },
+  "phases": {
+    "warm": {
+      "summary": {
+        "threads": 58,
+        "privateBytes": 24133632,
+        "privateWorkingSet": 20922368,
+        "workingSet": 32731136,
+        "handles": 210,
+        "windowSeconds": 119.7,
+        "cpuSeconds": 0.719,
+        "cpuPercentOfOneCore": 0.599,
+        "readBytesPerSecond": 181250,
+        "contextSwitchesPerSecond": 242.4,
+        "children": [
+          "conhost.exe"
+        ],
+        "childPrivateBytes": 1736704
+      },
+      "threadNames": {
+        "tokio-rt-worker": 32,
+        "main": 1,
+        "notify-rs windows loop": 25
+      },
+      "switchesPerSecondByThread": {
+        "tokio-rt-worker": 11.7,
+        "main": 0.0,
+        "notify-rs windows loop": 230.8
+      },
+      "memoryMap": {
+        "stackCommit": 2314240,
+        "privateOtherCommit": 21770240,
+        "mappedCommit": 5234688,
+        "imageCommit": 39604224
+      },
+      "samples": [
+        {
+          "at": "2026-12-27T11:52:53.9282498Z",
+          "cpuSeconds": 3.219,
+          "readBytes": 680732197,
+          "writeBytes": 9729954,
+          "threads": 58,
+          "privateBytes": 23003136,
+          "privateWorkingSet": 19755008,
+          "workingSet": 31526912,
+          "handles": 210,
+          "contextSwitches": 12008,
+          "children": [
+            {
+              "name": "conhost.exe",
+              "threads": 4,
+              "privateBytes": 1773568
+            }
+          ]
+        },
+        {
+          "at": "2026-12-27T11:53:23.6416940Z",
+          "cpuSeconds": 3.578,
+          "readBytes": 691578467,
+          "writeBytes": 9729954,
+          "threads": 59,
+          "privateBytes": 24133632,
+          "privateWorkingSet": 20922368,
+          "workingSet": 32731136,
+          "handles": 211,
+          "contextSwitches": 19434,
+          "children": [
+            {
+              "name": "conhost.exe",
+              "threads": 3,
+              "privateBytes": 1736704
+            }
+          ]
+        },
+        {
+          "at": "2026-12-27T11:53:54.3119983Z",
+          "cpuSeconds": 3.641,
+          "readBytes": 691578467,
+          "writeBytes": 9729954,
+          "threads": 58,
+          "privateBytes": 24129536,
+          "privateWorkingSet": 20918272,
+          "workingSet": 32731136,
+          "handles": 210,
+          "contextSwitches": 26692,
+          "children": [
+            {
+              "name": "conhost.exe",
+              "threads": 3,
+              "privateBytes": 1736704
+            }
+          ]
+        },
+        {
+          "at": "2026-12-27T11:54:23.9741057Z",
+          "cpuSeconds": 3.906,
+          "readBytes": 702482181,
+          "writeBytes": 9729954,
+          "threads": 59,
+          "privateBytes": 25554944,
+          "privateWorkingSet": 21860352,
+          "workingSet": 33673216,
+          "handles": 211,
+          "contextSwitches": 34097,
+          "children": [
+            {
+              "name": "conhost.exe",
+              "threads": 3,
+              "privateBytes": 1736704
+            }
+          ]
+        },
+        {
+          "at": "2026-12-27T11:54:53.6226436Z",
+          "cpuSeconds": 3.938,
+          "readBytes": 702482181,
+          "writeBytes": 9729954,
+          "threads": 58,
+          "privateBytes": 25497600,
+          "privateWorkingSet": 21831680,
+          "workingSet": 33644544,
+          "handles": 210,
+          "contextSwitches": 41101,
+          "children": [
+            {
+              "name": "conhost.exe",
+              "threads": 3,
+              "privateBytes": 1736704
+            }
+          ]
+        }
+      ],
+      "settle": {
+        "settled": true,
+        "seconds": 32.0,
+        "cpuSeconds": 3.219,
+        "indexLog": [
+          "History antigravity: 264 sessions, 5 transcripts indexed, 0 failed (1.21s)"
+        ]
+      },
+      "indexBytes": 193261568
+    },
+    "connected": {
+      "summary": {
+        "threads": 63,
+        "privateBytes": 180207616,
+        "privateWorkingSet": 173797376,
+        "workingSet": 186806272,
+        "handles": 235,
+        "windowSeconds": 30.2,
+        "cpuSeconds": 5.312,
+        "cpuPercentOfOneCore": 17.707,
+        "readBytesPerSecond": 37125263,
+        "contextSwitchesPerSecond": 1853.7,
+        "children": [
+          "conhost.exe",
+          "kiro-cli.exe",
+          "conhost.exe",
+          "node.exe"
+        ],
+        "childPrivateBytes": 309280768
+      },
+      "threadNames": {
+        "tokio-rt-worker": 37,
+        "main": 1,
+        "notify-rs windows loop": 25
+      },
+      "switchesPerSecondByThread": {
+        "tokio-rt-worker": 1620.9,
+        "main": 0.0,
+        "notify-rs windows loop": 232.8
+      },
+      "memoryMap": {
+        "stackCommit": 2977792,
+        "privateOtherCommit": 175849472,
+        "mappedCommit": 5234688,
+        "imageCommit": 39604224
+      },
+      "samples": [
+        {
+          "at": "2026-12-27T11:55:06.0464796Z",
+          "cpuSeconds": 12.25,
+          "readBytes": 3058532427,
+          "writeBytes": 15918906,
+          "threads": 63,
+          "privateBytes": 171855872,
+          "privateWorkingSet": 163958784,
+          "workingSet": 177033216,
+          "handles": 233,
+          "contextSwitches": 79294,
+          "children": [
+            {
+              "name": "conhost.exe",
+              "threads": 3,
+              "privateBytes": 1736704
+            },
+            {
+              "name": "kiro-cli.exe",
+              "threads": 102,
+              "privateBytes": 74825728
+            },
+            {
+              "name": "conhost.exe",
+              "threads": 2,
+              "privateBytes": 1245184
+            },
+            {
+              "name": "node.exe",
+              "threads": 18,
+              "privateBytes": 378728448
+            }
+          ]
+        },
+        {
+          "at": "2026-12-27T11:55:13.8188443Z",
+          "cpuSeconds": 17.125,
+          "readBytes": 4161433938,
+          "writeBytes": 23388705,
+          "threads": 63,
+          "privateBytes": 180207616,
+          "privateWorkingSet": 173797376,
+          "workingSet": 186806272,
+          "handles": 235,
+          "contextSwitches": 129059,
+          "children": [
+            {
+              "name": "conhost.exe",
+              "threads": 3,
+              "privateBytes": 1736704
+            },
+            {
+              "name": "kiro-cli.exe",
+              "threads": 102,
+              "privateBytes": 82255872
+            },
+            {
+              "name": "conhost.exe",
+              "threads": 2,
+              "privateBytes": 1245184
+            },
+            {
+              "name": "node.exe",
+              "threads": 18,
+              "privateBytes": 444747776
+            }
+          ]
+        },
+        {
+          "at": "2026-12-27T11:55:20.6583068Z",
+          "cpuSeconds": 17.125,
+          "readBytes": 4161433938,
+          "writeBytes": 23388705,
+          "threads": 63,
+          "privateBytes": 180207616,
+          "privateWorkingSet": 173797376,
+          "workingSet": 186806272,
+          "handles": 235,
+          "contextSwitches": 130733,
+          "children": [
+            {
+              "name": "conhost.exe",
+              "threads": 3,
+              "privateBytes": 1736704
+            },
+            {
+              "name": "kiro-cli.exe",
+              "threads": 102,
+              "privateBytes": 82255872
+            },
+            {
+              "name": "conhost.exe",
+              "threads": 2,
+              "privateBytes": 1245184
+            },
+            {
+              "name": "node.exe",
+              "threads": 18,
+              "privateBytes": 445673472
+            }
+          ]
+        },
+        {
+          "at": "2026-12-27T11:55:28.4364852Z",
+          "cpuSeconds": 17.5,
+          "readBytes": 4172290323,
+          "writeBytes": 23388705,
+          "threads": 63,
+          "privateBytes": 180731904,
+          "privateWorkingSet": 174415872,
+          "workingSet": 187424768,
+          "handles": 235,
+          "contextSwitches": 132955,
+          "children": [
+            {
+              "name": "conhost.exe",
+              "threads": 3,
+              "privateBytes": 1736704
+            },
+            {
+              "name": "kiro-cli.exe",
+              "threads": 94,
+              "privateBytes": 80883712
+            },
+            {
+              "name": "conhost.exe",
+              "threads": 2,
+              "privateBytes": 1245184
+            },
+            {
+              "name": "node.exe",
+              "threads": 18,
+              "privateBytes": 247156736
+            }
+          ]
+        },
+        {
+          "at": "2026-12-27T11:55:36.2765490Z",
+          "cpuSeconds": 17.562,
+          "readBytes": 4172290323,
+          "writeBytes": 23388705,
+          "threads": 63,
+          "privateBytes": 180731904,
+          "privateWorkingSet": 174415872,
+          "workingSet": 187424768,
+          "handles": 235,
+          "contextSwitches": 134905,
+          "children": [
+            {
+              "name": "conhost.exe",
+              "threads": 3,
+              "privateBytes": 1736704
+            },
+            {
+              "name": "kiro-cli.exe",
+              "threads": 94,
+              "privateBytes": 80883712
+            },
+            {
+              "name": "conhost.exe",
+              "threads": 2,
+              "privateBytes": 1245184
+            },
+            {
+              "name": "node.exe",
+              "threads": 18,
+              "privateBytes": 225415168
+            }
+          ]
+        }
+      ],
+      "opened": {
+        "listedThreads": 673,
+        "agentId": "claude",
+        "transcriptBytes": 160128001,
+        "items": 2142,
+        "listSeconds": 0.16,
+        "openSeconds": 0.64
+      }
+    },
+    "closed": {
+      "summary": {
+        "threads": 63,
+        "privateBytes": 153022464,
+        "privateWorkingSet": 144928768,
+        "workingSet": 158048256,
+        "handles": 229,
+        "windowSeconds": 119.8,
+        "cpuSeconds": 1.203,
+        "cpuPercentOfOneCore": 1.003,
+        "readBytesPerSecond": 183262,
+        "contextSwitchesPerSecond": 250.4,
+        "children": [
+          "conhost.exe"
+        ],
+        "childPrivateBytes": 1736704
+      },
+      "threadNames": {
+        "tokio-rt-worker": 37,
+        "main": 1,
+        "notify-rs windows loop": 25
+      },
+      "switchesPerSecondByThread": {
+        "tokio-rt-worker": 19.3,
+        "main": 0.0,
+        "notify-rs windows loop": 231.1
+      },
+      "memoryMap": {
+        "stackCommit": 2981888,
+        "privateOtherCommit": 148258816,
+        "mappedCommit": 5234688,
+        "imageCommit": 39604224
+      },
+      "samples": [
+        {
+          "at": "2026-12-27T11:58:07.0413925Z",
+          "cpuSeconds": 18.531,
+          "readBytes": 4193929365,
+          "writeBytes": 23388705,
+          "threads": 65,
+          "privateBytes": 153014272,
+          "privateWorkingSet": 144867328,
+          "workingSet": 157986816,
+          "handles": 229,
+          "contextSwitches": 172500,
+          "children": [
+            {
+              "name": "conhost.exe",
+              "threads": 6,
+              "privateBytes": 1855488
+            }
+          ]
+        },
+        {
+          "at": "2026-12-27T11:58:36.7188704Z",
+          "cpuSeconds": 19.016,
+          "readBytes": 4204748886,
+          "writeBytes": 23388705,
+          "threads": 65,
+          "privateBytes": 153022464,
+          "privateWorkingSet": 144928768,
+          "workingSet": 158048256,
+          "handles": 229,
+          "contextSwitches": 180028,
+          "children": [
+            {
+              "name": "conhost.exe",
+              "threads": 6,
+              "privateBytes": 1855488
+            }
+          ]
+        },
+        {
+          "at": "2026-12-27T11:59:07.4754704Z",
+          "cpuSeconds": 19.094,
+          "readBytes": 4204748886,
+          "writeBytes": 23388705,
+          "threads": 63,
+          "privateBytes": 152952832,
+          "privateWorkingSet": 144887808,
+          "workingSet": 158007296,
+          "handles": 229,
+          "contextSwitches": 187689,
+          "children": [
+            {
+              "name": "conhost.exe",
+              "threads": 3,
+              "privateBytes": 1736704
+            }
+          ]
+        },
+        {
+          "at": "2026-12-27T11:59:37.1857171Z",
+          "cpuSeconds": 19.484,
+          "readBytes": 4215920763,
+          "writeBytes": 23388705,
+          "threads": 63,
+          "privateBytes": 153145344,
+          "privateWorkingSet": 145080320,
+          "workingSet": 158199808,
+          "handles": 229,
+          "contextSwitches": 195245,
+          "children": [
+            {
+              "name": "conhost.exe",
+              "threads": 3,
+              "privateBytes": 1736704
+            }
+          ]
+        },
+        {
+          "at": "2026-12-27T12:00:06.8684076Z",
+          "cpuSeconds": 19.734,
+          "readBytes": 4215920763,
+          "writeBytes": 23388705,
+          "threads": 63,
+          "privateBytes": 153145344,
+          "privateWorkingSet": 145080320,
+          "workingSet": 158199808,
+          "handles": 229,
+          "contextSwitches": 202544,
+          "children": [
+            {
+              "name": "conhost.exe",
+              "threads": 3,
+              "privateBytes": 1736704
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "survivors": [],
+  "finishedAt": "2026-12-27T12:00:08.7801415Z"
+}

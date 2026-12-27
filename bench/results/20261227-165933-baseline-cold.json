@@ -1,0 +1,181 @@
+{
+  "schema": 1,
+  "label": "baseline-cold",
+  "commit": "9633b22",
+  "binary": {
+    "name": "verre.exe",
+    "kind": "serve",
+    "bytes": 10088448,
+    "sha256": "47db4cc3693bd41bbec74bb86fe0f84e5d7c5990368872504b3257ccbae0b29f"
+  },
+  "machine": {
+    "os": "Microsoft Windows 10.0.26300",
+    "cpu": "AMD Ryzen 9 9955HX 16-Core Processor",
+    "cores": 16,
+    "logicalProcessors": 32,
+    "ramBytes": 33485856768
+  },
+  "startedAt": "2026-12-27T08:36:17.9002186Z",
+  "settings": {
+    "samples": 5,
+    "idleSeconds": 120,
+    "seeded": false
+  },
+  "phases": {
+    "cold": {
+      "summary": {
+        "threads": 58,
+        "privateBytes": 69771264,
+        "privateWorkingSet": 64557056,
+        "workingSet": 77672448,
+        "handles": 217,
+        "windowSeconds": 119.7,
+        "cpuSeconds": 0.563,
+        "cpuPercentOfOneCore": 0.469,
+        "contextSwitchesPerSecond": 246.0,
+        "readBytesPerSecond": 119577,
+        "children": [
+          "conhost.exe"
+        ],
+        "childPrivateBytes": 1736704
+      },
+      "threadNames": {
+        "main": 1,
+        "tokio-rt-worker": 32,
+        "notify-rs windows loop": 25
+      },
+      "memoryMap": {
+        "stackCommit": 2387968,
+        "privateOtherCommit": 65515520,
+        "mappedCommit": 5300224,
+        "imageCommit": 40071168
+      },
+      "samples": [
+        {
+          "at": "2026-12-27T08:57:32.1013784Z",
+          "cpuSeconds": 1170.984,
+          "readBytes": 476243768214,
+          "writeBytes": 954336465,
+          "threads": 59,
+          "privateBytes": 69713920,
+          "privateWorkingSet": 64446464,
+          "workingSet": 77561856,
+          "handles": 218,
+          "contextSwitches": 330141,
+          "children": [
+            {
+              "name": "conhost.exe",
+              "threads": 3,
+              "privateBytes": 1736704
+            }
+          ]
+        },
+        {
+          "at": "2026-12-27T08:58:01.7903502Z",
+          "cpuSeconds": 1171.109,
+          "readBytes": 476246949730,
+          "writeBytes": 954336465,
+          "threads": 58,
+          "privateBytes": 69771264,
+          "privateWorkingSet": 64421888,
+          "workingSet": 77537280,
+          "handles": 217,
+          "contextSwitches": 337374,
+          "children": [
+            {
+              "name": "conhost.exe",
+              "threads": 3,
+              "privateBytes": 1736704
+            }
+          ]
+        },
+        {
+          "at": "2026-12-27T08:58:32.4996930Z",
+          "cpuSeconds": 1171.344,
+          "readBytes": 476254952379,
+          "writeBytes": 954336465,
+          "threads": 59,
+          "privateBytes": 69824512,
+          "privateWorkingSet": 64581632,
+          "workingSet": 77697024,
+          "handles": 218,
+          "contextSwitches": 345088,
+          "children": [
+            {
+              "name": "conhost.exe",
+              "threads": 3,
+              "privateBytes": 1736704
+            }
+          ]
+        },
+        {
+          "at": "2026-12-27T08:59:02.1675701Z",
+          "cpuSeconds": 1171.453,
+          "readBytes": 476258117511,
+          "writeBytes": 954336465,
+          "threads": 58,
+          "privateBytes": 69771264,
+          "privateWorkingSet": 64557056,
+          "workingSet": 77672448,
+          "handles": 217,
+          "contextSwitches": 352351,
+          "children": [
+            {
+              "name": "conhost.exe",
+              "threads": 3,
+              "privateBytes": 1736704
+            }
+          ]
+        },
+        {
+          "at": "2026-12-27T08:59:31.7734797Z",
+          "cpuSeconds": 1171.547,
+          "readBytes": 476258117511,
+          "writeBytes": 954336465,
+          "threads": 58,
+          "privateBytes": 69771264,
+          "privateWorkingSet": 64557056,
+          "workingSet": 77672448,
+          "handles": 217,
+          "contextSwitches": 359662,
+          "children": [
+            {
+              "name": "conhost.exe",
+              "threads": 3,
+              "privateBytes": 1736704
+            }
+          ]
+        }
+      ],
+      "settle": {
+        "settled": true,
+        "seconds": 1273.0,
+        "cpuSeconds": 1170.984,
+        "indexLog": [
+          "History deepseek: 1 sessions, 1 transcripts indexed, 0 failed (54.75ms)",
+          "History devin: 82 sessions, 5 transcripts indexed, 0 failed (256.75ms)",
+          "History antigravity: 260 sessions, 10 transcripts indexed, 0 failed (877.52ms)",
+          "History antigravity: 260 sessions, 1 transcripts indexed, 0 failed (4.25s)",
+          "History antigravity: 260 sessions, 1 transcripts indexed, 0 failed (7.59s)",
+          "History antigravity: 260 sessions, 1 transcripts indexed, 0 failed (9.44s)",
+          "History antigravity: 260 sessions, 1 transcripts indexed, 0 failed (8.18s)",
+          "History claude: 203 sessions, 10 transcripts indexed, 0 failed (1.13s)",
+          "History antigravity: 260 sessions, 1 transcripts indexed, 0 failed (77.92ms)",
+          "History antigravity: 260 sessions, 1 transcripts indexed, 0 failed (306.63ms)",
+          "History antigravity: 260 sessions, 1 transcripts indexed, 0 failed (4.57s)",
+          "History antigravity: 260 sessions, 1 transcripts indexed, 0 failed (6.82s)",
+          "History antigravity: 260 sessions, 1 transcripts indexed, 0 failed (85.78ms)",
+          "History antigravity: 260 sessions, 1 transcripts indexed, 0 failed (7.01s)",
+          "History antigravity: 260 sessions, 1 transcripts indexed, 0 failed (2.42s)",
+          "History antigravity: 260 sessions, 1 transcripts indexed, 0 failed (5.72s)",
+          "History antigravity: 261 sessions, 1 transcripts indexed, 0 failed (4.92s)",
+          "History antigravity: 261 sessions, 1 transcripts indexed, 0 failed (4.07s)",
+          "History codex: 633 sessions, 12 transcripts indexed, 0 failed (2.34s)"
+        ]
+      },
+      "indexBytes": 192155648
+    }
+  },
+  "survivors": [],
+  "finishedAt": "2026-12-27T08:59:33.6679433Z"
+}
