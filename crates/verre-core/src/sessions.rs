@@ -93,6 +93,8 @@ struct Timeline {
     raw_saved_at: Option<Instant>,
     /// Since when no client or task has held the thread, and the size its items had then.
     unviewed: Option<(tokio::time::Instant, u64, usize)>,
+    /// Loaded from a history the agent keeps on disk, so reading it again starts no process.
+    from_disk: bool,
     status: ThreadStatus,
     /// Requests the agent waits on.
     pending: HashMap<String, usize>,
@@ -474,6 +476,7 @@ impl Core {
             .await?;
         let (cached, _) = self.cached_thread_options(&summary);
         let mut state = Timeline::new(summary);
+        state.from_disk = registry.history_paths.contains_key(agent_id);
         state.options = cached.options;
         state.commands = cached.commands;
         state.set_children(self.store.children(id)?);
@@ -2661,6 +2664,7 @@ impl Timeline {
             last_access: Instant::now(),
             raw_saved_at: None,
             unviewed: None,
+            from_disk: false,
             pending: HashMap::new(),
             auto_denials: HashMap::new(),
             questions: HashMap::new(),
@@ -2698,10 +2702,12 @@ impl Timeline {
         }
     }
 
-    /// Whether reading the history again gives back everything this thread holds. Delivery
-    /// receipts, what a session streamed and state not yet saved exist only here.
+    /// Whether reading the history again gives back everything this thread holds, without
+    /// starting an agent. Delivery receipts, what a session streamed and state not yet saved exist
+    /// only here.
     fn replaceable(&self) -> bool {
-        self.generation == 0
+        self.from_disk
+            && self.generation == 0
             && self.accepted_sends.is_empty()
             && self.side_questions == 0
             && !self.history_reload_needed
@@ -3981,6 +3987,7 @@ mod tests {
 
     fn viewed(core: &Arc<Core>, id: &str, bytes: usize) -> Arc<Thread> {
         let mut state = Timeline::new(new_summary("codex", id, id.into(), None));
+        state.from_disk = true;
         state.item(user("message", None, &"x".repeat(bytes)));
         core.sessions.insert(Arc::new(Thread::new(core, state)))
     }
@@ -4010,6 +4017,9 @@ mod tests {
         let released = viewed(&core, "released", DORMANT_BYTES);
         released.state.lock().unwrap().generation = 1;
         drop(released);
+        let replayed = viewed(&core, "replayed", DORMANT_BYTES);
+        replayed.state.lock().unwrap().from_disk = false;
+        drop(replayed);
         let kept = |id: &str| core.sessions.get(&format!("codex:{id}")).is_some();
 
         core.sessions.maintenance(None).await;
@@ -4024,6 +4034,7 @@ mod tests {
             kept("released"),
             "only this copy holds what a session streamed"
         );
+        assert!(kept("replayed"), "reading it again would start its agent");
 
         drop(open);
         after_grace(&core).await;
