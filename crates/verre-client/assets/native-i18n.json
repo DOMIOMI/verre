@@ -1,0 +1,42 @@
+{
+  "en": {
+    "native.quit": "Quit",
+    "native.quitBody": "Sessions or background processes are still running. Quitting stops them.",
+    "native.startFailed": "Verre could not start"
+  },
+  "zh": {
+    "native.quit": "退出",
+    "native.quitBody": "还有会话或后台进程在运行，退出会停止它们。",
+    "native.startFailed": "Verre 无法启动"
+  },
+  "zh-Hant": {
+    "native.quit": "結束",
+    "native.quitBody": "仍有工作階段或背景程序在執行，結束會停止它們。",
+    "native.startFailed": "Verre 無法啟動"
+  },
+  "ja": {
+    "native.quit": "終了",
+    "native.quitBody": "セッションまたはバックグラウンドプロセスがまだ実行中です。終了すると停止します。",
+    "native.startFailed": "Verre を起動できませんでした"
+  },
+  "ko": {
+    "native.quit": "종료",
+    "native.quitBody": "세션이나 백그라운드 프로세스가 아직 실행 중입니다. 종료하면 중지됩니다.",
+    "native.startFailed": "Verre를 시작할 수 없습니다"
+  },
+  "es": {
+    "native.quit": "Salir",
+    "native.quitBody": "Todavía hay sesiones o procesos en segundo plano en ejecución. Al salir se detendrán.",
+    "native.startFailed": "Verre no pudo iniciarse"
+  },
+  "de": {
+    "native.quit": "Beenden",
+    "native.quitBody": "Sitzungen oder Hintergrundprozesse laufen noch. Beim Beenden werden sie gestoppt.",
+    "native.startFailed": "Verre konnte nicht gestartet werden"
+  },
+  "fr": {
+    "native.quit": "Quitter",
+    "native.quitBody": "Des sessions ou des processus en arrière-plan sont encore en cours. Quitter les arrête.",
+    "native.startFailed": "Verre n’a pas pu démarrer"
+  }
+}

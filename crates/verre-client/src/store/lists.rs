@@ -1051,6 +1051,17 @@ impl Store {
         self.save_pref("projectExpanded", Value::Object(map), false);
     }
 
+    pub fn set_sidebar_group_open(&mut self, key: &str, open: bool) {
+        let mut map = self
+            .prefs
+            .get("sidebarGroupsOpen")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        map.insert(key.to_owned(), open.into());
+        self.save_pref("sidebarGroupsOpen", Value::Object(map), false);
+    }
+
     pub fn archive_project_threads(
         &mut self,
         path: &str,

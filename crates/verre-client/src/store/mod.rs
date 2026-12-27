@@ -30,7 +30,10 @@ use verre_proto::{
 };
 
 pub use actions::SideQuestion;
-pub use compose::{AttachmentSource, DraftNotice, Outgoing, SendKind, Stage, UploadError};
+pub use compose::{
+    new_draft_key as compose_key, AttachmentSource, DraftNotice, Outgoing, SendKind, Stage,
+    UploadError, Uploaded,
+};
 pub use lists::{compare_active, is_active_root};
 pub use new_thread::NewThread;
 

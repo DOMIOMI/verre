@@ -831,10 +831,10 @@ pub fn unobserved_before(items: &[Item], observed: bool) -> Option<u64> {
 pub fn stop_label(reason: StopReason) -> Option<&'static str> {
     match reason {
         StopReason::EndTurn => None,
-        StopReason::Cancelled => Some("turn.cancelled"),
-        StopReason::MaxTokens => Some("turn.max_tokens"),
-        StopReason::Refusal => Some("turn.refusal"),
-        StopReason::Error => Some("turn.error"),
+        StopReason::Cancelled => Some("item.stop.cancelled"),
+        StopReason::MaxTokens => Some("item.stop.max_tokens"),
+        StopReason::Refusal => Some("item.stop.refusal"),
+        StopReason::Error => Some("item.stop.error"),
     }
 }
 

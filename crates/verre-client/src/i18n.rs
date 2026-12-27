@@ -1,15 +1,25 @@
 //! The web UI's translations (`apps/web/src/i18n`), generated into JSON by
-//! `scripts/gen-native-assets.mjs`.
+//! `scripts/gen-native-assets.mjs`, plus the few messages only the native app says.
 
 use std::{collections::HashMap, sync::OnceLock};
 
 const SOURCE: &str = include_str!("../assets/i18n.json");
+const NATIVE: &str = include_str!("../assets/native-i18n.json");
 
 type Catalogue = HashMap<String, HashMap<String, String>>;
 
 fn catalogue() -> &'static Catalogue {
     static CATALOGUE: OnceLock<Catalogue> = OnceLock::new();
-    CATALOGUE.get_or_init(|| serde_json::from_str(SOURCE).expect("the translations are valid JSON"))
+    CATALOGUE.get_or_init(|| {
+        let parse = |source| -> Catalogue {
+            serde_json::from_str(source).expect("the translations are valid JSON")
+        };
+        let mut catalogue = parse(SOURCE);
+        for (locale, messages) in parse(NATIVE) {
+            catalogue.entry(locale).or_default().extend(messages);
+        }
+        catalogue
+    })
 }
 
 /// The message for `key` in `locale`, else in English, else the key itself.
