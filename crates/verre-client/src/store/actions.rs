@@ -80,7 +80,7 @@ impl Store {
         if let Some(id) = self.route.thread().map(str::to_owned) {
             self.clear_unread(&id);
         }
-        self.touch();
+        self.touch_lists();
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -612,6 +612,7 @@ impl Store {
                 store.actions.worktrees.remove(&cwd);
                 if let Ok(worktrees) = result {
                     store.worktrees.insert(cwd, worktrees);
+                    store.touch_lists();
                 }
             },
         );

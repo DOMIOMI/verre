@@ -1,6 +1,7 @@
 //! The UI state of a Verre client, without any I/O: the rules of the web client
 //! (`apps/web/src/state`), driven by the frames of a core connection.
 
+pub mod composer;
 pub mod drafts;
 pub mod format;
 pub mod i18n;

@@ -154,7 +154,7 @@ impl Store {
         if unread_changed {
             self.save_unread();
         }
-        self.touch();
+        self.touch_lists();
     }
 
     fn notice_transitions(&mut self, threads: &[ThreadSummary]) {
@@ -236,6 +236,7 @@ impl Store {
         self.prefs.insert(key.to_owned(), value.clone());
         self.lists.prefs_pending.insert(key.to_owned(), value);
         self.reparse_prefs();
+        self.lists_revision += 1;
         if immediate {
             self.flush_prefs();
         } else if self.lists.prefs_loaded {
@@ -322,6 +323,7 @@ impl Store {
         unread.extend(std::mem::take(&mut self.unread));
         self.unread = unread;
         self.reparse_prefs();
+        self.lists_revision += 1;
         self.flush_prefs();
     }
 
@@ -376,6 +378,7 @@ impl Store {
             store.call_on::<Value>(Conn::Host, "settings.get", json!({}), move |store, host| {
                 if let Some(settings) = host.ok().and_then(|host| merge_settings(&device, host)) {
                     store.settings = Some(settings);
+                    store.touch_lists();
                 }
             });
         });
@@ -384,7 +387,7 @@ impl Store {
     pub fn set_settings(&mut self, settings: verre_proto::rpc::Settings) {
         self.device_settings = Some(settings.clone());
         self.settings = Some(settings);
-        self.touch();
+        self.touch_lists();
     }
 
     /// Applies a settings patch, each part on the core that owns it.
@@ -458,7 +461,10 @@ impl Store {
         let after_meta = meta.clone();
         self.call::<ProjectsResult>("projects.list", json!({}), move |store, result| {
             match result {
-                Ok(result) => store.projects = result.projects,
+                Ok(result) => {
+                    store.projects = result.projects;
+                    store.touch_lists();
+                }
                 Err(error) => after_meta.borrow_mut().1 = Some(error),
             }
             after_meta.borrow_mut().0 += 1;
@@ -536,7 +542,10 @@ impl Store {
             }
             store.agents_loading = false;
             match result {
-                Ok(result) => store.agents = result.agents,
+                Ok(result) => {
+                    store.agents = result.agents;
+                    store.touch_lists();
+                }
                 Err(error) => store.toast_error(error.message),
             }
         });
@@ -791,7 +800,7 @@ impl Store {
         if unread_changed {
             self.save_unread();
         }
-        self.touch();
+        self.touch_lists();
     }
 
     /// Next page of the flat, newest-first list.
@@ -811,6 +820,7 @@ impl Store {
             match result {
                 Ok(page) => {
                     store.threads_cursor = page.next_cursor;
+                    store.lists_revision += 1;
                     store.merge_summaries(page.threads);
                 }
                 Err(error) => store.toast_error(error.message),
@@ -837,6 +847,7 @@ impl Store {
             match result {
                 Ok(page) => {
                     store.project_cursors.insert(path, page.next_cursor);
+                    store.lists_revision += 1;
                     store.merge_summaries(page.threads);
                 }
                 Err(error) => store.toast_error(error.message),
@@ -976,6 +987,7 @@ impl Store {
                         .any(|known| known.path == project.path)
                     {
                         store.projects.push(project.clone());
+                        store.touch_lists();
                     }
                 }
                 then(store, result);
@@ -997,6 +1009,7 @@ impl Store {
                     match result {
                         Ok(result) => {
                             store.projects = result.projects;
+                            store.touch_lists();
                             let gone = !store.projects.iter().any(|project| project.path == path);
                             then(store, gone);
                         }
@@ -1018,6 +1031,7 @@ impl Store {
                 Ok(project) => {
                     if let Some(known) = store.projects.iter_mut().find(|p| p.path == path) {
                         *known = project;
+                        store.touch_lists();
                     }
                 }
                 Err(error) => store.toast_error(error.message),
@@ -1119,7 +1133,7 @@ impl Store {
             app.quick_chat_dirs = dirs;
         }
         self.storage = Some(storage);
-        self.touch();
+        self.touch_lists();
     }
 
     /// A status read that a change overtook is dropped, so the page never steps back.

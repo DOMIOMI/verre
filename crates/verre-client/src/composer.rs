@@ -1,0 +1,474 @@
+//! Composer rules: option labels and danger detection (`optionChoices.ts`), slash commands
+//! (`slashCommand.ts`, `Composer.tsx`), mention triggers and the send key.
+
+use std::{collections::HashMap, sync::OnceLock};
+
+use verre_proto::{ConfigCategory, ConfigChoice, ConfigOption, SlashCommand};
+
+use crate::{i18n, prefs::SendKey};
+
+const DANGER_TERMS: [&str; 15] = [
+    "bypass",
+    "yolo",
+    "danger",
+    "full-access",
+    "full_access",
+    "full access",
+    "unrestricted",
+    "autonomous",
+    "dontask",
+    "dont-ask",
+    "skip-permissions",
+    "skip_permissions",
+    "trust-all",
+    "allow-all",
+    "turbo",
+];
+
+/// Mirrors the core's danger rules so a mode that relaxes safeguards is flagged even when an
+/// agent did not mark it.
+pub fn is_danger(option: &ConfigOption, choice: &ConfigChoice) -> bool {
+    if choice.danger {
+        return true;
+    }
+    let key = format!("{} {}", option.id, option.name).to_lowercase();
+    let governs = option.category == ConfigCategory::Mode
+        || [
+            "mode",
+            "perm",
+            "approval",
+            "sandbox",
+            "autopilot",
+            "trust",
+            "safety",
+            "policy",
+        ]
+        .iter()
+        .any(|word| key.contains(word));
+    if !governs {
+        return false;
+    }
+    let texts = [&choice.value, &choice.name].map(|text| text.trim().to_lowercase());
+    if key.contains("approval") && texts[0] == "never" {
+        return true;
+    }
+    if key.contains("autopilot")
+        && texts
+            .iter()
+            .any(|text| matches!(text.as_str(), "on" | "true" | "enabled" | "always"))
+    {
+        return true;
+    }
+    texts
+        .iter()
+        .any(|text| DANGER_TERMS.iter().any(|term| text.contains(term)))
+}
+
+/// Some agents report a choice only by its id ("acceptEdits"). Show that id as words.
+fn readable(name: &str, value: &str) -> String {
+    let id = name == value
+        && name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if !id {
+        return name.to_owned();
+    }
+    let mut words = String::new();
+    let mut previous: Option<char> = None;
+    for c in name.chars() {
+        if c.is_ascii_uppercase()
+            && previous.is_some_and(|p| p.is_ascii_lowercase() || p.is_ascii_digit())
+        {
+            words.push(' ');
+        }
+        if c == '_' || c == '-' {
+            if !words.ends_with(' ') {
+                words.push(' ');
+            }
+        } else {
+            words.push(c);
+        }
+        previous = Some(c);
+    }
+    let words = words.to_lowercase();
+    let mut chars = words.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => words,
+    }
+}
+
+fn plain(text: &str) -> String {
+    text.to_lowercase()
+        .replace(['\'', '’'], "")
+        .split(|c: char| c == '-' || c == '_' || c.is_whitespace())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Settings arrive named in English. Common wording is shown in the user's language.
+pub fn option_text(locale: &str, text: &str) -> String {
+    static KNOWN: OnceLock<HashMap<String, String>> = OnceLock::new();
+    let known = KNOWN.get_or_init(|| {
+        i18n::keys()
+            .filter(|key| key.starts_with("option."))
+            .map(|key| (plain(i18n::lookup("en", key)), key.to_owned()))
+            .collect()
+    });
+    let translated = known
+        .get(&plain(text))
+        .map_or(text, |key| i18n::lookup(locale, key));
+    if translated.to_lowercase() == text.to_lowercase() {
+        text.to_owned()
+    } else {
+        translated.to_owned()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub value: String,
+    pub label: String,
+    pub description: Option<String>,
+    pub section: String,
+    pub danger: bool,
+}
+
+/// Choices as shown; a shared " · Provider" suffix becomes a group.
+pub fn choices(option: &ConfigOption, locale: &str) -> Vec<Choice> {
+    let suffix = |name: &str| {
+        name.rfind(" · ")
+            .filter(|&at| at + " · ".len() < name.len() && !name[at + " · ".len()..].contains('·'))
+    };
+    let suffixed =
+        option.choices.len() > 1 && option.choices.iter().all(|c| suffix(&c.name).is_some());
+    let text = |value: &str| {
+        if option.category == ConfigCategory::Model {
+            value.to_owned()
+        } else {
+            option_text(locale, value)
+        }
+    };
+    option
+        .choices
+        .iter()
+        .map(|choice| {
+            let description = choice
+                .description
+                .as_deref()
+                .filter(|d| !d.is_empty())
+                .map(text);
+            let danger = is_danger(option, choice);
+            let (label, section) = match (&choice.group, suffix(&choice.name).filter(|_| suffixed))
+            {
+                (None, Some(at)) => (
+                    text(&choice.name[..at]),
+                    choice.name[at + " · ".len()..].to_owned(),
+                ),
+                (group, _) => (
+                    text(&readable(&choice.name, &choice.value)),
+                    group.clone().unwrap_or_default(),
+                ),
+            };
+            Choice {
+                value: choice.value.clone(),
+                label,
+                description,
+                section,
+                danger,
+            }
+        })
+        .collect()
+}
+
+/// The name of a value an agent recorded, which its current choices may no longer list.
+pub fn recorded_label(option: Option<&ConfigOption>, value: &str, locale: &str) -> String {
+    if let Some(known) = option.and_then(|option| {
+        choices(option, locale)
+            .into_iter()
+            .find(|choice| choice.value == value)
+    }) {
+        return known.label;
+    }
+    let claude = value
+        .strip_prefix("claude-")
+        .map(|rest| match rest.rsplit_once('-') {
+            Some((head, date)) if date.len() == 8 && date.chars().all(|c| c.is_ascii_digit()) => {
+                head
+            }
+            _ => rest,
+        });
+    let Some(id) = claude.filter(|id| !id.is_empty()) else {
+        return if !value.is_empty() && value.chars().all(|c| c.is_ascii_alphabetic()) {
+            option_text(locale, &readable(value, value))
+        } else {
+            value.to_owned()
+        };
+    };
+    let mut parts: Vec<String> = Vec::new();
+    for part in id.split('-') {
+        let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == '.');
+        match parts.last_mut() {
+            Some(last) if digits(part) && digits(last) => {
+                last.push('.');
+                last.push_str(part);
+            }
+            _ => parts.push(part.to_owned()),
+        }
+    }
+    parts
+        .iter()
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().chain(chars).collect::<String>(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Which options the toolbar shows and which go to "More options", in the fixed order.
+pub fn partition(options: &[ConfigOption]) -> (Vec<&ConfigOption>, Vec<&ConfigOption>) {
+    let offered: Vec<&ConfigOption> = options.iter().filter(|o| !o.choices.is_empty()).collect();
+    let mut shown: Vec<&ConfigOption> = Vec::new();
+    fn pick<'a>(shown: &mut Vec<&'a ConfigOption>, found: Option<&'a ConfigOption>) {
+        if let Some(found) = found {
+            if !shown.iter().any(|s| s.id == found.id) {
+                shown.push(found);
+            }
+        }
+    }
+    let governs = |o: &ConfigOption| {
+        let id = o.id.to_lowercase();
+        id.contains("permission") || id.contains("sandbox")
+    };
+    pick(
+        &mut shown,
+        offered
+            .iter()
+            .copied()
+            .find(|o| o.category == ConfigCategory::Model),
+    );
+    pick(
+        &mut shown,
+        offered
+            .iter()
+            .copied()
+            .find(|o| o.category == ConfigCategory::ThoughtLevel),
+    );
+    let mode = offered
+        .iter()
+        .copied()
+        .find(|o| o.category == ConfigCategory::Mode && governs(o))
+        .or_else(|| {
+            offered
+                .iter()
+                .copied()
+                .find(|o| o.category == ConfigCategory::Mode)
+        });
+    pick(&mut shown, mode);
+    pick(
+        &mut shown,
+        offered.iter().copied().find(|o| {
+            format!("{} {}", o.id, o.name)
+                .to_lowercase()
+                .contains("approval")
+        }),
+    );
+    for &option in &offered {
+        let danger = option
+            .choices
+            .iter()
+            .any(|c| c.value == option.current_value && is_danger(option, c));
+        if danger {
+            pick(&mut shown, Some(option));
+        }
+    }
+    let mut rest: Vec<&ConfigOption> = offered
+        .iter()
+        .filter(|o| !shown.iter().any(|s| s.id == o.id))
+        .copied()
+        .collect();
+    rest.sort_by_key(|o| o.category != ConfigCategory::Mode);
+    (shown, rest)
+}
+
+// --- commands ------------------------------------------------------------------------------------
+
+fn leading_command(draft: &str) -> Option<&str> {
+    let rest = draft.strip_prefix('/')?;
+    let mut chars = rest.char_indices();
+    let (_, first) = chars.next()?;
+    if !first.is_ascii_alphabetic() {
+        return None;
+    }
+    let end = chars
+        .find(|(_, c)| !(c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.' | '-')))
+        .map_or(rest.len(), |(at, _)| at);
+    let name = &rest[..end];
+    rest[end..]
+        .chars()
+        .next()
+        .is_none_or(char::is_whitespace)
+        .then_some(name)
+}
+
+/// The command a message starts with when it would take the agent to another conversation.
+pub fn leaving_command<'a>(draft: &str, commands: &'a [SlashCommand]) -> Option<&'a str> {
+    let name = draft.strip_prefix('/')?.split(char::is_whitespace).next()?;
+    commands
+        .iter()
+        .find(|c| c.leaves_thread == Some(true) && c.name == name)
+        .map(|c| c.name.as_str())
+}
+
+/// The command a message starts with when the agent did not report that command, so the user
+/// sees the text goes to the agent exactly as typed.
+pub fn unlisted_command<'a>(
+    draft: &'a str,
+    commands: &[SlashCommand],
+    images: usize,
+) -> Option<&'a str> {
+    let name = leading_command(draft.trim_start())?;
+    let Some(command) = commands.iter().find(|c| c.name.eq_ignore_ascii_case(name)) else {
+        return Some(name);
+    };
+    if command.leaves_thread == Some(true) {
+        return leaving_command(draft, commands).is_none().then_some(name);
+    }
+    let native = command.native == Some(true)
+        && (images > 0
+            || name != command.name
+            || (command.input_hint.is_none() && draft.trim() != format!("/{name}")));
+    native.then_some(name)
+}
+
+/// The `/` token the command menu completes: everything from the start to the caret.
+pub fn command_query(before_caret: &str) -> Option<&str> {
+    before_caret
+        .strip_prefix('/')
+        .filter(|query| !query.chars().any(char::is_whitespace))
+}
+
+/// The `@` token the mention menu completes: its byte offset and query.
+pub fn mention_query(before_caret: &str) -> Option<(usize, &str)> {
+    let at = before_caret.rfind('@')?;
+    let query = &before_caret[at + 1..];
+    let starts = before_caret[..at]
+        .chars()
+        .next_back()
+        .is_none_or(char::is_whitespace);
+    (starts && !query.chars().any(char::is_whitespace)).then_some((at, query))
+}
+
+/// Commands whose name contains the query, in the agent's order.
+pub fn matching_commands<'a>(commands: &'a [SlashCommand], query: &str) -> Vec<&'a SlashCommand> {
+    let query = query.to_lowercase();
+    commands
+        .iter()
+        .filter(|c| c.leaves_thread != Some(true) && c.name.to_lowercase().contains(&query))
+        .collect()
+}
+
+/// Whether this Enter sends the draft; otherwise it adds a line.
+pub fn enter_sends(
+    pref: SendKey,
+    platform_modifier: bool,
+    other_modifier: bool,
+    shift: bool,
+    draft: &str,
+) -> bool {
+    if shift || other_modifier {
+        return false;
+    }
+    if platform_modifier {
+        return true;
+    }
+    match pref {
+        SendKey::Enter => true,
+        SendKey::ModEnterMultiline => !draft.contains('\n'),
+        SendKey::ModEnter => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn command(name: &str, hint: Option<&str>, native: bool, leaves: bool) -> SlashCommand {
+        SlashCommand {
+            native: native.then_some(true),
+            leaves_thread: leaves.then_some(true),
+            name: name.into(),
+            description: None,
+            input_hint: hint.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn warns_about_commands_that_would_go_out_as_text() {
+        let commands = [
+            command("compact", None, true, false),
+            command("review", Some("args"), false, false),
+            command("new", None, false, true),
+        ];
+        assert_eq!(unlisted_command("/nope x", &commands, 0), Some("nope"));
+        assert_eq!(unlisted_command("/usr/bin", &commands, 0), None);
+        assert_eq!(unlisted_command("/2024", &commands, 0), None);
+        assert_eq!(unlisted_command("/review a", &commands, 0), None);
+        assert_eq!(unlisted_command("/Compact", &commands, 0), Some("Compact"));
+        assert_eq!(unlisted_command("/compact", &commands, 1), Some("compact"));
+        assert_eq!(unlisted_command("/compact", &commands, 0), None);
+        assert_eq!(leaving_command("/new now", &commands), Some("new"));
+        assert_eq!(leaving_command("/New", &commands), None);
+    }
+
+    #[test]
+    fn finds_menu_triggers() {
+        assert_eq!(command_query("/re"), Some("re"));
+        assert_eq!(command_query("a /re"), None);
+        assert_eq!(mention_query("see @src/ma"), Some((4, "src/ma")));
+        assert_eq!(mention_query("a@b"), None);
+    }
+
+    #[test]
+    fn enter_follows_the_send_key_preference() {
+        use SendKey::*;
+        assert!(enter_sends(Enter, false, false, false, "a"));
+        assert!(!enter_sends(Enter, false, false, true, "a"));
+        assert!(!enter_sends(ModEnterMultiline, false, false, false, "a\nb"));
+        assert!(enter_sends(ModEnterMultiline, false, false, false, "a"));
+        assert!(!enter_sends(ModEnter, false, false, false, "a"));
+        assert!(enter_sends(ModEnter, true, false, false, "a"));
+    }
+
+    #[test]
+    fn labels_and_flags_choices_like_the_web() {
+        assert_eq!(readable("acceptEdits", "acceptEdits"), "Accept edits");
+        assert_eq!(
+            recorded_label(None, "claude-sonnet-4-5-20250929", "en"),
+            "Sonnet 4.5"
+        );
+        let option = ConfigOption {
+            id: "approval_policy".into(),
+            name: "Approval".into(),
+            description: None,
+            category: ConfigCategory::Other,
+            current_value: "never".into(),
+            choices: vec![ConfigChoice {
+                value: "never".into(),
+                name: "Never".into(),
+                description: None,
+                group: None,
+                danger: false,
+            }],
+        };
+        assert!(is_danger(&option, &option.choices[0]));
+        let (shown, rest) = partition(std::slice::from_ref(&option));
+        assert_eq!((shown.len(), rest.len()), (1, 0));
+    }
+}

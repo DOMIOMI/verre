@@ -345,6 +345,9 @@ pub struct Store {
     pub badge: Badge,
     /// Bumped on every change the UI might show.
     pub revision: u64,
+    /// Bumped when lists, projects, settings, preferences or the route change, but not for a
+    /// streaming answer.
+    pub lists_revision: u64,
 
     system_locales: Vec<String>,
     now: i64,
@@ -420,6 +423,11 @@ impl Store {
 
     pub(crate) fn touch(&mut self) {
         self.revision += 1;
+    }
+
+    pub(crate) fn touch_lists(&mut self) {
+        self.lists_revision += 1;
+        self.touch();
     }
 
     // --- requests -------------------------------------------------------------------------------
@@ -589,6 +597,7 @@ impl Store {
             Conn::Host => self.host_status = Status::Open,
         }
         let shown = self.host.is_none() || conn == Conn::Host;
+        self.touch_lists();
         let status = self.composite_status();
         // A device resync is swallowed when another host is shown.
         if !shown && self.connection == Status::Open {
@@ -704,6 +713,7 @@ impl Store {
             ServerEvent::AgentsUpdated { agents } => {
                 self.agents = agents.clone();
                 self.agents_loading = false;
+                self.touch_lists();
             }
             ServerEvent::AgentOptionsChanged { agent_id } => {
                 *self.options_revision.entry(agent_id.clone()).or_default() += 1;
@@ -714,7 +724,10 @@ impl Store {
                     None => self.agents.push(agent.clone()),
                 }
             }
-            ServerEvent::ProjectsUpdated { projects } => self.projects = projects.clone(),
+            ServerEvent::ProjectsUpdated { projects } => {
+                self.projects = projects.clone();
+                self.touch_lists();
+            }
             ServerEvent::RemoteUpdated { status } => self.remote = Some(status.clone()),
             ServerEvent::StorageUpdated { status } => self.set_storage(status.clone()),
             ServerEvent::AppNavigate { thread_id, host_id } => {
@@ -852,6 +865,7 @@ impl Store {
         if unread_changed {
             self.save_unread();
         }
+        self.touch_lists();
     }
 
     // --- alerts ---------------------------------------------------------------------------------

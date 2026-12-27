@@ -28,6 +28,14 @@ pub fn lookup(locale: &str, key: &str) -> &'static str {
         )
 }
 
+/// Every message key.
+pub fn keys() -> impl Iterator<Item = &'static str> {
+    catalogue()
+        .get("en")
+        .into_iter()
+        .flat_map(|messages| messages.keys().map(String::as_str))
+}
+
 /// Fills `{name}` placeholders; unknown names stay as written.
 pub fn fill(template: &str, vars: &[(&str, &str)]) -> String {
     let mut out = String::with_capacity(template.len());
