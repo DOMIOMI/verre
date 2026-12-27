@@ -197,7 +197,6 @@ const CLAUDE_FLAGS = {
 const CLAUDE_MODEL_FIELDS = {
   description: "verre",
   displayName: "verre",
-  overflow: "unused: every model is listed",
   resolvedModel: "verre",
   supportedEffortLevels: "verre",
   supportsAdaptiveThinking: "unused",
