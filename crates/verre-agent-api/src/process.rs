@@ -59,6 +59,8 @@ pub type Stdout = mpsc::Receiver<io::Result<String>>;
 /// A live process identity: its id and a platform start marker that guards against id reuse.
 pub type ProcessIdentity = (u32, u64);
 
+type Exit = watch::Receiver<Option<std::result::Result<ExitStatus, Arc<io::Error>>>>;
+
 struct WriteLine {
     text: String,
     done: oneshot::Sender<io::Result<()>>,
@@ -68,7 +70,7 @@ pub struct Process {
     pid: u32,
     tree: Arc<platform::Tree>,
     stdin: Mutex<Option<mpsc::Sender<WriteLine>>>,
-    exited: watch::Receiver<Option<std::result::Result<ExitStatus, Arc<io::Error>>>>,
+    exited: Exit,
     stderr: Arc<WireLog>,
     stderr_drained: watch::Receiver<bool>,
     log: Arc<WireLog>,
@@ -94,11 +96,10 @@ impl Process {
                 .collect::<Vec<_>>());
         }
         log.record(RawDirection::Spawn, spawn_log.to_string());
-        let child = platform::spawn(spec)?;
+        let child = platform::spawn(spec, true)?;
         let tree = Arc::new(child.tree);
         let (stdin, writes) = mpsc::channel(32);
         let (stdout, lines) = mpsc::channel(128);
-        let (exit, exited) = watch::channel(None);
 
         tokio::spawn(write_lines(child.stdin, writes, Arc::clone(&log)));
         tokio::spawn(read_lines(
@@ -116,12 +117,7 @@ impl Process {
             drained.send_replace(true);
         });
 
-        let live_tree = Arc::clone(&tree);
-        tokio::spawn(async move {
-            let status = child.wait.await;
-            let _ = live_tree.terminate();
-            exit.send_replace(Some(status.map_err(Arc::new)));
-        });
+        let exited = watch_exit(Arc::clone(&tree), child.wait);
 
         Ok((
             Self {
@@ -223,20 +219,7 @@ impl Process {
 
     /// Waits for the process status. Pipe readers may still be draining buffered output.
     pub fn wait(&self) -> impl Future<Output = io::Result<ExitStatus>> + Send + 'static {
-        let mut exited = self.exited.clone();
-        async move {
-            let result = exited
-                .wait_for(Option::is_some)
-                .await
-                .map_err(io::Error::other)?;
-            match result.as_ref().unwrap() {
-                Ok(status) => Ok(*status),
-                Err(error) => Err(match error.raw_os_error() {
-                    Some(code) => io::Error::from_raw_os_error(code),
-                    None => io::Error::new(error.kind(), Arc::clone(error)),
-                }),
-            }
-        }
+        wait_exit(self.exited.clone())
     }
 
     pub async fn stop(&self) -> io::Result<ExitStatus> {
@@ -257,6 +240,89 @@ impl Process {
 impl Drop for Process {
     fn drop(&mut self) {
         let _ = self.tree.terminate();
+    }
+}
+
+/// A child that speaks a binary protocol over stdin and stdout, for a helper that is part of Verre
+/// itself. Like [`Process`], its tree ends when this value is dropped or Verre exits.
+pub struct PipedProcess {
+    pid: u32,
+    tree: Arc<platform::Tree>,
+    exited: Exit,
+}
+
+pub struct Pipes {
+    pub stdin: Box<dyn AsyncWrite + Send + Unpin>,
+    pub stdout: Box<dyn AsyncRead + Send + Unpin>,
+    pub stderr: Box<dyn AsyncRead + Send + Unpin>,
+}
+
+impl PipedProcess {
+    /// Launches a program in Verre's own environment, plus the spec's overrides. The caller must be
+    /// on a Tokio runtime and drain both output pipes.
+    pub fn spawn(spec: SpawnSpec) -> io::Result<(Self, Pipes)> {
+        let child = platform::spawn(spec, false)?;
+        let tree = Arc::new(child.tree);
+        let exited = watch_exit(Arc::clone(&tree), child.wait);
+        let pipes = Pipes {
+            stdin: Box::new(child.stdin),
+            stdout: Box::new(child.stdout),
+            stderr: Box::new(child.stderr),
+        };
+        Ok((
+            Self {
+                pid: child.pid,
+                tree,
+                exited,
+            },
+            pipes,
+        ))
+    }
+
+    pub fn id(&self) -> u32 {
+        self.pid
+    }
+
+    /// Ends the whole tree without waiting for it.
+    pub fn kill(&self) -> io::Result<()> {
+        self.tree.terminate()
+    }
+
+    pub fn wait(&self) -> impl Future<Output = io::Result<ExitStatus>> + Send + 'static {
+        wait_exit(self.exited.clone())
+    }
+}
+
+impl Drop for PipedProcess {
+    fn drop(&mut self) {
+        let _ = self.tree.terminate();
+    }
+}
+
+fn watch_exit(
+    tree: Arc<platform::Tree>,
+    wait: impl Future<Output = io::Result<ExitStatus>> + Send + 'static,
+) -> Exit {
+    let (exit, exited) = watch::channel(None);
+    tokio::spawn(async move {
+        let status = wait.await;
+        let _ = tree.terminate();
+        exit.send_replace(Some(status.map_err(Arc::new)));
+    });
+    exited
+}
+
+async fn wait_exit(mut exited: Exit) -> io::Result<ExitStatus> {
+    let result = exited
+        .wait_for(Option::is_some)
+        .await
+        .map_err(io::Error::other)?;
+    match result.as_ref().unwrap() {
+        Ok(status) => Ok(*status),
+        Err(error) => Err(match error.raw_os_error() {
+            Some(code) => io::Error::from_raw_os_error(code),
+            None => io::Error::new(error.kind(), Arc::clone(error)),
+        }),
     }
 }
 

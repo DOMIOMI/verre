@@ -82,6 +82,7 @@ pub(super) struct Spawned<Wait> {
 
 pub(super) fn spawn(
     spec: SpawnSpec,
+    _scrub_bundle_environment: bool,
 ) -> io::Result<Spawned<impl Future<Output = io::Result<ExitStatus>>>> {
     let root = ROOT_JOB
         .get_or_init(|| create_job().map_err(|error| error.raw_os_error().unwrap()))

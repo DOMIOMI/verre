@@ -43,6 +43,7 @@ pub(super) struct Spawned<Wait> {
 
 pub(super) fn spawn(
     spec: SpawnSpec,
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] scrub_bundle_environment: bool,
 ) -> io::Result<Spawned<impl Future<Output = io::Result<ExitStatus>>>> {
     let (watchdog, lifetime) = io::pipe()?;
     let watchdog_fd = unsafe { libc::fcntl(watchdog.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 3) };
@@ -67,7 +68,9 @@ pub(super) fn spawn(
         .kill_on_drop(true)
         .process_group(0);
     #[cfg(target_os = "linux")]
-    super::remove_appimage_environment(command.as_std_mut());
+    if scrub_bundle_environment {
+        super::remove_appimage_environment(command.as_std_mut());
+    }
     if let Some(cwd) = spec.cwd {
         command.current_dir(cwd);
     }
