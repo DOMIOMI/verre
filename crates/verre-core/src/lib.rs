@@ -24,6 +24,7 @@ mod sessions;
 pub mod storage;
 pub mod updater;
 mod voice;
+mod watch;
 pub mod workspace;
 
 pub use hostname::hostname;

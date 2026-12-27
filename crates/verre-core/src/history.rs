@@ -6,7 +6,7 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-use notify::{EventKind, RecursiveMode, Watcher};
+use notify::{EventKind, RecursiveMode};
 use tokio::{
     sync::mpsc,
     task::JoinSet,
@@ -19,7 +19,8 @@ use verre_proto::{
 };
 
 use crate::{
-    internal, links::Projection, now, registry::Registry, service::summary, storage::Changes, Core,
+    internal, links::Projection, now, registry::Registry, service::summary, storage::Changes,
+    watch::Subscription, Core,
 };
 
 mod native;
@@ -252,7 +253,7 @@ fn directory_id(path: &Path) -> Option<DirectoryId> {
 }
 
 fn refresh_watches(
-    watcher: &mut impl Watcher,
+    watcher: &mut Subscription,
     watched: &mut HashMap<PathBuf, DirectoryId>,
     paths: &[PathBuf],
     enabled: bool,
@@ -264,7 +265,7 @@ fn refresh_watches(
             continue;
         }
         if watched.remove(path).is_some() {
-            let _ = watcher.unwatch(path);
+            watcher.unwatch(path);
             changed = true;
         }
         if let Some(id) = current {
@@ -327,35 +328,27 @@ impl Core {
         let (wake, mut changed) = mpsc::channel(1);
         let agent_id = id.to_owned();
         let session_file = sessions.as_ref().map(|watch| watch.relevant);
-        let mut watcher =
-            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                if event.is_err()
-                    || event.is_ok_and(|event| {
-                        !matches!(event.kind, EventKind::Access(_))
-                            && event.paths.iter().any(|path| {
-                                (disk_store && relevant(&agent_id, path))
-                                    || session_file.is_some_and(|relevant| {
-                                        file_name(path).is_some_and(|name| {
-                                            !name.ends_with("-shm") && relevant(name)
-                                        })
-                                    })
+        let mut watcher = self.watches.subscribe(move |event| {
+            if event.as_ref().map_or(true, |event| {
+                !matches!(event.kind, EventKind::Access(_))
+                    && event.paths.iter().any(|path| {
+                        (disk_store && relevant(&agent_id, path))
+                            || session_file.is_some_and(|relevant| {
+                                file_name(path)
+                                    .is_some_and(|name| !name.ends_with("-shm") && relevant(name))
                             })
                     })
-                {
-                    let _ = wake.try_send(());
-                }
-            })
-            .ok();
+            }) {
+                let _ = wake.try_send(());
+            }
+        });
         let mut watched = HashMap::new();
         let mut state = WatchState::default();
         let mut installed = agent.snapshot().is_none_or(|info| info.installed);
         let mut requested = true;
         loop {
             let enabled = self.check_agent_enabled(id).is_ok();
-            if watcher.as_mut().is_some_and(|watcher| {
-                refresh_watches(watcher, &mut watched, &watch_paths, enabled)
-            }) && enabled
-            {
+            if refresh_watches(&mut watcher, &mut watched, &watch_paths, enabled) && enabled {
                 requested = true;
                 if !disk_store {
                     state.session_change = Some(Instant::now());
@@ -373,7 +366,7 @@ impl Core {
                 let input = WatchInput {
                     disk_store,
                     installed,
-                    fully_watched: watcher.is_some() && watched.len() == watch_paths.len(),
+                    fully_watched: watched.len() == watch_paths.len(),
                     requested,
                     explicit,
                     runtime_running: agent.runtime_running(),
@@ -1430,7 +1423,7 @@ mod tests {
     fn renews_a_watch_when_the_directory_is_replaced_between_polls() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("sessions");
-        let mut watcher = notify::NullWatcher;
+        let mut watcher = crate::watch::Watches::default().subscribe(|_| {});
         let mut watched = HashMap::new();
         let mut refresh = |enabled| {
             refresh_watches(

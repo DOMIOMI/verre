@@ -50,6 +50,7 @@ pub struct Core {
     detection: RwLock<Detection>,
     detection_refresh: Mutex<()>,
     pub(crate) history_requested: Notify,
+    pub(crate) watches: crate::watch::Watches,
     /// Bumped when the user asks for fresh history; watchers then also ask the agents themselves.
     pub(crate) history_epoch: AtomicU64,
     pub(crate) presence: crate::presence::Presence,
@@ -130,6 +131,7 @@ impl Core {
             }),
             detection_refresh: Mutex::new(()),
             history_requested: Notify::new(),
+            watches: Default::default(),
             history_epoch: AtomicU64::new(0),
             presence: crate::presence::Presence::default(),
             push: crate::push::PushState::default(),
