@@ -42,6 +42,23 @@ struct Entry {
     /// What the transcript was read from. Metadata in `mark` can change without it, for example
     /// when an agent rewrites its summary database; only a new content mark means re-indexing.
     content: Option<String>,
+    /// The working folder as recorded, until something needs the form shown.
+    folder: Option<PathBuf>,
+}
+
+impl Entry {
+    /// Showing a folder resolves its links, which opens it, and a folder on a WSL or network
+    /// share takes long to answer and keeps the other side awake. Only a listing that is written
+    /// or read pays for it, not every scan of unchanged sessions.
+    fn resolve_folder(&mut self) {
+        if let Some(folder) = self.folder.take() {
+            self.thread.cwd = Some(
+                crate::files::normalize(&folder)
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+    }
 }
 
 /// Leaving a protocol-only agent alone while nobody looks at Verre is the point: a listing can
@@ -745,6 +762,7 @@ impl Core {
                                     hint: None,
                                     mark: failed_mark,
                                     content: None,
+                                    folder: None,
                                 },
                             );
                         } else if let Some(mut fallback) = fallback {
@@ -768,6 +786,7 @@ impl Core {
             }
             let previous = known.remove(&entry.thread.id).unwrap_or_default();
             if previous.0.as_ref() != Some(&entry.mark) {
+                entry.resolve_folder();
                 if entry.thread.title.trim().is_empty() {
                     entry.thread.title = self
                         .store
@@ -789,7 +808,7 @@ impl Core {
                     None
                 };
                 let mark = entry.mark.clone();
-                let hint = entry.hint;
+                let hint = entry.hint.take();
                 let thread = entry.thread.clone();
                 let updated = if let Some(actor) = actor {
                     blocking(move || actor.mark_claude_history(&thread, hint.as_deref(), &mark))
@@ -816,7 +835,10 @@ impl Core {
                     synced.scanned += 1;
                 }
                 _ if failed_before.get(&entry.thread.id) == Some(&content) => synced.scanned += 1,
-                _ => synced.queue.push((entry.thread, content)),
+                _ => {
+                    entry.resolve_folder();
+                    synced.queue.push((entry.thread, content));
+                }
             }
         }
         if !retag.is_empty() {
@@ -1288,10 +1310,11 @@ async fn blocking<T: Send + 'static>(
 fn insert(
     entries: &mut HashMap<String, Entry>,
     id: &str,
-    record: SessionRecord,
+    mut record: SessionRecord,
     archived: bool,
     mark: String,
 ) {
+    let folder = record.cwd.take();
     let hint = record.parent_native_id.as_ref().map(|parent| {
         if parent.contains(':') {
             parent.clone()
@@ -1308,6 +1331,7 @@ fn insert(
             hint,
             mark,
             content: None,
+            folder,
         },
     );
 }
@@ -3131,6 +3155,28 @@ mod tests {
         }
 
         async fn shutdown(&self) {}
+    }
+
+    #[tokio::test]
+    async fn listed_folders_are_shown_resolved() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("project");
+        fs::create_dir(&project).unwrap();
+        let shown = crate::files::normalize(&project)
+            .to_string_lossy()
+            .into_owned();
+        let mut session = record("session");
+        session.cwd = Some(project.join("..").join("project"));
+        let agent = CountingAgent::new("kiro", vec![session]);
+        let registry = Registry::new([agent.clone() as Arc<dyn Agent>]).unwrap();
+        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let core = Core::new(home, registry);
+        for _ in 0..2 {
+            core.refresh_history().await;
+            let saved = core.store.get("kiro:session").unwrap().unwrap();
+            assert_eq!(saved.cwd.as_deref(), Some(shown.as_str()));
+        }
+        assert_eq!(agent.reads(), 1, "the second listing found nothing new");
     }
 
     #[tokio::test]
