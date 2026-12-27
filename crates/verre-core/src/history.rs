@@ -252,6 +252,13 @@ fn directory_id(path: &Path) -> Option<DirectoryId> {
     })
 }
 
+/// Whether anything about the agent can change without a refresh being asked for. One that is not
+/// installed and left no sessions on disk has nothing to do until its binary turns up, which
+/// replaces the registry and so restarts its loop, or the user refreshes.
+fn polls(installed: bool, disk_store: bool) -> bool {
+    installed || disk_store
+}
+
 fn refresh_watches(
     watcher: &mut Subscription,
     watched: &mut HashMap<PathBuf, DirectoryId>,
@@ -347,6 +354,10 @@ impl Core {
         let mut installed = agent.snapshot().is_none_or(|info| info.installed);
         let mut requested = true;
         loop {
+            // Created before the epoch is read, so a refresh asked for during this round is not
+            // missed while nothing else would wake the loop.
+            let refresh = self.history_requested.notified();
+            tokio::pin!(refresh);
             let enabled = self.check_agent_enabled(id).is_ok();
             if refresh_watches(&mut watcher, &mut watched, &watch_paths, enabled) && enabled {
                 requested = true;
@@ -393,8 +404,8 @@ impl Core {
                 Duration::from_millis(250)
             };
             tokio::select! {
-                _ = time::sleep(interval) => {},
-                _ = self.history_requested.notified() => {},
+                _ = time::sleep(interval), if polls(installed, disk_store) => {},
+                _ = &mut refresh => {},
                 Some(()) = changed.recv() => {
                     time::sleep(Duration::from_millis(350)).await;
                     while changed.try_recv().is_ok() {}
@@ -1418,6 +1429,23 @@ mod tests {
 
     use super::*;
     use crate::home::Home;
+
+    #[tokio::test(start_paused = true)]
+    async fn an_agent_with_nothing_to_poll_waits_until_it_is_asked() {
+        let root = tempfile::tempdir().unwrap();
+        let absent = CountingAgent::absent("kiro");
+        let registry = Registry::new([absent.clone() as Arc<dyn Agent>]).unwrap();
+        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let core = Core::new(home, registry);
+        tokio::spawn(core.clone().history_worker());
+        time::sleep(Duration::from_secs(3600)).await;
+        assert_eq!(absent.looked(), 1, "looked at once");
+
+        core.request_history_refresh();
+        time::sleep(Duration::from_secs(3600)).await;
+        assert_eq!(absent.looked(), 2, "and once for the refresh");
+        assert_eq!(absent.listed(), 0);
+    }
 
     #[test]
     fn renews_a_watch_when_the_directory_is_replaced_between_polls() {
@@ -2989,6 +3017,8 @@ mod tests {
         listing: Mutex<Vec<SessionRecord>>,
         listed: std::sync::atomic::AtomicUsize,
         reads: std::sync::atomic::AtomicUsize,
+        absent: bool,
+        looked: std::sync::atomic::AtomicUsize,
     }
 
     impl CountingAgent {
@@ -2998,7 +3028,21 @@ mod tests {
                 listing: Mutex::new(records),
                 listed: Default::default(),
                 reads: Default::default(),
+                absent: false,
+                looked: Default::default(),
             })
+        }
+
+        /// An agent whose binary was not found.
+        fn absent(id: &'static str) -> Arc<Self> {
+            let mut agent = Self::new(id, Vec::new());
+            Arc::get_mut(&mut agent).unwrap().absent = true;
+            agent
+        }
+
+        /// How often the history loop went through a round for this agent.
+        fn looked(&self) -> usize {
+            self.looked.load(Ordering::SeqCst)
         }
 
         fn listed(&self) -> usize {
@@ -3040,6 +3084,19 @@ mod tests {
                 sessions: self.listing.lock().unwrap().clone(),
                 ..SessionPage::default()
             })
+        }
+
+        fn snapshot(&self) -> Option<AgentInfo> {
+            self.absent.then(|| {
+                let mut info = crate::registry::disabled_info(self.id);
+                info.installed = false;
+                info
+            })
+        }
+
+        fn runtime_running(&self) -> bool {
+            self.looked.fetch_add(1, Ordering::SeqCst);
+            false
         }
 
         async fn list_without_runtime(&self) -> Result<Option<SessionPage>> {
