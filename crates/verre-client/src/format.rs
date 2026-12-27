@@ -1,0 +1,267 @@
+//! Port of `apps/web/src/lib/format.ts`. Calendar dates need the local time zone, so the UI
+//! formats those itself.
+
+/// Which translation and count describe how long ago something was; `None` for a week-old or
+/// older time within a month, and `Date` beyond that.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RelativeTime {
+    Now,
+    Minutes(u64),
+    Hours(u64),
+    Days(u64),
+    Weeks(u64),
+    Date,
+}
+
+fn round_div(value: u64, divisor: u64) -> u64 {
+    (value + divisor / 2) / divisor
+}
+
+pub fn relative_time(ts: i64, now: i64) -> RelativeTime {
+    let seconds = ((now - ts).max(0) as u64 + 500) / 1000;
+    if seconds < 45 {
+        return RelativeTime::Now;
+    }
+    let minutes = round_div(seconds, 60);
+    if minutes < 60 {
+        return RelativeTime::Minutes(minutes);
+    }
+    let hours = round_div(minutes, 60);
+    if hours < 24 {
+        return RelativeTime::Hours(hours);
+    }
+    let days = round_div(hours, 24);
+    if days < 7 {
+        return RelativeTime::Days(days);
+    }
+    if days < 30 {
+        return RelativeTime::Weeks(round_div(days, 7));
+    }
+    RelativeTime::Date
+}
+
+pub fn duration(ms: u64) -> String {
+    let seconds = (ms + 500) / 1000;
+    if seconds < 60 {
+        return format!("{seconds}s");
+    }
+    let minutes = seconds / 60;
+    if minutes < 60 {
+        return format!("{minutes}m {}s", seconds % 60);
+    }
+    format!("{}h {}m", minutes / 60, minutes % 60)
+}
+
+pub fn countdown(ms: i64) -> String {
+    let seconds = (ms.max(0) as u64).div_ceil(1000);
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+fn trim_zero(value: String) -> String {
+    value
+        .strip_suffix(".0")
+        .map_or(value.clone(), str::to_owned)
+}
+
+pub fn tokens(n: u64) -> String {
+    if n < 1000 {
+        n.to_string()
+    } else if n < 1_000_000 {
+        let precision = usize::from(n < 10_000);
+        format!(
+            "{}k",
+            trim_zero(format!("{:.precision$}", n as f64 / 1000.0))
+        )
+    } else {
+        format!("{}M", trim_zero(format!("{:.1}", n as f64 / 1_000_000.0)))
+    }
+}
+
+pub fn bytes(n: u64) -> String {
+    const MIB: u64 = 1024 * 1024;
+    if n < 1024 {
+        format!("{n} B")
+    } else if n < MIB {
+        let precision = usize::from(n < 10 * 1024);
+        format!(
+            "{} KB",
+            trim_zero(format!("{:.precision$}", n as f64 / 1024.0))
+        )
+    } else if n < 1024 * MIB {
+        format!("{} MB", trim_zero(format!("{:.1}", n as f64 / MIB as f64)))
+    } else {
+        format!(
+            "{} GB",
+            trim_zero(format!("{:.1}", n as f64 / (1024 * MIB) as f64))
+        )
+    }
+}
+
+pub fn basename(path: &str) -> &str {
+    path.split(['\\', '/'])
+        .rfind(|part| !part.is_empty())
+        .unwrap_or(path)
+}
+
+/// `path` with the user's home folder written as `~`.
+pub fn tilde_path(path: &str, home: &str) -> String {
+    let root = home.trim_end_matches(['\\', '/']);
+    if root.is_empty() {
+        return path.to_owned();
+    }
+    let matches = path
+        .get(..root.len())
+        .is_some_and(|prefix| prefix.to_lowercase() == root.to_lowercase())
+        && matches!(path[root.len()..].chars().next(), None | Some('/' | '\\'));
+    if matches {
+        format!("~{}", &path[root.len()..])
+    } else {
+        path.to_owned()
+    }
+}
+
+pub fn relative_to_cwd(path: &str, cwd: &str) -> String {
+    if cwd.is_empty() {
+        return path.to_owned();
+    }
+    let normalized = path.replace('\\', "/");
+    let root = cwd.replace('\\', "/");
+    let root = root.strip_suffix('/').unwrap_or(&root);
+    let prefix = format!("{}/", root.to_lowercase());
+    if normalized.to_lowercase().starts_with(&prefix) {
+        normalized
+            .get(root.len() + 1..)
+            .map_or_else(|| normalized.clone(), str::to_owned)
+    } else {
+        normalized
+    }
+}
+
+/// Agents report versions as `name 1.2.3 (hash)` or plain `1.2.3`; show the number.
+pub fn short_version(version: &str) -> &str {
+    let bytes = version.as_bytes();
+    let mut start = 0;
+    while start < bytes.len() {
+        if !bytes[start].is_ascii_digit() {
+            start += 1;
+            continue;
+        }
+        let digits = |mut at: usize| {
+            while at < bytes.len() && bytes[at].is_ascii_digit() {
+                at += 1;
+            }
+            at
+        };
+        let mut end = digits(start);
+        let mut groups = 0;
+        while bytes.get(end) == Some(&b'.') && bytes.get(end + 1).is_some_and(u8::is_ascii_digit) {
+            end = digits(end + 1);
+            groups += 1;
+        }
+        if groups == 0 {
+            start = end;
+            continue;
+        }
+        if matches!(bytes.get(end), Some(b'-' | b'+')) {
+            let mut suffix = end + 1;
+            while bytes
+                .get(suffix)
+                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'.')
+            {
+                suffix += 1;
+            }
+            if suffix > end + 1 {
+                end = suffix;
+            }
+        }
+        return &version[start..end];
+    }
+    version
+}
+
+fn is_windows_path(raw: &str) -> bool {
+    if raw.starts_with("\\\\?\\") {
+        return true;
+    }
+    let bytes = raw.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return matches!(bytes.get(2), None | Some(b'\\' | b'/'));
+    }
+    bytes.len() >= 3 && raw.starts_with("\\\\") && bytes[2] != b'\\'
+}
+
+/// Platform-aware canonical key for comparing workspace paths across Windows and POSIX.
+pub fn path_key(path: &str) -> String {
+    let raw = path.trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    if is_windows_path(raw) {
+        let mut cleaned = raw.to_owned();
+        if cleaned
+            .get(..8)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("\\\\?\\UNC\\"))
+        {
+            cleaned = format!("\\\\{}", &cleaned[8..]);
+        } else if let Some(rest) = cleaned.strip_prefix("\\\\?\\") {
+            cleaned = rest.to_owned();
+        }
+        cleaned = cleaned.replace('\\', "/");
+        // `//server` alone keeps its form, as do drive roots.
+        let server_only = cleaned
+            .strip_prefix("//")
+            .is_some_and(|rest| !rest.trim_end_matches('/').contains('/') && !rest.is_empty());
+        if cleaned.len() > 3 && !server_only {
+            cleaned = cleaned.trim_end_matches('/').to_owned();
+        } else if cleaned.len() == 2 && cleaned.ends_with(':') {
+            cleaned.push('/');
+        }
+        return cleaned.to_lowercase();
+    }
+    if raw.len() > 1 {
+        raw.trim_end_matches('/').to_owned()
+    } else {
+        raw.to_owned()
+    }
+}
+
+pub fn same_path(a: &str, b: &str) -> bool {
+    let left = path_key(a);
+    !left.is_empty() && left == path_key(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_and_sizes_read_as_the_web_writes_them() {
+        assert_eq!(relative_time(0, 44_000), RelativeTime::Now);
+        assert_eq!(relative_time(0, 90_000), RelativeTime::Minutes(2));
+        assert_eq!(relative_time(0, 3 * 3_600_000), RelativeTime::Hours(3));
+        assert_eq!(relative_time(0, 10 * 86_400_000), RelativeTime::Weeks(1));
+        assert_eq!(duration(61_000), "1m 1s");
+        assert_eq!(tokens(1500), "1.5k");
+        assert_eq!(tokens(10_000), "10k");
+        assert_eq!(tokens(2_000_000), "2M");
+        assert_eq!(bytes(1536), "1.5 KB");
+        assert_eq!(bytes(1024 * 1024), "1 MB");
+        assert_eq!(countdown(61_000), "1:01");
+    }
+
+    #[test]
+    fn paths_compare_across_platforms() {
+        assert_eq!(path_key(r"D:\Dev\Verre\"), "d:/dev/verre");
+        assert_eq!(path_key(r"\\?\D:\Dev"), "d:/dev");
+        assert_eq!(path_key("C:"), "c:/");
+        assert_eq!(path_key("/home/me/"), "/home/me");
+        assert!(same_path(r"C:\a", "c:/A/"));
+        assert_eq!(tilde_path(r"C:\Users\Me\x", r"C:\Users\me"), r"~\x");
+        assert_eq!(tilde_path("/home/meow", "/home/me"), "/home/meow");
+        assert_eq!(relative_to_cwd(r"D:\p\src\a.rs", "d:/p"), "src/a.rs");
+        assert_eq!(basename("a/b/"), "b");
+        assert_eq!(short_version("codex-cli 0.55.0 (abc)"), "0.55.0");
+        assert_eq!(short_version("2.1.0-beta.1"), "2.1.0-beta.1");
+        assert_eq!(short_version("unknown"), "unknown");
+    }
+}

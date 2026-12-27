@@ -1,0 +1,16 @@
+[package]
+name = "verre-client"
+description = "Headless Verre UI state, mirroring the web client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+base64 = "0.22"
+getrandom = "0.3"
+# Draft storage keeps insertion order to drop the oldest first.
+serde_json = { workspace = true, features = ["preserve_order"] }
+verre-proto = { path = "../verre-proto" }

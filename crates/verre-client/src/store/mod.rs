@@ -1,0 +1,1029 @@
+//! Port of `apps/web/src/state/store.ts` as a state machine without I/O.
+//!
+//! The host application feeds it connection frames and user actions, and after each batch drains
+//! [`Store::take`]: requests to send to a core and effects only it can carry out. Every change is
+//! applied before the next frame, which keeps the ordering the protocol relies on.
+
+mod actions;
+mod compose;
+mod lists;
+mod open;
+#[cfg(test)]
+mod tests;
+
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+};
+
+use serde::{de::DeserializeOwned, Serialize};
+use serde_json::{json, Value};
+use verre_proto::{
+    rpc::{
+        AppInfo, ErrorCode, GitStatusResult, NotificationSettings, NotificationSound, RemoteStatus,
+        RpcResponse, SavedHost, ServerEvent, Settings, StorageStatus, VoiceStatus, WorktreesResult,
+    },
+    AgentInfo, ConfigOption, Item, ItemKind, Project, QueuedMessage, SideAnswer, SlashCommand,
+    ThreadEvent, ThreadSummary, ThreadUsage,
+};
+
+pub use actions::SideQuestion;
+pub use compose::{AttachmentSource, DraftNotice, Outgoing, SendKind, Stage, UploadError};
+pub use lists::{compare_active, is_active_root};
+
+use crate::{
+    drafts::Draft,
+    i18n,
+    notify::{self, Badge},
+    prefs::{self, Filters, Prefs},
+    thread_state::{self, NotificationKind},
+    transport::{Conn, Frame, RequestError},
+};
+
+/// Methods the serving core answers even when the window shows another host.
+const DEVICE_METHODS: [&str; 6] = [
+    "voice.",
+    "prefs.",
+    "push.",
+    "remote.",
+    "hosts.",
+    "app.notify",
+];
+const DEVICE_APP_METHODS: [&str; 3] = ["app.setBadge", "app.checkUpdate", "app.installUpdate"];
+
+fn is_device_method(method: &str) -> bool {
+    DEVICE_APP_METHODS.contains(&method)
+        || DEVICE_METHODS
+            .iter()
+            .any(|prefix| method.starts_with(prefix))
+}
+
+pub type Callback = Box<dyn FnOnce(&mut Store, Result<Value, RequestError>)>;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Request {
+    pub conn: Conn,
+    pub id: u64,
+    pub method: &'static str,
+    pub params: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    Chime(NotificationKind, NotificationSound),
+    /// Store this as the desktop recovery file.
+    WriteRecovery(Value),
+    Upload {
+        attachment: u64,
+        source: AttachmentSource,
+    },
+    RemoveAttachment(String),
+    /// Read a restored image back for its preview.
+    ReadAttachment {
+        attachment: u64,
+        reference: String,
+    },
+    /// Put the caret at the end of the composer for this draft.
+    FocusComposer(String),
+    SwitchHost {
+        host: Option<String>,
+        thread: Option<String>,
+    },
+    /// The badge of this computer changed.
+    Badge(Badge),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Status {
+    #[default]
+    Connecting,
+    Open,
+    Closed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsSection {
+    General,
+    Threads,
+    Appearance,
+    Notifications,
+    Keyboard,
+    Agents,
+    Voice,
+    Remote,
+    Storage,
+    About,
+}
+
+impl SettingsSection {
+    pub const ALL: [SettingsSection; 10] = [
+        SettingsSection::General,
+        SettingsSection::Threads,
+        SettingsSection::Appearance,
+        SettingsSection::Notifications,
+        SettingsSection::Keyboard,
+        SettingsSection::Agents,
+        SettingsSection::Voice,
+        SettingsSection::Remote,
+        SettingsSection::Storage,
+        SettingsSection::About,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::Threads => "threads",
+            Self::Appearance => "appearance",
+            Self::Notifications => "notifications",
+            Self::Keyboard => "keyboard",
+            Self::Agents => "agents",
+            Self::Voice => "voice",
+            Self::Remote => "remote",
+            Self::Storage => "storage",
+            Self::About => "about",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Route {
+    #[default]
+    Empty,
+    Thread(String),
+    New {
+        project: Option<String>,
+        agent: Option<String>,
+    },
+    Settings(SettingsSection),
+}
+
+impl Route {
+    pub fn thread(&self) -> Option<&str> {
+        match self {
+            Route::Thread(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RightDrawer {
+    Raw,
+    Changes,
+    Children {
+        parent: String,
+    },
+    Child {
+        thread: String,
+        from_parent: Option<String>,
+    },
+    Preview {
+        cwd: String,
+        path: String,
+        line: Option<u32>,
+    },
+    Side,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Find {
+    pub thread_id: String,
+    pub query: String,
+    /// Message to land on first, from a search result.
+    pub target: Option<String>,
+    /// Bumped by each open so an already open bar refocuses and selects its query.
+    pub focus: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct HistoryPage {
+    pub items: Vec<Item>,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenThread {
+    pub summary: ThreadSummary,
+    pub items: Vec<Item>,
+    pub has_more: bool,
+    pub seq: u64,
+    pub options: Vec<ConfigOption>,
+    pub commands: Vec<SlashCommand>,
+    pub usage: ThreadUsage,
+    pub queue: Vec<QueuedMessage>,
+    pub side_answers: Vec<SideAnswer>,
+    pub scroll_signal: u64,
+    pub loading_older: bool,
+    pub loading_newer: bool,
+    /// A window over older history, detached from the live tail.
+    pub history: Option<HistoryPage>,
+    /// Bumped whenever the items or anything else shown changes.
+    pub revision: u64,
+    options_revision: u64,
+}
+
+impl OpenThread {
+    /// What the thread view shows: the history window when there is one, else the live tail.
+    pub fn timeline(&self) -> (&[Item], bool) {
+        match &self.history {
+            Some(history) => (&history.items, history.has_more),
+            None => (&self.items, self.has_more),
+        }
+    }
+
+    fn last_user_ordinal(&self) -> Option<u64> {
+        self.items
+            .iter()
+            .rev()
+            .find(|item| matches!(item.kind, ItemKind::UserMessage { .. }))
+            .map(|item| item.ordinal)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastKind {
+    Error,
+    Info,
+    Success,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Toast {
+    pub id: u64,
+    pub kind: ToastKind,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceProgress {
+    pub stage: String,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub done: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Timer {
+    Toast(u64),
+    Delivered { key: String, id: String },
+    Prefs,
+    Recovery,
+}
+
+/// What the app knows when it starts.
+#[derive(Debug, Clone, Default)]
+pub struct Init {
+    /// The saved host this window shows; `None` for this computer.
+    pub host: Option<String>,
+    /// `desktop-recovery.json`, as the core read it.
+    pub recovery: Option<Value>,
+    pub visible: bool,
+    /// The system's UI languages, most preferred first.
+    pub system_locales: Vec<String>,
+    pub now: i64,
+}
+
+#[derive(Default)]
+pub struct Store {
+    pub host: Option<String>,
+    pub connection: Status,
+    device_status: Status,
+    host_status: Status,
+    opened_before: bool,
+    /// The host this window shows.
+    pub app: Option<AppInfo>,
+    /// The core of this computer: `app`, unless the window shows another host.
+    pub device: Option<AppInfo>,
+    pub agents: Vec<AgentInfo>,
+    pub agents_loading: bool,
+    /// Bumped when the core finds an agent now offers other options than it returned from cache.
+    pub options_revision: HashMap<String, u64>,
+    pub projects: Vec<Project>,
+    pub settings: Option<Settings>,
+    /// Settings of this computer, for what it does whichever host is shown.
+    pub device_settings: Option<Settings>,
+    pub threads: HashMap<String, ThreadSummary>,
+    pub threads_loaded: bool,
+    pub attaching: HashSet<String>,
+    pub open: HashMap<String, OpenThread>,
+    pub remote: Option<RemoteStatus>,
+    pub storage: Option<StorageStatus>,
+    pub hosts: Vec<SavedHost>,
+    pub route: Route,
+    history: Vec<Route>,
+    history_index: usize,
+    pub right_drawer: Option<RightDrawer>,
+    pub find: Option<Find>,
+    pub drafts: HashMap<String, Draft>,
+    pub outgoing: HashMap<String, Outgoing>,
+    pub unconfirmed_drafts: HashSet<String>,
+    pub draft_notices: HashMap<String, DraftNotice>,
+    pub side_questions: HashMap<String, Vec<SideQuestion>>,
+    /// Unsent text in each thread's side question box.
+    pub side_drafts: HashMap<String, String>,
+    pub threads_cursor: Option<String>,
+    /// Per project: absent = not paged yet, `None` = all of it loaded.
+    pub project_cursors: HashMap<String, Option<String>>,
+    pub loading_more: bool,
+    /// Threads that finished while the user was looking elsewhere.
+    pub unread: BTreeMap<String, bool>,
+    pub git_status: HashMap<String, GitStatusResult>,
+    /// Why the latest read of a folder's Git status failed; `git_status` keeps the one before it.
+    pub git_status_errors: HashMap<String, String>,
+    pub worktrees: HashMap<String, WorktreesResult>,
+    pub voice: Option<VoiceStatus>,
+    pub voice_progress: Option<VoiceProgress>,
+    pub detach_prompt: Option<(String, String)>,
+    pub toasts: Vec<Toast>,
+    pub prefs: Prefs,
+    pub ui: prefs::Ui,
+    pub filters: Filters,
+    pub visible: bool,
+    /// The desktop badge, as last computed.
+    pub badge: Badge,
+    /// Bumped on every change the UI might show.
+    pub revision: u64,
+
+    system_locales: Vec<String>,
+    now: i64,
+    next_request: u64,
+    callbacks: HashMap<(Conn, u64), Callback>,
+    outbox: Vec<Request>,
+    effects: Vec<Effect>,
+    timers: Vec<(i64, Timer)>,
+    lists: lists::Lists,
+    opening: open::Opening,
+    compose: compose::Compose,
+    actions: actions::Inflight,
+}
+
+impl Default for Badge {
+    fn default() -> Self {
+        Badge::NONE
+    }
+}
+
+impl Default for prefs::Ui {
+    fn default() -> Self {
+        prefs::Ui::parse(&Prefs::new())
+    }
+}
+
+impl Store {
+    pub fn new(init: Init) -> Self {
+        let mut store = Store {
+            host: init.host,
+            agents_loading: true,
+            visible: init.visible,
+            system_locales: init.system_locales,
+            now: init.now,
+            ..Store::default()
+        };
+        store.restore_recovery(init.recovery);
+        store.history = vec![store.route.clone()];
+        store
+    }
+
+    pub fn now(&self) -> i64 {
+        self.now
+    }
+
+    pub fn language(&self) -> &'static str {
+        prefs::resolved_language(&self.ui.language, &self.system_locales)
+    }
+
+    pub fn tr(&self, key: &str) -> &'static str {
+        i18n::lookup(self.language(), key)
+    }
+
+    pub fn trv(&self, key: &str, vars: &[(&str, &str)]) -> String {
+        i18n::translate(self.language(), key, vars)
+    }
+
+    /// Requests to send and effects to carry out since the last call.
+    pub fn take(&mut self) -> (Vec<Request>, Vec<Effect>) {
+        self.settle();
+        (
+            std::mem::take(&mut self.outbox),
+            std::mem::take(&mut self.effects),
+        )
+    }
+
+    /// Work that follows from whatever the last actions changed.
+    fn settle(&mut self) {
+        self.close_released();
+        self.release_attachments();
+        self.sync_badge();
+    }
+
+    pub(crate) fn touch(&mut self) {
+        self.revision += 1;
+    }
+
+    // --- requests -------------------------------------------------------------------------------
+
+    fn conn_for(&self, method: &str) -> Conn {
+        if self.host.is_none() || is_device_method(method) {
+            Conn::Device
+        } else {
+            Conn::Host
+        }
+    }
+
+    pub(crate) fn request_on(
+        &mut self,
+        conn: Conn,
+        method: &'static str,
+        params: impl Serialize,
+        then: Callback,
+    ) {
+        self.next_request += 1;
+        let id = self.next_request;
+        let conn = if self.host.is_none() {
+            Conn::Device
+        } else {
+            conn
+        };
+        self.callbacks.insert((conn, id), then);
+        self.outbox.push(Request {
+            conn,
+            id,
+            method,
+            params: serde_json::to_value(params).unwrap_or_default(),
+        });
+    }
+
+    pub(crate) fn call_on<T: DeserializeOwned + 'static>(
+        &mut self,
+        conn: Conn,
+        method: &'static str,
+        params: impl Serialize,
+        then: impl FnOnce(&mut Store, Result<T, RequestError>) + 'static,
+    ) {
+        self.request_on(
+            conn,
+            method,
+            params,
+            Box::new(move |store, result| {
+                let result = result.and_then(|value| {
+                    serde_json::from_value(value).map_err(|error| {
+                        RequestError::new(
+                            ErrorCode::Internal,
+                            format!("Unexpected answer to {method}: {error}"),
+                        )
+                    })
+                });
+                then(store, result);
+                store.touch();
+            }),
+        );
+    }
+
+    pub fn call<T: DeserializeOwned + 'static>(
+        &mut self,
+        method: &'static str,
+        params: impl Serialize,
+        then: impl FnOnce(&mut Store, Result<T, RequestError>) + 'static,
+    ) {
+        let conn = self.conn_for(method);
+        self.call_on(conn, method, params, then);
+    }
+
+    /// A request whose answer changes nothing.
+    pub(crate) fn send_quietly(&mut self, method: &'static str, params: impl Serialize) {
+        self.call::<Value>(method, params, |_, _| {});
+    }
+
+    /// A request whose failure is only worth a message.
+    pub(crate) fn send_or_toast(&mut self, method: &'static str, params: impl Serialize) {
+        self.call::<Value>(method, params, |store, result| {
+            if let Err(error) = result {
+                store.toast_error(error.message);
+            }
+        });
+    }
+
+    // --- frames ---------------------------------------------------------------------------------
+
+    pub fn set_now(&mut self, now: i64) {
+        self.now = self.now.max(now);
+        loop {
+            let due = self
+                .timers
+                .iter()
+                .position(|(deadline, _)| *deadline <= self.now);
+            let Some(at) = due else { break };
+            let (_, timer) = self.timers.remove(at);
+            self.fire(timer);
+            self.touch();
+        }
+    }
+
+    pub fn next_deadline(&self) -> Option<i64> {
+        self.timers.iter().map(|(deadline, _)| *deadline).min()
+    }
+
+    fn schedule(&mut self, delay: i64, timer: Timer) {
+        if matches!(timer, Timer::Prefs | Timer::Recovery) {
+            self.timers.retain(|(_, existing)| *existing != timer);
+        }
+        self.timers.push((self.now + delay, timer));
+    }
+
+    fn fire(&mut self, timer: Timer) {
+        match timer {
+            Timer::Toast(id) => self.dismiss_toast(id),
+            Timer::Delivered { key, id } => self.drop_outgoing(&key, &id),
+            Timer::Prefs => self.flush_prefs(),
+            Timer::Recovery => self.write_recovery_now(),
+        }
+    }
+
+    pub fn handle(&mut self, conn: Conn, frame: Frame) {
+        let conn = if self.host.is_none() {
+            Conn::Device
+        } else {
+            conn
+        };
+        match frame {
+            Frame::Response(response) => self.respond_to(conn, response),
+            Frame::Event(event) => self.event(conn, &event),
+            Frame::Open { info, reconnected } => self.opened(conn, info.map(|i| *i), reconnected),
+            Frame::Closed { lost } => self.closed(conn, lost),
+        }
+        self.touch();
+    }
+
+    fn respond_to(&mut self, conn: Conn, response: RpcResponse) {
+        let Some(then) = self.callbacks.remove(&(conn, response.id)) else {
+            return;
+        };
+        let result = match response.error {
+            Some(error) => Err(RequestError::new(error.code, error.message)),
+            None => Ok(response.result.unwrap_or_else(|| json!({}))),
+        };
+        then(self, result);
+    }
+
+    fn composite_status(&self) -> Status {
+        if self.host.is_none() {
+            return self.device_status;
+        }
+        match (self.device_status, self.host_status) {
+            (Status::Open, Status::Open) => Status::Open,
+            (Status::Closed, _) | (_, Status::Closed) => Status::Closed,
+            _ => Status::Connecting,
+        }
+    }
+
+    fn opened(&mut self, conn: Conn, info: Option<AppInfo>, reconnected: bool) {
+        match conn {
+            Conn::Device => {
+                self.device_status = Status::Open;
+                if let Some(info) = info.clone() {
+                    self.device_ready(info);
+                }
+            }
+            Conn::Host => self.host_status = Status::Open,
+        }
+        let shown = self.host.is_none() || conn == Conn::Host;
+        let status = self.composite_status();
+        // A device resync is swallowed when another host is shown.
+        if !shown && self.connection == Status::Open {
+            return;
+        }
+        let info = info.filter(|_| shown);
+        if let Some(info) = info.clone() {
+            let first = self.app.is_none();
+            self.app = Some(info);
+            if first {
+                self.restore_drafts();
+            }
+        }
+        self.connection = status;
+        if status != Status::Open {
+            return;
+        }
+        let reconnected = reconnected || self.opened_before;
+        self.opened_before = true;
+        self.report_presence();
+        self.load_lists();
+        if let Some(error) = info.as_ref().and_then(|info| info.index_error.clone()) {
+            if !self.lists.index_error_shown {
+                self.lists.index_error_shown = true;
+                let _ = error;
+                self.toast_error(self.tr("storage.indexUnavailable").to_owned());
+            }
+        }
+        if !reconnected {
+            return;
+        }
+        self.refresh_storage();
+        let open: Vec<String> = self.open.keys().cloned().collect();
+        for id in open {
+            self.open_thread(&id, true);
+        }
+    }
+
+    fn closed(&mut self, conn: Conn, lost: Vec<u64>) {
+        match conn {
+            Conn::Device => self.device_status = Status::Closed,
+            Conn::Host => self.host_status = Status::Closed,
+        }
+        self.connection = self.composite_status();
+        for id in lost {
+            if let Some(then) = self.callbacks.remove(&(conn, id)) {
+                then(self, Err(RequestError::disconnected()));
+            }
+        }
+    }
+
+    fn device_ready(&mut self, info: AppInfo) {
+        self.device = Some(info);
+        self.call::<verre_proto::rpc::HostsResult>("hosts.list", json!({}), |store, result| {
+            if let Ok(result) = result {
+                store.apply_hosts(result.hosts);
+            }
+        });
+        if self.host.is_some() {
+            self.call_on::<Settings>(Conn::Device, "settings.get", json!({}), |store, result| {
+                if let Ok(settings) = result {
+                    store.device_settings = Some(settings);
+                }
+            });
+        }
+        self.badge = Badge::NONE;
+    }
+
+    pub fn apply_hosts(&mut self, hosts: Vec<SavedHost>) {
+        self.hosts = hosts;
+        self.prune_recovery_hosts();
+        if let Some(host) = &self.host {
+            if !self.hosts.iter().any(|saved| saved.id == *host) {
+                self.switch_host(None, None);
+            }
+        }
+    }
+
+    pub fn switch_host(&mut self, host: Option<String>, thread: Option<String>) {
+        if host == self.host && thread.is_none() {
+            return;
+        }
+        self.flush_prefs();
+        self.write_recovery_now();
+        self.effects.push(Effect::SwitchHost { host, thread });
+    }
+
+    // --- events ---------------------------------------------------------------------------------
+
+    fn event(&mut self, conn: Conn, event: &ServerEvent) {
+        if self.host.is_some() {
+            let device_event = matches!(
+                event,
+                ServerEvent::VoiceProgress { .. }
+                    | ServerEvent::UpdateProgress { .. }
+                    | ServerEvent::RemoteUpdated { .. }
+                    | ServerEvent::HostsUpdated { .. }
+                    | ServerEvent::AppNavigate { .. }
+            );
+            if device_event != (conn == Conn::Device) {
+                return;
+            }
+        }
+        match event {
+            ServerEvent::Thread {
+                thread_id,
+                seq,
+                event,
+            } => self.thread_event(thread_id, *seq, event),
+            ServerEvent::ThreadsUpserted { threads } => self.merge_summaries(threads.clone()),
+            ServerEvent::ThreadCompleted { thread } => self.notice_completion(thread),
+            ServerEvent::ThreadsRemoved { thread_ids } => self.remove_threads(thread_ids),
+            ServerEvent::AgentsUpdated { agents } => {
+                self.agents = agents.clone();
+                self.agents_loading = false;
+            }
+            ServerEvent::AgentOptionsChanged { agent_id } => {
+                *self.options_revision.entry(agent_id.clone()).or_default() += 1;
+            }
+            ServerEvent::AgentChanged { agent } => {
+                match self.agents.iter_mut().find(|known| known.id == agent.id) {
+                    Some(known) => *known = agent.clone(),
+                    None => self.agents.push(agent.clone()),
+                }
+            }
+            ServerEvent::ProjectsUpdated { projects } => self.projects = projects.clone(),
+            ServerEvent::RemoteUpdated { status } => self.remote = Some(status.clone()),
+            ServerEvent::StorageUpdated { status } => self.set_storage(status.clone()),
+            ServerEvent::AppNavigate { thread_id, host_id } => {
+                if *host_id != self.host {
+                    self.switch_host(host_id.clone(), Some(thread_id.clone()));
+                } else {
+                    self.navigate(Route::Thread(thread_id.clone()), false);
+                }
+            }
+            ServerEvent::HostsUpdated { hosts } => self.apply_hosts(hosts.clone()),
+            ServerEvent::VoiceProgress {
+                stage,
+                downloaded_bytes,
+                total_bytes,
+                done,
+                error,
+            } => {
+                self.voice_progress = Some(VoiceProgress {
+                    stage: stage.clone(),
+                    downloaded_bytes: *downloaded_bytes,
+                    total_bytes: *total_bytes,
+                    done: *done,
+                    error: error.clone(),
+                });
+                if *done {
+                    self.refresh_voice();
+                }
+            }
+            ServerEvent::UpdateProgress { .. } | ServerEvent::IndexProgress { .. } => {}
+            ServerEvent::AppResync {} => {
+                // A reload of lists and open threads, as after a reconnection.
+                self.load_lists();
+                self.refresh_storage();
+                self.report_presence();
+                let open: Vec<String> = self.open.keys().cloned().collect();
+                for id in open {
+                    self.open_thread(&id, true);
+                }
+            }
+        }
+    }
+
+    fn thread_event(&mut self, thread_id: &str, seq: u64, event: &ThreadEvent) {
+        let Some(thread) = self.open.get_mut(thread_id) else {
+            return;
+        };
+        if seq <= thread.seq {
+            return;
+        }
+        if seq != thread.seq + 1 {
+            // The core replays what followed its snapshot, so an open under way already covers
+            // this event. Another one would discard that answer, again for every later event.
+            if !self.opening.is_opening(thread_id) {
+                self.open_thread(thread_id, true);
+            }
+            return;
+        }
+        thread.seq = seq;
+        thread.revision += 1;
+        match event {
+            ThreadEvent::ItemAdded { item } | ThreadEvent::ItemUpdated { item } => {
+                upsert(&mut thread.items, item.clone());
+                match &item.kind {
+                    ItemKind::Request(request) if request.resolution.is_some() => {
+                        let request = request.request_id.clone();
+                        self.forget_question_progress(thread_id, &request);
+                    }
+                    ItemKind::ToolCall(call) if !call.child_thread_ids.is_empty() => {
+                        let items = [item.clone()];
+                        self.sync_missing_children(thread_id, &items, None, None);
+                    }
+                    _ => {}
+                }
+            }
+            ThreadEvent::TextDelta { item_id, delta } => {
+                if let Some(item) = thread
+                    .items
+                    .iter_mut()
+                    .rev()
+                    .find(|item| item.id == *item_id)
+                {
+                    if let ItemKind::AgentMessage { text, .. } | ItemKind::Reasoning { text, .. } =
+                        &mut item.kind
+                    {
+                        text.push_str(delta);
+                    }
+                }
+            }
+            ThreadEvent::Summary { thread: summary } => {
+                let previous = thread.summary.child_count;
+                let grown = summary.child_count > previous;
+                let count = summary.child_count;
+                self.merge_summaries(vec![summary.clone()]);
+                if grown {
+                    self.sync_missing_children(thread_id, &[], Some(count), Some(previous));
+                }
+            }
+            ThreadEvent::Options { options } => {
+                thread.options = options.clone();
+                thread.options_revision += 1;
+            }
+            ThreadEvent::Commands { commands } => thread.commands = commands.clone(),
+            ThreadEvent::Usage { usage } => thread.usage = usage.clone(),
+            ThreadEvent::Queue { messages } => thread.queue = messages.clone(),
+            ThreadEvent::SideAnswers { answers } => thread.side_answers = answers.clone(),
+        }
+    }
+
+    fn remove_threads(&mut self, ids: &[String]) {
+        let version = self.lists.next_version();
+        let mut unread_changed = false;
+        for id in ids {
+            self.threads.remove(id);
+            self.side_drafts.remove(id);
+            self.side_questions.remove(id);
+            self.open.remove(id);
+            self.drafts.remove(id);
+            self.outgoing.remove(id);
+            self.draft_notices.remove(id);
+            self.unconfirmed_drafts.remove(id);
+            self.compose.forget_attempt(id);
+            self.lists.removed(id, version);
+            unread_changed |= self.unread.remove(id).is_some();
+        }
+        if let Some(first) = ids.first() {
+            self.persist_removed(first, ids);
+        }
+        if self
+            .route
+            .thread()
+            .is_some_and(|current| ids.iter().any(|id| id == current))
+        {
+            self.navigate(Route::Empty, true);
+        }
+        if unread_changed {
+            self.save_unread();
+        }
+    }
+
+    // --- alerts ---------------------------------------------------------------------------------
+
+    pub(crate) fn thread_visible(&self, thread_id: &str) -> bool {
+        self.visible && self.route.thread() == Some(thread_id)
+    }
+
+    pub fn notification_settings(&self) -> NotificationSettings {
+        notify::settings(self.device_settings.as_ref())
+    }
+
+    /// `host` names another host the thread lives on; `None` is the shown one.
+    pub fn alert(
+        &mut self,
+        thread: &ThreadSummary,
+        kind: NotificationKind,
+        host: Option<&str>,
+        visible: bool,
+    ) {
+        let settings = self.notification_settings();
+        let (key, wanted) = match kind {
+            NotificationKind::Complete => ("notify.finished", settings.on_complete),
+            NotificationKind::Input => ("notify.needsInput", settings.on_input),
+            NotificationKind::Error => ("notify.failed", settings.on_error),
+        };
+        if !wanted || (settings.background_only && visible) {
+            return;
+        }
+        if notify::has_sound(settings.mode) {
+            self.effects.push(Effect::Chime(kind, settings.sound));
+        }
+        let local = self
+            .device
+            .as_ref()
+            .is_some_and(|device| !device.remote_client);
+        if !local || !notify::has_popup(settings.mode) {
+            return;
+        }
+        let text = self.tr(key);
+        let host_name = host.map(|id| {
+            self.hosts
+                .iter()
+                .find(|saved| saved.id == id)
+                .map_or_else(|| id.to_owned(), |saved| saved.name.clone())
+        });
+        let body = match &host_name {
+            Some(name) => format!("{text} · {name}"),
+            None => text.to_owned(),
+        };
+        let mut params = json!({"title": thread.title, "body": body, "threadId": thread.id});
+        if let Some(host) = host {
+            params["hostId"] = host.into();
+        }
+        self.send_quietly("app.notify", params);
+    }
+
+    fn notice_completion(&mut self, thread: &ThreadSummary) {
+        if !self.threads_loaded || !thread_state::completion_counts(thread) {
+            return;
+        }
+        let archived = self
+            .threads
+            .get(&thread.id)
+            .or_else(|| self.open.get(&thread.id).map(|open| &open.summary))
+            .is_some_and(|current| current.archived);
+        if archived {
+            return;
+        }
+        let visible = self.thread_visible(&thread.id);
+        if !visible && !self.unread.contains_key(&thread.id) {
+            self.set_unread(&thread.id);
+        }
+        let host = self.host.clone();
+        self.alert(thread, NotificationKind::Complete, host.as_deref(), visible);
+    }
+
+    // --- window ---------------------------------------------------------------------------------
+
+    /// Whether the window is on screen (not hidden in the tray or minimised).
+    pub fn set_visible(&mut self, visible: bool) {
+        if self.visible == visible {
+            return;
+        }
+        self.visible = visible;
+        self.report_presence();
+        if visible {
+            self.seen();
+            self.resume_deferred();
+        }
+        self.touch();
+    }
+
+    /// The window was focused or came back: the open thread has been read.
+    pub fn seen(&mut self) {
+        if !self.visible {
+            return;
+        }
+        if notify::clears_on_focus(&self.notification_settings()) {
+            self.lists.badge_cleared_on_focus = true;
+        }
+        if let Some(id) = self.route.thread().map(str::to_owned) {
+            if self.lists.kept_unread.as_deref() != Some(id.as_str()) {
+                self.clear_unread(&id);
+            }
+        }
+        self.touch();
+    }
+
+    fn report_presence(&mut self) {
+        if self.connection != Status::Open {
+            return;
+        }
+        let visible = self.visible;
+        self.send_quietly("app.presence", json!({ "visible": visible }));
+    }
+
+    // --- toasts ---------------------------------------------------------------------------------
+
+    fn push_toast(&mut self, kind: ToastKind, text: String) {
+        if kind == ToastKind::Error
+            && self
+                .toasts
+                .iter()
+                .any(|toast| toast.kind == kind && toast.text == text)
+        {
+            return;
+        }
+        self.next_request += 1;
+        let id = self.next_request;
+        if self.toasts.len() >= 4 {
+            self.toasts.remove(0);
+        }
+        self.toasts.push(Toast { id, kind, text });
+        let delay = if kind == ToastKind::Error { 6000 } else { 3000 };
+        self.schedule(delay, Timer::Toast(id));
+        self.touch();
+    }
+
+    pub fn toast_error(&mut self, text: impl Into<String>) {
+        self.push_toast(ToastKind::Error, text.into());
+    }
+
+    pub fn toast_info(&mut self, text: impl Into<String>) {
+        self.push_toast(ToastKind::Info, text.into());
+    }
+
+    pub fn toast_success(&mut self, text: impl Into<String>) {
+        self.push_toast(ToastKind::Success, text.into());
+    }
+
+    pub fn dismiss_toast(&mut self, id: u64) {
+        self.toasts.retain(|toast| toast.id != id);
+        self.touch();
+    }
+}
+
+/// Replaces the item with this id in place, or appends it in ordinal order.
+fn upsert(items: &mut Vec<Item>, item: Item) {
+    match items.iter().rposition(|existing| existing.id == item.id) {
+        Some(at) => items[at] = item,
+        None => {
+            let at = items.partition_point(|existing| existing.ordinal <= item.ordinal);
+            items.insert(at, item);
+        }
+    }
+}
+
+fn sort_items(items: &mut [Item]) {
+    items.sort_by_key(|item| item.ordinal);
+}
+
+/// Shared by the image upload paths.
+pub(crate) type Bytes = Arc<[u8]>;
+pub(crate) type FilePath = PathBuf;
