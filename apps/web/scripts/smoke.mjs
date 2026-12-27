@@ -1242,6 +1242,30 @@ try {
 
     await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
     await waitFor(() => evaluate(`matchMedia("(pointer: coarse)").matches`), "touch composer input mode");
+    await evaluate(`(() => {
+      const createSource = AudioContext.prototype.createMediaStreamSource;
+      window.mobileTracks = [];
+      AudioContext.prototype.createMediaStreamSource = function (stream) {
+        const source = createSource.call(this, stream);
+        mobileTracks.push(stream.getAudioTracks()[0]);
+        if (mobileTracks.length === 2) {
+          AudioContext.prototype.createMediaStreamSource = createSource;
+          void this.suspend();
+        }
+        return source;
+      };
+    })()`);
+    for (const count of [1, 2]) {
+      await tap(dictate);
+      await visiblePoint(finish);
+      await delay(800);
+      await tap(finish);
+      await waitFor(() => evaluate(`document.querySelector("textarea")?.value === "Verre voice input. ".repeat(${count}).trim()`),
+        `remote touch recording ${count} transcribed`);
+      assert(await evaluate(`mobileTracks.length === ${count} && mobileTracks.every(track => track.readyState === "ended")`));
+    }
+    await evaluate(`document.querySelector("textarea").select()`);
+    await press("Backspace", 8);
     await click("textarea");
     await send("Input.insertText", { text: "First mobile draft line" });
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
