@@ -1,0 +1,7 @@
+{
+  "name": "VerreEvalWeb",
+  "id": "dev.verre.eval.web",
+  "appearance": "light",
+  "rust": ".",
+  "root": "App"
+}

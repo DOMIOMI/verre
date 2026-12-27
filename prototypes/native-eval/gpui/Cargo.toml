@@ -1,0 +1,34 @@
+[package]
+name = "verre-eval-gpui"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+eval-common = { path = "../common" }
+futures = "0.3"
+# The same Oniguruma regexes NSH builds syntect with: fancy-regex (the
+# default here) compiles a grammar on the UI thread far more slowly.
+syntect = { version = "5", default-features = false, features = ["regex-onig"] }
+gpui-kit = { version = "=1.1.0", default-features = false, features = [
+    "component",
+    "assets",
+    "syntect",
+    "x11",
+    "web-threads",
+] }
+
+# The two engines are mutually exclusive builds of the same code.
+[features]
+default = ["official"]
+official = ["gpui-kit/gpui-pre"]
+fast = ["gpui-kit/gpui-fast"]
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "abort"

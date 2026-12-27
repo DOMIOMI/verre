@@ -1,0 +1,27 @@
+[package]
+name = "verre-eval-nsh"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+eval-common = { path = "../common" }
+log = "0.4"
+nsh-core = "=0.11.1"
+nsh-base = { version = "=0.11.1", default-features = false, features = ["highlight", "math"] }
+nsh-platform-windows = { version = "=0.11.1", default-features = false, features = ["highlight", "math"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "abort"

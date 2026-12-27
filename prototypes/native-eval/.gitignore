@@ -1,0 +1,3 @@
+# Reference checkouts and side builds.
+/.ref/
+target*/
