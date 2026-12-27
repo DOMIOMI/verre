@@ -23,7 +23,7 @@ that is terminated at the end, and the temporary folder is removed.
 | `cold` | A first start, after indexing finished. |
 | `warm` | A restart on the same data folder. |
 | `connected` | A client that reports it is on screen, lists all threads, opens the largest Claude Code or Codex transcript and pages through it. |
-| `closed` | 30 seconds after that client closed the thread and disconnected, and on for the idle window. |
+| `closed` | From `-ClosedWaitSeconds` (150) after that client closed the thread and disconnected, for the idle window. |
 
 `connected` and `closed` run with `-Phases ... client`. A visible client makes the core ask
 protocol-only agents (Kiro, Devin, other ACP agents) for their sessions, as the app does, which

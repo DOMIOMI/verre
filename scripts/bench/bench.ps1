@@ -10,6 +10,8 @@ param(
     [string[]]$Phases = @('cold', 'warm', 'client'),
     [int]$Samples = 5,
     [int]$IdleSeconds = 120,
+    # Long enough for a core to let go of what the client looked at.
+    [int]$ClosedWaitSeconds = 150,
     [int]$SettleTimeoutSeconds = 1800,
     # A data folder whose index.db is copied in first, to skip the full indexing.
     [string]$SeedHome,
@@ -149,21 +151,25 @@ function Measure-Core {
     $summary.windowSeconds = [math]::Round($span, 1)
     $summary.cpuSeconds = [math]::Round($last.cpuSeconds - $first.cpuSeconds, 3)
     $summary.cpuPercentOfOneCore = [math]::Round(100 * $summary.cpuSeconds / [math]::Max(1, $span), 3)
-    $summary.contextSwitchesPerSecond = [math]::Round(($last.contextSwitches - $first.contextSwitches) / [math]::Max(1, $span), 1)
     $summary.readBytesPerSecond = [int64](($last.readBytes - $first.readBytes) / [math]::Max(1, $span))
     # Where the wakeups come from: switches per second of the threads alive at both ends.
     $names = Get-BenchThreadNames $script:process.Id
     $count = @{}
     $wakeups = @{}
+    $total = 0
     foreach ($id in $names.Keys) {
         $name = $names[$id]
         $count[$name] = 1 + $count[$name]
-        if ($first.threadSwitches.ContainsKey($id) -and $last.threadSwitches.ContainsKey($id)) {
-            $wakeups[$name] = $wakeups[$name] + ($last.threadSwitches[$id] - $first.threadSwitches[$id]) / [math]::Max(1, $span)
+        # A thread started during the window counts from zero; one that exited is not seen.
+        if ($last.threadSwitches.ContainsKey($id)) {
+            $rate = ($last.threadSwitches[$id] - [int64]$first.threadSwitches[$id]) / [math]::Max(1, $span)
+            $wakeups[$name] = $wakeups[$name] + $rate
+            $total += $rate
         }
     }
     foreach ($name in @($wakeups.Keys)) { $wakeups[$name] = [math]::Round($wakeups[$name], 1) }
     foreach ($sample in $taken) { $sample.Remove('threadSwitches') }
+    $summary.contextSwitchesPerSecond = [math]::Round($total, 1)
     $summary.children = @($last.children | ForEach-Object { $_.name })
     $summary.childPrivateBytes = [int64](($last.children | ForEach-Object { $_.privateBytes } | Measure-Object -Sum).Sum)
     [ordered]@{
@@ -195,7 +201,9 @@ $report = [ordered]@{
     }
     machine    = Get-BenchMachine
     startedAt  = (Get-Date).ToUniversalTime().ToString('o')
-    settings   = [ordered]@{ samples = $Samples; idleSeconds = $IdleSeconds; seeded = [bool]$SeedHome }
+    settings   = [ordered]@{
+        samples = $Samples; idleSeconds = $IdleSeconds; closedWaitSeconds = $ClosedWaitSeconds; seeded = [bool]$SeedHome
+    }
     phases     = [ordered]@{}
     survivors  = @()
 }
@@ -264,7 +272,7 @@ try {
         Show-Result 'connected' $connected
         [void](Invoke-Verre $client 'threads.close' @{ threadId = $target.id })
         Disconnect-Verre $client
-        Start-Sleep -Seconds 30
+        Start-Sleep -Seconds $ClosedWaitSeconds
         $closed = Measure-Core $IdleSeconds
         $report.phases.closed = $closed
         Show-Result 'closed' $closed
