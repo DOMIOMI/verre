@@ -1,0 +1,1272 @@
+//! The sidebar: search, new thread, and the thread rows `verre_client::sidebar` composes.
+
+use std::time::Duration;
+
+use gpui_kit::component::{
+    Sizable as _,
+    button::{Button, ButtonVariants as _},
+    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
+    spinner::Spinner,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use verre_client::{
+    format::{RelativeTime, relative_time},
+    prefs::{SidebarScope, THREAD_SOURCES, source_name},
+    sidebar::{self, Group, Heading, Note, Row, ViewState},
+    store::{Route, SettingsSection},
+    thread_state::{self, Attention},
+};
+use verre_proto::ThreadSummary;
+
+use super::widgets::dp;
+use super::{actions as app_actions, dialogs, widgets};
+use crate::{
+    model::{Model, now_ms},
+    theme,
+};
+
+pub struct SidebarView {
+    model: Entity<Model>,
+    view: ViewState,
+    rows: Vec<Row>,
+    list: ListState,
+    revision: u64,
+    _observe: Subscription,
+    _tick: Task<()>,
+}
+
+/// A localised label for how long ago something happened.
+pub fn ago(model: &Model, ts: i64) -> String {
+    let store = &model.store;
+    let count = |key: &str, n: u64| store.trv(key, &[("n", &n.to_string())]);
+    match relative_time(ts, now_ms()) {
+        RelativeTime::Now => store.tr("time.now").to_owned(),
+        RelativeTime::Minutes(n) => count("time.minutes", n),
+        RelativeTime::Hours(n) => count("time.hours", n),
+        RelativeTime::Days(n) => count("time.days", n),
+        RelativeTime::Weeks(n) => count("time.weeks", n),
+        RelativeTime::Date => chrono::DateTime::from_timestamp_millis(ts)
+            .map(|date| {
+                date.with_timezone(&chrono::Local)
+                    .format("%m/%d")
+                    .to_string()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+impl SidebarView {
+    pub fn new(model: Entity<Model>, cx: &mut Context<Self>) -> Self {
+        let observe = cx.observe(&model, |this, _, cx| this.refresh(cx));
+        let tick = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(30))
+                    .await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut this = Self {
+            model,
+            view: ViewState::default(),
+            rows: Vec::new(),
+            list: ListState::new(0, ListAlignment::Top, px(400.)),
+            revision: u64::MAX,
+            _observe: observe,
+            _tick: tick,
+        };
+        this.refresh(cx);
+        this
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let revision = self.model.read(cx).store.lists_revision;
+        if revision == self.revision {
+            return;
+        }
+        self.revision = revision;
+        self.rebuild(cx);
+    }
+
+    fn rebuild(&mut self, cx: &mut Context<Self>) {
+        let rows = sidebar::rows(&self.model.read(cx).store, &self.view, now_ms());
+        // Only the changed middle is remeasured, so the scroll position holds.
+        let prefix = self
+            .rows
+            .iter()
+            .zip(&rows)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let suffix = self.rows[prefix..]
+            .iter()
+            .rev()
+            .zip(rows[prefix..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let old = self.rows.len() - suffix;
+        let new = rows.len() - suffix;
+        self.list.splice(prefix..old, new - prefix);
+        self.rows = rows;
+        cx.notify();
+    }
+
+    fn summary<'a>(&self, id: &str, model: &'a Model) -> Option<&'a ThreadSummary> {
+        model
+            .store
+            .threads
+            .get(id)
+            .or_else(|| model.store.open.get(id).map(|open| &open.summary))
+    }
+
+    fn row(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(row) = self.rows.get(at).cloned() else {
+            return div().into_any_element();
+        };
+        let element = match row {
+            Row::Heading { heading, count } => self.heading(heading, count, cx),
+            Row::Project { .. } => self.project(row, window, cx),
+            Row::Thread {
+                id,
+                in_project,
+                context,
+                children_open,
+                parent,
+            } => self.thread_row(&id, in_project, context, children_open, parent, cx),
+            Row::More {
+                path,
+                hidden,
+                remote,
+                expanded,
+                flat,
+            } => self.more(path, hidden, remote, expanded, flat, cx),
+            Row::Section { group, count, open } => self.section(group, count, open, cx),
+            Row::Automated { group, count, open } => self.automated(group, count, open, cx),
+            Row::Note {
+                note,
+                in_project,
+                nested,
+            } => self.note(note, in_project, nested, cx),
+            Row::LoadAll => self.load_all(cx),
+        };
+        div().w_full().px(dp(8.)).child(element).into_any_element()
+    }
+
+    fn heading(&mut self, heading: Heading, count: usize, cx: &mut Context<Self>) -> AnyElement {
+        let model = self.model.read(cx);
+        let store = &model.store;
+        let label = match heading {
+            Heading::Active => store.tr("sidebar.active"),
+            Heading::Pinned => store.tr("thread.pinned"),
+            Heading::Quick => store.tr("sidebar.quickChats"),
+            Heading::Projects => store.tr("sidebar.projects"),
+        };
+        let muted = theme::color(cx, "sidebarMutedForeground");
+        let show_count = count > 0 && heading != Heading::Projects;
+        let quick_label = store.trv(
+            "sidebar.newThreadIn",
+            &[("name", store.tr("sidebar.quickChats"))],
+        );
+        div()
+            .h(dp(32.))
+            .flex()
+            .items_end()
+            .gap(dp(8.))
+            .px(dp(10.))
+            .pb(dp(4.))
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(muted)
+            .child(div().flex_1().truncate().child(label))
+            .when(show_count, |d| {
+                d.child(
+                    div()
+                        .text_color(muted.opacity(0.7))
+                        .child(count.to_string()),
+                )
+            })
+            .when(heading == Heading::Quick, |d| {
+                let model = self.model.clone();
+                d.child(
+                    widgets::icon_button("quick-new", "square-pen", quick_label)
+                        .xsmall()
+                        .on_click(move |_, _, cx| {
+                            model.update(cx, |model, cx| {
+                                model.act(cx, |store| {
+                                    store.navigate(
+                                        Route::New {
+                                            project: None,
+                                            agent: None,
+                                        },
+                                        false,
+                                    )
+                                })
+                            });
+                        }),
+                )
+            })
+            .when(heading == Heading::Projects, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .gap(dp(2.))
+                        .child(self.filter_menu(cx))
+                        .child(self.add_project_button(cx)),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn add_project_button(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let label = self.model.read(cx).store.tr("sidebar.addProject");
+        let model = self.model.clone();
+        widgets::icon_button("add-project", "folder-plus", label)
+            .xsmall()
+            .on_click(move |_, window, cx| dialogs::add_project(model.clone(), window, cx))
+    }
+
+    fn filter_menu(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let model = self.model.clone();
+        let store = &model.read(cx).store;
+        let active = store.filters.agent_ids.len() + store.filters.sources.len() > 0;
+        Button::new("filter")
+            .ghost()
+            .xsmall()
+            .icon(widgets::lucide("list-filter"))
+            .tooltip(store.tr("sidebar.filter"))
+            .when(active, |b| b.primary())
+            .dropdown_menu(move |menu, _, cx| filter_items(menu, model.clone(), cx))
+    }
+
+    fn project(&mut self, row: Row, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Row::Project {
+            path,
+            name,
+            suffix,
+            exists,
+            pinned,
+            hidden,
+            count,
+            archivable,
+            collapsed,
+            attention,
+        } = row
+        else {
+            return div().into_any_element();
+        };
+        let store = &self.model.read(cx).store;
+        let real = !path.is_empty();
+        let name = name.unwrap_or_else(|| store.tr("sidebar.other").to_owned());
+        let foreground = theme::color(cx, "sidebarForeground");
+        let muted = theme::color(cx, "sidebarMutedForeground");
+        let hover = theme::color(cx, "sidebarRowHover");
+        let dot = attention.map(|dot| match dot {
+            sidebar::Dot::Input => theme::color(cx, "warning"),
+            sidebar::Dot::Error => theme::color(cx, "error"),
+            sidebar::Dot::Running => theme::color(cx, "info"),
+        });
+        let icon = if exists && real {
+            widgets::monogram(&name, cx)
+                .when(hidden, |d| d.opacity(0.55))
+                .into_any_element()
+        } else {
+            widgets::icon(if exists { "folder" } else { "folder-x" }, 16., muted).into_any_element()
+        };
+        let group = SharedString::from(format!("project-{path}"));
+        let toggle_path = path.clone();
+        let header = div()
+            .id(ElementId::Name(format!("project:{path}").into()))
+            .group(group.clone())
+            .h(dp(32.))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(dp(10.))
+            .px(dp(10.))
+            .rounded(dp(8.))
+            .cursor_pointer()
+            .hover(|s| s.bg(hover))
+            .child(icon)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .gap(dp(6.))
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if !exists || hidden {
+                        muted
+                    } else {
+                        foreground.opacity(0.9)
+                    })
+                    .child(div().min_w_0().truncate().child(name.clone()))
+                    .when_some(suffix, |d, suffix| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .text_xs()
+                                .font_weight(FontWeight::NORMAL)
+                                .text_color(muted)
+                                .child(suffix),
+                        )
+                    }),
+            )
+            .when(pinned, |d| {
+                d.child(widgets::icon("pin", 12., muted.opacity(0.7)))
+            })
+            .when_some(dot, |d, dot| {
+                d.child(div().size(dp(6.)).rounded_full().bg(dot))
+            })
+            .when(collapsed && count > 0, |d| {
+                d.child(div().text_xs().text_color(muted).child(count.to_string()))
+            })
+            .child(widgets::icon(
+                if collapsed {
+                    "chevron-right"
+                } else {
+                    "chevron-down"
+                },
+                12.,
+                muted,
+            ))
+            .when(real && exists, |d| {
+                let model = self.model.clone();
+                let path = path.clone();
+                let label = store.trv("sidebar.newThreadIn", &[("name", &name)]);
+                d.child(
+                    div()
+                        .absolute()
+                        .right(dp(28.))
+                        .invisible()
+                        .group_hover(group.clone(), |s| s.visible())
+                        .bg(hover)
+                        .rounded(dp(6.))
+                        .child(
+                            widgets::icon_button(
+                                ElementId::Name(format!("new-in:{path}").into()),
+                                "square-pen",
+                                label,
+                            )
+                            .xsmall()
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                let path = path.clone();
+                                model.update(cx, |model, cx| {
+                                    model.act(cx, |store| {
+                                        store.navigate(
+                                            Route::New {
+                                                project: Some(path),
+                                                agent: None,
+                                            },
+                                            false,
+                                        )
+                                    })
+                                });
+                            }),
+                        ),
+                )
+            })
+            .relative()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let path = toggle_path.clone();
+                this.model.update(cx, |model, cx| {
+                    model.act(cx, |store| store.set_project_expanded(&path, collapsed))
+                });
+            }));
+        let wrapper = div().pt(dp(8.));
+        if !real {
+            return wrapper.child(header).into_any_element();
+        }
+        let model = self.model.clone();
+        wrapper
+            .child(header.context_menu(move |menu, _, cx| {
+                project_items(menu, model.clone(), &path, archivable, cx)
+            }))
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn thread_row(
+        &mut self,
+        id: &str,
+        in_project: bool,
+        context: Option<String>,
+        children_open: bool,
+        parent: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let model = self.model.read(cx);
+        let Some(thread) = self.summary(id, model) else {
+            return div().h(dp(37.)).into_any_element();
+        };
+        let store = &model.store;
+        let active = store.route.thread() == Some(id);
+        let busy = thread_state::needs_attention(thread);
+        let unread = store.unread.contains_key(id);
+        let attaching = store.attaching.contains(id);
+        let strong = active || busy || unread;
+        let foreground = theme::color(cx, "sidebarForeground");
+        let muted = theme::color(cx, "sidebarMutedForeground");
+        let hover = theme::color(cx, "sidebarRowHover");
+        let selected = theme::color(cx, "sidebarRowActive");
+        let status = thread_state::attention(thread).map(|attention| match attention {
+            Attention::Running => ("status.running", "loader-circle", "infoForeground"),
+            Attention::Input => (
+                "status.awaiting_input",
+                "message-circle-question-mark",
+                "warningForeground",
+            ),
+            Attention::Error => ("status.error", "circle-alert", "errorForeground"),
+        });
+        let padding = match (in_project, parent.is_some()) {
+            (true, true) => 24.,
+            (true, false) => 18.,
+            (false, true) => 16.,
+            (false, false) => 10.,
+        };
+        let group = SharedString::from(format!("row-{id}"));
+        let archived = thread.archived;
+        let children = thread.child_count;
+        let time = ago(model, thread.updated_at);
+        let archive_label = store.tr(if archived {
+            "thread.unarchive"
+        } else {
+            "thread.archive"
+        });
+        let tooltip = match &context {
+            Some(context) => format!(
+                "{} · {}",
+                thread.title,
+                thread.cwd.as_deref().unwrap_or(context)
+            ),
+            None => thread.title.clone(),
+        };
+        let title = thread.title.clone();
+        let agent = thread.agent_id.clone();
+        let pinned = thread.pinned;
+        let id_owned = id.to_owned();
+        let parent_owned = parent.clone();
+
+        let mut row = div()
+            .id(ElementId::Name(
+                format!("thread:{id}:{}", parent.as_deref().unwrap_or("")).into(),
+            ))
+            .group(group.clone())
+            .relative()
+            .h(dp(36.))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(dp(10.))
+            .pl(dp(padding))
+            .pr(dp(10.))
+            .rounded(dp(6.))
+            .overflow_hidden()
+            .cursor_pointer();
+        row = if active {
+            row.bg(selected)
+        } else {
+            row.hover(|s| s.bg(hover))
+        };
+        row = row
+            .when(parent.is_some(), |d| {
+                d.child(widgets::icon("corner-down-right", 12., muted.opacity(0.6)))
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .when(!strong, |d| {
+                        d.opacity(0.6).group_hover(group.clone(), |s| s.opacity(1.))
+                    })
+                    .child(widgets::agent_icon(&agent, 16., cx)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .text_color(if strong {
+                        foreground
+                    } else {
+                        foreground.opacity(0.8)
+                    })
+                    .when(strong, |d| d.font_weight(FontWeight::MEDIUM))
+                    .when(archived, |d| d.italic())
+                    .child(title),
+            )
+            .when_some(context, |d, context| {
+                d.child(
+                    div()
+                        .max_w(relative(0.35))
+                        .truncate()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(context),
+                )
+            })
+            .when(pinned, |d| {
+                d.child(widgets::icon("pin", 12., muted.opacity(0.8)))
+            });
+        if children > 0 && parent.is_none() {
+            let toggle = id_owned.clone();
+            row = row.child(
+                div()
+                    .id(ElementId::Name(format!("children:{id}").into()))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(dp(2.))
+                    .px(dp(4.))
+                    .h(dp(20.))
+                    .rounded(dp(4.))
+                    .text_size(rems(11. / 16.))
+                    .text_color(muted.opacity(0.8))
+                    .hover(|s| s.bg(selected))
+                    .when(!children_open, |d| {
+                        d.invisible().group_hover(group.clone(), |s| s.visible())
+                    })
+                    .child(widgets::icon(
+                        if children_open {
+                            "chevron-down"
+                        } else {
+                            "chevron-right"
+                        },
+                        12.,
+                        muted,
+                    ))
+                    .child(children.to_string())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_children(&toggle, cx);
+                    })),
+            );
+        }
+        let trailing = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(dp(6.))
+            .h(dp(24.))
+            .text_xs()
+            .text_color(muted);
+        let trailing = if attaching {
+            trailing.child(Spinner::new().xsmall().color(muted))
+        } else if let Some((label, icon, role)) = status {
+            let color = theme::color(cx, role);
+            let mark = if label == "status.running" {
+                Spinner::new().xsmall().color(color).into_any_element()
+            } else {
+                widgets::icon(icon, 14., color).into_any_element()
+            };
+            trailing.child(widgets::with_tooltip(
+                div()
+                    .id(ElementId::Name(format!("status:{id}").into()))
+                    .child(mark),
+                store.tr(label),
+            ))
+        } else {
+            let model_entity = self.model.clone();
+            let archive_id = id_owned.clone();
+            trailing
+                .when(parent.is_none(), |d| {
+                    d.child(
+                        div()
+                            .invisible()
+                            .group_hover(group.clone(), |s| s.visible())
+                            .child(
+                                widgets::icon_button(
+                                    ElementId::Name(format!("archive:{id}").into()),
+                                    if archived {
+                                        "archive-restore"
+                                    } else {
+                                        "archive"
+                                    },
+                                    archive_label,
+                                )
+                                .xsmall()
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    app_actions::toggle_archive(&model_entity, &archive_id, cx);
+                                }),
+                            ),
+                    )
+                })
+                .when(unread, |d| {
+                    d.child(
+                        div()
+                            .size(dp(6.))
+                            .rounded_full()
+                            .bg(theme::color(cx, "info")),
+                    )
+                })
+                .child(time)
+        };
+        row = row.child(trailing);
+        let click_id = id_owned.clone();
+        row = row.on_click(cx.listener(move |this, _, _, cx| {
+            let id = click_id.clone();
+            let parent = parent_owned.clone();
+            this.model.update(cx, |model, cx| {
+                model.act(cx, |store| match parent {
+                    None => store.navigate(Route::Thread(id), false),
+                    Some(parent) => {
+                        store.navigate(Route::Thread(parent.clone()), false);
+                        store.open_drawer(verre_client::store::RightDrawer::Child {
+                            thread: id,
+                            from_parent: Some(parent),
+                        });
+                    }
+                })
+            });
+        }));
+        let row = widgets::with_tooltip(row, tooltip);
+        let model = self.model.clone();
+        let menu_id = id_owned;
+        div()
+            .pb(dp(1.))
+            .child(row.context_menu(move |menu, _, cx| {
+                app_actions::thread_menu(menu, model.clone(), &menu_id, cx)
+            }))
+            .into_any_element()
+    }
+
+    fn toggle_children(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.view.children_open.remove(id) {
+            self.view.children_open.insert(id.to_owned());
+            let id = id.to_owned();
+            self.model.update(cx, |model, cx| {
+                model.act(cx, |store| store.load_children(&id))
+            });
+        }
+        self.rebuild(cx);
+    }
+
+    fn more(
+        &mut self,
+        path: String,
+        hidden: usize,
+        remote: usize,
+        expanded: bool,
+        flat: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let store = &self.model.read(cx).store;
+        let label = if hidden > 0 {
+            store.trv("sidebar.showMore", &[("n", &hidden.to_string())])
+        } else if remote > 0 {
+            store.tr("sidebar.loadMore").to_owned()
+        } else {
+            store.tr("sidebar.showLess").to_owned()
+        };
+        let loading = store.loading_more;
+        let muted = theme::color(cx, "sidebarMutedForeground");
+        let hover = theme::color(cx, "sidebarRowHover");
+        let load = hidden == 0 && remote > 0;
+        div()
+            .id(ElementId::Name(format!("more:{path}").into()))
+            .h(dp(29.))
+            .flex()
+            .items_center()
+            .gap(dp(6.))
+            .pl(dp(if flat { 10. } else { 18. }))
+            .rounded(dp(6.))
+            .text_xs()
+            .text_color(muted)
+            .cursor_pointer()
+            .hover(|s| s.bg(hover))
+            .when(load && loading, |d| d.child(Spinner::new().xsmall()))
+            .child(label)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if load {
+                    let path = path.clone();
+                    this.model.update(cx, |model, cx| {
+                        model.act(cx, |store| store.load_project_threads(&path))
+                    });
+                    this.view.expanded_more.insert(path_for(&this.rows, remote));
+                    return;
+                }
+                if expanded && hidden == 0 {
+                    this.view.expanded_more.remove(&path);
+                } else {
+                    this.view.expanded_more.insert(path.clone());
+                }
+                this.rebuild(cx);
+            }))
+            .into_any_element()
+    }
+
+    fn group_row(
+        &mut self,
+        key: String,
+        label: String,
+        open: bool,
+        height: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = theme::color(cx, "sidebarMutedForeground");
+        let hover = theme::color(cx, "sidebarRowHover");
+        div()
+            .h(dp(height))
+            .flex()
+            .items_end()
+            .child(
+                div()
+                    .id(ElementId::Name(format!("group:{key}").into()))
+                    .h(dp(29.))
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(dp(8.))
+                    .px(dp(10.))
+                    .rounded(dp(6.))
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(muted)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(hover))
+                    .child(widgets::icon(
+                        if open {
+                            "chevron-down"
+                        } else {
+                            "chevron-right"
+                        },
+                        12.,
+                        muted,
+                    ))
+                    .child(div().flex_1().truncate().child(label))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let key = key.clone();
+                        this.model.update(cx, |model, cx| {
+                            model.act(cx, |store| store.set_sidebar_group_open(&key, !open))
+                        });
+                    })),
+            )
+            .into_any_element()
+    }
+
+    fn section(
+        &mut self,
+        group: Group,
+        count: usize,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let store = &self.model.read(cx).store;
+        let n = count.to_string();
+        let label = match group {
+            Group::Older => store.trv("sidebar.olderProjects", &[("n", &n)]),
+            Group::Missing => store.trv("sidebar.missingFolders", &[("n", &n)]),
+            Group::Archived => format!("{} ({count})", store.tr("sidebar.archived")),
+        };
+        self.group_row(group.key().into(), label, open, 40., cx)
+    }
+
+    fn automated(
+        &mut self,
+        group: String,
+        count: usize,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let store = &self.model.read(cx).store;
+        let label = store.trv("sidebar.automated", &[("n", &count.to_string())]);
+        self.group_row(group, label, open, 30., cx)
+    }
+
+    fn note(
+        &mut self,
+        note: Note,
+        in_project: bool,
+        nested: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let store = &self.model.read(cx).store;
+        let text = store.tr(match note {
+            Note::Loading => "common.loading",
+            Note::NoChildren => "drawer.noChildren",
+            Note::NoMatches => "sidebar.noMatches",
+            Note::NoProjects => "sidebar.noProjects",
+            Note::NoThreads => "sidebar.noThreads",
+            Note::Missing => "sidebar.missing",
+        });
+        div()
+            .h(dp(29.))
+            .flex()
+            .items_center()
+            .pl(dp(match (in_project, nested) {
+                (true, true) => 40.,
+                (true, false) => 18.,
+                (false, true) => 32.,
+                (false, false) => 10.,
+            }))
+            .text_xs()
+            .text_color(theme::color(cx, "sidebarMutedForeground"))
+            .truncate()
+            .child(text)
+            .into_any_element()
+    }
+
+    fn load_all(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let store = &self.model.read(cx).store;
+        let label = store.tr("sidebar.loadOlder");
+        let loading = store.loading_more;
+        let model = self.model.clone();
+        div()
+            .h(dp(37.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                Button::new("load-older")
+                    .ghost()
+                    .small()
+                    .label(label)
+                    .loading(loading)
+                    .on_click(move |_, _, cx| {
+                        model.update(cx, |model, cx| {
+                            model.act(cx, |store| store.load_more_threads())
+                        });
+                    }),
+            )
+            .into_any_element()
+    }
+}
+
+/// The list the last "load more" belonged to, which stays expanded as it grows.
+fn path_for(rows: &[Row], remote: usize) -> String {
+    rows.iter()
+        .find_map(|row| match row {
+            Row::More {
+                path, remote: r, ..
+            } if *r == remote => Some(path.clone()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+fn filter_items(menu: PopupMenu, model: Entity<Model>, cx: &mut Context<PopupMenu>) -> PopupMenu {
+    let store = &model.read(cx).store;
+    let filters = store.filters.clone();
+    let scope = store.ui.sidebar_scope;
+    let mut menu = menu.min_w(px(224.)).max_h(px(480.)).scrollable(true);
+    let choose_scope = |menu: PopupMenu, value: SidebarScope, label: &str, model: Entity<Model>| {
+        menu.item(
+            PopupMenuItem::new(label.to_owned())
+                .checked(scope == value)
+                .on_click(move |_, _, cx| {
+                    let name = if value == SidebarScope::Verre {
+                        "verre"
+                    } else {
+                        "all"
+                    };
+                    model.update(cx, |model, cx| {
+                        model.act(cx, |store| {
+                            store.save_pref("sidebarScope", name.into(), true)
+                        })
+                    });
+                }),
+        )
+    };
+    menu = menu.label(store.tr("sidebar.filterScope"));
+    menu = choose_scope(
+        menu,
+        SidebarScope::All,
+        store.tr("sidebar.scopeAllFull"),
+        model.clone(),
+    );
+    menu = choose_scope(
+        menu,
+        SidebarScope::Verre,
+        store.tr("sidebar.scopeVerreFull"),
+        model.clone(),
+    );
+    let agents: Vec<(String, String)> = store
+        .agents
+        .iter()
+        .filter(|agent| agent.installed || filters.agent_ids.contains(&agent.id))
+        .map(|agent| (agent.id.clone(), agent.name.clone()))
+        .collect();
+    if !agents.is_empty() {
+        menu = menu.separator().label(store.tr("sidebar.filterAgents"));
+        for (id, name) in agents {
+            let model = model.clone();
+            let mut next = filters.clone();
+            if !next.agent_ids.contains(&id) {
+                next.agent_ids.push(id.clone());
+            } else {
+                next.agent_ids.retain(|a| *a != id);
+            }
+            menu = menu.item(
+                PopupMenuItem::new(name)
+                    .checked(filters.agent_ids.contains(&id))
+                    .on_click(move |_, _, cx| {
+                        let next = next.clone();
+                        model.update(cx, |model, cx| {
+                            model.act(cx, |store| store.set_filters(next))
+                        });
+                    }),
+            );
+        }
+    }
+    menu = menu.separator();
+    let toggles = [
+        ("sidebar.showInternal", filters.show_internal, 0),
+        ("sidebar.showArchived", filters.show_archived, 1),
+        ("sidebar.showHidden", filters.show_hidden, 2),
+    ];
+    for (key, checked, which) in toggles {
+        let model = model.clone();
+        let mut next = filters.clone();
+        match which {
+            0 => next.show_internal = !checked,
+            1 => next.show_archived = !checked,
+            _ => next.show_hidden = !checked,
+        }
+        menu = menu.item(PopupMenuItem::new(store.tr(key)).checked(checked).on_click(
+            move |_, _, cx| {
+                let next = next.clone();
+                model.update(cx, |model, cx| {
+                    model.act(cx, |store| store.set_filters(next))
+                });
+            },
+        ));
+    }
+    menu = menu.separator().label(store.tr("sidebar.filterSources"));
+    for source in THREAD_SOURCES {
+        let model = model.clone();
+        let mut next = filters.clone();
+        let checked = next.sources.contains(&source);
+        if checked {
+            next.sources.retain(|s| *s != source);
+        } else {
+            next.sources.push(source);
+        }
+        let key = format!("source.{}", source_name(source));
+        menu = menu.item(
+            PopupMenuItem::new(store.tr(&key))
+                .checked(checked)
+                .on_click(move |_, _, cx| {
+                    let next = next.clone();
+                    model.update(cx, |model, cx| {
+                        model.act(cx, |store| store.set_filters(next))
+                    });
+                }),
+        );
+    }
+    if filters != Default::default() || scope != SidebarScope::All {
+        let model = model.clone();
+        menu = menu.separator().item(
+            PopupMenuItem::new(store.tr("sidebar.clearFilters")).on_click(move |_, _, cx| {
+                model.update(cx, |model, cx| {
+                    model.act(cx, |store| {
+                        store.save_pref("sidebarScope", "all".into(), true);
+                        store.set_filters(Default::default());
+                    })
+                });
+            }),
+        );
+    }
+    menu
+}
+
+fn project_items(
+    menu: PopupMenu,
+    model: Entity<Model>,
+    path: &str,
+    archivable: usize,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let store = &model.read(cx).store;
+    let Some(project) = store.projects.iter().find(|p| p.path == path).cloned() else {
+        return menu;
+    };
+    let local = store.host.is_none();
+    let labels = (
+        store.tr("sidebar.newThread"),
+        store.tr(if project.pinned {
+            "sidebar.unpin"
+        } else {
+            "sidebar.pin"
+        }),
+        store.tr(if project.hidden {
+            "sidebar.unhide"
+        } else {
+            "sidebar.hide"
+        }),
+        store.tr("sidebar.archiveProjectThreads"),
+        store.tr("open.folder"),
+        store.tr("open.terminal"),
+        store.tr("open.editor"),
+        store.tr("open.copyPath"),
+        store.tr("sidebar.remove"),
+    );
+    let mut menu = menu;
+    if project.exists {
+        let (model, path) = (model.clone(), project.path.clone());
+        menu = menu.item(
+            PopupMenuItem::new(labels.0)
+                .icon(widgets::lucide("square-pen"))
+                .on_click(move |_, _, cx| {
+                    let path = path.clone();
+                    model.update(cx, |model, cx| {
+                        model.act(cx, |store| {
+                            store.navigate(
+                                Route::New {
+                                    project: Some(path),
+                                    agent: None,
+                                },
+                                false,
+                            )
+                        })
+                    });
+                }),
+        );
+    }
+    for (label, icon, key, value) in [
+        (labels.1, "pin", "pinned", !project.pinned),
+        (labels.2, "eye-off", "hidden", !project.hidden),
+    ] {
+        let (model, path) = (model.clone(), project.path.clone());
+        menu = menu.item(
+            PopupMenuItem::new(label)
+                .icon(widgets::lucide(icon))
+                .on_click(move |_, _, cx| {
+                    let path = path.clone();
+                    model.update(cx, |model, cx| {
+                        model.act(cx, |store| {
+                            store.update_project(&path, serde_json::json!({ key: value }))
+                        })
+                    });
+                }),
+        );
+    }
+    {
+        let (model, path, name) = (model.clone(), project.path.clone(), project.name.clone());
+        menu = menu.item(
+            PopupMenuItem::new(labels.3)
+                .icon(widgets::lucide("archive"))
+                .on_click(move |_, window, cx| {
+                    dialogs::archive_project(model.clone(), &path, &name, archivable, window, cx)
+                }),
+        );
+    }
+    if local && project.exists {
+        use verre_proto::rpc::OpenTarget;
+        menu = menu.separator();
+        for (label, icon, target) in [
+            (labels.4, "folder-open", OpenTarget::Folder),
+            (labels.5, "square-terminal", OpenTarget::Terminal),
+            (labels.6, "code", OpenTarget::Editor),
+        ] {
+            let (model, path) = (model.clone(), project.path.clone());
+            menu = menu.item(
+                PopupMenuItem::new(label)
+                    .icon(widgets::lucide(icon))
+                    .on_click(move |_, _, cx| {
+                        let path = path.clone();
+                        model.update(cx, |model, cx| {
+                            model.act(cx, |store| store.open_external(&path, target, None, None))
+                        });
+                    }),
+            );
+        }
+    }
+    let copy_path = project.path.clone();
+    let copy_model = model.clone();
+    let (remove_model, remove_path, remove_name) =
+        (model.clone(), project.path.clone(), project.name.clone());
+    menu.separator()
+        .item(
+            PopupMenuItem::new(labels.7)
+                .icon(widgets::lucide("copy"))
+                .on_click(move |_, _, cx| app_actions::copy(&copy_model, &copy_path, cx)),
+        )
+        .item(
+            PopupMenuItem::new(labels.8)
+                .icon(widgets::lucide("folder-minus"))
+                .on_click(move |_, window, cx| {
+                    dialogs::remove_project(
+                        remove_model.clone(),
+                        &remove_path,
+                        &remove_name,
+                        window,
+                        cx,
+                    )
+                }),
+        )
+}
+
+impl Render for SidebarView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let model = self.model.read(cx);
+        let store = &model.store;
+        let foreground = theme::color(cx, "sidebarForeground");
+        let muted = theme::color(cx, "sidebarMutedForeground");
+        let hover = theme::color(cx, "sidebarRowHover");
+        let search = store.tr("sidebar.search");
+        let new_thread = store.tr("sidebar.newThread");
+        let collapse = store.tr("sidebar.collapse");
+        let settings = store.tr("sidebar.settings");
+        let lost = store.tr("conn.lost");
+        let connection = store.connection;
+        let scoped = store.ui.sidebar_scope == SidebarScope::Verre;
+        let scope_label = store.tr("sidebar.scopeVerreFull");
+        let settings_open = matches!(store.route, Route::Settings(_));
+        let _ = window;
+
+        let header = div()
+            .h(dp(48.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(dp(4.))
+            .pl(dp(16.))
+            .pr(dp(8.))
+            .window_control_area(WindowControlArea::Drag)
+            .child(
+                svg()
+                    .path("verre.svg")
+                    .size(rems(18. / 16.))
+                    .text_color(foreground),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .ml(dp(4.))
+                    .truncate()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(store.tr("app.name")),
+            )
+            .child({
+                let model = self.model.clone();
+                widgets::icon_button("collapse-sidebar", "panel-left-close", collapse)
+                    .xsmall()
+                    .on_click(move |_, _, cx| app_actions::toggle_sidebar(&model, cx))
+            });
+
+        let search_row = div()
+            .flex()
+            .items_center()
+            .gap(dp(4.))
+            .child(
+                div()
+                    .id("sidebar-search")
+                    .h(dp(32.))
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap(dp(8.))
+                    .px(dp(10.))
+                    .rounded(dp(8.))
+                    .text_sm()
+                    .text_color(muted)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(hover).text_color(foreground))
+                    .child(widgets::icon("search", 16., muted))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(search))
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(app_actions::OpenPalette), cx)
+                    }),
+            )
+            .child({
+                let model = self.model.clone();
+                widgets::icon_button("new-thread", "square-pen", new_thread).on_click(
+                    move |_, _, cx| {
+                        model.update(cx, |model, cx| {
+                            model.act(cx, |store| {
+                                store.navigate(
+                                    Route::New {
+                                        project: None,
+                                        agent: None,
+                                    },
+                                    false,
+                                )
+                            })
+                        });
+                    },
+                )
+            });
+
+        let footer = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(dp(8.))
+            .pt(dp(4.))
+            .pb(dp(8.))
+            .child({
+                let model = self.model.clone();
+                widgets::icon_button("settings", "settings", settings)
+                    .when(settings_open, |b| {
+                        b.bg(theme::color(cx, "sidebarRowActive"))
+                    })
+                    .on_click(move |_, _, cx| {
+                        model.update(cx, |model, cx| {
+                            model.act(cx, |store| {
+                                store.navigate(Route::Settings(SettingsSection::General), false)
+                            })
+                        });
+                    })
+            })
+            .when(connection != verre_client::store::Status::Open, |d| {
+                d.child(widgets::with_tooltip(
+                    div()
+                        .id("connection")
+                        .size(dp(6.))
+                        .rounded_full()
+                        .bg(theme::color(cx, "warning")),
+                    lost,
+                ))
+            });
+
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(dp(4.))
+                    .px(dp(8.))
+                    .pb(dp(8.))
+                    .child(search_row)
+                    .when(scoped, |d| {
+                        let model = self.model.clone();
+                        d.child(
+                            div().px(dp(4.)).child(
+                                Button::new("clear-scope")
+                                    .outline()
+                                    .xsmall()
+                                    .label(scope_label)
+                                    .icon(widgets::lucide("x"))
+                                    .on_click(move |_, _, cx| {
+                                        model.update(cx, |model, cx| {
+                                            model.act(cx, |store| {
+                                                store.save_pref("sidebarScope", "all".into(), true)
+                                            })
+                                        });
+                                    }),
+                            ),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(list(self.list.clone(), cx.processor(Self::row)).size_full()),
+            )
+            .child(footer)
+    }
+}

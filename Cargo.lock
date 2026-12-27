@@ -10497,15 +10497,20 @@ name = "verre-native"
 version = "0.8.9"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
+ "chrono",
  "gpui-kit",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "syntect",
+ "sys-locale",
  "tokio",
  "verre-agent-api",
  "verre-client",
  "verre-core",
  "verre-proto",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

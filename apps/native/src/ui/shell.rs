@@ -1,0 +1,827 @@
+//! The main window: sidebar, main column, drawer and the overlays above them.
+
+use std::time::Duration;
+
+use gpui_kit::component::{
+    Sizable as _, WindowExt as _,
+    button::{Button, ButtonVariants as _},
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use verre_client::{
+    format::path_key,
+    prefs::{
+        DRAWER_DEFAULT, DRAWER_MIN, SIDEBAR_DEFAULT, SIDEBAR_MIN, clamp_drawer_width,
+        clamp_sidebar_width, clamp_zoom,
+    },
+    sidebar::{is_quick_chat_folder, is_scratch_or_temp},
+    store::{RightDrawer, Route, SettingsSection, Status, ToastKind},
+    thread_state,
+};
+
+use super::{
+    actions as app, chrome, dialogs,
+    drawer::Drawer,
+    new_thread::NewThreadView,
+    sidebar::SidebarView,
+    thread::ThreadView,
+    widgets::{self, dp},
+};
+use crate::{
+    model::{Model, ModelEvent},
+    placement, theme,
+};
+
+/// The drawer never takes more than this share of the window.
+const DRAWER_SHARE: f32 = 0.72;
+const PLACEMENT_SETTLED: Duration = Duration::from_millis(500);
+
+enum Main {
+    Empty,
+    Thread(Entity<ThreadView>),
+    New(Entity<NewThreadView>),
+    Settings,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Panel {
+    Sidebar,
+    Drawer,
+}
+
+#[derive(Clone, Copy)]
+struct Resize {
+    panel: Panel,
+    from_x: Pixels,
+    from: f64,
+    width: f64,
+    collapse: bool,
+}
+
+pub struct Shell {
+    model: Entity<Model>,
+    focus: FocusHandle,
+    sidebar: Entity<SidebarView>,
+    main: Main,
+    route: Option<Route>,
+    drawer: Entity<Drawer>,
+    resize: Option<Resize>,
+    collapsed: bool,
+    /// Grows on each collapse or expand, so each one animates once.
+    collapses: u64,
+    release_prompt: Option<(String, String)>,
+    save_placement: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+fn dark(appearance: WindowAppearance) -> bool {
+    matches!(
+        appearance,
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    )
+}
+
+/// Saves where the window is, then closes it unless background work needs a confirmation.
+pub fn may_close(model: &Entity<Model>, window: &mut Window, cx: &mut App) -> bool {
+    let core = model.read(cx).backend.core.clone();
+    placement::save(&core, window, cx);
+    if !core.has_active_work() {
+        return true;
+    }
+    ask_quit(model, window, cx);
+    false
+}
+
+fn ask_quit(model: &Entity<Model>, window: &mut Window, cx: &mut App) {
+    if window.has_active_dialog(cx) {
+        return;
+    }
+    let store = &model.read(cx).store;
+    let (title, body, cancel, quit) = (
+        store.tr("thread.detachBackgroundTitle").to_owned(),
+        store.tr("native.quitBody").to_owned(),
+        store.tr("common.cancel"),
+        store.tr("native.quit"),
+    );
+    dialogs::confirm(title, body, cancel, quit, true, window, cx, |_, cx| {
+        cx.quit()
+    });
+}
+
+impl Shell {
+    pub fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let sidebar = cx.new(|cx| SidebarView::new(model.clone(), cx));
+        let drawer = cx.new(|cx| Drawer::new(model.clone(), window, cx));
+        let subscriptions =
+            vec![
+                cx.observe_in(&model, window, |this, _, window, cx| this.sync(window, cx)),
+                cx.subscribe_in(&model, window, |this, _, event: &ModelEvent, window, cx| {
+                    match event {
+                        ModelEvent::FocusComposer(_) => this.focus_composer(window, cx),
+                        ModelEvent::ThemeChanged => theme::apply(&this.model, Some(window), cx),
+                    }
+                }),
+                cx.observe_window_activation(window, |this, window, cx| {
+                    if window.is_window_active() {
+                        this.act(cx, |store| store.seen());
+                    }
+                }),
+                cx.observe_window_visibility(window, |this, visibility, _, cx| {
+                    let visible = visibility == WindowVisibility::Visible;
+                    this.act(cx, |store| store.set_visible(visible));
+                }),
+                cx.observe_window_appearance(window, |this, window, cx| {
+                    let system_dark = dark(window.appearance());
+                    this.model
+                        .update(cx, |model, _| model.system_dark = system_dark);
+                    theme::apply(&this.model, Some(window), cx);
+                }),
+                cx.observe_window_bounds(window, |this, window, cx| {
+                    cx.notify();
+                    // Replacing the task drops the previous one, so only a settled window is saved.
+                    this.save_placement = Some(cx.spawn_in(window, async |this, cx| {
+                        cx.background_executor().timer(PLACEMENT_SETTLED).await;
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            let core = this.model.read(cx).backend.core.clone();
+                            placement::save(&core, window, cx);
+                        });
+                    }));
+                }),
+                cx.on_app_quit(|this, cx| {
+                    this.act(cx, |store| {
+                        store.flush();
+                        store.flush_prefs();
+                    });
+                    this.model.read(cx).backend.shutdown();
+                    async {}
+                }),
+            ];
+        let weak = model.clone();
+        window.on_window_should_close(cx, move |window, cx| may_close(&weak, window, cx));
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let collapsed = model.read(cx).store.ui.sidebar_collapsed;
+        let mut this = Self {
+            model,
+            focus,
+            sidebar,
+            main: Main::Empty,
+            route: None,
+            drawer,
+            resize: None,
+            collapsed,
+            collapses: 0,
+            release_prompt: None,
+            save_placement: None,
+            _subscriptions: subscriptions,
+        };
+        this.sync(window, cx);
+        this
+    }
+
+    fn act<T>(
+        &self,
+        cx: &mut Context<Self>,
+        action: impl FnOnce(&mut verre_client::store::Store) -> T,
+    ) -> T {
+        self.model.update(cx, |model, cx| model.act(cx, action))
+    }
+
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let store = &self.model.read(cx).store;
+        let route = store.route.clone();
+        let collapsed = store.ui.sidebar_collapsed;
+        let prompt = store.detach_prompt.clone();
+        if self.route.as_ref() != Some(&route) {
+            self.route = Some(route.clone());
+            self.show(route, window, cx);
+        }
+        if collapsed != self.collapsed {
+            self.collapsed = collapsed;
+            self.collapses += 1;
+        }
+        if prompt != self.release_prompt {
+            self.release_prompt = prompt;
+            if let Some((thread, _)) = self.release_prompt.clone() {
+                self.ask_release(thread, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn show(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        let model = self.model.clone();
+        match route {
+            Route::Empty => {
+                self.main = Main::Empty;
+                window.focus(&self.focus, cx);
+            }
+            Route::Thread(id) => {
+                if !matches!(&self.main, Main::Thread(view) if view.read(cx).thread_id == id) {
+                    self.main = Main::Thread(cx.new(|cx| ThreadView::new(model, id, window, cx)));
+                }
+            }
+            Route::New { project, agent } => match &self.main {
+                Main::New(view) => {
+                    view.update(cx, |view, cx| view.set_route(project, agent, window, cx))
+                }
+                _ => {
+                    self.main = Main::New(
+                        cx.new(|cx| NewThreadView::new(model, project, agent, window, cx)),
+                    );
+                }
+            },
+            Route::Settings(_) => {
+                self.main = Main::Settings;
+                window.focus(&self.focus, cx);
+            }
+        }
+    }
+
+    fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.main {
+            Main::Thread(view) => view.update(cx, |view, cx| view.focus_composer(window, cx)),
+            Main::New(view) => view.update(cx, |view, cx| view.focus_composer(window, cx)),
+            Main::Empty | Main::Settings => {}
+        }
+    }
+
+    fn ask_release(&mut self, thread: String, window: &mut Window, cx: &mut Context<Self>) {
+        let store = &self.model.read(cx).store;
+        let title = store.tr("thread.detachBackgroundTitle").to_owned();
+        let body = store.tr("thread.detachBackgroundBody").to_owned();
+        let cancel = store.tr("common.cancel");
+        let release = store.tr("thread.detachBackgroundConfirm");
+        let model = self.model.clone();
+        let closed = self.model.clone();
+        dialogs::confirm_closing(
+            title,
+            body,
+            cancel,
+            release,
+            true,
+            window,
+            cx,
+            move |_, cx| {
+                let thread = thread.clone();
+                model.update(cx, |model, cx| {
+                    model.act(cx, |store| {
+                        store.detach(&thread, true, |store, released| {
+                            if released {
+                                let message = store.tr("thread.detached");
+                                store.toast_info(message);
+                            }
+                        })
+                    })
+                });
+            },
+            move |cx| {
+                closed.update(cx, |model, cx| {
+                    model.act(cx, |store| store.dismiss_detach_prompt())
+                });
+            },
+        );
+    }
+
+    // --- actions --------------------------------------------------------------------------------
+
+    fn new_thread(&mut self, _: &app::NewThread, _: &mut Window, cx: &mut Context<Self>) {
+        let store = &self.model.read(cx).store;
+        let cwd = store
+            .route
+            .thread()
+            .and_then(|id| {
+                store
+                    .open
+                    .get(id)
+                    .map(|open| &open.summary)
+                    .or_else(|| store.threads.get(id))
+            })
+            .and_then(|summary| summary.cwd.as_deref())
+            .filter(|cwd| !cwd.trim().is_empty());
+        let project = cwd.and_then(|cwd| {
+            let known = store
+                .projects
+                .iter()
+                .find(|project| path_key(&project.path) == path_key(cwd));
+            let usable = known.is_none_or(|project| project.exists)
+                && !is_quick_chat_folder(cwd, &store.projects, store.app.as_ref())
+                && !is_scratch_or_temp(cwd);
+            usable.then(|| known.map_or_else(|| cwd.to_owned(), |project| project.path.clone()))
+        });
+        self.act(cx, |store| {
+            store.navigate(
+                Route::New {
+                    project,
+                    agent: None,
+                },
+                false,
+            )
+        });
+    }
+
+    fn toggle_drawer(&mut self, drawer: RightDrawer, cx: &mut Context<Self>) {
+        if self.model.read(cx).store.route.thread().is_some() {
+            self.act(cx, |store| store.toggle_drawer(drawer));
+        }
+    }
+
+    fn close_drawer(&mut self, _: &app::CloseDrawer, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) || !chrome::drawer_shown(self.model.read(cx)) {
+            cx.propagate();
+            return;
+        }
+        self.act(cx, |store| store.close_drawer());
+    }
+
+    fn stop_turn(&mut self, _: &app::StopTurn, window: &mut Window, cx: &mut Context<Self>) {
+        let store = &self.model.read(cx).store;
+        let running = store.route.thread().and_then(|id| {
+            let summary = store
+                .open
+                .get(id)
+                .map(|open| &open.summary)
+                .or_else(|| store.threads.get(id))?;
+            thread_state::is_busy(summary.status).then(|| id.to_owned())
+        });
+        match running {
+            Some(id) if !window.has_active_dialog(cx) => self.act(cx, |store| store.interrupt(&id)),
+            _ => cx.propagate(),
+        }
+    }
+
+    fn zoom(&mut self, step: Option<f64>, cx: &mut Context<Self>) {
+        let next = step.map_or(1.0, |step| {
+            clamp_zoom(self.model.read(cx).store.ui.ui_zoom + step)
+        });
+        self.act(cx, |store| store.save_pref("uiZoom", next.into(), false));
+    }
+
+    // --- resizing -------------------------------------------------------------------------------
+
+    fn start_resize(&mut self, panel: Panel, width: f64, event: &MouseDownEvent) {
+        self.resize = Some(Resize {
+            panel,
+            from_x: event.position.x,
+            from: width,
+            width,
+            collapse: false,
+        });
+    }
+
+    fn resize(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let zoom = self.model.read(cx).store.ui.ui_zoom;
+        let max_drawer = self.max_drawer_width(window, cx);
+        let Some(resize) = &mut self.resize else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.finish_resize(cx);
+            return;
+        }
+        let delta = f64::from(f32::from(event.position.x - resize.from_x)) / zoom;
+        match resize.panel {
+            Panel::Sidebar => {
+                let raw = resize.from + delta;
+                resize.collapse = raw < SIDEBAR_MIN - 48.0;
+                if !resize.collapse {
+                    resize.width = clamp_sidebar_width(raw);
+                }
+            }
+            Panel::Drawer => {
+                resize.width = clamp_drawer_width(resize.from - delta).min(max_drawer);
+            }
+        }
+        cx.notify();
+    }
+
+    fn finish_resize(&mut self, cx: &mut Context<Self>) {
+        let Some(resize) = self.resize.take() else {
+            return;
+        };
+        match resize.panel {
+            Panel::Sidebar if resize.collapse => self.act(cx, |store| {
+                store.save_pref("sidebarCollapsed", true.into(), false)
+            }),
+            Panel::Sidebar => self.act(cx, |store| {
+                store.save_pref("sidebarWidth", resize.width.into(), false)
+            }),
+            Panel::Drawer => self.act(cx, |store| {
+                store.save_pref("drawerWidth", resize.width.into(), false)
+            }),
+        }
+        cx.notify();
+    }
+
+    fn max_drawer_width(&self, window: &Window, cx: &App) -> f64 {
+        let zoom = self.model.read(cx).store.ui.ui_zoom as f32;
+        let viewport = f32::from(window.viewport_size().width) / zoom;
+        f64::from((viewport * DRAWER_SHARE).floor()).max(DRAWER_MIN)
+    }
+
+    fn handle(&self, panel: Panel, width: f64, cx: &mut Context<Self>) -> Stateful<Div> {
+        let ring = theme::color(cx, "ring");
+        let dragging = self.resize.is_some_and(|resize| resize.panel == panel);
+        div()
+            .id(match panel {
+                Panel::Sidebar => "resize-sidebar",
+                Panel::Drawer => "resize-drawer",
+            })
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w(dp(6.))
+            .cursor(CursorStyle::ResizeLeftRight)
+            .occlude()
+            .hover(move |style| style.bg(ring.opacity(0.4)))
+            .when(dragging, |d| d.bg(ring.opacity(0.5)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    if event.click_count == 2 {
+                        let (key, value) = match panel {
+                            Panel::Sidebar => ("sidebarWidth", SIDEBAR_DEFAULT),
+                            Panel::Drawer => ("drawerWidth", DRAWER_DEFAULT),
+                        };
+                        this.act(cx, |store| store.save_pref(key, value.into(), false));
+                        return;
+                    }
+                    this.start_resize(panel, width, event);
+                    cx.notify();
+                }),
+            )
+    }
+
+    // --- layout ---------------------------------------------------------------------------------
+
+    fn sidebar_column(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let store = &self.model.read(cx).store;
+        let preview = self.resize.filter(|resize| resize.panel == Panel::Sidebar);
+        let width = preview.map_or(store.ui.sidebar_width, |resize| resize.width) as f32;
+        let collapsed = self.collapsed || preview.is_some_and(|resize| resize.collapse);
+        let target = if collapsed { 0. } else { width };
+        let animating = self.collapses > 0 && preview.is_none();
+        let column = div()
+            .h_full()
+            .flex_none()
+            .overflow_hidden()
+            .bg(theme::color(cx, "sidebar"))
+            .text_color(theme::color(cx, "sidebarForeground"))
+            .border_color(theme::color(cx, "sidebarBorder"))
+            .when(target > 0., |d| d.border_r_1())
+            .when(target > 0. || animating, |d| {
+                d.child(div().h_full().w(dp(width)).child(self.sidebar.clone()))
+            });
+        let column = if animating {
+            let from = if collapsed { width } else { 0. };
+            column
+                .with_animation(
+                    ("sidebar-collapse", self.collapses),
+                    Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()),
+                    move |column, progress| column.w(dp(from + (target - from) * progress)),
+                )
+                .into_any_element()
+        } else {
+            column.w(dp(target)).into_any_element()
+        };
+        div()
+            .relative()
+            .h_full()
+            .flex_none()
+            .child(column)
+            .when(!self.collapsed, |d| {
+                d.child(
+                    self.handle(Panel::Sidebar, f64::from(width), cx)
+                        .right(dp(-2.)),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn drawer_column(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let saved = self.model.read(cx).store.ui.drawer_width;
+        let dragged = self
+            .resize
+            .filter(|resize| resize.panel == Panel::Drawer)
+            .map(|resize| resize.width);
+        let width = dragged
+            .unwrap_or(saved)
+            .min(self.max_drawer_width(window, cx));
+        div()
+            .relative()
+            .h_full()
+            .flex_none()
+            .w(dp(width as f32))
+            .border_l_1()
+            .border_color(theme::color(cx, "border"))
+            .bg(theme::color(cx, "background"))
+            .child(self.drawer.clone())
+            .child(self.handle(Panel::Drawer, width, cx).left(dp(-2.)))
+            .into_any_element()
+    }
+
+    /// A header holding only the drag region and, when collapsed, the sidebar button.
+    fn bare_header(&self, window: &Window, cx: &App) -> Div {
+        let model = self.model.read(cx);
+        chrome::drag_region(
+            div()
+                .h(dp(chrome::TOPBAR))
+                .flex_none()
+                .flex()
+                .items_center()
+                .pl(dp(8. + chrome::start_inset(model, window)))
+                .pr(dp(chrome::end_inset(chrome::Slot::Main, model))),
+        )
+        .children(chrome::expand_button(&self.model, cx))
+    }
+
+    fn start_page(&self, window: &Window, cx: &App) -> AnyElement {
+        let store = &self.model.read(cx).store;
+        let muted = theme::color(cx, "mutedForeground");
+        let title = store.tr("empty.title");
+        let new_thread = store.tr("sidebar.newThread");
+        let search = store.tr("sidebar.search");
+        let shortcut = if cfg!(target_os = "macos") {
+            "⌘K"
+        } else {
+            "Ctrl K"
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.bare_header(window, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(dp(16.))
+                    .pb(dp(chrome::TOPBAR))
+                    .child(
+                        svg()
+                            .path("verre.svg")
+                            .size(dp(40.))
+                            .text_color(muted.opacity(0.6)),
+                    )
+                    .child(div().text_sm().text_color(muted).child(title))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(dp(8.))
+                            .child(
+                                Button::new("start-new")
+                                    .primary()
+                                    .label(new_thread)
+                                    .icon(widgets::lucide("square-pen"))
+                                    .on_click(|_, window, cx| {
+                                        window.dispatch_action(Box::new(app::NewThread), cx)
+                                    }),
+                            )
+                            .child(
+                                Button::new("start-search")
+                                    .ghost()
+                                    .label(format!("{search}  {shortcut}"))
+                                    .icon(widgets::lucide("search"))
+                                    .on_click(|_, window, cx| {
+                                        window.dispatch_action(Box::new(app::OpenPalette), cx)
+                                    }),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn settings_page(&self, window: &Window, cx: &App) -> AnyElement {
+        let title = self.model.read(cx).store.tr("sidebar.settings");
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.bare_header(window, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .px(dp(32.))
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .into_any_element()
+    }
+
+    // --- overlays -------------------------------------------------------------------------------
+
+    fn toasts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let store = &self.model.read(cx).store;
+        if store.toasts.is_empty() {
+            return None;
+        }
+        let undo_label = store.tr("common.undo");
+        let toasts: Vec<_> = store
+            .toasts
+            .iter()
+            .map(|toast| {
+                (
+                    toast.id,
+                    toast.kind,
+                    toast.text.clone(),
+                    toast.undo.is_some(),
+                )
+            })
+            .collect();
+        let items = toasts.into_iter().map(|(id, kind, text, undo)| {
+            let (icon, role) = match kind {
+                ToastKind::Error => ("circle-alert", "error"),
+                ToastKind::Success => ("circle-check", "success"),
+                ToastKind::Info => ("info", "info"),
+            };
+            div()
+                .id(("toast", id))
+                .occlude()
+                .flex()
+                .items_center()
+                .gap(dp(8.))
+                .max_w(dp(384.))
+                .px(dp(12.))
+                .py(dp(10.))
+                .rounded(dp(12.))
+                .border_1()
+                .border_color(theme::color(cx, "border"))
+                .bg(theme::color(cx, "popover"))
+                .shadow_lg()
+                .text_sm()
+                .child(widgets::icon(icon, 16., theme::color(cx, role)))
+                .child(div().flex_1().min_w_0().child(text))
+                .when(undo, |d| {
+                    d.child(
+                        Button::new(("undo", id))
+                            .ghost()
+                            .xsmall()
+                            .label(undo_label)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.act(cx, |store| store.undo(id))
+                            })),
+                    )
+                })
+                .child(
+                    widgets::icon_button(("dismiss", id), "x", "")
+                        .xsmall()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.act(cx, |store| store.dismiss_toast(id))
+                        })),
+                )
+        });
+        Some(
+            div()
+                .absolute()
+                .right(dp(16.))
+                .bottom(dp(16.))
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap(dp(8.))
+                .children(items)
+                .into_any_element(),
+        )
+    }
+
+    fn connection_banner(&self, cx: &App) -> Option<AnyElement> {
+        let store = &self.model.read(cx).store;
+        if store.connection == Status::Open {
+            return None;
+        }
+        let status = if store.threads_loaded {
+            store.tr("conn.lost")
+        } else {
+            store.tr("conn.connecting")
+        };
+        Some(
+            div()
+                .absolute()
+                .top(dp(12.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(dp(8.))
+                        .px(dp(12.))
+                        .py(dp(6.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(theme::color(cx, "border"))
+                        .bg(theme::color(cx, "popover"))
+                        .shadow_lg()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(widgets::icon(
+                            "wifi-off",
+                            14.,
+                            theme::color(cx, "warningForeground"),
+                        ))
+                        .child(status),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let show_drawer = chrome::drawer_shown(self.model.read(cx));
+        let sidebar = self.sidebar_column(cx);
+        let drawer = show_drawer.then(|| self.drawer_column(window, cx));
+        let main = match &self.main {
+            Main::Empty => self.start_page(window, cx),
+            Main::Thread(view) => view.clone().into_any_element(),
+            Main::New(view) => view.clone().into_any_element(),
+            Main::Settings => self.settings_page(window, cx),
+        };
+        let toasts = self.toasts(cx);
+        let banner = self.connection_banner(cx);
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .bg(theme::color(cx, "background"))
+            .text_color(theme::color(cx, "foreground"))
+            .key_context("Verre")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(Self::new_thread))
+            .on_action(cx.listener(Self::close_drawer))
+            .on_action(cx.listener(Self::stop_turn))
+            .on_action(cx.listener(|this, _: &app::ToggleSidebar, _, cx| {
+                app::toggle_sidebar(&this.model, cx)
+            }))
+            .on_action(cx.listener(|this, _: &app::FocusComposer, window, cx| {
+                this.focus_composer(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &app::ToggleRawLog, _, cx| {
+                this.toggle_drawer(RightDrawer::Raw, cx)
+            }))
+            .on_action(cx.listener(|this, _: &app::ToggleChanges, _, cx| {
+                this.toggle_drawer(RightDrawer::Changes, cx)
+            }))
+            .on_action(cx.listener(|this, _: &app::PreviousThread, _, cx| {
+                this.act(cx, |store| store.cycle_thread(-1))
+            }))
+            .on_action(cx.listener(|this, _: &app::NextThread, _, cx| {
+                this.act(cx, |store| store.cycle_thread(1))
+            }))
+            .on_action(cx.listener(|this, action: &app::JumpToActive, _, cx| {
+                let index = action.0;
+                this.act(cx, |store| store.jump_to_active(index))
+            }))
+            .on_action(cx.listener(|this, _: &app::GoBack, _, cx| {
+                this.act(cx, |store| store.go_back());
+            }))
+            .on_action(cx.listener(|this, _: &app::GoForward, _, cx| {
+                this.act(cx, |store| store.go_forward());
+            }))
+            .on_action(cx.listener(|this, _: &app::ZoomIn, _, cx| this.zoom(Some(0.1), cx)))
+            .on_action(cx.listener(|this, _: &app::ZoomOut, _, cx| this.zoom(Some(-0.1), cx)))
+            .on_action(cx.listener(|this, _: &app::ZoomReset, _, cx| this.zoom(None, cx)))
+            .on_action(cx.listener(|this, _: &app::OpenSettings, _, cx| {
+                this.act(cx, |store| {
+                    store.navigate(Route::Settings(SettingsSection::General), false)
+                })
+            }))
+            .on_action(cx.listener(|this, _: &app::Quit, window, cx| {
+                if may_close(&this.model, window, cx) {
+                    cx.quit();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _, _, cx| {
+                    this.act(cx, |store| store.go_back());
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|this, _, _, cx| {
+                    this.act(cx, |store| store.go_forward());
+                }),
+            )
+            .on_mouse_move(cx.listener(Self::resize))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.finish_resize(cx)),
+            )
+            .child(sidebar)
+            .child(div().flex_1().min_w_0().h_full().child(main))
+            .children(drawer)
+            .children(chrome::caption_buttons(window, cx))
+            .children(banner.map(|banner| deferred(banner).with_priority(2)))
+            .children(toasts.map(|toasts| deferred(toasts).with_priority(3)))
+    }
+}

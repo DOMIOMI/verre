@@ -1,0 +1,35 @@
+[package]
+name = "verre-native"
+description = "Verre native desktop app"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "verre-native"
+path = "src/main.rs"
+
+[features]
+# In-process UI automation (screenshots, clicks, typing) for verification builds only.
+driver = ["gpui-kit/driver", "gpui-kit/driver-in-release"]
+
+[dependencies]
+anyhow = "1"
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["component", "assets", "syntect", "x11", "gpui-fast"] }
+# gpui-component's default fancy-regex compiles grammars on the UI thread several times slower.
+syntect = { version = "5", default-features = false, features = ["regex-onig"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sys-locale = "0.3"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+verre-agent-api = { path = "../../crates/verre-agent-api" }
+verre-client = { path = "../../crates/verre-client" }
+verre-core = { path = "../../crates/verre-core", features = ["claude", "codex", "acp", "antigravity-store"] }
+verre-proto = { path = "../../crates/verre-proto" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+raw-window-handle = "0.6"

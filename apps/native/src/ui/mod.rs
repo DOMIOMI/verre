@@ -1,0 +1,154 @@
+//! The windows and views of the app.
+
+mod actions;
+mod chrome;
+mod composer;
+mod dialogs;
+mod drawer;
+mod export;
+mod markdown;
+mod new_thread;
+mod requests;
+mod rows;
+mod shell;
+mod sidebar;
+mod thread;
+mod timeline;
+mod widgets;
+
+use std::sync::Arc;
+
+use gpui_kit::*;
+use verre_client::{i18n, prefs};
+
+use crate::{backend::Backend, model::Model, placement, theme};
+
+const APP_ID: &str = "io.github.eveningstudy.verre";
+
+/// The window's frame: no system title bar on Windows and macOS, the system one on Linux.
+fn window_options(restore: &placement::Restore, show: bool) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(restore.bounds),
+        display_id: restore.display,
+        show,
+        focus: show,
+        titlebar: Some(TitlebarOptions {
+            title: Some("Verre".into()),
+            appears_transparent: !cfg!(target_os = "linux"),
+            traffic_light_position: Some(point(px(16.), px(17.))),
+        }),
+        app_owns_titlebar_drag: cfg!(target_os = "macos"),
+        window_decorations: cfg!(target_os = "linux").then_some(WindowDecorations::Server),
+        window_min_size: Some(size(px(900.), px(600.))),
+        app_id: Some(APP_ID.into()),
+        ..Default::default()
+    }
+}
+
+pub fn open_main_window(backend: Arc<Backend>, autostart: bool, cx: &mut App) {
+    actions::bind_keys(cx);
+    let model = cx.new(|cx| Model::new(backend.clone(), !autostart, cx));
+    let system_dark = matches!(
+        cx.window_appearance(),
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    );
+    model.update(cx, |model, _| model.system_dark = system_dark);
+    theme::apply(&model, None, cx);
+    cx.on_window_closed(|cx, _| {
+        if cx.windows().is_empty() {
+            cx.quit();
+        }
+    })
+    .detach();
+    let restore = placement::restore(&backend.core, cx);
+    let options = window_options(&restore, !autostart);
+    let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+        restore.apply(window);
+        theme::apply(&model, Some(window), cx);
+        cx.new(|cx| shell::Shell::new(model.clone(), window, cx))
+    });
+    cx.spawn(async move |cx| {
+        if let Err(error) = opened.await {
+            eprintln!("Could not open the window: {error:#}");
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
+}
+
+struct StartupError {
+    title: &'static str,
+    detail: String,
+}
+
+impl Render for StartupError {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::component::ActiveTheme as _;
+        let theme = cx.theme();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(12.))
+            .p(px(24.))
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.title),
+            )
+            .child(
+                div()
+                    .max_w(px(560.))
+                    .text_sm()
+                    .text_color(theme.warning)
+                    .child(self.detail.clone()),
+            )
+    }
+}
+
+/// The language chosen in Verre, else the system's, read without a running core.
+fn error_language() -> &'static str {
+    let saved = verre_core::home::Home::discover()
+        .ok()
+        .and_then(|home| std::fs::read(home.root().join("state.json")).ok())
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|state| {
+            state
+                .pointer("/prefs/local/language")
+                .and_then(|value| value.as_str().map(str::to_owned))
+        });
+    let system: Vec<String> = sys_locale::get_locales().collect();
+    prefs::resolved_language(saved.as_deref().unwrap_or("system"), &system)
+}
+
+/// Says why the core could not start; closing the window quits.
+pub fn startup_error(error: String) {
+    eprintln!("{error}");
+    let title = i18n::lookup(error_language(), "native.startFailed");
+    gpui_kit::application()
+        .with_assets(crate::assets::Assets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            cx.on_window_closed(|cx, _| cx.quit()).detach();
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(640.), px(320.)),
+                    cx,
+                ))),
+                ..Default::default()
+            };
+            gpui_kit::open_window(options, cx, move |_, cx| {
+                cx.new(|_| StartupError {
+                    title,
+                    detail: error,
+                })
+            })
+            .detach();
+        });
+}

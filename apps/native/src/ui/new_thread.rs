@@ -1,0 +1,637 @@
+//! Starting a thread: agent, folder and settings around the message box.
+
+use gpui_kit::component::{
+    Sizable as _,
+    button::{Button, ButtonVariants as _},
+    menu::{DropdownMenu as _, PopupMenuItem},
+    spinner::Spinner,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use verre_client::{
+    format::{path_key, short_version, tilde_path},
+    sidebar::{is_quick_chat_folder, is_scratch_or_temp},
+    store::{Route, SendKind, SettingsSection, compose_key},
+};
+use verre_proto::AuthState;
+
+use super::widgets::dp;
+use super::{
+    chrome,
+    composer::{Composer, ComposerEvent, Spec},
+    dialogs, rows, widgets,
+};
+use crate::{model::Model, theme};
+
+pub struct NewThreadView {
+    model: Entity<Model>,
+    project: Option<String>,
+    agent: Option<String>,
+    composer: Entity<Composer>,
+    _subscriptions: Vec<Subscription>,
+}
+
+fn spec(model: &Model) -> Spec {
+    let store = &model.store;
+    let cwd = store.new_thread_cwd();
+    let agent = store.new_thread_agent();
+    let agent_id = agent.map(|a| a.id.clone()).unwrap_or_default();
+    Spec {
+        key: compose_key(cwd.as_deref()),
+        kind: SendKind::Start {
+            agent_id: agent_id.clone(),
+            cwd: cwd.clone().unwrap_or_default(),
+            options: store.start_options(),
+        },
+        thread: None,
+        cwd,
+        agent_name: agent.map_or_else(|| store.tr("composer.agent").to_owned(), |a| a.name.clone()),
+        agent_id,
+        options: store.new_thread_options(),
+        commands: store.new_thread.commands.clone(),
+        blocked: store.new_thread_blocked(),
+        read_only: agent.is_none(),
+    }
+}
+
+impl NewThreadView {
+    pub fn new(
+        model: Entity<Model>,
+        project: Option<String>,
+        agent: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (p, a) = (project.clone(), agent.clone());
+        model.update(cx, |model, cx| {
+            model.act(cx, |store| {
+                store.show_new_thread(p.as_deref(), a.as_deref())
+            })
+        });
+        let initial = spec(model.read(cx));
+        let composer = cx.new(|cx| Composer::new(model.clone(), initial, window, cx));
+        let subscriptions = vec![
+            cx.observe_in(&model, window, |this, _, window, cx| this.sync(window, cx)),
+            cx.subscribe(&composer, |this, _, event: &ComposerEvent, cx| {
+                let ComposerEvent::Option { id, value } = event;
+                let (id, value) = (id.clone(), value.clone());
+                this.model.update(cx, |model, cx| {
+                    model.act(cx, |store| store.choose_new_option(&id, &value))
+                });
+            }),
+        ];
+        let mut this = Self {
+            model,
+            project,
+            agent,
+            composer,
+            _subscriptions: subscriptions,
+        };
+        this.sync(window, cx);
+        this.composer
+            .update(cx, |composer, cx| composer.focus(window, cx));
+        this
+    }
+
+    pub fn set_route(
+        &mut self,
+        project: Option<String>,
+        agent: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if project != self.project || agent != self.agent {
+            self.project = project;
+            self.agent = agent;
+            self.sync(window, cx);
+        }
+    }
+
+    pub fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer
+            .update(cx, |composer, cx| composer.focus(window, cx));
+    }
+
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (project, agent) = (self.project.clone(), self.agent.clone());
+        let model = self.model.read(cx);
+        if !matches!(model.store.route, Route::New { .. }) {
+            return;
+        }
+        let worktree_cwd = model.store.new_thread_cwd().filter(|cwd| {
+            !model.store.missing_folder()
+                && !is_quick_chat_folder(cwd, &model.store.projects, model.store.app.as_ref())
+                && !model.store.worktrees.contains_key(cwd)
+        });
+        self.model.update(cx, |model, cx| {
+            model.act(cx, |store| {
+                store.show_new_thread(project.as_deref(), agent.as_deref());
+                if let Some(cwd) = worktree_cwd {
+                    store.refresh_worktrees(&cwd);
+                }
+            })
+        });
+        let next = spec(self.model.read(cx));
+        self.composer
+            .update(cx, |composer, cx| composer.set_spec(next, window, cx));
+        cx.notify();
+    }
+
+    fn select_folder(&mut self, next: Option<String>, cx: &mut Context<Self>) {
+        let from = self.project.clone();
+        self.model.update(cx, |model, cx| {
+            model.act(cx, |store| {
+                store.retarget_new_draft(from.as_deref(), next.as_deref());
+                let agent = match &store.route {
+                    Route::New { agent, .. } => agent.clone(),
+                    _ => None,
+                };
+                store.navigate(
+                    Route::New {
+                        project: next,
+                        agent,
+                    },
+                    true,
+                );
+            })
+        });
+    }
+
+    fn agent_picker(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let store = &self.model.read(cx).store;
+        let current = store.new_thread_agent().cloned();
+        let entries: Vec<(String, String, String, bool)> = store
+            .picker_agents()
+            .into_iter()
+            .map(|a| {
+                let detail = if let Some(error) = &a.error {
+                    error.clone()
+                } else if !a.installed {
+                    store.tr("composer.unavailable").into()
+                } else if a.auth.state == AuthState::Required {
+                    store.tr("composer.needsSignIn").into()
+                } else if let Some(provider) = &a.auth.provider {
+                    let via = store.trv("settings.via", &[("provider", provider)]);
+                    match &a.auth.endpoint {
+                        Some(endpoint) => format!("{via} · {endpoint}"),
+                        None => via,
+                    }
+                } else {
+                    a.auth.account.clone().unwrap_or_default()
+                };
+                let name = format!(
+                    "{} {}",
+                    a.name,
+                    a.version.as_deref().map(short_version).unwrap_or_default()
+                );
+                (a.id.clone(), name, detail, a.installed && a.error.is_none())
+            })
+            .collect();
+        let refresh = store.tr("settings.refreshAgents");
+        let manage = store.tr("composer.manageAgents");
+        let prepare = store.tr("composer.refreshOptions");
+        let detecting = store.tr(if store.agents_loading {
+            "composer.detectingAgents"
+        } else {
+            "composer.noAgentsFound"
+        });
+        let can_prepare = store.can_prepare_options();
+        let label = current
+            .as_ref()
+            .map_or_else(|| store.tr("composer.agent").to_owned(), |a| a.name.clone());
+        let icon = current
+            .as_ref()
+            .map(|a| widgets::agent_icon(&a.id, 14., cx));
+        let model = self.model.clone();
+        Button::new("agent-picker")
+            .ghost()
+            .small()
+            .dropdown_caret(true)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(dp(6.))
+                    .children(icon)
+                    .child(label),
+            )
+            .dropdown_menu(move |mut menu, _, _| {
+                menu = menu.min_w(px(260.)).scrollable(true).max_h(px(420.));
+                if entries.is_empty() {
+                    menu = menu.label(detecting);
+                }
+                for (id, name, detail, usable) in &entries {
+                    let model = model.clone();
+                    let id = id.clone();
+                    let (agent_id, name, detail) = (id.clone(), name.clone(), detail.clone());
+                    menu = menu.item(
+                        PopupMenuItem::element(move |_, cx| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(dp(8.))
+                                .child(widgets::agent_icon(&agent_id, 14., cx))
+                                .child(div().child(name.clone()))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(theme::color(cx, "mutedForeground"))
+                                        .child(detail.clone()),
+                                )
+                        })
+                        .disabled(!usable)
+                        .on_click(move |_, _, cx| {
+                            let id = id.clone();
+                            model.update(cx, |model, cx| {
+                                model.act(cx, |store| store.choose_agent(&id))
+                            });
+                        }),
+                    );
+                }
+                menu = menu.separator();
+                if can_prepare {
+                    let model = model.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(prepare)
+                            .icon(widgets::lucide("sliders-horizontal"))
+                            .on_click(move |_, _, cx| {
+                                model.update(cx, |model, cx| {
+                                    model.act(cx, |store| store.prepare_options())
+                                });
+                            }),
+                    );
+                }
+                let refresh_model = model.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(refresh)
+                        .icon(widgets::lucide("refresh-cw"))
+                        .on_click(move |_, _, cx| {
+                            refresh_model.update(cx, |model, cx| {
+                                model.act(cx, |store| store.fetch_agents(true))
+                            });
+                        }),
+                );
+                let manage_model = model.clone();
+                menu.item(
+                    PopupMenuItem::new(manage)
+                        .icon(widgets::lucide("settings"))
+                        .on_click(move |_, _, cx| {
+                            manage_model.update(cx, |model, cx| {
+                                model.act(cx, |store| {
+                                    store.navigate(Route::Settings(SettingsSection::Agents), false)
+                                })
+                            });
+                        }),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn project_picker(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let store = &self.model.read(cx).store;
+        let app = store.app.clone();
+        let home = app.as_ref().map(|a| a.home_dir.clone()).unwrap_or_default();
+        let mut projects: Vec<verre_proto::Project> = store
+            .projects
+            .iter()
+            .filter(|p| {
+                p.exists
+                    && !p.hidden
+                    && !is_scratch_or_temp(&p.path)
+                    && !is_quick_chat_folder(&p.path, &store.projects, app.as_ref())
+            })
+            .cloned()
+            .collect();
+        projects.sort_by(|a, b| {
+            b.pinned
+                .cmp(&a.pinned)
+                .then_with(|| b.last_activity_at.cmp(&a.last_activity_at))
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        let current = store.new_thread_cwd();
+        let quick = store.tr("composer.quickChat");
+        let add = store.tr("composer.addFolder");
+        let label = current.as_ref().map_or_else(
+            || quick.to_owned(),
+            |_| store.new_thread_folder_name().unwrap_or_default(),
+        );
+        let can_add = store.host.is_none();
+        let entity = cx.entity();
+        let model = self.model.clone();
+        let selected = current.as_deref().map(path_key);
+        Button::new("project-picker")
+            .ghost()
+            .small()
+            .dropdown_caret(true)
+            .icon(widgets::lucide(if current.is_some() {
+                "folder"
+            } else {
+                "message-square"
+            }))
+            .label(label)
+            .dropdown_menu(move |mut menu, _, _| {
+                menu = menu.min_w(px(300.)).scrollable(true).max_h(px(352.));
+                let quick_entity = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(quick)
+                        .icon(widgets::lucide("message-square"))
+                        .checked(selected.is_none())
+                        .on_click(move |_, _, cx| {
+                            quick_entity.update(cx, |this, cx| this.select_folder(None, cx))
+                        }),
+                );
+                for project in &projects {
+                    let entity = entity.clone();
+                    let path = project.path.clone();
+                    let (name, shown) = (project.name.clone(), tilde_path(&project.path, &home));
+                    let checked = selected.as_deref() == Some(path_key(&project.path).as_str());
+                    menu = menu.item(
+                        PopupMenuItem::element(move |_, cx| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(dp(8.))
+                                .child(widgets::monogram(&name, cx))
+                                .child(name.clone())
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(theme::color(cx, "mutedForeground"))
+                                        .child(shown.clone()),
+                                )
+                        })
+                        .checked(checked)
+                        .on_click(move |_, _, cx| {
+                            let path = path.clone();
+                            entity.update(cx, |this, cx| this.select_folder(Some(path), cx))
+                        }),
+                    );
+                }
+                let model = model.clone();
+                menu.separator().item(
+                    PopupMenuItem::new(add)
+                        .icon(widgets::lucide("folder-plus"))
+                        .disabled(!can_add)
+                        .on_click(move |_, window, cx| {
+                            dialogs::add_project(model.clone(), window, cx)
+                        }),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn worktree_picker(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let store = &self.model.read(cx).store;
+        let cwd = store.new_thread_cwd()?;
+        let result = store.worktrees.get(&cwd).or_else(|| {
+            store.worktrees.values().find(|r| {
+                r.worktrees
+                    .iter()
+                    .any(|w| path_key(&w.path) == path_key(&cwd))
+            })
+        })?;
+        let worktrees: Vec<_> = result
+            .worktrees
+            .iter()
+            .filter(|w| w.exists)
+            .cloned()
+            .collect();
+        if worktrees.len() < 2 {
+            return None;
+        }
+        let branch_of = |w: &verre_proto::rpc::WorktreeInfo| {
+            w.branch.clone().unwrap_or_else(|| {
+                w.head
+                    .as_deref()
+                    .map(|h| h.chars().take(7).collect())
+                    .unwrap_or_else(|| verre_client::format::basename(&w.path).to_owned())
+            })
+        };
+        let current = worktrees
+            .iter()
+            .find(|w| path_key(&w.path) == path_key(&cwd))
+            .map(branch_of)
+            .unwrap_or_default();
+        let labels = (
+            store.tr("worktree.main"),
+            store.tr("worktree.detached"),
+            store.tr("worktree.badge"),
+        );
+        let entity = cx.entity();
+        Some(
+            Button::new("worktree-picker")
+                .ghost()
+                .small()
+                .dropdown_caret(true)
+                .icon(widgets::lucide("git-branch"))
+                .label(current)
+                .dropdown_menu(move |mut menu, _, _| {
+                    for worktree in &worktrees {
+                        let marker = if worktree.is_main {
+                            labels.0
+                        } else if worktree.detached {
+                            labels.1
+                        } else {
+                            labels.2
+                        };
+                        let entity = entity.clone();
+                        let path = worktree.path.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(format!("{} · {marker}", branch_of(worktree)))
+                                .checked(path_key(&worktree.path) == path_key(&cwd))
+                                .on_click(move |_, _, cx| {
+                                    let path = path.clone();
+                                    entity.update(cx, |this, cx| this.select_folder(Some(path), cx))
+                                }),
+                        );
+                    }
+                    menu
+                })
+                .into_any_element(),
+        )
+    }
+}
+
+impl Render for NewThreadView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let agent_picker = self.agent_picker(cx);
+        let project_picker = self.project_picker(cx);
+        let worktree_picker = self.worktree_picker(cx);
+        let model = self.model.read(cx);
+        let store = &model.store;
+        let cwd = store.new_thread_cwd();
+        let name = store.new_thread_folder_name();
+        let missing = store.missing_folder();
+        let home = store
+            .app
+            .as_ref()
+            .map(|a| a.home_dir.clone())
+            .unwrap_or_default();
+        let duplicate = name.as_ref().is_some_and(|name| {
+            store
+                .projects
+                .iter()
+                .filter(|p| p.name.eq_ignore_ascii_case(name))
+                .count()
+                > 1
+        });
+        let key = compose_key(cwd.as_deref());
+        let outgoing = store.shown_outgoing(&key).cloned();
+        let loading = store.new_thread.loading;
+        let needs_session = store.new_thread.needs_session;
+        let error = store.new_thread.error.clone();
+        let failed_label = store.tr("composer.optionsFailed");
+        let retry = store.tr("common.retry");
+        let missing_model = store.missing_model();
+        let use_default = store.tr("composer.useDefaultModel");
+        let more_later = store.tr("composer.optionsAfterSend");
+        let title = store.tr("new.title");
+        let muted = theme::color(cx, "mutedForeground");
+        let agent_name = store
+            .new_thread_agent()
+            .map(|a| a.name.clone())
+            .unwrap_or_default();
+        let heading = match (&cwd, &name) {
+            (Some(cwd), Some(name)) => div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(dp(4.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(dp(10.))
+                        .text_2xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(if missing {
+                            widgets::icon("folder-x", 28., muted).into_any_element()
+                        } else {
+                            widgets::monogram(name, cx)
+                                .size(dp(28.))
+                                .text_size(dp(17.))
+                                .into_any_element()
+                        })
+                        .child(div().truncate().child(name.clone())),
+                )
+                .when(duplicate, |d| {
+                    d.child(
+                        div()
+                            .text_xs()
+                            .font_family(rows::mono(cx))
+                            .text_color(muted.opacity(0.75))
+                            .child(tilde_path(cwd, &home)),
+                    )
+                }),
+            _ => div()
+                .flex()
+                .justify_center()
+                .text_2xl()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
+        };
+        let status = div()
+            .flex()
+            .items_center()
+            .gap(dp(8.))
+            .flex_wrap()
+            .child(agent_picker)
+            .child(project_picker)
+            .children(worktree_picker)
+            .when(loading, |d| d.child(Spinner::new().xsmall()))
+            .when_some(error, |d, error| {
+                let model = self.model.clone();
+                d.child(widgets::with_tooltip(
+                    div()
+                        .id("options-error")
+                        .text_xs()
+                        .text_color(theme::color(cx, "errorForeground"))
+                        .child(failed_label),
+                    error,
+                ))
+                .child(
+                    Button::new("retry-options")
+                        .ghost()
+                        .xsmall()
+                        .label(retry)
+                        .on_click(move |_, _, cx| {
+                            model.update(cx, |model, cx| {
+                                model.act(cx, |store| store.retry_options())
+                            });
+                        }),
+                )
+            })
+            .when(needs_session, |d| {
+                d.child(div().text_xs().text_color(muted).child(more_later))
+            })
+            .when_some(missing_model, |d, message| {
+                let model = self.model.clone();
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::color(cx, "warningForeground"))
+                        .child(message),
+                )
+                .child(
+                    Button::new("default-model")
+                        .outline()
+                        .xsmall()
+                        .label(use_default)
+                        .on_click(move |_, _, cx| {
+                            model.update(cx, |model, cx| {
+                                model.act(cx, |store| store.use_default_model())
+                            });
+                        }),
+                )
+            });
+        let mut body = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .px(dp(20.))
+            .pb(dp(16.));
+        match &outgoing {
+            Some(outgoing) => {
+                let text = store.trv("composer.starting", &[("agent", &agent_name)]);
+                body = body.justify_end().child(rows::column(
+                    model,
+                    rows::outgoing(outgoing, text, None, None::<Div>, cx),
+                ));
+            }
+            None => {
+                body = body.child(rows::column(
+                    model,
+                    div().pb(dp(24.)).child(heading).into_any_element(),
+                ));
+            }
+        }
+        body = body.child(rows::column(
+            model,
+            div()
+                .flex()
+                .flex_col()
+                .gap(dp(8.))
+                .child(self.composer.clone())
+                .child(status)
+                .into_any_element(),
+        ));
+        let top = chrome::drag_region(
+            div()
+                .h(dp(48.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .pl(dp(8. + chrome::start_inset(model, window)))
+                .pr(dp(chrome::end_inset(chrome::Slot::Main, model))),
+        )
+        .children(chrome::expand_button(&self.model, cx));
+        div().size_full().flex().flex_col().child(top).child(body)
+    }
+}

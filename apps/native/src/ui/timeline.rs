@@ -1,0 +1,1428 @@
+//! The conversation of one thread: a virtual list over the rows `verre_client::timeline` derives.
+
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    time::Duration,
+};
+
+use gpui_kit::component::{
+    Sizable as _,
+    button::{Button, ButtonVariants as _},
+    scroll::Scrollbar,
+    spinner::Spinner,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use verre_client::{
+    format::{duration, tokens},
+    store::{OpenThread, Stage},
+    thread_state::is_catalog_stub,
+    timeline::{self, Segment, Timeline},
+};
+use verre_proto::{
+    ContentBlock, Item, ItemKind, NoticeLevel, PlanStatus, RequestBody, RequestResolution,
+    StopReason, ThreadStatus, ToolCall, ToolContent, ToolKind, ToolStatus,
+};
+
+use super::widgets::dp;
+use super::{markdown::MarkdownCache, rows, widgets};
+use crate::{
+    model::{Model, now_ms},
+    theme,
+};
+
+/// Rows from the top at which older history is read.
+const PREFETCH_ROWS: usize = 6;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Entry {
+    Segment(usize),
+    Outgoing,
+    Working,
+}
+
+pub struct TimelineView {
+    pub model: Entity<Model>,
+    pub thread_id: String,
+    pub list: ListState,
+    keys: Vec<String>,
+    entries: Vec<Entry>,
+    pub timeline: Timeline,
+    pub markdown: MarkdownCache,
+    /// Expanded rows and groups, by item id.
+    pub expanded: HashSet<String>,
+    seen: (u64, u64, usize),
+    scroll_signal: u64,
+    working_since: HashMap<String, i64>,
+    near_top: Rc<Cell<bool>>,
+    prefilled: u8,
+    _observe: Subscription,
+    _clock: Task<()>,
+}
+
+impl TimelineView {
+    pub fn new(model: Entity<Model>, thread_id: String, cx: &mut Context<Self>) -> Self {
+        let observe = cx.observe(&model, |this, _, cx| this.refresh(cx));
+        let list = ListState::new(0, ListAlignment::Bottom, px(600.));
+        list.set_follow_mode(FollowMode::Tail);
+        let near_top = Rc::new(Cell::new(false));
+        {
+            let near_top = near_top.clone();
+            let entity = cx.weak_entity();
+            list.set_scroll_handler(move |event, _, cx| {
+                let close = event.visible_range.start < PREFETCH_ROWS;
+                if close && !near_top.replace(true) {
+                    let entity = entity.clone();
+                    cx.defer(move |cx| {
+                        let _ = entity.update(cx, |this, cx| this.load_older(cx));
+                    });
+                } else if !close {
+                    near_top.set(false);
+                }
+                let _ = entity.update(cx, |_, cx| cx.notify());
+            });
+        }
+        let clock = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let alive = this.update(cx, |this, cx| {
+                    if this.entries.last() == Some(&Entry::Working) {
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        });
+        let mut this = Self {
+            model,
+            thread_id,
+            list,
+            keys: Vec::new(),
+            entries: Vec::new(),
+            timeline: Timeline::default(),
+            markdown: MarkdownCache::default(),
+            expanded: HashSet::new(),
+            seen: (u64::MAX, 0, 0),
+            scroll_signal: 0,
+            working_since: HashMap::new(),
+            near_top,
+            prefilled: 0,
+            _observe: observe,
+            _clock: clock,
+        };
+        this.refresh(cx);
+        this
+    }
+
+    fn thread<'a>(&self, model: &'a Model) -> Option<&'a OpenThread> {
+        model.store.open.get(&self.thread_id)
+    }
+
+    pub fn load_older(&mut self, cx: &mut Context<Self>) {
+        let id = self.thread_id.clone();
+        self.model.update(cx, |model, cx| {
+            model.act(cx, |store| store.load_older(&id, || true, false, |_, _| {}))
+        });
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let model = self.model.read(cx);
+        let outgoing = model.store.shown_outgoing(&self.thread_id);
+        let stamp = (
+            model
+                .store
+                .open
+                .get(&self.thread_id)
+                .map_or(0, |t| t.revision),
+            outgoing.map_or(0, |o| o.since as u64 + o.stage as u64),
+            model.store.outgoing.len(),
+        );
+        if stamp == self.seen {
+            return;
+        }
+        self.seen = stamp;
+        self.rebuild(cx);
+    }
+
+    fn rebuild(&mut self, cx: &mut Context<Self>) {
+        let model = self.model.read(cx);
+        let Some(thread) = self.thread(model) else {
+            self.list.splice(0..self.keys.len(), 0);
+            self.keys.clear();
+            self.entries.clear();
+            cx.notify();
+            return;
+        };
+        let (items, has_more) = thread.timeline();
+        let status = model
+            .store
+            .threads
+            .get(&self.thread_id)
+            .map_or(thread.summary.status, |t| t.status);
+        let running = status == ThreadStatus::Running;
+        let built = timeline::build(items, running, true);
+        let mut keys: Vec<String> = built
+            .segments
+            .iter()
+            .map(|segment| match segment {
+                Segment::Item(at) => items[*at].id.clone(),
+                Segment::Group { items: group, .. } => format!("g:{}", items[group[0]].id),
+            })
+            .collect();
+        let mut entries: Vec<Entry> = (0..built.segments.len()).map(Entry::Segment).collect();
+        let outgoing = model.store.shown_outgoing(&self.thread_id).is_some();
+        if outgoing {
+            keys.push("outgoing".into());
+            entries.push(Entry::Outgoing);
+        }
+        if running
+            && !outgoing
+            && thread.history.is_none()
+            && timeline::working(&thread.items).is_some()
+        {
+            keys.push("working".into());
+            entries.push(Entry::Working);
+        }
+        let prefix = self
+            .keys
+            .iter()
+            .zip(&keys)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let suffix = self.keys[prefix..]
+            .iter()
+            .rev()
+            .zip(keys[prefix..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let old = self.keys.len() - suffix;
+        self.list.splice(prefix..old, keys.len() - suffix - prefix);
+        let jump = thread.scroll_signal != self.scroll_signal;
+        self.scroll_signal = thread.scroll_signal;
+        // A short latest page is filled up before anyone scrolls, a few pages at most.
+        let prefill = has_more
+            && thread.history.is_none()
+            && !thread.loading_older
+            && keys.len() < 12
+            && self.prefilled < 3;
+        self.keys = keys;
+        self.entries = entries;
+        self.timeline = built;
+        if jump {
+            self.list.set_follow_mode(FollowMode::Tail);
+            self.list.scroll_to_end();
+        }
+        if prefill {
+            self.prefilled += 1;
+            let view = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |this, cx| this.load_older(cx));
+            });
+        }
+        if !has_more {
+            self.near_top.set(false);
+        }
+        cx.notify();
+    }
+
+    pub fn toggle(&mut self, id: &str, row: usize, cx: &mut Context<Self>) {
+        if !self.expanded.remove(id) {
+            self.expanded.insert(id.to_owned());
+        }
+        self.list.remeasure_items(row..row + 1);
+        cx.notify();
+    }
+
+    fn render_row(
+        &mut self,
+        row: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(entry) = self.entries.get(row).cloned() else {
+            return div().into_any_element();
+        };
+        let element = match entry {
+            Entry::Segment(at) => self.segment(row, at, window, cx),
+            Entry::Outgoing => self.outgoing_row(cx),
+            Entry::Working => self.working_row(cx),
+        };
+        let last = row + 1 == self.entries.len();
+        rows::column(self.model.read(cx), element)
+            .when(row == 0, |d| d.pt(dp(12.)))
+            .when(last, |d| d.pb(dp(24.)))
+            .into_any_element()
+    }
+
+    fn segment(
+        &mut self,
+        row: usize,
+        at: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let model = self.model.clone();
+        let data = model.read(cx);
+        let Some(thread) = self.thread(data) else {
+            return div().into_any_element();
+        };
+        let (items, _) = thread.timeline();
+        let Some(segment) = self.timeline.segments.get(at).cloned() else {
+            return div().into_any_element();
+        };
+        let previous = at.checked_sub(1).map(|p| self.timeline.segments[p].clone());
+        let gap = timeline::gap(items, previous.as_ref(), &segment).pixels();
+        let element = match &segment {
+            Segment::Item(i) => {
+                let item = items[*i].clone();
+                self.item(row, &item, false, window, cx)
+            }
+            Segment::Group { items: group, live } => {
+                let steps: Vec<Item> = group.iter().map(|&i| items[i].clone()).collect();
+                if steps.len() == 1 && !matches!(steps[0].kind, ItemKind::AgentMessage { .. }) {
+                    self.item(row, &steps[0], false, window, cx)
+                } else {
+                    self.group(row, &steps, *live, window, cx)
+                }
+            }
+        };
+        div().pt(dp(gap)).child(element).into_any_element()
+    }
+
+    fn group(
+        &mut self,
+        row: usize,
+        steps: &[Item],
+        live: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = format!("g:{}", steps[0].id);
+        let open = self.expanded.contains(&id);
+        let summary = timeline::work_summary(steps.iter());
+        let store = &self.model.read(cx).store;
+        let plural = |n: usize, one: &str, many: &str| {
+            if n == 1 {
+                store.tr(one).to_owned()
+            } else {
+                store.trv(many, &[("n", &n.to_string())])
+            }
+        };
+        let muted = theme::color(cx, "mutedForeground");
+        let error = theme::color(cx, "errorForeground");
+        let mut parts: Vec<AnyElement> = Vec::new();
+        if live {
+            parts.push(
+                div()
+                    .child(plural(
+                        summary.steps,
+                        "group.completedOne",
+                        "group.completed",
+                    ))
+                    .into_any_element(),
+            );
+        } else {
+            parts.push(
+                div()
+                    .child(plural(summary.steps, "group.workedOne", "group.worked"))
+                    .into_any_element(),
+            );
+        }
+        if summary.failed > 0 {
+            parts.push(
+                div()
+                    .text_color(error)
+                    .child(plural(summary.failed, "group.failedOne", "group.failed"))
+                    .into_any_element(),
+            );
+        }
+        if !live {
+            if summary.read > 0 {
+                parts.push(
+                    div()
+                        .child(plural(summary.read, "group.readOne", "group.read"))
+                        .into_any_element(),
+                );
+            }
+            if summary.edited > 0 {
+                let mut part = div().flex().gap(dp(4.)).child(plural(
+                    summary.edited,
+                    "group.editedOne",
+                    "group.edited",
+                ));
+                if summary.added + summary.removed > 0 {
+                    part = part.child(rows::diff_counts(summary.added, summary.removed, cx));
+                }
+                parts.push(part.into_any_element());
+            }
+            if summary.commands > 0 {
+                parts.push(
+                    div()
+                        .child(plural(summary.commands, "group.ranOne", "group.ran"))
+                        .into_any_element(),
+                );
+            }
+            if summary.web > 0 {
+                parts.push(
+                    div()
+                        .child(plural(summary.web, "group.webOne", "group.web"))
+                        .into_any_element(),
+                );
+            }
+        }
+        let mut label: Vec<AnyElement> = Vec::new();
+        for (i, part) in parts.into_iter().enumerate() {
+            if i > 0 {
+                label.push(div().opacity(0.6).child("·").into_any_element());
+            }
+            label.push(part);
+        }
+        let header_id = id.clone();
+        let header = rows::log_header(
+            SharedString::from(format!("group:{id}")),
+            widgets::icon(
+                "layers",
+                16.,
+                if summary.failed > 0 {
+                    theme::color(cx, "error")
+                } else {
+                    muted
+                },
+            ),
+            div()
+                .flex()
+                .gap(dp(6.))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .children(label),
+            Some(open),
+            cx,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| this.toggle(&header_id, row, cx)));
+        let mut body = div().flex().flex_col().child(header);
+        if open {
+            let mut list = div()
+                .flex()
+                .flex_col()
+                .ml(dp(12.))
+                .pl(dp(12.))
+                .border_l_1()
+                .border_color(theme::color(cx, "border"));
+            for step in steps {
+                list = list.child(self.item(row, step, true, window, cx));
+            }
+            body = body.child(list);
+        } else if live && let Some(last) = steps.last() {
+            body = body.child(self.item(row, last, true, window, cx));
+        }
+        body.into_any_element()
+    }
+
+    pub fn item(
+        &mut self,
+        row: usize,
+        item: &Item,
+        grouped: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match &item.kind {
+            ItemKind::UserMessage { content } => self.user_message(row, item, content, cx),
+            ItemKind::AgentMessage { text, streaming } => {
+                self.agent_message(item, text, *streaming, grouped, cx)
+            }
+            ItemKind::Reasoning { text, streaming } => {
+                self.reasoning(row, item, text, *streaming, cx)
+            }
+            ItemKind::ToolCall(call) => self.tool(row, item, call, window, cx),
+            ItemKind::Plan { entries } => self.plan(entries, cx),
+            ItemKind::Notice { level, text, .. } => self.notice(*level, text, cx),
+            ItemKind::Request(request) => self.resolved_request(request, cx),
+            ItemKind::TurnEnd {
+                stop_reason,
+                duration_ms,
+                usage,
+                run,
+            } => self.turn_end(item, *stop_reason, *duration_ms, usage.as_ref(), run, cx),
+        }
+    }
+
+    fn user_message(
+        &mut self,
+        row: usize,
+        item: &Item,
+        content: &[ContentBlock],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = item.id.clone();
+        let text = content
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let images = rows::images(content, &format!("img:{id}"));
+        let files: Vec<String> = content
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::File { path, .. } => Some(path.clone()),
+                _ => None,
+            })
+            .collect();
+        let long = text.lines().count() > 8 || text.len() > 700;
+        let expanded = self.expanded.contains(&id);
+        let store = &self.model.read(cx).store;
+        let more = store.tr(if expanded {
+            "item.showLess"
+        } else {
+            "item.showFull"
+        });
+        let toggle_id = id.clone();
+        let copy_text = text.clone();
+        let time = item.ts.map(rows::clock).unwrap_or_default();
+        let group = SharedString::from(format!("user-row:{id}"));
+        let bubble = div()
+            .max_w(relative(0.8))
+            .flex()
+            .flex_col()
+            .gap(dp(6.))
+            .rounded(dp(16.))
+            .px(dp(14.))
+            .py(dp(10.))
+            .bg(theme::color(cx, "messageSurface"))
+            .text_color(theme::color(cx, "messageForeground"))
+            .child(
+                div()
+                    .id(ElementId::Name(format!("user-text:{id}").into()))
+                    .when(long && !expanded, |d| d.max_h(dp(176.)).overflow_hidden())
+                    .child(gpui_kit::base::SelectableText::new(
+                        ElementId::Name(format!("plain:{id}").into()),
+                        text,
+                    )),
+            )
+            .children(files.iter().map(|path| rows::file_chip(path, cx)))
+            .when(long, |d| {
+                d.child(
+                    div()
+                        .id(ElementId::Name(format!("show-more:{id}").into()))
+                        .text_xs()
+                        .opacity(0.7)
+                        .cursor_pointer()
+                        .child(more)
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.toggle(&toggle_id, row, cx)),
+                        ),
+                )
+            });
+        div()
+            .group(group.clone())
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap(dp(4.))
+            .children(images.map(|images| images.justify_end()))
+            .child(bubble)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(dp(4.))
+                    .h(dp(20.))
+                    .invisible()
+                    .group_hover(group, |s| s.visible())
+                    .text_xs()
+                    .text_color(theme::color(cx, "mutedForeground"))
+                    .child(time)
+                    .child(rows::copy_button(
+                        SharedString::from(format!("copy:{id}")),
+                        copy_text,
+                    )),
+            )
+            .into_any_element()
+    }
+
+    fn agent_message(
+        &mut self,
+        item: &Item,
+        text: &str,
+        streaming: bool,
+        grouped: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if text.is_empty() && streaming {
+            return rows::cursor(cx).into_any_element();
+        }
+        let state = self.markdown.state(&item.id, text, cx);
+        let muted = theme::color(cx, "mutedForeground");
+        div()
+            .w_full()
+            .when(grouped, |d| d.text_sm().text_color(muted).py(dp(4.)))
+            .child(super::markdown::view(&state, cx))
+            .into_any_element()
+    }
+
+    fn reasoning(
+        &mut self,
+        row: usize,
+        item: &Item,
+        text: &str,
+        streaming: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = item.id.clone();
+        let open = self.expanded.contains(&id);
+        let preview = timeline::reasoning_preview(text, streaming);
+        let store = &self.model.read(cx).store;
+        let label = store.tr(if streaming {
+            "item.thinking"
+        } else {
+            "item.thought"
+        });
+        let muted = theme::color(cx, "mutedForeground");
+        let expandable = !preview.is_empty();
+        let header_id = id.clone();
+        let header = rows::log_header(
+            SharedString::from(format!("reasoning:{id}")),
+            widgets::icon("brain", 16., muted),
+            div()
+                .flex()
+                .gap(dp(8.))
+                .min_w_0()
+                .child(div().flex_none().child(label))
+                .when(!open, |d| {
+                    d.child(div().min_w_0().truncate().opacity(0.7).child(preview))
+                }),
+            expandable.then_some(open),
+            cx,
+        )
+        .when(expandable, |d| {
+            d.on_click(cx.listener(move |this, _, _, cx| this.toggle(&header_id, row, cx)))
+        });
+        let body = open.then(|| {
+            let state = self.markdown.state(&format!("thought:{id}"), text, cx);
+            div()
+                .id(ElementId::Name(format!("thought-body:{id}").into()))
+                .ml(dp(32.))
+                .max_h(dp(384.))
+                .overflow_y_scroll()
+                .text_sm()
+                .text_color(muted)
+                .child(super::markdown::view(&state, cx))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .child(header)
+            .children(body)
+            .into_any_element()
+    }
+
+    fn tool(
+        &mut self,
+        row: usize,
+        item: &Item,
+        call: &ToolCall,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = item.id.clone();
+        let open = self.expanded.contains(&id);
+        let expandable = !call.content.is_empty() || call.input.is_some() || call.output.is_some();
+        let nested = timeline::subagent_items(call, item.ordinal);
+        let store = &self.model.read(cx).store;
+        let observed = self
+            .thread(self.model.read(cx))
+            .map(|t| t.summary.live || t.summary.status == ThreadStatus::Running)
+            .unwrap_or(false);
+        let running = call.status == ToolStatus::InProgress && observed;
+        let failed = call.status == ToolStatus::Failed;
+        let muted = theme::color(cx, "mutedForeground");
+        let error = theme::color(cx, "errorForeground");
+        let icon = match call.kind {
+            ToolKind::Read => "file-text",
+            ToolKind::Edit => "file-pen",
+            ToolKind::Delete => "trash",
+            ToolKind::Move => "folder-input",
+            ToolKind::Search => "search",
+            ToolKind::Execute => "square-terminal",
+            ToolKind::Think => "brain",
+            ToolKind::Fetch => "globe",
+            ToolKind::Agent => "bot",
+            ToolKind::Mcp => "plug",
+            ToolKind::Other => "wrench",
+        };
+        let icon = if running {
+            Spinner::new()
+                .xsmall()
+                .color(theme::color(cx, "infoForeground"))
+                .into_any_element()
+        } else {
+            widgets::icon(icon, 16., if failed { error } else { muted }).into_any_element()
+        };
+        let mut title = timeline::tool_title(call);
+        if nested.is_some() {
+            title = format!("{} · {title}", store.tr("item.subagent"));
+        }
+        let activity = nested
+            .as_deref()
+            .filter(|_| running && !open)
+            .map(timeline::subagent_activity)
+            .filter(|a| !a.is_empty());
+        let (added, removed) = timeline::diff_stats(&call.content);
+        let exit = call.content.iter().find_map(|c| match c {
+            ToolContent::Terminal { exit_code, .. } => *exit_code,
+            ToolContent::Omitted { exit_code, .. } => *exit_code,
+            _ => None,
+        });
+        let time = item.ts.map(rows::clock).unwrap_or_default();
+        let status_label = match call.status {
+            ToolStatus::Pending => Some(store.tr("item.pending").to_owned()),
+            ToolStatus::Cancelled => Some(store.tr("item.stop.cancelled").to_owned()),
+            ToolStatus::Failed => exit
+                .filter(|code| *code != 0)
+                .map(|code| format!("exit {code}")),
+            _ => None,
+        };
+        let group = SharedString::from(format!("tool-row:{id}"));
+        let header_id = id.clone();
+        let header = rows::log_header(
+            SharedString::from(format!("tool:{id}")),
+            icon,
+            div()
+                .flex()
+                .gap(dp(8.))
+                .min_w_0()
+                .when(failed, |d| d.text_color(error))
+                .child(div().min_w_0().truncate().child(title))
+                .when_some(activity, |d, activity| {
+                    d.child(div().min_w_0().truncate().opacity(0.6).child(activity))
+                }),
+            expandable.then_some(open),
+            cx,
+        )
+        .group(group.clone())
+        .when(added + removed > 0, |d| {
+            d.child(rows::diff_counts(added, removed, cx))
+        })
+        .when_some(status_label, |d, label| {
+            d.child(div().flex_none().text_xs().text_color(muted).child(label))
+        })
+        .when(failed, |d| d.child(widgets::icon("x", 14., error)))
+        .child(
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(muted.opacity(0.7))
+                .invisible()
+                .group_hover(group, |s| s.visible())
+                .child(time),
+        )
+        .when(expandable, |d| {
+            let header_id = header_id.clone();
+            d.on_click(cx.listener(move |this, _, _, cx| this.toggle(&header_id, row, cx)))
+        });
+        let body = open.then(|| self.tool_body(row, item, call, nested, window, cx));
+        let children = self.delegations(call, cx);
+        div()
+            .flex()
+            .flex_col()
+            .child(header)
+            .children(body)
+            .children(children)
+            .into_any_element()
+    }
+
+    fn delegations(&mut self, call: &ToolCall, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let model = self.model.read(cx);
+        let store = &model.store;
+        call.child_thread_ids
+            .iter()
+            .map(|child| {
+                let thread = store.threads.get(child);
+                let agent_id = thread
+                    .map(|t| t.agent_id.clone())
+                    .unwrap_or_else(|| child.split(':').next().unwrap_or_default().to_owned());
+                let agent = store
+                    .agents
+                    .iter()
+                    .find(|a| a.id == agent_id)
+                    .map_or_else(|| agent_id.clone(), |a| a.name.clone());
+                let title = thread.map(|t| t.title.clone()).unwrap_or_default();
+                let running = thread.is_some_and(|t| {
+                    matches!(
+                        t.status,
+                        ThreadStatus::Running | ThreadStatus::AwaitingInput
+                    )
+                }) || call.status == ToolStatus::InProgress;
+                let failed = call.status == ToolStatus::Failed
+                    || thread.is_some_and(|t| t.status == ThreadStatus::Error);
+                let outcome = if failed {
+                    Some(
+                        widgets::icon("circle-alert", 14., theme::color(cx, "error"))
+                            .into_any_element(),
+                    )
+                } else if call.status == ToolStatus::Cancelled {
+                    Some(
+                        widgets::icon("circle-dashed", 14., theme::color(cx, "mutedForeground"))
+                            .into_any_element(),
+                    )
+                } else if running {
+                    Some(Spinner::new().xsmall().into_any_element())
+                } else if call.status == ToolStatus::Completed {
+                    Some(
+                        widgets::icon("check", 14., theme::color(cx, "success")).into_any_element(),
+                    )
+                } else {
+                    None
+                };
+                let id = child.clone();
+                let parent = self.thread_id.clone();
+                let model = self.model.clone();
+                div()
+                    .ml(dp(32.))
+                    .mt(dp(4.))
+                    .child(
+                        div()
+                            .id(ElementId::Name(format!("delegated:{child}").into()))
+                            .flex()
+                            .items_center()
+                            .gap(dp(8.))
+                            .px(dp(10.))
+                            .py(dp(6.))
+                            .rounded(dp(10.))
+                            .border_1()
+                            .border_color(theme::color(cx, "border"))
+                            .text_xs()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme::color(cx, "accent")))
+                            .child(widgets::agent_icon(&agent_id, 14., cx))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_color(theme::color(cx, "mutedForeground"))
+                                    .child(store.trv("item.delegatedTo", &[("agent", &agent)])),
+                            )
+                            .child(div().flex_1().min_w_0().truncate().child(title))
+                            .children(outcome)
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_color(theme::color(cx, "mutedForeground"))
+                                    .child(format!("{} →", store.tr("item.inspect"))),
+                            )
+                            .on_click(move |_, _, cx| {
+                                let id = id.clone();
+                                let parent = parent.clone();
+                                model.update(cx, |model, cx| {
+                                    model.act(cx, |store| {
+                                        store.open_drawer(verre_client::store::RightDrawer::Child {
+                                            thread: id,
+                                            from_parent: Some(parent),
+                                        })
+                                    })
+                                });
+                            }),
+                    )
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    fn tool_body(
+        &mut self,
+        row: usize,
+        item: &Item,
+        call: &ToolCall,
+        nested: Option<Vec<Item>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(dp(8.))
+            .ml(dp(32.))
+            .mt(dp(4.))
+            .mb(dp(8.));
+        if timeline::omitted(call).is_some() {
+            let id = self.thread_id.clone();
+            let item_id = item.id.clone();
+            let loading = self.model.read(cx).store.loading_tool_body(&id, &item_id);
+            if !loading {
+                let model = self.model.clone();
+                let load_item = item_id.clone();
+                let load_thread = id.clone();
+                cx.defer(move |cx| {
+                    model.update(cx, |model, cx| {
+                        model.act(cx, |store| store.load_tool_body(&load_thread, &load_item))
+                    });
+                });
+            }
+            return body.child(Spinner::new().small()).into_any_element();
+        }
+        if let Some(steps) = &nested
+            && !steps.is_empty()
+        {
+            let mut list = div()
+                .id(ElementId::Name(format!("steps:{}", item.id).into()))
+                .flex()
+                .flex_col()
+                .max_h(dp(384.))
+                .overflow_y_scroll()
+                .rounded(dp(10.))
+                .border_1()
+                .border_color(theme::color(cx, "border"))
+                .p(dp(8.));
+            for step in steps {
+                list = list.child(self.item(row, step, true, window, cx));
+            }
+            body = body.child(list);
+        }
+        let hide_content =
+            nested.as_ref().is_some_and(|s| !s.is_empty()) && call.status != ToolStatus::Failed;
+        if !hide_content {
+            for (index, content) in call.content.iter().enumerate() {
+                let key = format!("{}:{index}", item.id);
+                body = body.child(match content {
+                    ToolContent::Text { text } => {
+                        let state = self.markdown.state(&key, text, cx);
+                        div()
+                            .text_sm()
+                            .child(super::markdown::view(&state, cx))
+                            .into_any_element()
+                    }
+                    ToolContent::Diff { path, .. } => {
+                        rows::diff_block(&key, path, &timeline::diff_lines(content), cx)
+                    }
+                    ToolContent::Terminal {
+                        command, output, ..
+                    } => rows::terminal_block(&key, command.as_deref(), output, cx),
+                    ToolContent::Image { mime_type, data } => {
+                        rows::inline_image(&key, mime_type, data)
+                    }
+                    ToolContent::Omitted { .. } => div().into_any_element(),
+                });
+            }
+        }
+        let raw_key = format!("raw:{}", item.id);
+        let show_raw = self.expanded.contains(&raw_key);
+        if call.input.is_some() || call.output.is_some() {
+            if show_raw {
+                let name = call.name.clone().unwrap_or_else(|| "tool".into());
+                let store = &self.model.read(cx).store;
+                let input_label = format!("{} · {name}", store.tr("item.input"));
+                let output_label = store.tr("item.output").to_owned();
+                if let Some(input) = &call.input {
+                    body = body.child(rows::json_block(
+                        &format!("{raw_key}:in"),
+                        &input_label,
+                        input,
+                        cx,
+                    ));
+                }
+                if let Some(output) = &call.output {
+                    body = body.child(rows::json_block(
+                        &format!("{raw_key}:out"),
+                        &output_label,
+                        output,
+                        cx,
+                    ));
+                }
+            } else {
+                let name = call
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| format!("{:?}", call.kind).to_lowercase());
+                let label = self
+                    .model
+                    .read(cx)
+                    .store
+                    .trv("item.raw", &[("name", &name)]);
+                body = body.child(
+                    div().child(
+                        Button::new(SharedString::from(raw_key.clone()))
+                            .ghost()
+                            .xsmall()
+                            .label(label)
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.toggle(&raw_key, row, cx)),
+                            ),
+                    ),
+                );
+            }
+        }
+        body.into_any_element()
+    }
+
+    fn plan(&mut self, entries: &[verre_proto::PlanEntry], cx: &mut Context<Self>) -> AnyElement {
+        let store = &self.model.read(cx).store;
+        let done = entries
+            .iter()
+            .filter(|e| e.status == PlanStatus::Completed)
+            .count();
+        let title = store.tr("item.plan");
+        let progress = store.trv(
+            "item.planProgress",
+            &[
+                ("done", &done.to_string()),
+                ("total", &entries.len().to_string()),
+            ],
+        );
+        let muted = theme::color(cx, "mutedForeground");
+        div()
+            .flex()
+            .flex_col()
+            .gap(dp(8.))
+            .p(dp(12.))
+            .rounded(dp(12.))
+            .border_1()
+            .border_color(theme::color(cx, "border"))
+            .bg(theme::color(cx, "card"))
+            .text_sm()
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                    .child(div().text_xs().text_color(muted).child(progress)),
+            )
+            .children(entries.iter().map(|entry| {
+                let (icon, color) = match entry.status {
+                    PlanStatus::Completed => ("check", theme::color(cx, "success")),
+                    PlanStatus::InProgress => ("circle-dot", theme::color(cx, "info")),
+                    PlanStatus::Pending => ("circle-dashed", muted),
+                };
+                div()
+                    .flex()
+                    .gap(dp(8.))
+                    .child(div().pt(dp(3.)).child(widgets::icon(icon, 14., color)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .when(entry.status == PlanStatus::Completed, |d| {
+                                d.line_through().text_color(muted)
+                            })
+                            .when(entry.status == PlanStatus::InProgress, |d| {
+                                d.font_weight(FontWeight::MEDIUM)
+                            })
+                            .child(entry.content.clone()),
+                    )
+            }))
+            .into_any_element()
+    }
+
+    fn notice(&mut self, level: NoticeLevel, text: &str, cx: &mut Context<Self>) -> AnyElement {
+        let (icon, role) = match level {
+            NoticeLevel::Error => ("circle-alert", "errorForeground"),
+            NoticeLevel::Warning => ("triangle-alert", "warningForeground"),
+            NoticeLevel::Info => ("info", "mutedForeground"),
+        };
+        let color = theme::color(cx, role);
+        let full: SharedString = text.to_owned().into();
+        widgets::with_tooltip(
+            div()
+                .id(ElementId::Name(format!("notice:{text}").into()))
+                .flex()
+                .items_center()
+                .gap(dp(8.))
+                .h(dp(24.))
+                .text_sm()
+                .text_color(color)
+                .child(rows::icon_box(widgets::icon(icon, 16., color)))
+                .child(div().min_w_0().truncate().child(full.clone())),
+            full,
+        )
+        .into_any_element()
+    }
+
+    fn resolved_request(
+        &mut self,
+        request: &verre_proto::InteractionRequest,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let store = &self.model.read(cx).store;
+        let title = match &request.body {
+            RequestBody::Questions { questions } => questions
+                .first()
+                .map_or_else(|| request.title.clone(), |q| q.text.clone()),
+            _ => request.title.clone(),
+        };
+        let (outcome, negative) = match &request.resolution {
+            Some(RequestResolution::Cancelled) => (store.tr("request.cancelled").to_owned(), true),
+            Some(RequestResolution::TimedOut) => (store.tr("request.timedOut").to_owned(), true),
+            Some(RequestResolution::Answered { answers }) => {
+                let list = answers
+                    .values()
+                    .flatten()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                (store.trv("request.answered", &[("answers", &list)]), false)
+            }
+            Some(RequestResolution::Selected { option_id }) => {
+                let option = match &request.body {
+                    RequestBody::Permission { options } => {
+                        options.iter().find(|o| o.id == *option_id)
+                    }
+                    _ => None,
+                };
+                let label = option.map_or_else(|| option_id.clone(), |o| o.label.clone());
+                let negative = option.is_some_and(|o| {
+                    matches!(
+                        o.kind,
+                        verre_proto::PermissionOptionKind::RejectOnce
+                            | verre_proto::PermissionOptionKind::RejectAlways
+                    )
+                });
+                (store.trv("request.chosen", &[("label", &label)]), negative)
+            }
+            None => (String::new(), false),
+        };
+        let muted = theme::color(cx, "mutedForeground");
+        div()
+            .flex()
+            .items_center()
+            .gap(dp(8.))
+            .h(dp(24.))
+            .text_sm()
+            .text_color(muted)
+            .child(rows::icon_box(widgets::icon("shield", 16., muted)))
+            .child(div().min_w_0().truncate().child(title))
+            .child(
+                div()
+                    .flex_none()
+                    .when(negative, |d| {
+                        d.text_color(theme::color(cx, "errorForeground"))
+                    })
+                    .child(outcome),
+            )
+            .into_any_element()
+    }
+
+    fn turn_end(
+        &mut self,
+        item: &Item,
+        reason: StopReason,
+        duration_ms: Option<u64>,
+        usage: Option<&verre_proto::TokenUsage>,
+        run: &verre_proto::TurnRun,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let store = &self.model.read(cx).store;
+        let label = timeline::stop_label(reason).map(|key| store.tr(key));
+        let answer = self
+            .timeline
+            .answers
+            .get(&item.id)
+            .filter(|a| !a.is_empty())
+            .cloned();
+        let meta = self.timeline.turns.get(&item.id);
+        let mut text = Vec::new();
+        if meta.is_some_and(|m| m.changed) {
+            text.extend(run.model.clone());
+            text.extend(run.effort.clone());
+        }
+        if let Some(ms) = duration_ms {
+            text.push(duration(ms));
+        } else if let Some(usage) = usage
+            && let (Some(input), Some(output)) = (usage.input, usage.output)
+        {
+            text.push(format!("{} / {}", tokens(input), tokens(output)));
+        }
+        if text.is_empty() {
+            text.extend(run.model.clone());
+            text.extend(run.effort.clone());
+        }
+        let text = text.join(" · ");
+        if label.is_none() && answer.is_none() && text.is_empty() {
+            return div().into_any_element();
+        }
+        let muted = theme::color(cx, "mutedForeground");
+        let fork = self.fork_button(item, cx);
+        let last = self.timeline.last_turn_end.as_deref() == Some(item.id.as_str());
+        div()
+            .flex()
+            .items_center()
+            .gap(dp(6.))
+            .h(dp(24.))
+            .text_xs()
+            .text_color(muted)
+            .opacity(if last { 0.85 } else { 0.7 })
+            .hover(|s| s.opacity(1.))
+            .when_some(label, |d, label| {
+                d.child(
+                    div()
+                        .text_color(theme::color(
+                            cx,
+                            if reason == StopReason::Error {
+                                "errorForeground"
+                            } else {
+                                "warningForeground"
+                            },
+                        ))
+                        .child(label),
+                )
+            })
+            .when_some(answer, |d, answer| {
+                d.child(rows::copy_button(
+                    SharedString::from(format!("copy-turn:{}", item.id)),
+                    answer,
+                ))
+            })
+            .children(fork)
+            .child(div().child(text))
+            .into_any_element()
+    }
+
+    fn fork_button(&mut self, item: &Item, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let model = self.model.read(cx);
+        let thread = self.thread(model)?;
+        let summary = &thread.summary;
+        let agent = model
+            .store
+            .agents
+            .iter()
+            .find(|a| a.id == summary.agent_id)?;
+        if !summary.resumable
+            || matches!(
+                summary.status,
+                ThreadStatus::Running | ThreadStatus::AwaitingInput
+            )
+            || !thread.queue.is_empty()
+            || !agent.installed
+            || agent.error.is_some()
+        {
+            return None;
+        }
+        let turn = item.turn_id.clone();
+        let at_turn =
+            agent.capabilities.fork.at_turn && timeline::is_native_turn_id(turn.as_deref());
+        let whole = agent.capabilities.fork.whole
+            && self.timeline.last_turn_end.as_deref() == Some(item.id.as_str());
+        if !at_turn && !whole {
+            return None;
+        }
+        let label = model.store.tr(if at_turn {
+            "item.forkFromHere"
+        } else {
+            "thread.fork"
+        });
+        let thread_id = self.thread_id.clone();
+        let entity = self.model.clone();
+        let turn = turn.filter(|_| at_turn);
+        Some(
+            widgets::icon_button(
+                SharedString::from(format!("fork:{}", item.id)),
+                "git-fork",
+                label,
+            )
+            .xsmall()
+            .on_click(move |_, _, cx| {
+                let thread_id = thread_id.clone();
+                let turn = turn.clone();
+                entity.update(cx, |model, cx| {
+                    model.act(cx, |store| {
+                        store.fork_thread(&thread_id, turn.as_deref(), None, |_, _| {})
+                    })
+                });
+            })
+            .into_any_element(),
+        )
+    }
+
+    fn outgoing_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let model = self.model.read(cx);
+        let Some(outgoing) = model.store.shown_outgoing(&self.thread_id).cloned() else {
+            return div().into_any_element();
+        };
+        let agent = model
+            .store
+            .threads
+            .get(&self.thread_id)
+            .and_then(|t| model.store.agents.iter().find(|a| a.id == t.agent_id))
+            .map(|a| a.name.clone())
+            .unwrap_or_default();
+        let status = if model.store.connection != verre_client::store::Status::Open {
+            model.store.tr("composer.waitingConnection").to_owned()
+        } else if outgoing.starting {
+            model.store.trv("composer.starting", &[("agent", &agent)])
+        } else {
+            model.store.tr("composer.sending").to_owned()
+        };
+        let slow = outgoing.starting && now_ms() - outgoing.since > 10_000;
+        let hint = slow.then(|| model.store.tr("composer.startingSlow"));
+        let cancel = model.store.tr("common.cancel");
+        let connected = model.store.connection == verre_client::store::Status::Open;
+        rows::outgoing(
+            &outgoing,
+            status,
+            hint,
+            (connected && outgoing.stage != Stage::Delivered).then(|| {
+                let entity = self.model.clone();
+                let id = self.thread_id.clone();
+                Button::new("cancel-send")
+                    .ghost()
+                    .xsmall()
+                    .label(cancel)
+                    .on_click(move |_, _, cx| {
+                        let id = id.clone();
+                        entity.update(cx, |model, cx| {
+                            model.act(cx, |store| store.cancel_send(&id))
+                        });
+                    })
+            }),
+            cx,
+        )
+    }
+
+    fn working_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let model = self.model.read(cx);
+        let Some(working) = self
+            .thread(model)
+            .and_then(|thread| timeline::working(&thread.items))
+        else {
+            return div().into_any_element();
+        };
+        let now = now_ms();
+        let remote = model.store.app.as_ref().is_some_and(|a| a.remote_client);
+        let key = format!("{}:{}", self.thread_id, working.turn_key);
+        let since = *self
+            .working_since
+            .entry(key)
+            .or_insert_with(|| match working.seed {
+                Some(seed) if !remote && (now - seed).abs() < 3_600_000 => now.min(seed),
+                _ => now,
+            });
+        let label = model.store.trv(
+            "item.working",
+            &[("duration", &duration((now - since).max(0) as u64))],
+        );
+        let muted = theme::color(cx, "mutedForeground");
+        div()
+            .pt(dp(8.))
+            .flex()
+            .items_center()
+            .gap(dp(8.))
+            .h(dp(32.))
+            .text_sm()
+            .text_color(muted)
+            .child(rows::icon_box(Spinner::new().xsmall().color(muted)))
+            .child(label)
+            .into_any_element()
+    }
+
+    fn empty_state(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let model = self.model.read(cx);
+        let thread = self.thread(model);
+        if thread.is_some() && !self.entries.is_empty() {
+            return None;
+        }
+        let muted = theme::color(cx, "mutedForeground");
+        let center = div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_sm()
+            .text_color(muted);
+        Some(match thread {
+            None => center.child(Spinner::new()).into_any_element(),
+            Some(thread) if thread.summary.status == ThreadStatus::Running => {
+                center.child(Spinner::new()).into_any_element()
+            }
+            Some(thread) if is_catalog_stub(&thread.summary) => {
+                let remote =
+                    thread.summary.origin.as_deref() == Some("Codex desktop catalog (remote)");
+                let key = if remote {
+                    "thread.emptyCatalogRemote"
+                } else {
+                    "thread.emptyCatalogCloud"
+                };
+                center
+                    .flex_col()
+                    .gap(dp(8.))
+                    .px(dp(24.))
+                    .text_center()
+                    .child(div().max_w(dp(448.)).child(model.store.tr(key)))
+                    .when_some(thread.summary.preview.clone(), |d, preview| {
+                        d.child(
+                            div()
+                                .max_w(dp(448.))
+                                .font_family(rows::mono(cx))
+                                .text_xs()
+                                .text_color(muted.opacity(0.8))
+                                .child(preview),
+                        )
+                    })
+                    .into_any_element()
+            }
+            Some(_) => center
+                .child(model.store.tr("thread.empty"))
+                .into_any_element(),
+        })
+    }
+}
+
+impl Render for TimelineView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let following = self.list.is_following_tail();
+        let empty = self.empty_state(cx);
+        let latest = self.model.read(cx).store.tr("thread.jumpLatest");
+        let loading_older = self
+            .thread(self.model.read(cx))
+            .is_some_and(|t| t.loading_older);
+        div()
+            .relative()
+            .size_full()
+            .child(list(self.list.clone(), cx.processor(Self::render_row)).size_full())
+            .child(Scrollbar::vertical(&self.list))
+            .children(empty)
+            .when(loading_older, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(dp(8.))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(Spinner::new().small()),
+                )
+            })
+            .when(!following && !self.entries.is_empty(), |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .bottom(dp(12.))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            Button::new("jump-latest")
+                                .outline()
+                                .small()
+                                .rounded(gpui_kit::component::button::ButtonRounded::Large)
+                                .icon(widgets::lucide("arrow-down"))
+                                .label(latest)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let id = this.thread_id.clone();
+                                    this.model.update(cx, |model, cx| {
+                                        model.act(cx, |store| store.follow_latest(&id))
+                                    });
+                                    this.list.set_follow_mode(FollowMode::Tail);
+                                    this.list.scroll_to_end();
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
+    }
+}

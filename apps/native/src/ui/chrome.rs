@@ -1,0 +1,143 @@
+//! What a window without a system title bar needs: draggable headers, caption buttons and the
+//! room that keeps controls clear of them.
+
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::{actions as app_actions, widgets};
+use crate::{model::Model, theme};
+
+pub const TOPBAR: f32 = 48.;
+const CAPTION_WIDTH: f32 = 46.;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Slot {
+    Main,
+    Drawer,
+}
+
+/// Verre draws the caption buttons on Windows; macOS keeps its traffic lights and Linux its
+/// system title bar.
+fn custom_caption() -> bool {
+    cfg!(target_os = "windows")
+}
+
+pub fn drawer_shown(model: &Model) -> bool {
+    model.store.route.thread().is_some() && model.store.right_drawer.is_some()
+}
+
+/// Room a header keeps at its end for the caption buttons.
+pub fn end_inset(slot: Slot, model: &Model) -> f32 {
+    if !custom_caption() || (slot == Slot::Main && drawer_shown(model)) {
+        return 0.;
+    }
+    CAPTION_WIDTH * 3. + 14.
+}
+
+/// Room a main header keeps at its start for the traffic lights.
+pub fn start_inset(model: &Model, window: &Window) -> f32 {
+    if cfg!(target_os = "macos") && model.store.ui.sidebar_collapsed && !window.is_fullscreen() {
+        90. / model.store.ui.ui_zoom as f32
+    } else {
+        0.
+    }
+}
+
+/// Lets the empty parts of a header move the window. Controls inside it must occlude it.
+pub fn drag_region(element: Div) -> Div {
+    element.window_control_area(WindowControlArea::Drag).when(
+        cfg!(target_os = "macos"),
+        |element| {
+            element.on_mouse_down(MouseButton::Left, |event, window, _| {
+                if window.default_prevented() {
+                    return;
+                }
+                if event.click_count == 2 {
+                    window.titlebar_double_click();
+                } else {
+                    window.start_window_move();
+                }
+            })
+        },
+    )
+}
+
+/// Brings a collapsed sidebar back; part of every main header.
+pub fn expand_button(model: &Entity<Model>, cx: &App) -> Option<Div> {
+    let store = &model.read(cx).store;
+    if !store.ui.sidebar_collapsed {
+        return None;
+    }
+    let label = store.tr("sidebar.expand");
+    let model = model.clone();
+    Some(
+        div().occlude().flex_none().child(
+            widgets::icon_button("expand-sidebar", "panel-left-open", label)
+                .on_click(move |_, _, cx| app_actions::toggle_sidebar(&model, cx)),
+        ),
+    )
+}
+
+fn caption(area: WindowControlArea, icon: &str, cx: &App) -> Stateful<Div> {
+    let close = area == WindowControlArea::Close;
+    let foreground = theme::color(cx, "foreground");
+    let hover = if close {
+        rgb(0xe81123).into()
+    } else {
+        foreground.opacity(0.08)
+    };
+    let active = if close {
+        rgb(0xf1707a).into()
+    } else {
+        foreground.opacity(0.12)
+    };
+    let glyph: AnyElement = svg()
+        .path(SharedString::from(format!("icons/{icon}.svg")))
+        .size(widgets::dp(12.))
+        .text_color(foreground.opacity(0.8))
+        .into_any_element();
+    div()
+        .id(SharedString::from(icon.to_owned()))
+        .window_control_area(area)
+        .occlude()
+        .w(widgets::dp(CAPTION_WIDTH))
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .hover(move |style| style.bg(hover))
+        .active(move |style| style.bg(active))
+        .child(glyph)
+}
+
+/// Minimize, maximize and close, drawn over the top right corner. Windows hit-tests them itself,
+/// so snap layouts and the close confirmation behave as on any window.
+pub fn caption_buttons(window: &Window, cx: &App) -> Option<Div> {
+    if !custom_caption() || window.is_fullscreen() {
+        return None;
+    }
+    let maximize = if window.is_maximized() {
+        "window-restore"
+    } else {
+        "window-maximize"
+    };
+    Some(
+        div()
+            .absolute()
+            .top_0()
+            .right_0()
+            .h(widgets::dp(TOPBAR))
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .w(px(1.))
+                    .h(widgets::dp(16.))
+                    .mr(widgets::dp(2.))
+                    .bg(theme::color(cx, "border").opacity(0.8)),
+            )
+            .child(caption(WindowControlArea::Min, "window-minimize", cx))
+            .child(caption(WindowControlArea::Max, maximize, cx))
+            .child(caption(WindowControlArea::Close, "window-close", cx)),
+    )
+}

@@ -1,0 +1,610 @@
+//! Approvals and questions that wait for the user, docked above the message box.
+
+use std::collections::HashMap;
+
+use gpui_kit::component::{
+    Disableable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    input::{Input, InputEvent, InputState},
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use verre_client::{
+    format::countdown,
+    questions::{self, Answer},
+};
+use verre_proto::{
+    InteractionRequest, ItemKind, PermissionOptionKind, Question, RequestBody, RequestResolution,
+};
+
+use super::widgets::dp;
+use super::{rows, widgets};
+use crate::{
+    model::{Model, now_ms},
+    theme,
+};
+
+struct Card {
+    page: usize,
+    answers: HashMap<String, Answer>,
+    inputs: HashMap<String, Entity<InputState>>,
+    submitting: bool,
+    collapsed: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+pub struct RequestDock {
+    model: Entity<Model>,
+    thread_id: String,
+    cards: HashMap<String, Card>,
+    shown: Vec<InteractionRequest>,
+    _observe: Subscription,
+    _clock: Task<()>,
+}
+
+impl RequestDock {
+    pub fn new(model: Entity<Model>, thread_id: String, cx: &mut Context<Self>) -> Self {
+        let observe = cx.observe(&model, |this, _, cx| this.refresh(cx));
+        let clock = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                let alive = this.update(cx, |this, cx| {
+                    if this.shown.iter().any(|r| r.expires_at.is_some()) {
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        });
+        let mut this = Self {
+            model,
+            thread_id,
+            cards: HashMap::new(),
+            shown: Vec::new(),
+            _observe: observe,
+            _clock: clock,
+        };
+        this.refresh(cx);
+        this
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let pending: Vec<InteractionRequest> = self
+            .model
+            .read(cx)
+            .store
+            .open
+            .get(&self.thread_id)
+            .map(|thread| {
+                thread
+                    .items
+                    .iter()
+                    .filter_map(|item| match &item.kind {
+                        ItemKind::Request(request) if request.resolution.is_none() => {
+                            Some(request.clone())
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if pending == self.shown {
+            return;
+        }
+        self.cards
+            .retain(|id, _| pending.iter().any(|r| r.request_id == *id));
+        self.shown = pending;
+        cx.notify();
+    }
+
+    fn respond(&mut self, request_id: &str, resolution: RequestResolution, cx: &mut Context<Self>) {
+        if let Some(card) = self.cards.get_mut(request_id) {
+            card.submitting = true;
+        }
+        let thread = self.thread_id.clone();
+        let request = request_id.to_owned();
+        self.model.update(cx, |model, cx| {
+            model.act(cx, |store| store.respond(&thread, &request, resolution))
+        });
+        cx.notify();
+    }
+
+    fn save_progress(&self, request_id: &str, cx: &mut Context<Self>) {
+        let Some(card) = self.cards.get(request_id) else {
+            return;
+        };
+        let value = serde_json::json!({"page": card.page, "answers": card.answers});
+        let thread = self.thread_id.clone();
+        let request = request_id.to_owned();
+        self.model.update(cx, |model, cx| {
+            model.act(cx, |store| {
+                store.save_question_progress(&thread, &request, value)
+            })
+        });
+    }
+
+    fn card(
+        &mut self,
+        request: &InteractionRequest,
+        questions: &[Question],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> &mut Card {
+        if !self.cards.contains_key(&request.request_id) {
+            let saved = self
+                .model
+                .read(cx)
+                .store
+                .question_progress(&self.thread_id, &request.request_id)
+                .cloned();
+            let page = saved
+                .as_ref()
+                .and_then(|v| v.get("page"))
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0) as usize;
+            let answers: HashMap<String, Answer> = saved
+                .and_then(|v| serde_json::from_value(v.get("answers")?.clone()).ok())
+                .unwrap_or_default();
+            let mut inputs = HashMap::new();
+            let mut subscriptions = Vec::new();
+            for question in questions.iter().filter(|q| q.allow_free_text) {
+                let store = &self.model.read(cx).store;
+                let placeholder = store.tr(if question.choices.is_empty() {
+                    "request.customAnswerPlaceholder"
+                } else {
+                    "request.otherPlaceholder"
+                });
+                let value = answers
+                    .get(&question.id)
+                    .map(|a| a.free_text.clone())
+                    .unwrap_or_default();
+                let input = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder(placeholder)
+                        .default_value(value)
+                });
+                let (request_id, asked) = (request.request_id.clone(), question.clone());
+                subscriptions.push(cx.subscribe_in(
+                    &input,
+                    window,
+                    move |this, input, event: &InputEvent, window, cx| match event {
+                        InputEvent::Change => {
+                            let text = input.read(cx).value().to_string();
+                            if let Some(card) = this.cards.get_mut(&request_id) {
+                                let current =
+                                    card.answers.get(&asked.id).cloned().unwrap_or_default();
+                                card.answers.insert(
+                                    asked.id.clone(),
+                                    questions::type_text(&asked, &current, &text),
+                                );
+                                this.save_progress(&request_id, cx);
+                                cx.notify();
+                            }
+                        }
+                        InputEvent::PressEnter { .. } => this.advance(&request_id, window, cx),
+                        _ => {}
+                    },
+                ));
+                inputs.insert(question.id.clone(), input);
+            }
+            self.cards.insert(
+                request.request_id.clone(),
+                Card {
+                    page: page.min(questions.len().saturating_sub(1)),
+                    answers,
+                    inputs,
+                    submitting: false,
+                    collapsed: false,
+                    _subscriptions: subscriptions,
+                },
+            );
+        }
+        self.cards.get_mut(&request.request_id).unwrap()
+    }
+
+    fn questions_of(&self, request_id: &str) -> Vec<Question> {
+        self.shown
+            .iter()
+            .find(|r| r.request_id == request_id)
+            .and_then(|r| match &r.body {
+                RequestBody::Questions { questions } => Some(questions.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    /// Next question, or submit on the last one.
+    fn advance(&mut self, request_id: &str, _: &mut Window, cx: &mut Context<Self>) {
+        let questions = self.questions_of(request_id);
+        let Some(card) = self.cards.get_mut(request_id) else {
+            return;
+        };
+        let Some(question) = questions.get(card.page) else {
+            return;
+        };
+        let answer = card.answers.get(&question.id).cloned().unwrap_or_default();
+        if !questions::satisfied(question, &answer) {
+            return;
+        }
+        if card.page + 1 < questions.len() {
+            card.page += 1;
+            self.save_progress(request_id, cx);
+            cx.notify();
+        } else if let Some(answers) = questions::answers(&questions, &card.answers) {
+            self.respond(request_id, RequestResolution::Answered { answers }, cx);
+        }
+    }
+
+    fn permission(&mut self, request: &InteractionRequest, cx: &mut Context<Self>) -> AnyElement {
+        let RequestBody::Permission { options } = &request.body else {
+            return div().into_any_element();
+        };
+        let store = &self.model.read(cx).store;
+        let waiting = store.tr("request.waiting");
+        let remaining = request
+            .expires_at
+            .map(|at| store.trv("request.autoDenyIn", &[("time", &countdown(at - now_ms()))]));
+        let muted = theme::color(cx, "mutedForeground");
+        let warning = theme::color(cx, "warning");
+        let mut primary_given = false;
+        let buttons: Vec<AnyElement> = options
+            .iter()
+            .map(|option| {
+                let primary = !primary_given && option.kind == PermissionOptionKind::AllowOnce;
+                primary_given |= primary;
+                let (request_id, option_id) = (request.request_id.clone(), option.id.clone());
+                let button = Button::new(SharedString::from(format!(
+                    "allow:{}:{}",
+                    request.request_id, option.id
+                )))
+                .small()
+                .label(option.label.clone())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.respond(
+                        &request_id,
+                        RequestResolution::Selected {
+                            option_id: option_id.clone(),
+                        },
+                        cx,
+                    )
+                }));
+                if primary {
+                    button.primary().into_any_element()
+                } else {
+                    button.outline().into_any_element()
+                }
+            })
+            .collect();
+        card_frame(warning.opacity(0.5), cx)
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_xs()
+                    .child(
+                        div()
+                            .text_color(theme::color(cx, "warningForeground"))
+                            .child(waiting),
+                    )
+                    .when_some(remaining, |d, r| d.child(div().text_color(muted).child(r))),
+            )
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(request.title.clone()),
+            )
+            .when_some(request.detail.clone(), |d, detail| {
+                d.child(
+                    div()
+                        .id(ElementId::Name(
+                            format!("detail:{}", request.request_id).into(),
+                        ))
+                        .max_h(dp(160.))
+                        .overflow_y_scroll()
+                        .p(dp(8.))
+                        .rounded(dp(8.))
+                        .bg(theme::color(cx, "codeBackground"))
+                        .font_family(rows::mono(cx))
+                        .text_xs()
+                        .child(gpui_kit::base::SelectableText::new(
+                            ElementId::Name(format!("detail-text:{}", request.request_id).into()),
+                            detail,
+                        )),
+                )
+            })
+            .child(div().flex().flex_wrap().gap(dp(8.)).children(buttons))
+            .into_any_element()
+    }
+
+    fn question_card(
+        &mut self,
+        request: &InteractionRequest,
+        questions: &[Question],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if questions.is_empty() {
+            return div().into_any_element();
+        }
+        let request_id = request.request_id.clone();
+        let card = self.card(request, questions, window, cx);
+        let (page, collapsed, submitting) = (card.page, card.collapsed, card.submitting);
+        let question = questions[page].clone();
+        let answer = card.answers.get(&question.id).cloned().unwrap_or_default();
+        let input = card.inputs.get(&question.id).cloned();
+        let complete = questions::answers(questions, &card.answers).is_some();
+        let store = &self.model.read(cx).store;
+        let agent = store
+            .threads
+            .get(&self.thread_id)
+            .and_then(|t| store.agents.iter().find(|a| a.id == t.agent_id))
+            .map(|a| a.name.clone())
+            .unwrap_or_default();
+        let title = if request.detail.as_deref() == Some(request.title.as_str()) {
+            request.title.clone()
+        } else {
+            store.trv("request.agentQuestion", &[("agent", &agent)])
+        };
+        let heading = question
+            .header
+            .clone()
+            .filter(|h| !h.is_empty())
+            .unwrap_or_else(|| {
+                if questions.len() > 1 {
+                    store.trv("request.questionNumber", &[("n", &(page + 1).to_string())])
+                } else {
+                    title.clone()
+                }
+            });
+        let labels = (
+            store.tr("request.optional"),
+            store.tr("request.previous"),
+            store.tr("request.next"),
+            store.tr(if submitting {
+                "request.submitting"
+            } else {
+                "request.submit"
+            }),
+            store.tr("request.dismiss"),
+        );
+        let muted = theme::color(cx, "mutedForeground");
+        let detail = request
+            .detail
+            .clone()
+            .filter(|d| page == 0 && *d != heading && *d != question.text);
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(dp(8.))
+            .child(widgets::icon(
+                "message-circle-question-mark",
+                16.,
+                theme::color(cx, "warningForeground"),
+            ))
+            .child(
+                div()
+                    .id(ElementId::Name(format!("q-head:{request_id}").into()))
+                    .flex_1()
+                    .min_w_0()
+                    .cursor_pointer()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(if collapsed {
+                        format!("{heading} · {}", question.text)
+                    } else {
+                        heading
+                    })
+                    .on_click(cx.listener({
+                        let id = request_id.clone();
+                        move |this, _, _, cx| {
+                            if let Some(card) = this.cards.get_mut(&id) {
+                                card.collapsed = !card.collapsed;
+                                cx.notify();
+                            }
+                        }
+                    })),
+            )
+            .when(questions.len() > 1, |d| {
+                d.child(div().text_xs().text_color(muted).child(format!(
+                    "{}/{}",
+                    page + 1,
+                    questions.len()
+                )))
+            })
+            .child(
+                widgets::icon_button(
+                    SharedString::from(format!("dismiss:{request_id}")),
+                    "x",
+                    labels.4,
+                )
+                .xsmall()
+                .disabled(submitting)
+                .on_click(cx.listener({
+                    let id = request_id.clone();
+                    move |this, _, _, cx| this.respond(&id, RequestResolution::Cancelled, cx)
+                })),
+            );
+        let mut body = card_frame(theme::color(cx, "border"), cx).child(header);
+        if collapsed {
+            return body.into_any_element();
+        }
+        if let Some(detail) = detail {
+            body = body.child(
+                div()
+                    .id("q-detail")
+                    .max_h(dp(96.))
+                    .overflow_y_scroll()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(detail),
+            );
+        }
+        body = body.child(
+            div()
+                .flex()
+                .gap(dp(6.))
+                .child(div().flex_1().child(question.text.clone()))
+                .when(!question.required, |d| {
+                    d.child(div().text_xs().text_color(muted).child(labels.0))
+                }),
+        );
+        let free_text_active = !question.multi_select && !answer.free_text.trim().is_empty();
+        for (index, choice) in question.choices.iter().enumerate() {
+            let selected = !free_text_active && answer.selected.contains(&choice.label);
+            let (id, question_clone, label) =
+                (request_id.clone(), question.clone(), choice.label.clone());
+            let last = page + 1 == questions.len();
+            body = body.child(
+                div()
+                    .id(("choice", index))
+                    .flex()
+                    .items_start()
+                    .gap(dp(8.))
+                    .p(dp(8.))
+                    .rounded(dp(8.))
+                    .border_1()
+                    .border_color(if selected {
+                        theme::color(cx, "primary")
+                    } else {
+                        theme::color(cx, "border")
+                    })
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::color(cx, "accent")))
+                    .child(div().pt(dp(3.)).child(widgets::icon(
+                        match (question.multi_select, selected) {
+                            (false, true) => "circle-dot",
+                            (false, false) => "circle",
+                            (true, true) => "square-check",
+                            (true, false) => "square",
+                        },
+                        14.,
+                        if selected {
+                            theme::color(cx, "primary")
+                        } else {
+                            muted
+                        },
+                    )))
+                    .child(
+                        div().flex_1().child(choice.label.clone()).when_some(
+                            choice
+                                .description
+                                .clone()
+                                .filter(|d| *d != choice.label && !d.is_empty()),
+                            |d, description| {
+                                d.child(div().text_xs().text_color(muted).child(description))
+                            },
+                        ),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let Some(card) = this.cards.get_mut(&id) else {
+                            return;
+                        };
+                        let current = card
+                            .answers
+                            .get(&question_clone.id)
+                            .cloned()
+                            .unwrap_or_default();
+                        let next = questions::select(&question_clone, &current, &label);
+                        let advance = !question_clone.multi_select && !next.selected.is_empty();
+                        card.answers.insert(question_clone.id.clone(), next);
+                        if let Some(input) = card.inputs.get(&question_clone.id).cloned()
+                            && !question_clone.multi_select
+                        {
+                            input.update(cx, |input, cx| input.set_value("", window, cx));
+                        }
+                        this.save_progress(&id, cx);
+                        cx.notify();
+                        if advance && !last {
+                            let id = id.clone();
+                            let page = page;
+                            cx.spawn_in(window, async move |this, cx| {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_millis(200))
+                                    .await;
+                                let _ = this.update_in(cx, |this, window, cx| {
+                                    if this.cards.get(&id).is_some_and(|c| c.page == page) {
+                                        this.advance(&id, window, cx);
+                                    }
+                                });
+                            })
+                            .detach();
+                        }
+                    })),
+            );
+        }
+        if let Some(input) = input {
+            body = body.child(Input::new(&input).disabled(submitting));
+        }
+        let satisfied = questions::satisfied(&question, &answer);
+        let last = page + 1 == questions.len();
+        let mut buttons = div().flex().justify_end().gap(dp(8.));
+        if page > 0 {
+            let id = request_id.clone();
+            buttons = buttons.child(
+                Button::new("previous")
+                    .ghost()
+                    .small()
+                    .label(labels.1)
+                    .disabled(submitting)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(card) = this.cards.get_mut(&id) {
+                            card.page = card.page.saturating_sub(1);
+                            this.save_progress(&id, cx);
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        let id = request_id.clone();
+        buttons = buttons.child(
+            Button::new("next")
+                .primary()
+                .small()
+                .label(if last { labels.3 } else { labels.2 })
+                .loading(submitting)
+                .disabled(submitting || !satisfied || (last && !complete))
+                .on_click(cx.listener(move |this, _, window, cx| this.advance(&id, window, cx))),
+        );
+        body.child(buttons).into_any_element()
+    }
+}
+
+fn card_frame(border: Hsla, cx: &App) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(dp(8.))
+        .p(dp(12.))
+        .rounded(dp(14.))
+        .border_1()
+        .border_color(border)
+        .bg(theme::color(cx, "card"))
+        .text_sm()
+}
+
+impl Render for RequestDock {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shown = self.shown.clone();
+        let cards: Vec<AnyElement> = shown
+            .iter()
+            .map(|request| match &request.body {
+                RequestBody::Permission { .. } => self.permission(request, cx),
+                RequestBody::Questions { questions } => {
+                    self.question_card(request, questions, window, cx)
+                }
+            })
+            .collect();
+        div()
+            .id("request-dock")
+            .flex()
+            .flex_col()
+            .gap(dp(8.))
+            .max_h(window.viewport_size().height * 0.55)
+            .overflow_y_scroll()
+            .children(cards)
+    }
+}
