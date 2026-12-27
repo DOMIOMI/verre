@@ -151,7 +151,8 @@ impl Remote {
 #[derive(Clone)]
 pub(super) enum Client {
     Local {
-        token_hash: String,
+        /// `None` for the UI inside this process, which has no session to revoke.
+        token_hash: Option<String>,
     },
     Remote {
         id: String,
@@ -180,7 +181,9 @@ impl Client {
 
     pub(super) fn valid(&self, state: &HttpState) -> bool {
         match self {
-            Self::Local { token_hash } => state.core.home.check_local_session_hash(token_hash),
+            Self::Local { token_hash } => token_hash
+                .as_ref()
+                .is_none_or(|hash| state.core.home.check_local_session_hash(hash)),
             Self::Remote {
                 id,
                 token_hash,
@@ -674,7 +677,7 @@ impl Auth {
     ) -> Option<Client> {
         let client = match host {
             RequestHost::Local => Client::Local {
-                token_hash: device_token_hash(token),
+                token_hash: Some(device_token_hash(token)),
             },
             RequestHost::Remote(authority) | RequestHost::Lan(authority) => {
                 let (id, token) = token.split_once('.')?;

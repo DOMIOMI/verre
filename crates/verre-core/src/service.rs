@@ -573,6 +573,11 @@ impl Core {
         self.log_native_drift();
     }
 
+    /// A turn is running or waiting for an answer, or an agent keeps background processes.
+    pub fn has_active_work(&self) -> bool {
+        self.sessions.has_active_work()
+    }
+
     pub async fn shutdown(&self) {
         self.shutting_down.store(true, Ordering::Release);
         self.prepare_for_update().await;

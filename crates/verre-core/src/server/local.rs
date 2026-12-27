@@ -5,18 +5,18 @@ use std::{fs::File, path::PathBuf, sync::Arc, time::Duration};
 
 use tokio::sync::{broadcast, mpsc};
 use verre_agent_api::{AgentError, Result};
-use verre_proto::rpc::{
-    Attachment, ErrorCode, RpcRequest, RpcResponse, ServerEvent, WorkspaceFileParams,
-};
+use verre_proto::rpc::{Attachment, RpcRequest, RpcResponse, ServerEvent, WorkspaceFileParams};
 
 use super::{
     auth::Client,
     rpc,
     session::{is_recoverable_by_resync, Reply, Session},
-    HttpState, RequestHost,
+    HttpState,
 };
 use crate::{attachments, internal};
 
+/// The UI inside this process is the machine's own user, so it needs no session token.
+const IN_PROCESS: Client = Client::Local { token_hash: None };
 const REQUEST_QUEUE: usize = 64;
 const FRAME_QUEUE: usize = 1024;
 /// Room kept for answers and other events when thread events back up.
@@ -62,22 +62,13 @@ impl LocalServer {
         LocalConnection { requests, frames }
     }
 
-    fn client(&self) -> Result<Client> {
-        local_client(&self.state)
-    }
-
     /// Stores an image the UI holds in memory, as `POST /api/attachments` does.
     pub async fn add_image(&self, data: Vec<u8>) -> std::result::Result<Attachment, AttachError> {
         if data.len() > attachments::IMAGE_LIMIT {
             return Err(AttachError::TooLarge);
         }
-        let device = self
-            .client()
-            .map_err(AttachError::Failed)?
-            .device_key()
-            .to_owned();
         let core = self.state.core.clone();
-        self.blocking(move || attachments::store(&core.home, &device, &data))
+        self.blocking(move || attachments::store(&core.home, IN_PROCESS.device_key(), &data))
             .await
     }
 
@@ -86,13 +77,8 @@ impl LocalServer {
         &self,
         path: PathBuf,
     ) -> std::result::Result<Attachment, AttachError> {
-        let device = self
-            .client()
-            .map_err(AttachError::Failed)?
-            .device_key()
-            .to_owned();
         let core = self.state.core.clone();
-        self.blocking(move || attachments::store_file(&core.home, &device, &path))
+        self.blocking(move || attachments::store_file(&core.home, IN_PROCESS.device_key(), &path))
             .await
     }
 
@@ -116,17 +102,17 @@ impl LocalServer {
 
     /// The MIME type and bytes of a stored attachment.
     pub async fn attachment(&self, id: String) -> Result<(&'static str, Vec<u8>)> {
-        let device = self.client()?.device_key().to_owned();
+        let device = IN_PROCESS.device_key();
         let core = self.state.core.clone();
         self.runtime
-            .spawn_blocking(move || attachments::read(&core.home, &device, &id))
+            .spawn_blocking(move || attachments::read(&core.home, device, &id))
             .await
             .map_err(internal)?
     }
 
     pub fn remove_attachment(&self, id: &str) -> Result<()> {
-        let device = self.client()?.device_key().to_owned();
-        attachments::remove(&self.state.core.home, &device, id)
+        let device = IN_PROCESS.device_key();
+        attachments::remove(&self.state.core.home, device, id)
     }
 
     /// Opens a workspace PDF, as `GET /api/workspace/file` does: the file, its size and name.
@@ -139,22 +125,13 @@ impl LocalServer {
     }
 }
 
-fn local_client(state: &HttpState) -> Result<Client> {
-    state
-        .auth
-        .client(state, &state.core.home.local_token(), &RequestHost::Local)
-        .ok_or_else(|| AgentError::new(ErrorCode::Unauthorized, "The local session is not valid"))
-}
-
 async fn run(
     state: Arc<HttpState>,
     mut requests: mpsc::Receiver<RpcRequest>,
     frames: mpsc::Sender<LocalFrame>,
 ) {
     let mut stopping = state.stopping.clone();
-    let Ok(client) = local_client(&state) else {
-        return;
-    };
+    let client = IN_PROCESS;
     let mut connection = rpc::Connection::default();
     while !connection.hello {
         let request = tokio::select! {
@@ -238,4 +215,68 @@ async fn deliver(frames: &mpsc::Sender<LocalFrame>, reply: Reply, resync: &mut b
         }
     }
     !close
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{json, Value};
+
+    use super::*;
+    use crate::{home::Home, registry::Registry, server::Server, Core};
+
+    async fn answer(
+        connection: &mut LocalConnection,
+        id: u64,
+        method: &str,
+        params: Value,
+    ) -> Value {
+        let request = RpcRequest {
+            id,
+            method: method.into(),
+            params,
+        };
+        connection.requests.send(request).await.unwrap();
+        loop {
+            match connection
+                .frames
+                .recv()
+                .await
+                .expect("the connection stays open")
+            {
+                LocalFrame::Response(response) if response.id == id => {
+                    assert!(response.error.is_none(), "{method}: {:?}", response.error);
+                    return response.result.unwrap_or_default();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_ui_in_this_process_connects_without_a_stored_session() {
+        let root = tempfile::tempdir().unwrap();
+        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let core = Core::new(home, Registry::default());
+        let server = Server::bind(core.clone(), Some(0)).await.unwrap();
+        let local = server.local();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let serving = tokio::spawn(server.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut connection = local.connect();
+        let hello = answer(
+            &mut connection,
+            1,
+            "app.hello",
+            json!({"clientName": "test", "protocolVersion": verre_proto::PROTOCOL_VERSION}),
+        )
+        .await;
+        assert_eq!(hello["remoteClient"], false);
+        answer(&mut connection, 2, "settings.get", json!({})).await;
+        assert!(core
+            .home
+            .read_state(|state| state.local_session_hashes.is_empty()));
+        let _ = stop.send(());
+        serving.await.unwrap().unwrap();
+    }
 }
