@@ -3,7 +3,7 @@
 //   node scripts/gen-native-assets.mjs
 // `--check` fails instead of writing when the committed files are out of date.
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -41,9 +41,56 @@ const outputs = {
   "crates/verre-client/assets/themes.json": { defaultThemeId: themes.DEFAULT_THEME_ID, themes: palettes, vectors },
 };
 
+// Agent marks, drawn in AgentIcon.tsx. Single-colour ones are tinted by the native app; the
+// others carry their colours, one file per appearance.
+const tsx = readFileSync(join(root, "apps/web/src/components/AgentIcon.tsx"), "utf8").replace(/\r\n/g, "\n");
+const attribute = { fillRule: "fill-rule", clipRule: "clip-rule", strokeWidth: "stroke-width", strokeLinecap: "stroke-linecap", strokeLinejoin: "stroke-linejoin" };
+
+function paint(classes, dark) {
+  const out = {};
+  for (const token of classes.split(/\s+/)) {
+    const variant = token.startsWith("dark:");
+    if (variant && !dark) continue;
+    const match = /^(fill|stroke)-(.+)$/.exec(variant ? token.slice(5) : token);
+    if (!match) continue;
+    const [, property, value] = match;
+    out[property] = value === "current" ? "#000000" : value === "none" ? "none" : value.slice(1, -1);
+  }
+  return Object.entries(out).map(([key, value]) => ` ${key}="${value}"`).join("");
+}
+
+function svg(source, dark) {
+  const body = source
+    .replace(/\s*\{\.\.\.props\}/g, "")
+    .replace(/\s*className=\{cn\("([^"]*)",\s*className\)\}/g, (_, classes) => paint(classes, dark))
+    .replace(/\s*className="([^"]*)"/g, (_, classes) => paint(classes, dark))
+    .replace(/<svg/, '<svg xmlns="http://www.w3.org/2000/svg"')
+    .replace(/\b(fillRule|clipRule|strokeWidth|strokeLinecap|strokeLinejoin)=/g, (_, name) => `${attribute[name]}=`)
+    .replace(/\n\s*/g, "\n");
+  return `${body}\n`;
+}
+
+const marks = new Map(
+  [...tsx.matchAll(/function (\w+Mark)\([^)]*\) \{\n\s*return \(\n\s*(<svg[\s\S]*?<\/svg>)\n\s*\);/g)].map((m) => [m[1], m[2]]),
+);
+const table = /const marks[\s\S]*?> = \{\n([\s\S]*?)\n\};/.exec(tsx)[1];
+const agentIcons = [];
+for (const [, quoted, bare, mark] of table.matchAll(/(?:"([^"]+)"|(\w+)):\s*(\w+),/g)) {
+  const id = quoted ?? bare;
+  const source = marks.get(mark);
+  if (!source) throw new Error(`no SVG for ${mark}`);
+  // The Antigravity mark wraps a bitmap, which the native app loads directly.
+  if (source.includes("<image")) continue;
+  const colored = /#[0-9a-fA-F]{3,6}/.test(source);
+  agentIcons.push({ id, colored });
+  outputs[`apps/native/assets/agents/${id}.svg`] = svg(source, false);
+  if (colored) outputs[`apps/native/assets/agents/${id}.dark.svg`] = svg(source, true);
+}
+outputs["apps/native/assets/agents/index.json"] = { agents: agentIcons };
+
 let stale = false;
 for (const [path, value] of Object.entries(outputs)) {
-  const text = `${JSON.stringify(value, null, 1)}\n`;
+  const text = typeof value === "string" ? value : `${JSON.stringify(value, null, 1)}\n`;
   const file = join(root, path);
   if (process.argv.includes("--check")) {
     let current = "";
@@ -57,6 +104,7 @@ for (const [path, value] of Object.entries(outputs)) {
       stale = true;
     }
   } else {
+    mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, text);
     console.log(path);
   }

@@ -10,6 +10,7 @@ pub mod sidebar;
 pub mod store;
 pub mod theme;
 pub mod thread_state;
+pub mod timeline;
 pub mod transport;
 
 pub use store::Store;

@@ -1,0 +1,96 @@
+{
+ "agents": [
+  {
+   "id": "codex",
+   "colored": false
+  },
+  {
+   "id": "claude",
+   "colored": true
+  },
+  {
+   "id": "devin",
+   "colored": true
+  },
+  {
+   "id": "kiro",
+   "colored": true
+  },
+  {
+   "id": "gemini",
+   "colored": true
+  },
+  {
+   "id": "opencode",
+   "colored": false
+  },
+  {
+   "id": "cursor",
+   "colored": false
+  },
+  {
+   "id": "copilot",
+   "colored": false
+  },
+  {
+   "id": "goose",
+   "colored": false
+  },
+  {
+   "id": "cline",
+   "colored": false
+  },
+  {
+   "id": "kimi",
+   "colored": false
+  },
+  {
+   "id": "qwen-code",
+   "colored": true
+  },
+  {
+   "id": "droid",
+   "colored": false
+  },
+  {
+   "id": "amp",
+   "colored": true
+  },
+  {
+   "id": "auggie",
+   "colored": false
+  },
+  {
+   "id": "vibe",
+   "colored": true
+  },
+  {
+   "id": "kilo",
+   "colored": false
+  },
+  {
+   "id": "grok",
+   "colored": false
+  },
+  {
+   "id": "deepseek",
+   "colored": true
+  },
+  {
+   "id": "codebuddy",
+   "colored": true
+  },
+  {
+   "id": "pi",
+   "colored": false
+  },
+  {
+   "id": "trae",
+   "colored": true
+  },
+  {
+   "id": "rovo",
+   "colored": false
+  }
+ ]
+}
