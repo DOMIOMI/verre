@@ -27,8 +27,10 @@ use verre_proto::{
 };
 
 use crate::{bad_request, internal, locations::Moved};
+use engine_thread::{EngineThread, Pinned};
 
 mod crispasr;
+mod engine_thread;
 mod hardware;
 mod native;
 mod postprocess;
@@ -473,7 +475,6 @@ fn expected_accelerator_for(engine: EngineKind) -> hardware::Accelerator {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct VoiceManager {
     assets: Arc<RwLock<()>>,
     installing: AtomicBool,
@@ -482,6 +483,24 @@ pub(crate) struct VoiceManager {
     crisp_lib: Arc<Mutex<Option<Arc<crispasr::CrispLibrary>>>>,
     warm: Arc<AsyncMutex<Option<WarmAsr>>>,
     warm_cleanup: Arc<AsyncMutex<Option<WarmCleanup>>>,
+    asr_thread: Arc<EngineThread>,
+    cleanup_thread: Arc<EngineThread>,
+}
+
+impl Default for VoiceManager {
+    fn default() -> Self {
+        Self {
+            assets: Default::default(),
+            installing: Default::default(),
+            last_error: Default::default(),
+            accel_state: Default::default(),
+            crisp_lib: Default::default(),
+            warm: Default::default(),
+            warm_cleanup: Default::default(),
+            asr_thread: Arc::new(EngineThread::new("verre-voice-asr")),
+            cleanup_thread: Arc::new(EngineThread::new("verre-voice-cleanup")),
+        }
+    }
 }
 
 #[derive(Default, Clone)]
@@ -520,7 +539,7 @@ enum WarmAsrEngine {
 
 struct WarmAsr {
     key: WarmAsrKey,
-    engine: WarmAsrEngine,
+    engine: Pinned<WarmAsrEngine>,
     last_used: Instant,
 }
 
@@ -533,7 +552,7 @@ struct WarmCleanupKey {
 
 struct WarmCleanup {
     key: WarmCleanupKey,
-    engine: crispasr::CrispChatEngine,
+    engine: Pinned<crispasr::CrispChatEngine>,
     last_used: Instant,
 }
 
@@ -1066,6 +1085,8 @@ impl VoiceManager {
         let warm_cleanup = Arc::clone(&self.warm_cleanup);
         let crisp_lib = Arc::clone(&self.crisp_lib);
         let accel_state = Arc::clone(&self.accel_state);
+        let asr_thread = Arc::clone(&self.asr_thread);
+        let cleanup_thread = Arc::clone(&self.cleanup_thread);
         let asset_guard = Arc::new(asset_guard);
         tokio::spawn(async move {
             if let (true, Some((key, files, engine_kind))) = (asr_needs_load, asr_target) {
@@ -1084,11 +1105,13 @@ impl VoiceManager {
                     let guard_ref = Arc::clone(&asset_guard);
                     let crisp_ref = Arc::clone(&crisp_lib);
                     let accel_ref = Arc::clone(&accel_state);
-                    let loaded = tokio::task::spawn_blocking(move || {
-                        let _asset_guard = guard_ref;
-                        load_warm_asr(key, files, engine_kind, &crisp_ref, &accel_ref)
-                    })
-                    .await;
+                    let owner = Arc::clone(&asr_thread);
+                    let loaded = asr_thread
+                        .run(move || {
+                            let _asset_guard = guard_ref;
+                            load_warm_asr(key, files, engine_kind, &owner, &crisp_ref, &accel_ref)
+                        })
+                        .await;
                     if let Ok(Ok(engine)) = loaded {
                         *guard = Some(engine);
                     }
@@ -1114,11 +1137,13 @@ impl VoiceManager {
                         let guard_ref = Arc::clone(&asset_guard);
                         let crisp_ref = Arc::clone(&crisp_lib);
                         let accel_ref = Arc::clone(&accel_state);
-                        let loaded = tokio::task::spawn_blocking(move || {
-                            let _asset_guard = guard_ref;
-                            load_warm_cleanup(cleanup_key, &crisp_ref, &accel_ref)
-                        })
-                        .await;
+                        let owner = Arc::clone(&cleanup_thread);
+                        let loaded = cleanup_thread
+                            .run(move || {
+                                let _asset_guard = guard_ref;
+                                load_warm_cleanup(cleanup_key, &owner, &crisp_ref, &accel_ref)
+                            })
+                            .await;
                         if let Ok(Ok(engine)) = loaded {
                             *guard = Some(engine);
                         }
@@ -1461,44 +1486,54 @@ impl VoiceManager {
             let load_asset = Arc::clone(&asset_guard);
             let crisp_lib = Arc::clone(&self.crisp_lib);
             let accel_state = Arc::clone(&self.accel_state);
-            let (out_guard, load_result) = tokio::task::spawn_blocking(move || {
-                let _asset_guard = load_asset;
-                match load_warm_asr(loaded_key, files, engine_kind, &crisp_lib, &accel_state) {
-                    Ok(engine) => {
-                        *guard = Some(engine);
-                        (guard, Ok(()))
+            let owner = Arc::clone(&self.asr_thread);
+            let (out_guard, load_result) = self
+                .asr_thread
+                .run(move || {
+                    let _asset_guard = load_asset;
+                    match load_warm_asr(
+                        loaded_key,
+                        files,
+                        engine_kind,
+                        &owner,
+                        &crisp_lib,
+                        &accel_state,
+                    ) {
+                        Ok(engine) => {
+                            *guard = Some(engine);
+                            (guard, Ok(()))
+                        }
+                        Err(error) => (guard, Err(error)),
                     }
-                    Err(error) => (guard, Err(error)),
-                }
-            })
-            .await
-            .map_err(internal)?;
+                })
+                .await?;
             guard = out_guard;
             load_result?;
         }
 
         let accel_state = Arc::clone(&self.accel_state);
-        let (_guard, result) = tokio::task::spawn_blocking(move || {
-            let _asset_guard = asset_guard;
-            let Some(warm) = guard.as_mut() else {
-                return (guard, Err(internal("Warm voice engine missing")));
-            };
-            let res = match &mut warm.engine {
-                WarmAsrEngine::Sherpa(engine) => engine.transcribe(&wav_bytes),
-                WarmAsrEngine::CrispAsr(engine) => {
-                    let samples = pcm.as_deref().unwrap_or(&[]);
-                    let out = engine.transcribe(samples, language, &vocabulary);
-                    if let Some(warning) = engine.fallback_warning() {
-                        accel_state.lock().unwrap().asr_warning = Some(warning.to_owned());
+        let (_guard, result) = self
+            .asr_thread
+            .run(move || {
+                let _asset_guard = asset_guard;
+                let Some(warm) = guard.as_mut() else {
+                    return (guard, Err(internal("Warm voice engine missing")));
+                };
+                let res = match &mut *warm.engine {
+                    WarmAsrEngine::Sherpa(engine) => engine.transcribe(&wav_bytes),
+                    WarmAsrEngine::CrispAsr(engine) => {
+                        let samples = pcm.as_deref().unwrap_or(&[]);
+                        let out = engine.transcribe(samples, language, &vocabulary);
+                        if let Some(warning) = engine.fallback_warning() {
+                            accel_state.lock().unwrap().asr_warning = Some(warning.to_owned());
+                        }
+                        out
                     }
-                    out
-                }
-            };
-            warm.last_used = Instant::now();
-            (guard, res)
-        })
-        .await
-        .map_err(internal)?;
+                };
+                warm.last_used = Instant::now();
+                (guard, res)
+            })
+            .await?;
         result
     }
 
@@ -1534,34 +1569,37 @@ impl VoiceManager {
             let load_asset = Arc::clone(&asset_guard);
             let crisp_lib = Arc::clone(&self.crisp_lib);
             let accel_state = Arc::clone(&self.accel_state);
-            let (out_guard, load_result) = tokio::task::spawn_blocking(move || {
-                let _asset_guard = load_asset;
-                match load_warm_cleanup(loaded_key, &crisp_lib, &accel_state) {
-                    Ok(warm) => {
-                        *guard = Some(warm);
-                        (guard, Ok(()))
+            let owner = Arc::clone(&self.cleanup_thread);
+            let (out_guard, load_result) = self
+                .cleanup_thread
+                .run(move || {
+                    let _asset_guard = load_asset;
+                    match load_warm_cleanup(loaded_key, &owner, &crisp_lib, &accel_state) {
+                        Ok(warm) => {
+                            *guard = Some(warm);
+                            (guard, Ok(()))
+                        }
+                        Err(error) => (guard, Err(error)),
                     }
-                    Err(error) => (guard, Err(error)),
-                }
-            })
-            .await
-            .map_err(internal)?;
+                })
+                .await?;
             guard = out_guard;
             load_result?;
         }
 
         let max_tokens = (original_chars as i32 * 3 / 2 + 96).clamp(128, 768);
-        let (_guard, result) = tokio::task::spawn_blocking(move || {
-            let _asset_guard = asset_guard;
-            let Some(warm) = guard.as_mut() else {
-                return (guard, Err(internal("Warm voice cleanup engine missing")));
-            };
-            let res = warm.engine.polish(&prompt, &framed_input, max_tokens);
-            warm.last_used = Instant::now();
-            (guard, res)
-        })
-        .await
-        .map_err(internal)?;
+        let (_guard, result) = self
+            .cleanup_thread
+            .run(move || {
+                let _asset_guard = asset_guard;
+                let Some(warm) = guard.as_mut() else {
+                    return (guard, Err(internal("Warm voice cleanup engine missing")));
+                };
+                let res = warm.engine.polish(&prompt, &framed_input, max_tokens);
+                warm.last_used = Instant::now();
+                (guard, res)
+            })
+            .await?;
         result
     }
 }
@@ -1585,6 +1623,7 @@ fn load_warm_asr(
     key: WarmAsrKey,
     files: ModelFiles,
     engine_kind: EngineKind,
+    owner: &Arc<EngineThread>,
     crisp_lib: &Mutex<Option<Arc<crispasr::CrispLibrary>>>,
     accel_state: &Mutex<AccelReport>,
 ) -> Result<WarmAsr> {
@@ -1641,13 +1680,14 @@ fn load_warm_asr(
     };
     Ok(WarmAsr {
         key,
-        engine,
+        engine: Pinned::new(engine, Arc::clone(owner)),
         last_used: Instant::now(),
     })
 }
 
 fn load_warm_cleanup(
     key: WarmCleanupKey,
+    owner: &Arc<EngineThread>,
     crisp_lib: &Mutex<Option<Arc<crispasr::CrispLibrary>>>,
     accel_state: &Mutex<AccelReport>,
 ) -> Result<WarmCleanup> {
@@ -1661,7 +1701,7 @@ fn load_warm_cleanup(
     }
     Ok(WarmCleanup {
         key,
-        engine,
+        engine: Pinned::new(engine, Arc::clone(owner)),
         last_used: Instant::now(),
     })
 }
@@ -3839,6 +3879,112 @@ mod tests {
         }
 
         manager.unload().await;
+    }
+
+    #[cfg(target_os = "windows")]
+    fn process_usage() -> String {
+        let script = format!(
+            "$p = Get-Process -Id {}; '{{0}} threads, {{1:N0}} MB private' -f $p.Threads.Count, ($p.PrivateMemorySize64/1MB)",
+            std::process::id()
+        );
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", &script])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    #[cfg(target_os = "windows")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "measures threads and memory across local transcriptions; needs VERRE_VOICE_TEST_ROOT and VERRE_VOICE_AB_SAMPLES"]
+    async fn measure_voice_resource_growth() {
+        let voice_root = PathBuf::from(
+            std::env::var("VERRE_VOICE_TEST_ROOT").expect("set VERRE_VOICE_TEST_ROOT"),
+        );
+        let samples_dir = PathBuf::from(
+            std::env::var("VERRE_VOICE_AB_SAMPLES").expect("set VERRE_VOICE_AB_SAMPLES"),
+        );
+        let mut wavs: Vec<PathBuf> = fs::read_dir(&samples_dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "wav"))
+            .collect();
+        wavs.sort();
+        let manager = VoiceManager::default();
+        let settings = VoiceSettings {
+            model_id: Some("qwen3-asr-1.7b".into()),
+            cleanup_mode: Some("clean".into()),
+            cleanup_provider: Some("local".into()),
+            ..Default::default()
+        };
+        eprintln!("start: {}", process_usage());
+        // The running app keeps blocking-pool threads alive with history work, so each
+        // dictation can land on a different one. An idle test pool would hide that.
+        let churn = tokio::spawn(async {
+            loop {
+                let jobs: Vec<_> = (0..8)
+                    .map(|_| {
+                        tokio::task::spawn_blocking(|| {
+                            std::thread::sleep(Duration::from_millis(20))
+                        })
+                    })
+                    .collect();
+                for job in jobs {
+                    let _ = job.await;
+                }
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        });
+        let count = |name: &str, default: usize| {
+            std::env::var(name)
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(default)
+        };
+        let clips = count("VERRE_VOICE_CLIPS", 5);
+        let pause = Duration::from_secs(count("VERRE_VOICE_PAUSE_SECS", 11) as u64);
+        for cycle in 0..count("VERRE_VOICE_CYCLES", 2) {
+            for (index, wav) in wavs.iter().take(clips).enumerate() {
+                let audio_base64 =
+                    base64::engine::general_purpose::STANDARD.encode(fs::read(wav).unwrap());
+                let asr = manager
+                    .transcribe(
+                        || Ok(voice_root.clone()),
+                        &settings,
+                        VoiceTranscribeParams {
+                            audio_base64,
+                            language: None,
+                            context_terms: None,
+                        },
+                    )
+                    .await
+                    .unwrap();
+                manager
+                    .cleanup(
+                        || Ok(voice_root.clone()),
+                        &settings,
+                        VoiceCleanupParams {
+                            text: asr.text.clone(),
+                            context_terms: None,
+                            mode: Some("clean".into()),
+                        },
+                    )
+                    .await
+                    .unwrap();
+                eprintln!(
+                    "cycle {cycle} clip {index} ({} ms): {}",
+                    asr.duration_ms,
+                    process_usage()
+                );
+                // Longer than the blocking pool's keep-alive, as between real dictations.
+                tokio::time::sleep(pause).await;
+            }
+            manager.evict_idle(Duration::ZERO).await;
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            eprintln!("cycle {cycle} evicted: {}", process_usage());
+        }
+        churn.abort();
     }
 
     #[tokio::test]

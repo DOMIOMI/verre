@@ -138,7 +138,11 @@ unsafe impl Sync for CrispLibrary {}
 
 impl CrispLibrary {
     pub(super) fn load(path: &Path) -> Result<Arc<Self>> {
-        let lib = load_library(path)?;
+        // ggml installs a C++ terminate handler as it loads and aborts the process if one of its
+        // own is already there. The handler is per thread, so every load gets a fresh thread.
+        let lib = std::thread::scope(|scope| scope.spawn(|| load_library(path)).join())
+            .map_err(|_| crate::internal("Loading the speech library panicked"))??;
+        super::engine_thread::pin_openmp_runtime();
         Ok(Arc::new(Self {
             path: path.to_path_buf(),
             lib,
