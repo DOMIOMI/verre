@@ -1,5 +1,4 @@
 use std::{
-    collections::HashMap,
     future::Future,
     io::{self, Write},
     net::{Ipv4Addr, SocketAddr},
@@ -39,8 +38,13 @@ use crate::{attachments, internal, Core};
 mod auth;
 mod hosts;
 mod lan;
+mod local;
 mod rpc;
+mod session;
 mod tailscale;
+
+pub use local::{AttachError, LocalConnection, LocalFrame, LocalServer};
+use session::{is_recoverable_by_resync, Session};
 
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 
@@ -126,6 +130,14 @@ impl Server {
             state,
             stop,
         })
+    }
+
+    /// Access to this server from inside its process. Call before [Server::serve].
+    pub fn local(&self) -> LocalServer {
+        LocalServer {
+            state: self.state.clone(),
+            runtime: tokio::runtime::Handle::current(),
+        }
     }
 
     pub fn address(&self) -> SocketAddr {
@@ -366,41 +378,6 @@ enum Outgoing {
     CloseAfter(String),
 }
 
-fn is_recoverable_by_resync(event: &verre_proto::rpc::ServerEvent) -> bool {
-    use verre_proto::rpc::ServerEvent;
-    matches!(
-        event,
-        ServerEvent::AppResync {}
-            | ServerEvent::Thread { .. }
-            | ServerEvent::ThreadCompleted { .. }
-            | ServerEvent::ThreadsUpserted { .. }
-            | ServerEvent::ThreadsRemoved { .. }
-            | ServerEvent::AgentsUpdated { .. }
-            | ServerEvent::AgentChanged { .. }
-            | ServerEvent::AgentOptionsChanged { .. }
-            | ServerEvent::ProjectsUpdated { .. }
-            | ServerEvent::IndexProgress { .. }
-    )
-}
-
-fn is_priority_method(method: &str) -> bool {
-    matches!(
-        method,
-        "app.ping"
-            | "app.presence"
-            | "threads.close"
-            | "prefs.get"
-            | "prefs.set"
-            | "projects.list"
-            | "threads.list"
-            | "threads.active"
-            | "agents.list"
-            | "settings.get"
-            | "voice.status"
-            | "remote.revokeDevice"
-    )
-}
-
 fn ws_send_timeout(payload_bytes: usize) -> Duration {
     let extra = (payload_bytes / WS_SEND_BYTES_PER_EXTRA_SEC) as u64;
     Duration::from_secs(
@@ -521,7 +498,6 @@ async fn ws_writer(
 }
 
 async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHost) {
-    const MAX_REQUESTS: usize = 32;
     let mut connection = rpc::Connection::default();
     let mut stopping = state.stopping.clone();
     if *stopping.borrow() {
@@ -536,11 +512,8 @@ async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHo
     };
     let mut events = state.core.events.subscribe();
     let transport = if client.remote() { "remote" } else { "local" };
-    let presence = state.core.presence_join(client.device_key());
-    connection.presence = Some(presence.id());
-    connection.remote = client.remote();
-    let mut requests = tokio::task::JoinSet::new();
-    let mut pending_opens = HashMap::new();
+    let gzip = connection.gzip;
+    let mut session = Session::new(state.clone(), client.clone(), connection);
     let invalidated = client.invalidated(&state, state.auth.changes());
     tokio::pin!(invalidated);
     if *stopping.borrow() {
@@ -558,7 +531,7 @@ async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHo
         writer_cancel_rx,
         WriterContext {
             resync_queued: resync_queued.clone(),
-            gzip: connection.gzip,
+            gzip,
             transport,
             core: state.core.clone(),
         },
@@ -567,12 +540,7 @@ async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHo
     let mut writer_done = false;
     let mut resync_pending = false;
     loop {
-        let mut completed = None;
-        let mut self_revoked = false;
-        let mut subscriptions_changed = false;
-        let mut priority = false;
-        let mut recoverable_broadcast = false;
-        let message = tokio::select! {
+        let (reply, event) = tokio::select! {
             _ = &mut invalidated => break,
             _ = stopping.changed() => break,
             _ = &mut writer => {
@@ -607,49 +575,9 @@ async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHo
                         if !client.valid(&state) {
                             break;
                         }
-                        let self_revoke = request.method == "remote.revokeDevice"
-                            && request.params["deviceId"] == client.device_key();
-                        let thread_id = request.params["threadId"].as_str().map(str::to_owned);
-                        if request.method != "app.presence" {
-                            state.core.heard_from(presence.id());
-                            if request.method != "app.ping" {
-                                state.core.presence.used();
-                            }
-                        }
-                        subscriptions_changed = request.method == "threads.close";
-                        priority = is_priority_method(&request.method);
-                        if self_revoke || matches!(request.method.as_str(), "threads.close" | "prefs.set" | "app.presence") {
-                            if request.method == "threads.close" {
-                                if let Some(id) = thread_id {
-                                    pending_opens.remove(&id);
-                                }
-                            }
-                            let response = rpc::dispatch(&state, &client, &mut connection, request).await;
-                            self_revoked = self_revoke && response.error.is_none();
-                            serde_json::to_string(&response)
-                        } else if requests.len() >= MAX_REQUESTS {
-                            priority = true;
-                            serde_json::to_string(&json!({
-                                "id": request.id,
-                                "error": {"code": "busy", "message": "Too many concurrent requests"}
-                            }))
-                        } else {
-                            let opened = if matches!(request.method.as_str(), "threads.open" | "threads.rollback") {
-                                thread_id.inspect(|id| {
-                                    pending_opens.insert(id.clone(), request.id);
-                                })
-                            } else {
-                                None
-                            };
-                            let state = state.clone();
-                            let client = client.clone();
-                            requests.spawn(async move {
-                                let mut request_connection = rpc::Connection::default();
-                                request_connection.hello = true;
-                                let response = rpc::dispatch(&state, &client, &mut request_connection, request).await;
-                                (response, request_connection, opened, priority)
-                            });
-                            continue;
+                        match session.receive(request).await {
+                            Some(reply) => (Some(reply), None),
+                            None => continue,
                         }
                     }
                     Message::Close(frame) => {
@@ -661,54 +589,71 @@ async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHo
                     _ => continue,
                 }
             }
-            Some(result) = requests.join_next(), if !requests.is_empty() => {
-                let Ok((response, request_connection, opened, req_priority)) = result else { continue };
-                priority = req_priority;
-                if opened.is_none_or(|id| {
-                    if pending_opens.get(&id) != Some(&response.id) {
-                        return false;
-                    }
-                    pending_opens.remove(&id);
-                    true
-                }) {
-                    completed = Some(request_connection);
-                }
-                serde_json::to_string(&response)
-            }
+            reply = session.finished(), if session.has_requests() => match reply {
+                Some(reply) => (Some(reply), None),
+                None => continue,
+            },
             event = events.recv() => {
                 if !client.valid(&state) {
                     break;
                 }
                 match event {
-                    Ok(event) if !connection.accepts(&event) => continue,
-                    Ok(event) if matches!(&*event, verre_proto::rpc::ServerEvent::AppResync {}) => {
+                    Ok(event) => match session.event(event) {
+                        Some(event) if matches!(&*event, verre_proto::rpc::ServerEvent::AppResync {}) => {
+                            if !resync_queued.load(Ordering::Acquire) {
+                                resync_pending = true;
+                            }
+                            continue;
+                        }
+                        Some(event) => (None, Some(event)),
+                        None => continue,
+                    },
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
                         if !resync_queued.load(Ordering::Acquire) {
                             resync_pending = true;
                         }
                         continue;
                     }
-                    Ok(event) if matches!(&*event, verre_proto::rpc::ServerEvent::RemoteUpdated { .. }) => {
-                        serde_json::to_string(&verre_proto::rpc::ServerEvent::RemoteUpdated {
-                            status: auth::status(&state, Some(&client)),
-                        })
-                    }
-                    Ok(event) => {
-                        recoverable_broadcast = is_recoverable_by_resync(&event);
-                        serde_json::to_string(&*event)
-                    }
-                    Err(broadcast::error::RecvError::Lagged(_)) if connection.hello => {
-                        if !resync_queued.load(Ordering::Acquire) {
-                            resync_pending = true;
-                        }
-                        continue;
-                    }
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
             }
         };
-        let Ok(message) = message else { break };
-        if self_revoked {
+        if let Some(event) = event {
+            let Ok(message) = serde_json::to_string(&*event) else {
+                break;
+            };
+            if is_recoverable_by_resync(&event) {
+                if resync_queued.load(Ordering::Acquire) {
+                    continue;
+                }
+                if resync_pending || normal_tx.capacity() <= WS_NORMAL_EVENT_RESERVE {
+                    resync_pending = true;
+                    continue;
+                }
+                if normal_tx.try_send(Outgoing::Frame(message)).is_err() {
+                    resync_pending = true;
+                }
+                continue;
+            }
+            let queued = tokio::select! {
+                _ = &mut invalidated => false,
+                _ = stopping.changed() => false,
+                _ = &mut writer => {
+                    writer_done = true;
+                    false
+                }
+                res = normal_tx.send(Outgoing::Frame(message)) => res.is_ok(),
+            };
+            if !queued {
+                break;
+            }
+            continue;
+        }
+        let Some(reply) = reply else { continue };
+        let Ok(message) = serde_json::to_string(&reply.response) else {
+            break;
+        };
+        if reply.close {
             let sent = tokio::select! {
                 _ = &mut writer => {
                     writer_done = true;
@@ -719,47 +664,20 @@ async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHo
             graceful_close = sent;
             break;
         }
-        if recoverable_broadcast {
-            if resync_queued.load(Ordering::Acquire) {
-                continue;
-            }
-            if resync_pending || normal_tx.capacity() <= WS_NORMAL_EVENT_RESERVE {
-                resync_pending = true;
-                continue;
-            }
-            if normal_tx.try_send(Outgoing::Frame(message)).is_err() {
-                resync_pending = true;
-            }
-            continue;
+        if reply.resync && !resync_queued.load(Ordering::Acquire) {
+            resync_pending = true;
         }
-        let mut outgoing = vec![Outgoing::Frame(message)];
-        if let Some(completed) = completed {
-            subscriptions_changed = true;
-            match connection.merge(completed) {
-                Some(events) => {
-                    for event in events {
-                        if connection.accepts(&event) {
-                            if let Ok(message) = serde_json::to_string(&*event) {
-                                outgoing.push(Outgoing::Frame(message));
-                            }
-                        }
-                    }
-                }
-                None if !resync_queued.load(Ordering::Acquire) => {
-                    resync_pending = true;
-                }
-                None => {}
-            }
-        }
-        if subscriptions_changed {
-            state
-                .core
-                .presence
-                .set_open(presence.id(), connection.open_threads());
-        }
-        let tx = if priority { &priority_tx } else { &normal_tx };
+        let tx = if reply.priority {
+            &priority_tx
+        } else {
+            &normal_tx
+        };
         let mut failed = false;
-        for item in outgoing {
+        let replay = reply
+            .replay
+            .iter()
+            .filter_map(|event| serde_json::to_string(&**event).ok());
+        for item in std::iter::once(message).chain(replay) {
             let queued = tokio::select! {
                 _ = &mut invalidated => false,
                 _ = stopping.changed() => false,
@@ -767,7 +685,7 @@ async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHo
                     writer_done = true;
                     false
                 }
-                res = tx.send(item) => res.is_ok(),
+                res = tx.send(Outgoing::Frame(item)) => res.is_ok(),
             };
             if !queued {
                 failed = true;
@@ -791,7 +709,6 @@ async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHo
         }
     }
 }
-
 #[derive(Deserialize)]
 struct WorkspaceFileQuery {
     #[serde(default)]
