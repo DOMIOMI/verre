@@ -89,11 +89,13 @@ pub fn chat_font(model: &Model) -> SharedString {
 
 pub fn apply(model: &Entity<Model>, window: Option<&mut Window>, cx: &mut App) {
     let model = model.read(cx);
-    let (mode, tokens) = theme::resolve(
-        &model.store.ui.theme_id,
-        &model.store.ui.custom_themes,
-        model.mode(),
-    );
+    let (mode, tokens) = model.theme_preview.clone().unwrap_or_else(|| {
+        theme::resolve(
+            &model.store.ui.theme_id,
+            &model.store.ui.custom_themes,
+            model.mode(),
+        )
+    });
     let palette = Palette::new(&tokens, mode);
     let font_family = first_family(&model.store.ui.font_sans, SANS);
     let mono_family = first_family(&model.store.ui.font_mono, MONO);
@@ -105,71 +107,73 @@ pub fn apply(model: &Entity<Model>, window: Option<&mut Window>, cx: &mut App) {
     };
     Theme::change(component_mode, window, cx);
     let p = &palette;
-    let theme = Theme::global_mut(cx);
-    theme.font_family = font_family;
-    theme.mono_font_family = mono_family;
-    // The rem size: one web pixel at the current zoom is `dp(1.)`.
-    theme.font_size = gpui_kit::px(16.0 * zoom);
-    theme.radius = gpui_kit::px(8.0);
-    theme.radius_lg = gpui_kit::px(12.0);
-    theme.shadow = true;
-    let c = &mut theme.colors;
-    c.background = hsla(p, "background");
-    c.foreground = hsla(p, "foreground");
-    c.border = hsla(p, "border");
-    c.input = hsla(p, "input");
-    c.ring = hsla(p, "ring");
-    c.caret = hsla(p, "foreground");
-    c.muted = hsla(p, "muted");
-    c.muted_foreground = hsla(p, "mutedForeground");
-    c.accent = hsla(p, "accent");
-    c.accent_foreground = hsla(p, "accentForeground");
-    c.popover = hsla(p, "popover");
-    c.popover_foreground = hsla(p, "foreground");
-    c.primary = hsla(p, "primary");
-    c.primary_foreground = hsla(p, "primaryForeground");
-    c.primary_hover = mixed(p, "primary", 0.9, "background");
-    c.primary_active = mixed(p, "primary", 0.85, "background");
-    c.button_primary = c.primary;
-    c.button_primary_foreground = c.primary_foreground;
-    c.button_primary_hover = c.primary_hover;
-    c.button_primary_active = c.primary_active;
-    c.secondary = hsla(p, "secondary");
-    c.secondary_foreground = hsla(p, "secondaryForeground");
-    c.secondary_hover = hsla(p, "accent");
-    c.secondary_active = hsla(p, "accent");
-    c.danger = hsla(p, "error");
-    c.danger_foreground = hsla(p, "errorForeground");
-    c.success = hsla(p, "success");
-    c.success_foreground = hsla(p, "successForeground");
-    c.warning = hsla(p, "warning");
-    c.warning_foreground = hsla(p, "warningForeground");
-    c.info = hsla(p, "info");
-    c.info_foreground = hsla(p, "infoForeground");
-    c.link = hsla(p, "primary");
-    c.link_hover = c.primary_hover;
-    c.link_active = c.primary_active;
-    c.selection = hsla(p, "primary").opacity(0.28);
-    c.scrollbar = gpui_kit::transparent_black();
-    c.scrollbar_thumb = hsla(p, "scrollbarThumb");
-    c.scrollbar_thumb_hover = hsla(p, "scrollbarThumbHover");
-    c.list = hsla(p, "popover");
-    c.list_hover = hsla(p, "accent");
-    c.list_active = hsla(p, "accent");
-    c.list_active_border = gpui_kit::transparent_black();
-    c.sidebar = hsla(p, "sidebar");
-    c.sidebar_foreground = hsla(p, "sidebarForeground");
-    c.sidebar_border = hsla(p, "sidebarBorder");
-    c.sidebar_accent = hsla(p, "sidebarRowHover");
-    c.sidebar_accent_foreground = hsla(p, "sidebarForeground");
-    c.title_bar = hsla(p, "background");
-    c.title_bar_border = hsla(p, "border");
-    c.window_border = hsla(p, "border");
-    c.table = hsla(p, "background");
-    c.table_head = hsla(p, "muted");
-    c.table_head_foreground = hsla(p, "foreground");
-    c.table_row_border = hsla(p, "border");
-    c.group_box = hsla(p, "card");
+    // `update` is the write path that keeps the component tokens in step with the colours.
+    Theme::update(cx, |theme| {
+        theme.font_family = font_family;
+        theme.mono_font_family = mono_family;
+        // The rem size: one web pixel at the current zoom is `dp(1.)`.
+        theme.font_size = gpui_kit::px(16.0 * zoom);
+        theme.radius = gpui_kit::px(8.0);
+        theme.radius_lg = gpui_kit::px(12.0);
+        theme.shadow = true;
+        let c = &mut theme.colors;
+        c.background = hsla(p, "background");
+        c.foreground = hsla(p, "foreground");
+        c.border = hsla(p, "border");
+        c.input = hsla(p, "input");
+        c.ring = hsla(p, "ring");
+        c.caret = hsla(p, "foreground");
+        c.muted = hsla(p, "muted");
+        c.muted_foreground = hsla(p, "mutedForeground");
+        c.accent = hsla(p, "accent");
+        c.accent_foreground = hsla(p, "accentForeground");
+        c.popover = hsla(p, "popover");
+        c.popover_foreground = hsla(p, "foreground");
+        c.primary = hsla(p, "primary");
+        c.primary_foreground = hsla(p, "primaryForeground");
+        c.primary_hover = mixed(p, "primary", 0.9, "background");
+        c.primary_active = mixed(p, "primary", 0.85, "background");
+        c.button_primary = c.primary;
+        c.button_primary_foreground = c.primary_foreground;
+        c.button_primary_hover = c.primary_hover;
+        c.button_primary_active = c.primary_active;
+        c.secondary = hsla(p, "secondary");
+        c.secondary_foreground = hsla(p, "secondaryForeground");
+        c.secondary_hover = hsla(p, "accent");
+        c.secondary_active = hsla(p, "accent");
+        c.danger = hsla(p, "error");
+        c.danger_foreground = hsla(p, "errorForeground");
+        c.success = hsla(p, "success");
+        c.success_foreground = hsla(p, "successForeground");
+        c.warning = hsla(p, "warning");
+        c.warning_foreground = hsla(p, "warningForeground");
+        c.info = hsla(p, "info");
+        c.info_foreground = hsla(p, "infoForeground");
+        c.link = hsla(p, "primary");
+        c.link_hover = c.primary_hover;
+        c.link_active = c.primary_active;
+        c.selection = hsla(p, "primary").opacity(0.28);
+        c.scrollbar = gpui_kit::transparent_black();
+        c.scrollbar_thumb = hsla(p, "scrollbarThumb");
+        c.scrollbar_thumb_hover = hsla(p, "scrollbarThumbHover");
+        c.list = hsla(p, "popover");
+        c.list_hover = hsla(p, "accent");
+        c.list_active = hsla(p, "accent");
+        c.list_active_border = gpui_kit::transparent_black();
+        c.sidebar = hsla(p, "sidebar");
+        c.sidebar_foreground = hsla(p, "sidebarForeground");
+        c.sidebar_border = hsla(p, "sidebarBorder");
+        c.sidebar_accent = hsla(p, "sidebarRowHover");
+        c.sidebar_accent_foreground = hsla(p, "sidebarForeground");
+        c.title_bar = hsla(p, "background");
+        c.title_bar_border = hsla(p, "border");
+        c.window_border = hsla(p, "border");
+        c.table = hsla(p, "background");
+        c.table_head = hsla(p, "muted");
+        c.table_head_foreground = hsla(p, "foreground");
+        c.table_row_border = hsla(p, "border");
+        c.group_box = hsla(p, "card");
+    });
     cx.set_global(Colors(palette));
     cx.refresh_windows();
 }

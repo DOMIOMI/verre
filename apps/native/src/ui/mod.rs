@@ -11,6 +11,7 @@ mod markdown;
 mod new_thread;
 mod requests;
 mod rows;
+mod settings;
 mod shell;
 mod sidebar;
 mod thread;
@@ -34,7 +35,7 @@ fn window_options(restore: &placement::Restore, show: bool) -> WindowOptions {
         show,
         focus: show,
         titlebar: Some(TitlebarOptions {
-            title: Some("Verre".into()),
+            title: Some(crate::instance::title("Verre").into()),
             appears_transparent: !cfg!(target_os = "linux"),
             traffic_light_position: Some(point(px(16.), px(17.))),
         }),
@@ -46,7 +47,12 @@ fn window_options(restore: &placement::Restore, show: bool) -> WindowOptions {
     }
 }
 
-pub fn open_main_window(backend: Arc<Backend>, autostart: bool, cx: &mut App) {
+pub fn open_main_window(
+    backend: Arc<Backend>,
+    autostart: bool,
+    mut launches: crate::single::Launches,
+    cx: &mut App,
+) {
     cx.set_global(keys::Capture::default());
     let model = cx.new(|cx| Model::new(backend.clone(), !autostart, cx));
     let system_dark = matches!(
@@ -69,9 +75,19 @@ pub fn open_main_window(backend: Arc<Backend>, autostart: bool, cx: &mut App) {
         cx.new(|cx| shell::Shell::new(model.clone(), window, cx))
     });
     cx.spawn(async move |cx| {
-        if let Err(error) = opened.await {
-            eprintln!("Could not open the window: {error:#}");
-            cx.update(|cx| cx.quit());
+        let window = match opened.await {
+            Ok((window, _)) => window,
+            Err(error) => {
+                eprintln!("Could not open the window: {error:#}");
+                cx.update(|cx| cx.quit());
+                return;
+            }
+        };
+        // A later launch brings the window forward, unless it was the login entry.
+        while let Some(args) = launches.recv().await {
+            if !args.iter().any(|arg| arg == crate::autostart::LOGIN_ARG) {
+                let _ = window.update(cx, |_, window, _| window.activate_window());
+            }
         }
     })
     .detach();

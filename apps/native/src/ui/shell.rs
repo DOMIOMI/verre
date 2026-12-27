@@ -25,6 +25,7 @@ use super::{
     drawer::Drawer,
     keys,
     new_thread::NewThreadView,
+    settings::SettingsView,
     sidebar::SidebarView,
     thread::ThreadView,
     widgets::{self, dp},
@@ -42,7 +43,7 @@ enum Main {
     Empty,
     Thread(Entity<ThreadView>),
     New(Entity<NewThreadView>),
-    Settings,
+    Settings(Entity<SettingsView>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -120,7 +121,7 @@ impl Shell {
                 cx.subscribe_in(&model, window, |this, _, event: &ModelEvent, window, cx| {
                     match event {
                         ModelEvent::FocusComposer(_) => this.focus_composer(window, cx),
-                        ModelEvent::ThemeChanged => theme::apply(&this.model, Some(window), cx),
+                        ModelEvent::ThemeChanged => this.apply_theme(window, cx),
                     }
                 }),
                 cx.observe_window_activation(window, |this, window, cx| {
@@ -136,7 +137,7 @@ impl Shell {
                     let system_dark = dark(window.appearance());
                     this.model
                         .update(cx, |model, _| model.system_dark = system_dark);
-                    theme::apply(&this.model, Some(window), cx);
+                    this.apply_theme(window, cx);
                 }),
                 cx.observe_window_bounds(window, |this, window, cx| {
                     cx.notify();
@@ -253,18 +254,68 @@ impl Shell {
                     );
                 }
             },
-            Route::Settings(_) => {
-                self.main = Main::Settings;
-                window.focus(&self.focus, cx);
-            }
+            Route::Settings(section) => match &self.main {
+                Main::Settings(view) => {
+                    view.update(cx, |view, cx| view.set_section(section, window, cx))
+                }
+                _ => {
+                    self.main =
+                        Main::Settings(cx.new(|cx| SettingsView::new(model, section, window, cx)));
+                    window.focus(&self.focus, cx);
+                }
+            },
         }
+    }
+
+    /// Applies the palette and records its background, which the WebView shell paints its
+    /// window with before the page loads.
+    fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        theme::apply(&self.model, Some(window), cx);
+        let model = self.model.read(cx);
+        if model.theme_preview.is_some() || model.store.prefs.is_empty() {
+            return;
+        }
+        let background = cx.global::<theme::Colors>().0.get("background").to_hex();
+        let saved = model.store.prefs.get("themeBg").and_then(|v| v.as_str());
+        if saved != Some(background.as_str()) {
+            self.act(cx, |store| {
+                store.save_pref("themeBg", background.into(), false)
+            });
+        }
+    }
+
+    /// The paper texture: faint noise tiled over everything, never taking input.
+    fn grain(&self, window: &Window, cx: &App) -> Option<AnyElement> {
+        if !self.model.read(cx).store.ui.paper_grain {
+            return None;
+        }
+        const TILE: f32 = 160.;
+        let size = window.viewport_size();
+        let columns = (f32::from(size.width) / TILE).ceil() as usize;
+        let rows = (f32::from(size.height) / TILE).ceil() as usize;
+        let opacity = if theme::is_dark(cx) { 0.035 } else { 0.028 };
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .overflow_hidden()
+                .opacity(opacity)
+                .children((0..columns * rows).map(|at| {
+                    img("grain.svg")
+                        .absolute()
+                        .left(px((at % columns) as f32 * TILE))
+                        .top(px((at / columns) as f32 * TILE))
+                        .size(px(TILE))
+                }))
+                .into_any_element(),
+        )
     }
 
     fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.main {
             Main::Thread(view) => view.update(cx, |view, cx| view.focus_composer(window, cx)),
             Main::New(view) => view.update(cx, |view, cx| view.focus_composer(window, cx)),
-            Main::Empty | Main::Settings => {}
+            Main::Empty | Main::Settings(_) => {}
         }
     }
 
@@ -711,24 +762,6 @@ impl Shell {
             .into_any_element()
     }
 
-    fn settings_page(&self, window: &Window, cx: &App) -> AnyElement {
-        let title = self.model.read(cx).store.tr("sidebar.settings");
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(self.bare_header(window, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .px(dp(32.))
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
-            )
-            .into_any_element()
-    }
-
     // --- overlays -------------------------------------------------------------------------------
 
     fn toasts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -858,10 +891,11 @@ impl Render for Shell {
             Main::Empty => self.start_page(window, cx),
             Main::Thread(view) => view.clone().into_any_element(),
             Main::New(view) => view.clone().into_any_element(),
-            Main::Settings => self.settings_page(window, cx),
+            Main::Settings(view) => view.clone().into_any_element(),
         };
         let toasts = self.toasts(cx);
         let banner = self.connection_banner(cx);
+        let grain = self.grain(window, cx);
         div()
             .size_full()
             .relative()
@@ -895,5 +929,6 @@ impl Render for Shell {
             .children(chrome::caption_buttons(window, cx))
             .children(banner.map(|banner| deferred(banner).with_priority(2)))
             .children(toasts.map(|toasts| deferred(toasts).with_priority(3)))
+            .children(grain.map(|grain| deferred(grain).with_priority(4)))
     }
 }

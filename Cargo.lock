@@ -10497,6 +10497,7 @@ name = "verre-native"
 version = "0.8.9"
 dependencies = [
  "anyhow",
+ "auto-launch",
  "base64 0.22.1",
  "chrono",
  "gpui-kit",

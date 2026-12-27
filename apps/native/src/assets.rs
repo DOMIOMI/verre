@@ -58,6 +58,8 @@ gpui_kit::assets::icon_assets!(
         Circle,
         CircleDashed,
         CircleDot,
+        Check,
+        Copy,
         Code,
         Command,
         CornerDownRight,
@@ -65,6 +67,7 @@ gpui_kit::assets::icon_assets!(
         Download,
         FileDiff,
         FilePen,
+        FileUp,
         FolderInput,
         FolderMinus,
         FolderPlus,
@@ -72,12 +75,17 @@ gpui_kit::assets::icon_assets!(
         GitBranch,
         GitFork,
         ImagePlus,
+        Keyboard,
         Layers,
         ListFilter,
         Lock,
         MessageCircleQuestionMark,
         MessageSquare,
+        Monitor,
+        Moon,
+        Paintbrush,
         Pencil,
+        Plus,
         Pin,
         PinOff,
         Plug,
@@ -91,7 +99,9 @@ gpui_kit::assets::icon_assets!(
         SquareArrowOutUpRight,
         SquareCheck,
         SquarePen,
+        Sun,
         Trash,
+        TriangleAlert,
         Unplug,
         WifiOff,
         Workflow,
@@ -106,6 +116,9 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
         if path == "verre.svg" {
             return Ok(Some(Cow::Borrowed(include_bytes!("../assets/verre.svg"))));
+        }
+        if path == "grain.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!("../assets/grain.svg"))));
         }
         if let Some((_, bytes)) = AGENTS.iter().find(|(name, _)| *name == path) {
             return Ok(Some(Cow::Borrowed(bytes)));
@@ -140,6 +153,9 @@ mod tests {
 
     use super::*;
 
+    /// Words the views use that happen to be lucide names too.
+    const NOT_ICONS: [&str; 2] = ["rose", "ratio"];
+
     /// Every string in the views that names a lucide icon must load.
     #[test]
     fn every_icon_the_views_name_is_embedded() {
@@ -153,12 +169,20 @@ mod tests {
             })
             .collect();
         let views = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
+        let views = [views.join("settings"), views];
         let mut missing = Vec::new();
-        for entry in fs::read_dir(views).unwrap() {
-            let source = fs::read_to_string(entry.unwrap().path()).unwrap();
+        for entry in views.iter().flat_map(|dir| fs::read_dir(dir).unwrap()) {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                continue;
+            }
+            let source = fs::read_to_string(path).unwrap();
             for literal in source.split('"').skip(1).step_by(2) {
                 let path = format!("icons/{literal}.svg");
-                if lucide.contains(literal) && !matches!(Assets.load(&path), Ok(Some(_))) {
+                if lucide.contains(literal)
+                    && !NOT_ICONS.contains(&literal)
+                    && !matches!(Assets.load(&path), Ok(Some(_)))
+                {
                     missing.push(literal.to_owned());
                 }
             }

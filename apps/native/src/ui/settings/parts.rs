@@ -1,0 +1,259 @@
+//! The rows and controls settings pages are built from.
+
+use std::rc::Rc;
+
+use gpui_kit::component::{
+    Disableable as _, Sizable as _,
+    button::Button,
+    menu::{DropdownMenu as _, PopupMenuItem},
+    switch::Switch,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::SettingsView;
+use crate::{
+    theme,
+    ui::{widgets, widgets::dp},
+};
+
+pub fn section_title(title: impl Into<SharedString>, action: Option<AnyElement>) -> Div {
+    div()
+        .mb(dp(12.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(dp(12.))
+        .child(
+            div()
+                .text_base()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title.into()),
+        )
+        .children(action)
+}
+
+pub fn subtitle(text: impl Into<SharedString>, first: bool, cx: &App) -> Div {
+    div()
+        .mb(dp(8.))
+        .when(!first, |d| d.mt(dp(24.)))
+        .text_sm()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::color(cx, "mutedForeground"))
+        .child(text.into())
+}
+
+pub fn note(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .mt(dp(16.))
+        .mb(dp(8.))
+        .text_xs()
+        .text_color(theme::color(cx, "mutedForeground"))
+        .child(text.into())
+}
+
+/// Rows in one bordered card, divided by hairlines.
+pub fn group(rows: Vec<AnyElement>, cx: &App) -> Div {
+    let border = theme::color(cx, "border");
+    let card = theme::color(cx, "card");
+    div()
+        .flex()
+        .flex_col()
+        .rounded(dp(12.))
+        .border_1()
+        .border_color(border.opacity(0.6))
+        .bg(card.opacity(0.4))
+        .overflow_hidden()
+        .children(rows.into_iter().enumerate().map(|(index, row)| {
+            div()
+                .when(index > 0, |d| {
+                    d.border_t_1().border_color(border.opacity(0.5))
+                })
+                .child(row)
+        }))
+}
+
+/// A label and hint with a control beside them; the control wraps below when space runs out.
+pub fn row(
+    label: impl IntoElement,
+    hint: Option<SharedString>,
+    control: Option<AnyElement>,
+    cx: &App,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(dp(32.))
+        .gap_y(dp(12.))
+        .px(dp(16.))
+        .py(dp(12.))
+        .child(
+            div()
+                .flex_1()
+                .min_w(dp(240.))
+                .flex()
+                .flex_col()
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label))
+                .when_some(hint, |d, hint| {
+                    d.child(
+                        div()
+                            .mt(dp(2.))
+                            .text_xs()
+                            .text_color(theme::color(cx, "mutedForeground"))
+                            .child(hint),
+                    )
+                }),
+        )
+        .children(control.map(|control| {
+            div()
+                .flex()
+                .items_center()
+                .gap(dp(8.))
+                .ml_auto()
+                .child(control)
+        }))
+        .into_any_element()
+}
+
+pub fn switch(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    checked: bool,
+    disabled: bool,
+    on_change: impl Fn(&mut SettingsView, bool, &mut Context<SettingsView>) + 'static,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    Switch::new(id)
+        .checked(checked)
+        .accessibility_label(label.into())
+        .disabled(disabled)
+        .on_click(cx.listener(move |this, checked: &bool, _, cx| on_change(this, *checked, cx)))
+        .into_any_element()
+}
+
+/// One choice of a segmented control, optionally with an icon.
+pub struct Segment {
+    value: &'static str,
+    label: SharedString,
+    icon: Option<&'static str>,
+}
+
+impl From<(&'static str, SharedString)> for Segment {
+    fn from((value, label): (&'static str, SharedString)) -> Self {
+        Self {
+            value,
+            label,
+            icon: None,
+        }
+    }
+}
+
+impl From<(&'static str, SharedString, &'static str)> for Segment {
+    fn from((value, label, icon): (&'static str, SharedString, &'static str)) -> Self {
+        Self {
+            value,
+            label,
+            icon: Some(icon),
+        }
+    }
+}
+
+/// Mutually exclusive choices shown side by side.
+pub fn segmented<S: Into<Segment>>(
+    id: &'static str,
+    options: Vec<S>,
+    selected: &str,
+    on_select: impl Fn(&mut SettingsView, &'static str, &mut Window, &mut Context<SettingsView>)
+    + 'static,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let on_select = Rc::new(on_select);
+    let muted = theme::color(cx, "muted");
+    let surface = theme::color(cx, "background");
+    let foreground = theme::color(cx, "foreground");
+    let quiet = theme::color(cx, "mutedForeground");
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(dp(2.))
+        .p(dp(2.))
+        .rounded(dp(8.))
+        .bg(muted)
+        .children(options.into_iter().map(|option| {
+            let Segment { value, label, icon } = option.into();
+            let current = value == selected;
+            let on_select = on_select.clone();
+            div()
+                .id(ElementId::Name(format!("{id}:{value}").into()))
+                .h(dp(24.))
+                .px(dp(10.))
+                .flex()
+                .items_center()
+                .rounded(dp(6.))
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .text_color(if current { foreground } else { quiet })
+                .gap(dp(6.))
+                .when(current, |d| d.bg(surface).shadow_xs())
+                .children(
+                    icon.map(|icon| {
+                        widgets::icon(icon, 14., if current { foreground } else { quiet })
+                    }),
+                )
+                .child(label)
+                .on_click(
+                    cx.listener(move |this, _, window, cx| on_select(this, value, window, cx)),
+                )
+        }))
+        .into_any_element()
+}
+
+/// A button naming the current choice that opens the others.
+#[allow(clippy::too_many_arguments)]
+pub fn select(
+    id: &'static str,
+    current: impl Into<SharedString>,
+    options: Vec<(String, SharedString)>,
+    selected: String,
+    disabled: bool,
+    on_select: impl Fn(&mut SettingsView, &str, &mut Window, &mut Context<SettingsView>) + 'static,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let view = cx.weak_entity();
+    let on_select = Rc::new(on_select);
+    Button::new(id)
+        .outline()
+        .small()
+        .disabled(disabled)
+        .child(
+            div()
+                .min_w(dp(104.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(dp(8.))
+                .child(div().truncate().child(current.into()))
+                .child(widgets::icon(
+                    "chevron-down",
+                    14.,
+                    theme::color(cx, "mutedForeground"),
+                )),
+        )
+        .dropdown_menu(move |mut menu, _, _| {
+            menu = menu.min_w(px(176.)).scrollable(true).max_h(px(420.));
+            for (value, label) in &options {
+                let (view, on_select, value) = (view.clone(), on_select.clone(), value.clone());
+                menu = menu.item(
+                    PopupMenuItem::new(label.clone())
+                        .checked(value == selected)
+                        .on_click(move |_, window, cx| {
+                            let _ = view.update(cx, |this, cx| on_select(this, &value, window, cx));
+                        }),
+                );
+            }
+            menu
+        })
+        .into_any_element()
+}

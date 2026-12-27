@@ -25,6 +25,8 @@ pub struct Model {
     timer: Option<(i64, Task<()>)>,
     theme_key: String,
     pub system_dark: bool,
+    /// A theme draft being edited, shown on the whole app without being saved.
+    pub theme_preview: Option<(Mode, verre_client::theme::Tokens)>,
 }
 
 impl EventEmitter<ModelEvent> for Model {}
@@ -85,6 +87,7 @@ impl Model {
             timer: None,
             theme_key: String::new(),
             system_dark: false,
+            theme_preview: None,
         };
         model.pump(cx);
         model
