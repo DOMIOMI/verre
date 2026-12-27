@@ -6,6 +6,7 @@ pub mod format;
 pub mod i18n;
 pub mod notify;
 pub mod prefs;
+pub mod sidebar;
 pub mod store;
 pub mod theme;
 pub mod thread_state;

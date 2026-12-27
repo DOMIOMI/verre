@@ -1,0 +1,1014 @@
+//! Which rows the sidebar lists, ported from `apps/web/src/components/sidebar/Sidebar.tsx` and
+//! `apps/web/src/lib/quickChats.ts`.
+
+use std::collections::{HashMap, HashSet};
+
+use verre_proto::{rpc::AppInfo, Project, ThreadSource, ThreadStatus, ThreadSummary};
+
+use crate::{
+    format::{basename, path_key},
+    prefs::{SidebarOrder, SidebarScope},
+    store::{compare_active, is_active_root, Store},
+    thread_state::{self, Attention},
+};
+
+/// Threads listed per project before "Show more".
+pub const PAGE: usize = 5;
+pub const QUICK_KEY: &str = "\u{0}quick";
+pub const ARCHIVED_KEY: &str = "\u{0}archived";
+const DAY: i64 = 86_400_000;
+
+fn components(path: &str) -> Vec<String> {
+    path.split(['\\', '/']).map(str::to_lowercase).collect()
+}
+
+fn is_date(part: &str) -> bool {
+    let bytes = part.as_bytes();
+    bytes.len() == 10
+        && bytes.iter().enumerate().all(|(at, byte)| match at {
+            4 | 7 => *byte == b'-',
+            _ => byte.is_ascii_digit(),
+        })
+}
+
+/// Folders an agent's desktop app or Verre creates for one-off chats.
+fn quick_chat_layout(path: &str) -> bool {
+    let parts = components(path);
+    let at = |index: usize| parts.get(index).map(String::as_str).unwrap_or_default();
+    (0..parts.len()).any(|index| {
+        let part = at(index);
+        (part == "documents" && at(index + 1) == "codex" && is_date(at(index + 2)))
+            || (part == ".codex" && at(index + 1) == "worktrees" && index + 2 < parts.len())
+            || (matches!(part, ".verre" | ".vetro") && at(index + 1) == "scratch")
+            || ((part == "claude" || part.starts_with("claude-") || part.starts_with("claude "))
+                && index + 2 < parts.len()
+                && (at(index + 1) == "scratch-workspaces"
+                    || (at(index + 2) == "scratch-workspaces" && index + 3 < parts.len())))
+    })
+}
+
+fn clean(value: &str) -> String {
+    value
+        .strip_prefix("\\\\?\\")
+        .unwrap_or(value)
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase()
+}
+
+fn quick_chat_path(path: &str, app: Option<&AppInfo>) -> bool {
+    if path.trim().is_empty() || quick_chat_layout(path) {
+        return true;
+    }
+    let Some(app) = app else { return false };
+    if path_key(path) == path_key(&app.home_dir) {
+        return true;
+    }
+    let target = clean(path);
+    app.quick_chat_dirs.iter().any(|dir| {
+        let root = clean(dir);
+        target == root || target.starts_with(&format!("{root}/"))
+    })
+}
+
+/// Listed flat under Quick chats unless the user pinned, hid or added the folder.
+pub fn is_quick_chat_folder(path: &str, projects: &[Project], app: Option<&AppInfo>) -> bool {
+    if !quick_chat_path(path, app) {
+        return false;
+    }
+    let key = path_key(path);
+    !projects.iter().any(|project| {
+        (project.pinned || project.hidden || project.added) && path_key(&project.path) == key
+    })
+}
+
+/// Throwaway checkouts and temp folders: out of the main list unless something happens there.
+pub fn is_scratch_or_temp(path: &str) -> bool {
+    let path = clean(path);
+    let base = path.rsplit('/').next().unwrap_or_default();
+    if base.starts_with("tmp.") || base.starts_with("scratch-") || base.starts_with("temp-") {
+        return true;
+    }
+    path.split('/')
+        .any(|part| matches!(part, ".orchestra" | ".verre" | ".vetro" | "temp"))
+        || path == "/tmp"
+        || path.starts_with("/tmp/")
+        || path.starts_with("/private/tmp/")
+        || path == "/private/tmp"
+        || path.starts_with("/var/folders/")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Heading {
+    Active,
+    Pinned,
+    Quick,
+    Projects,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    Older,
+    Missing,
+    Archived,
+}
+
+impl Group {
+    pub fn key(self) -> &'static str {
+        match self {
+            Group::Older => "older",
+            Group::Missing => "missing",
+            Group::Archived => "archived",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dot {
+    Input,
+    Error,
+    Running,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Note {
+    Loading,
+    NoChildren,
+    NoMatches,
+    NoProjects,
+    NoThreads,
+    Missing,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Row {
+    Heading {
+        heading: Heading,
+        count: usize,
+    },
+    Project {
+        path: String,
+        /// `None` for the "Other" group, which has no folder.
+        name: Option<String>,
+        suffix: Option<String>,
+        exists: bool,
+        pinned: bool,
+        hidden: bool,
+        count: usize,
+        archivable: usize,
+        collapsed: bool,
+        attention: Option<Dot>,
+    },
+    Thread {
+        id: String,
+        in_project: bool,
+        /// Folder or branch shown beside the title.
+        context: Option<String>,
+        children_open: bool,
+        /// Set for a linked child listed under its parent.
+        parent: Option<String>,
+    },
+    More {
+        path: String,
+        hidden: usize,
+        remote: usize,
+        expanded: bool,
+        flat: bool,
+    },
+    Section {
+        group: Group,
+        count: usize,
+        open: bool,
+    },
+    Automated {
+        group: String,
+        count: usize,
+        open: bool,
+    },
+    Note {
+        note: Note,
+        in_project: bool,
+        nested: bool,
+    },
+    LoadAll,
+}
+
+/// What the sidebar itself keeps: expanded "show more" lists and open child lists.
+#[derive(Debug, Clone, Default)]
+pub struct ViewState {
+    pub expanded_more: HashSet<String>,
+    pub children_open: HashSet<String>,
+    pub children_loading: HashSet<String>,
+}
+
+struct Entry<'a> {
+    project: &'a Project,
+    key: String,
+    list: Vec<&'a ThreadSummary>,
+    latest: i64,
+    manual: bool,
+    sticky: bool,
+    contains_active: bool,
+}
+
+fn by_pin_then_recent(a: &&ThreadSummary, b: &&ThreadSummary) -> std::cmp::Ordering {
+    b.pinned
+        .cmp(&a.pinned)
+        .then_with(|| b.updated_at.cmp(&a.updated_at))
+        .then_with(|| a.id.cmp(&b.id))
+}
+
+struct Builder<'a> {
+    store: &'a Store,
+    view: &'a ViewState,
+    rows: Vec<Row>,
+    active: Option<&'a str>,
+    /// Folder key of a worktree to its main project's key and branch label.
+    worktree_parent: HashMap<String, (String, String)>,
+    loaded: HashMap<String, usize>,
+    children: HashMap<&'a str, Vec<&'a ThreadSummary>>,
+}
+
+impl<'a> Builder<'a> {
+    fn open_group(&self, key: &str, default: bool) -> bool {
+        self.store
+            .ui
+            .sidebar_groups_open
+            .get(key)
+            .copied()
+            .unwrap_or(default)
+    }
+
+    fn thread(&mut self, thread: &ThreadSummary, in_project: bool, context: Option<String>) {
+        let open = thread.child_count > 0 && self.view.children_open.contains(&thread.id);
+        self.rows.push(Row::Thread {
+            id: thread.id.clone(),
+            in_project,
+            context,
+            children_open: open,
+            parent: None,
+        });
+        if !open {
+            return;
+        }
+        match self.children.get(thread.id.as_str()) {
+            Some(children) => {
+                for child in children {
+                    self.rows.push(Row::Thread {
+                        id: child.id.clone(),
+                        in_project,
+                        context: None,
+                        children_open: false,
+                        parent: Some(thread.id.clone()),
+                    });
+                }
+            }
+            None => self.rows.push(Row::Note {
+                note: if self.view.children_loading.contains(&thread.id) {
+                    Note::Loading
+                } else {
+                    Note::NoChildren
+                },
+                in_project,
+                nested: true,
+            }),
+        }
+    }
+
+    fn folder_label(&self, thread: &ThreadSummary) -> Option<String> {
+        let cwd = thread.cwd.as_deref().unwrap_or_default();
+        if is_quick_chat_folder(cwd, &self.store.projects, self.store.app.as_ref()) {
+            return Some(self.store.tr("sidebar.quickChats").to_owned());
+        }
+        Some(basename(cwd))
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+    }
+}
+
+/// The rows of the sidebar, in order. `now` decides which folders count as older.
+pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
+    let filters = &store.filters;
+    let scope = store.ui.sidebar_scope;
+    let scoped = scope == SidebarScope::Verre;
+    let filtering = !filters.agent_ids.is_empty() || !filters.sources.is_empty();
+    let projects = &store.projects;
+    let app = store.app.as_ref();
+    let active = store.route.thread();
+
+    let mut all: Vec<&ThreadSummary> = store
+        .threads
+        .values()
+        .filter(|thread| thread.parent.is_none())
+        .collect();
+    all.sort_by(|a, b| {
+        b.updated_at
+            .cmp(&a.updated_at)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+
+    let base_matches = |thread: &ThreadSummary| {
+        (scope == SidebarScope::All || thread.source == ThreadSource::Verre)
+            && (filters.agent_ids.is_empty() || filters.agent_ids.contains(&thread.agent_id))
+            && (filters.sources.is_empty() || filters.sources.contains(&thread.source))
+            && (!thread.internal
+                || filters.show_internal
+                || filters.sources.contains(&ThreadSource::Exec))
+            && (!thread_state::is_catalog_stub(thread) || filters.show_internal)
+            && !store.agent_disabled(&thread.agent_id)
+    };
+    let matches = |thread: &ThreadSummary| {
+        base_matches(thread) && (filters.show_archived || !thread.archived)
+    };
+
+    let known: HashMap<String, &Project> = projects
+        .iter()
+        .map(|project| (path_key(&project.path), project))
+        .collect();
+    let mut worktree_parent: HashMap<String, (String, String)> = HashMap::new();
+    let mut worktree_paths: Vec<&String> = store.worktrees.keys().collect();
+    worktree_paths.sort();
+    for cwd in worktree_paths {
+        let info = &store.worktrees[cwd];
+        let Some(main_root) = info.main_root.as_deref().filter(|_| info.is_repo) else {
+            continue;
+        };
+        let main_key = path_key(main_root);
+        let Some(main) = known.get(&main_key) else {
+            continue;
+        };
+        let joins = |key: &str| {
+            let project = known.get(key);
+            !project.is_some_and(|p| p.pinned) && project.is_some_and(|p| p.hidden) == main.hidden
+        };
+        for worktree in &info.worktrees {
+            let key = path_key(&worktree.path);
+            if key == main_key || !joins(&key) {
+                continue;
+            }
+            let label = worktree
+                .branch
+                .clone()
+                .unwrap_or_else(|| basename(&worktree.path).to_owned());
+            worktree_parent.insert(key, (main_key.clone(), label));
+        }
+        let own = path_key(cwd);
+        if own != main_key && !worktree_parent.contains_key(&own) && joins(&own) {
+            let label = info
+                .worktrees
+                .iter()
+                .find(|worktree| path_key(&worktree.path) == own)
+                .and_then(|worktree| worktree.branch.clone())
+                .unwrap_or_else(|| basename(cwd).to_owned());
+            worktree_parent.insert(own, (main_key.clone(), label));
+        }
+    }
+    let main_key = |thread: &ThreadSummary| {
+        let key = path_key(thread.cwd.as_deref().unwrap_or_default());
+        worktree_parent
+            .get(&key)
+            .map_or(key.clone(), |(main, _)| main.clone())
+    };
+
+    let mut loaded: HashMap<String, usize> = HashMap::new();
+    let mut by_project: HashMap<String, Vec<&ThreadSummary>> = HashMap::new();
+    let mut project_order: Vec<String> = Vec::new();
+    for thread in &all {
+        let raw = path_key(thread.cwd.as_deref().unwrap_or_default());
+        *loaded.entry(raw).or_default() += 1;
+        if !matches(thread) {
+            continue;
+        }
+        let key = main_key(thread);
+        let list = by_project.entry(key.clone()).or_default();
+        if list.is_empty() {
+            project_order.push(key);
+        }
+        list.push(thread);
+    }
+    for list in by_project.values_mut() {
+        list.sort_by(by_pin_then_recent);
+    }
+
+    let hidden_paths = store.hidden_project_keys();
+    let quick_key = |key: &str| is_quick_chat_folder(key, projects, app);
+    let visible_path = |key: &str| filters.show_hidden || !hidden_paths.contains(key);
+
+    let mut attention: Vec<&ThreadSummary> = all
+        .iter()
+        .copied()
+        .filter(|thread| is_active_root(thread, filters, &store.unread))
+        .collect();
+    attention.sort_by(|a, b| compare_active(a, b).then_with(|| a.id.cmp(&b.id)));
+    let attention_ids: HashSet<&str> = attention.iter().map(|t| t.id.as_str()).collect();
+    let pinned: Vec<&ThreadSummary> = all
+        .iter()
+        .copied()
+        .filter(|thread| {
+            thread.pinned
+                && !thread.archived
+                && !attention_ids.contains(thread.id.as_str())
+                && matches(thread)
+                && visible_path(&main_key(thread))
+        })
+        .collect();
+    let archived: Vec<&ThreadSummary> = if filters.show_archived {
+        Vec::new()
+    } else {
+        all.iter()
+            .copied()
+            .filter(|thread| {
+                thread.archived && base_matches(thread) && visible_path(&main_key(thread))
+            })
+            .collect()
+    };
+
+    let mut quick: Vec<&ThreadSummary> = project_order
+        .iter()
+        .filter(|key| quick_key(key) && visible_path(key))
+        .flat_map(|key| by_project[key].iter().copied())
+        .collect();
+    quick.sort_by(by_pin_then_recent);
+
+    let shown: Vec<&Project> = projects
+        .iter()
+        .filter(|project| {
+            let key = path_key(&project.path);
+            (filters.show_hidden || !project.hidden)
+                && !worktree_parent.contains_key(&key)
+                && !quick_key(&key)
+                && (scope == SidebarScope::All
+                    || project.pinned
+                    || project.thread_count == 0
+                    || by_project.contains_key(&key))
+        })
+        .collect();
+    let mut other: Vec<&ThreadSummary> = project_order
+        .iter()
+        .filter(|key| {
+            !known.contains_key(*key) && !worktree_parent.contains_key(*key) && !quick_key(key)
+        })
+        .flat_map(|key| by_project[key].iter().copied())
+        .collect();
+    other.sort_by(by_pin_then_recent);
+
+    let mut names: HashMap<String, usize> = HashMap::new();
+    for project in &shown {
+        *names.entry(project.name.to_lowercase()).or_default() += 1;
+    }
+    let suffixes: HashMap<&str, String> = shown
+        .iter()
+        .filter(|project| names[&project.name.to_lowercase()] > 1)
+        .map(|project| {
+            let parts: Vec<&str> = project
+                .path
+                .split(['\\', '/'])
+                .filter(|part| !part.is_empty())
+                .collect();
+            let parent = parts.len().checked_sub(2).map_or("", |at| parts[at]);
+            (project.path.as_str(), parent.to_owned())
+        })
+        .collect();
+
+    let active_thread = active.and_then(|id| {
+        store
+            .threads
+            .get(id)
+            .or_else(|| store.open.get(id).map(|o| &o.summary))
+    });
+    let active_key = active_thread.map(main_key).filter(|key| !key.is_empty());
+    let activity_days = i64::from(store.ui.sidebar_activity_days);
+    let cutoff = (activity_days != 0).then(|| now / 60_000 * 60_000 - activity_days * DAY);
+
+    let (mut workspaces, mut older, mut missing) = (Vec::new(), Vec::new(), Vec::new());
+    for project in shown {
+        let key = path_key(&project.path);
+        let list = by_project.get(&key).cloned().unwrap_or_default();
+        let newest = list.iter().map(|t| t.updated_at).max();
+        let latest = newest.or(if project.thread_count == 0 {
+            project.last_activity_at
+        } else {
+            project.last_root_activity_at
+        });
+        let busy = list
+            .iter()
+            .any(|t| thread_state::needs_attention(t) || store.unread.contains_key(&t.id));
+        let contains_active = active_key.as_deref() == Some(key.as_str())
+            || list.iter().any(|t| Some(t.id.as_str()) == active);
+        let manual = project.pinned || (project.thread_count == 0 && !scoped);
+        let entry = Entry {
+            project,
+            key,
+            latest: latest.unwrap_or(0),
+            manual,
+            sticky: project.pinned || busy || contains_active,
+            contains_active,
+            list,
+        };
+        if entry.sticky {
+            workspaces.push(entry);
+        } else if !project.exists || is_scratch_or_temp(&project.path) {
+            if !entry.list.is_empty() {
+                missing.push(entry);
+            }
+        } else if (!entry.list.is_empty() || manual)
+            && cutoff.is_none_or(|cutoff| latest.is_none_or(|latest| latest >= cutoff))
+        {
+            workspaces.push(entry);
+        } else {
+            older.push(entry);
+        }
+    }
+    workspaces.sort_by(|a, b| {
+        b.project
+            .pinned
+            .cmp(&a.project.pinned)
+            .then_with(|| b.latest.cmp(&a.latest))
+    });
+    older.sort_by_key(|entry| std::cmp::Reverse(entry.latest));
+    missing.sort_by_key(|entry| std::cmp::Reverse(entry.latest));
+
+    let mut children: HashMap<&str, Vec<&ThreadSummary>> = HashMap::new();
+    for thread in store.threads.values() {
+        if let Some(parent) = &thread.parent {
+            if view.children_open.contains(&parent.thread_id) {
+                children
+                    .entry(parent.thread_id.as_str())
+                    .or_default()
+                    .push(thread);
+            }
+        }
+    }
+    for list in children.values_mut() {
+        list.sort_by_key(|thread| std::cmp::Reverse(thread.updated_at));
+    }
+
+    let mut builder = Builder {
+        store,
+        view,
+        rows: Vec::new(),
+        active,
+        worktree_parent,
+        loaded,
+        children,
+    };
+
+    for (heading, list) in [(Heading::Active, &attention), (Heading::Pinned, &pinned)] {
+        if list.is_empty() {
+            continue;
+        }
+        builder.rows.push(Row::Heading {
+            heading,
+            count: list.len(),
+        });
+        for thread in list {
+            let context = builder.folder_label(thread);
+            builder.thread(thread, false, context);
+        }
+    }
+
+    let quick_section = |builder: &mut Builder| {
+        if quick.is_empty() {
+            return;
+        }
+        builder.rows.push(Row::Heading {
+            heading: Heading::Quick,
+            count: quick.len(),
+        });
+        let expanded = builder.view.expanded_more.contains(QUICK_KEY);
+        let active_at = quick
+            .iter()
+            .position(|t| Some(t.id.as_str()) == builder.active);
+        let limit = if expanded {
+            quick.len()
+        } else {
+            PAGE.max(active_at.map_or(0, |at| at + 1))
+        };
+        for thread in quick.iter().take(limit) {
+            builder.thread(thread, false, None);
+        }
+        let hidden = quick.len().saturating_sub(limit);
+        if hidden > 0 || expanded {
+            builder.rows.push(Row::More {
+                path: QUICK_KEY.into(),
+                hidden,
+                remote: 0,
+                expanded,
+                flat: true,
+            });
+        }
+    };
+
+    let projects_section = |builder: &mut Builder| {
+        builder.rows.push(Row::Heading {
+            heading: Heading::Projects,
+            count: 0,
+        });
+        let start = builder.rows.len();
+        let remote_for = |builder: &Builder, entry: &Entry| -> usize {
+            if filtering
+                || scoped
+                || entry.key.is_empty()
+                || builder.store.project_cursors.get(&entry.project.path) == Some(&None)
+            {
+                return 0;
+            }
+            let total = if filters.show_internal {
+                entry.project.thread_count
+            } else {
+                entry.project.root_thread_count
+            } as usize;
+            total.saturating_sub(builder.loaded.get(&entry.key).copied().unwrap_or(0))
+        };
+        // A folder from history whose threads are all filtered out would be an empty row.
+        let listed = |builder: &Builder, entry: &Entry| {
+            if filtering {
+                !entry.list.is_empty() || entry.contains_active
+            } else {
+                !entry.list.is_empty()
+                    || entry.manual
+                    || entry.sticky
+                    || remote_for(builder, entry) > 0
+            }
+        };
+        let rule_expanded = |entry: &Entry| {
+            entry.project.pinned
+                || entry.contains_active
+                || entry.list.iter().any(|t| {
+                    matches!(
+                        t.status,
+                        ThreadStatus::Running | ThreadStatus::AwaitingInput
+                    )
+                })
+        };
+        let add = |builder: &mut Builder,
+                   entry: &Entry,
+                   default: bool,
+                   suffix: Option<String>,
+                   name: Option<String>| {
+            let project = entry.project;
+            let list = &entry.list;
+            let remote = remote_for(builder, entry);
+            let explicit = &builder.store.ui.project_expanded;
+            let collapsed = !explicit
+                .get(&project.path)
+                .or_else(|| explicit.get(&path_key(&project.path)))
+                .copied()
+                .unwrap_or(default);
+            let attention = if !collapsed {
+                None
+            } else if list
+                .iter()
+                .any(|t| thread_state::attention(t) == Some(Attention::Input))
+            {
+                Some(Dot::Input)
+            } else if list.iter().any(|t| thread_state::has_unseen_failure(t)) {
+                Some(Dot::Error)
+            } else if list.iter().any(|t| {
+                t.status == ThreadStatus::Running || builder.store.unread.contains_key(&t.id)
+            }) {
+                Some(Dot::Running)
+            } else {
+                None
+            };
+            let archivable = list
+                .iter()
+                .filter(|t| {
+                    path_key(t.cwd.as_deref().unwrap_or_default()) == entry.key
+                        && !t.live
+                        && matches!(t.status, ThreadStatus::Idle | ThreadStatus::Error)
+                        && !t.archived
+                        && !t.pinned
+                        && !t.open_question
+                        && !t.internal
+                })
+                .count();
+            builder.rows.push(Row::Project {
+                path: project.path.clone(),
+                name,
+                suffix,
+                exists: project.exists,
+                pinned: project.pinned,
+                hidden: project.hidden,
+                count: list.len(),
+                archivable,
+                collapsed,
+                attention,
+            });
+            if collapsed {
+                return;
+            }
+            let automated: Vec<&ThreadSummary> = if filters.show_internal {
+                list.iter().copied().filter(|t| t.internal).collect()
+            } else {
+                Vec::new()
+            };
+            let normal: Vec<&ThreadSummary> = if automated.is_empty() {
+                list.clone()
+            } else {
+                list.iter().copied().filter(|t| !t.internal).collect()
+            };
+            if list.is_empty() {
+                if remote > 0 {
+                    builder.rows.push(Row::More {
+                        path: project.path.clone(),
+                        hidden: 0,
+                        remote,
+                        expanded: true,
+                        flat: false,
+                    });
+                } else {
+                    builder.rows.push(Row::Note {
+                        note: if project.exists {
+                            Note::NoThreads
+                        } else {
+                            Note::Missing
+                        },
+                        in_project: true,
+                        nested: false,
+                    });
+                }
+                return;
+            }
+            let expanded = builder.view.expanded_more.contains(&project.path);
+            let active_parent = builder
+                .active
+                .and_then(|id| builder.store.threads.get(id))
+                .and_then(|t| t.parent.as_ref())
+                .map(|p| p.thread_id.as_str());
+            let active_at = normal.iter().position(|t| {
+                Some(t.id.as_str()) == builder.active || Some(t.id.as_str()) == active_parent
+            });
+            let limit = if expanded {
+                normal.len()
+            } else {
+                PAGE.max(active_at.map_or(0, |at| at + 1))
+            };
+            for thread in normal.iter().take(limit) {
+                let key = path_key(thread.cwd.as_deref().unwrap_or_default());
+                let branch = builder
+                    .worktree_parent
+                    .get(&key)
+                    .map(|(_, label)| label.clone());
+                builder.thread(thread, true, branch);
+            }
+            let hidden = normal.len().saturating_sub(limit);
+            if hidden > 0 || remote > 0 || expanded {
+                builder.rows.push(Row::More {
+                    path: project.path.clone(),
+                    hidden,
+                    remote,
+                    expanded,
+                    flat: false,
+                });
+            }
+            if !automated.is_empty() {
+                let group = format!("auto:{}", project.path);
+                let open = builder.open_group(
+                    &group,
+                    automated
+                        .iter()
+                        .any(|t| Some(t.id.as_str()) == builder.active),
+                );
+                builder.rows.push(Row::Automated {
+                    group,
+                    count: automated.len(),
+                    open,
+                });
+                if open {
+                    for thread in automated {
+                        builder.thread(thread, true, None);
+                    }
+                }
+            }
+        };
+        let entries: Vec<&Entry> = workspaces
+            .iter()
+            .filter(|entry| listed(builder, entry))
+            .collect();
+        let fallback = if entries.iter().any(|entry| rule_expanded(entry)) {
+            None
+        } else {
+            entries.first().map(|entry| entry.key.clone())
+        };
+        for entry in entries {
+            let default = rule_expanded(entry) || fallback.as_deref() == Some(entry.key.as_str());
+            let suffix = suffixes.get(entry.project.path.as_str()).cloned();
+            add(
+                builder,
+                entry,
+                default,
+                suffix,
+                Some(entry.project.name.clone()),
+            );
+        }
+        let other_project = Project {
+            path: String::new(),
+            name: String::new(),
+            exists: true,
+            pinned: false,
+            hidden: false,
+            added: false,
+            thread_count: 0,
+            last_activity_at: None,
+            root_thread_count: 0,
+            last_root_activity_at: None,
+        };
+        let other_entry = (!other.is_empty()).then(|| Entry {
+            project: &other_project,
+            key: String::new(),
+            list: other.clone(),
+            latest: other[0].updated_at,
+            manual: false,
+            sticky: false,
+            contains_active: false,
+        });
+        for (group, list, extra) in [
+            (Group::Older, &older, None),
+            (Group::Missing, &missing, other_entry.as_ref()),
+        ] {
+            let mut entries: Vec<&Entry> =
+                list.iter().filter(|entry| listed(builder, entry)).collect();
+            let has_extra = extra.is_some();
+            entries.extend(extra);
+            if entries.is_empty() {
+                continue;
+            }
+            let open = builder.open_group(group.key(), false);
+            builder.rows.push(Row::Section {
+                group,
+                count: entries.len(),
+                open,
+            });
+            if !open {
+                continue;
+            }
+            let last = entries.len() - 1;
+            for (at, entry) in entries.into_iter().enumerate() {
+                if has_extra && at == last {
+                    add(builder, entry, false, None, None);
+                } else {
+                    let suffix = suffixes.get(entry.project.path.as_str()).cloned();
+                    add(
+                        builder,
+                        entry,
+                        false,
+                        suffix,
+                        Some(entry.project.name.clone()),
+                    );
+                }
+            }
+        }
+        if builder.rows.len() == start && builder.store.threads_loaded {
+            builder.rows.push(Row::Note {
+                note: if filtering || scoped {
+                    Note::NoMatches
+                } else {
+                    Note::NoProjects
+                },
+                in_project: false,
+                nested: false,
+            });
+        }
+    };
+
+    if store.ui.sidebar_order == SidebarOrder::QuickChats {
+        quick_section(&mut builder);
+        projects_section(&mut builder);
+    } else {
+        projects_section(&mut builder);
+        quick_section(&mut builder);
+    }
+
+    if !archived.is_empty() {
+        let open = builder.open_group(
+            Group::Archived.key(),
+            archived.iter().any(|t| Some(t.id.as_str()) == active),
+        );
+        builder.rows.push(Row::Section {
+            group: Group::Archived,
+            count: archived.len(),
+            open,
+        });
+        if open {
+            let expanded = view.expanded_more.contains(ARCHIVED_KEY);
+            let active_at = archived.iter().position(|t| Some(t.id.as_str()) == active);
+            let limit = if expanded {
+                archived.len()
+            } else {
+                (PAGE * 2).max(active_at.map_or(0, |at| at + 1))
+            };
+            for thread in archived.iter().take(limit) {
+                let context = builder.folder_label(thread);
+                builder.thread(thread, false, context);
+            }
+            let hidden = archived.len().saturating_sub(limit);
+            if hidden > 0 || expanded {
+                builder.rows.push(Row::More {
+                    path: ARCHIVED_KEY.into(),
+                    hidden,
+                    remote: 0,
+                    expanded,
+                    flat: true,
+                });
+            }
+        }
+    }
+    if store.threads_cursor.is_some() {
+        builder.rows.push(Row::LoadAll);
+    }
+    builder.rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{store::Init, thread_state::tests::summary};
+
+    fn project(path: &str) -> Project {
+        Project {
+            path: path.into(),
+            name: basename(path).into(),
+            exists: true,
+            pinned: false,
+            hidden: false,
+            added: false,
+            thread_count: 1,
+            last_activity_at: Some(0),
+            root_thread_count: 1,
+            last_root_activity_at: Some(0),
+        }
+    }
+
+    #[test]
+    fn knows_quick_chat_and_scratch_folders() {
+        for path in [
+            r"C:\Users\me\Documents\Codex\2026-01-02\x",
+            "/home/me/.codex/worktrees/abc",
+            r"C:\Users\me\AppData\Roaming\Claude\scratch-workspaces\a",
+            "/x/Claude-Data/p/scratch-workspaces/a",
+            r"D:\me\.verre\scratch",
+            "",
+        ] {
+            assert!(quick_chat_path(path, None), "{path}");
+        }
+        assert!(!quick_chat_path("/home/me/code", None));
+        assert!(is_scratch_or_temp(r"D:\p\.orchestra\wt"));
+        assert!(is_scratch_or_temp("/tmp/x"));
+        assert!(is_scratch_or_temp("/a/scratch-1"));
+        assert!(!is_scratch_or_temp("/a/template"));
+    }
+
+    #[test]
+    fn groups_attention_projects_quick_chats_and_archived() {
+        let mut store = Store::new(Init {
+            visible: true,
+            now: 100 * DAY,
+            ..Init::default()
+        });
+        store.projects = vec![project("/code/a"), project("/code/b")];
+        store.threads_loaded = true;
+        let mut add = |id: &str, cwd: &str, edit: fn(&mut ThreadSummary)| {
+            let mut thread = summary(id);
+            thread.cwd = Some(cwd.into());
+            thread.updated_at = 100 * DAY;
+            edit(&mut thread);
+            store.threads.insert(thread.id.clone(), thread);
+        };
+        add("waiting", "/code/a", |t| {
+            t.status = ThreadStatus::AwaitingInput
+        });
+        add("plain", "/code/a", |_| {});
+        add("old", "/code/b", |t| t.updated_at = 1);
+        add("quick", "", |_| {});
+        add("gone", "/code/a", |t| t.archived = true);
+        let rows = rows(&store, &ViewState::default(), 100 * DAY);
+        let shape: Vec<String> = rows
+            .iter()
+            .map(|row| match row {
+                Row::Heading { heading, .. } => format!("# {heading:?}"),
+                Row::Project {
+                    path, collapsed, ..
+                } => format!("p {path} {collapsed}"),
+                Row::Thread { id, .. } => format!("t {id}"),
+                Row::Section { group, open, .. } => format!("s {group:?} {open}"),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                "# Active",
+                "t waiting",
+                "# Projects",
+                "p /code/a false",
+                "t plain",
+                "t waiting",
+                "s Older false",
+                "# Quick",
+                "t quick",
+                "s Archived false",
+            ]
+        );
+    }
+}
