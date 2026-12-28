@@ -86,6 +86,11 @@ impl Restore {
         if let Some(position) = self.position {
             platform::move_to(window, position);
         }
+        // GPUI creates the window with the maximized style but shows it at its restored size.
+        // Asked before the first show, hidden or not, it opens maximized.
+        if cfg!(windows) && matches!(self.bounds, WindowBounds::Maximized(_)) {
+            window.zoom_window();
+        }
     }
 }
 
