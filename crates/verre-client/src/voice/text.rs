@@ -1,5 +1,17 @@
 //! Joining transcripts, placing them in a draft and naming context terms.
 
+/// A model or download size: KB under a megabyte, GB from 1000 MB.
+pub fn size_label(bytes: u64) -> String {
+    let mb = bytes as f64 / (1024.0 * 1024.0);
+    if bytes > 0 && bytes < 1024 * 1024 {
+        format!("{} KB", (bytes as f64 / 1024.0).round().max(1.0))
+    } else if mb >= 1000.0 {
+        format!("{:.1} GB", mb / 1024.0)
+    } else {
+        format!("{} MB", mb.round().max(1.0))
+    }
+}
+
 /// Short, already visible names that bias recognition: the project folder and the agent.
 pub fn context_terms(cwd: Option<&str>, agent_name: Option<&str>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -253,6 +265,14 @@ mod tests {
         for (left, right, overlapped, joined) in cases {
             assert_eq!(stitch_transcript(left, right, overlapped), joined);
         }
+    }
+
+    #[test]
+    fn labels_sizes_as_the_web_does() {
+        assert_eq!(size_label(0), "1 MB");
+        assert_eq!(size_label(1536), "2 KB");
+        assert_eq!(size_label(1000 << 20), "1.0 GB");
+        assert_eq!(size_label(999 << 20), "999 MB");
     }
 
     #[test]

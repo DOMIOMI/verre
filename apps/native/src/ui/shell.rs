@@ -33,6 +33,7 @@ use super::{
     thread::ThreadView,
     timeline::TimelineView,
     timeline_scroll::{self, Touched},
+    voice::VoiceControl,
     widgets::{self, dp},
 };
 use crate::{
@@ -184,6 +185,9 @@ impl Shell {
                 if window.is_window_active() {
                     this.act(cx, |store| store.seen());
                 } else {
+                    if let Some(voice) = this.voice(cx) {
+                        voice.update(cx, |voice, cx| voice.blur(window, cx));
+                    }
                     this.act(cx, |store| store.flush());
                 }
             }),
@@ -589,7 +593,38 @@ impl Shell {
 
     /// Modified shortcuts run before text fields see the key, as a web page's handler overrides
     /// the field's own.
+    /// The microphone of the message box on screen.
+    fn voice(&self, cx: &App) -> Option<Entity<VoiceControl>> {
+        match &self.main {
+            Main::Thread(view) => view.read(cx).voice(cx),
+            Main::New(view) => view.read(cx).voice(cx),
+            _ => None,
+        }
+    }
+
+    /// Escape and the hold shortcut of voice input come before everything else.
+    fn voice_key(&mut self, press: &Press, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(voice) = self.voice(cx) else {
+            return false;
+        };
+        let quiet = !window.has_active_dialog(cx);
+        if press.is_bare() && !press.shift && press.key == "escape" && quiet {
+            return voice.update(cx, |voice, cx| voice.escape(window, cx));
+        }
+        if !voice.read(cx).is_shortcut(press, cx) {
+            return false;
+        }
+        // Never typed into the box, even while something covers it.
+        if quiet && self.palette.is_none() && self.popup.is_none() && self.lightbox.is_none() {
+            voice.update(cx, |voice, cx| voice.shortcut_down(window, cx));
+        }
+        true
+    }
+
     fn intercept(&mut self, press: &Press, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.voice_key(press, window, cx) {
+            return true;
+        }
         // Tab goes into the quote bar first, before the focus ring would move past it.
         if press.is_bare()
             && !press.shift
@@ -1243,6 +1278,21 @@ impl Render for Shell {
                 }),
             )
             .on_key_down(cx.listener(Self::key_down))
+            // A held voice shortcut ends when any of its keys comes up.
+            .capture_key_up(cx.listener(|this, event: &KeyUpEvent, window, cx| {
+                if let Some(voice) = this.voice(cx) {
+                    let key = keys::press(&event.keystroke).key;
+                    voice.update(cx, |voice, cx| voice.key_up(&key, window, cx));
+                }
+            }))
+            .on_modifiers_changed(
+                cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {
+                    if let Some(voice) = this.voice(cx) {
+                        let held = keys::held(&event.modifiers);
+                        voice.update(cx, |voice, cx| voice.modifiers(&held, window, cx));
+                    }
+                }),
+            )
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|this, _, window, cx| {

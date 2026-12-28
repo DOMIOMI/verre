@@ -3,6 +3,7 @@
 
 pub mod chime;
 pub mod clipboard;
+pub mod microphone;
 mod taskbar;
 mod tray;
 mod window;

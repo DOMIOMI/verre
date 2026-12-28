@@ -1,47 +1,55 @@
 {
   "en": {
+    "native.noMicrophone": "No microphone was found.",
     "native.openVerre": "Open Verre",
     "native.quit": "Quit",
     "native.quitBody": "Sessions or background processes are still running. Quitting stops them.",
     "native.startFailed": "Verre could not start"
   },
   "zh": {
+    "native.noMicrophone": "没有找到麦克风。",
     "native.openVerre": "打开 Verre",
     "native.quit": "退出",
     "native.quitBody": "还有会话或后台进程在运行，退出会停止它们。",
     "native.startFailed": "Verre 无法启动"
   },
   "zh-Hant": {
+    "native.noMicrophone": "找不到麥克風。",
     "native.openVerre": "開啟 Verre",
     "native.quit": "結束",
     "native.quitBody": "仍有工作階段或背景程序在執行，結束會停止它們。",
     "native.startFailed": "Verre 無法啟動"
   },
   "ja": {
+    "native.noMicrophone": "マイクが見つかりません。",
     "native.openVerre": "Verre を開く",
     "native.quit": "終了",
     "native.quitBody": "セッションまたはバックグラウンドプロセスがまだ実行中です。終了すると停止します。",
     "native.startFailed": "Verre を起動できませんでした"
   },
   "ko": {
+    "native.noMicrophone": "마이크를 찾을 수 없습니다.",
     "native.openVerre": "Verre 열기",
     "native.quit": "종료",
     "native.quitBody": "세션이나 백그라운드 프로세스가 아직 실행 중입니다. 종료하면 중지됩니다.",
     "native.startFailed": "Verre를 시작할 수 없습니다"
   },
   "es": {
+    "native.noMicrophone": "No se encontró ningún micrófono.",
     "native.openVerre": "Abrir Verre",
     "native.quit": "Salir",
     "native.quitBody": "Todavía hay sesiones o procesos en segundo plano en ejecución. Al salir se detendrán.",
     "native.startFailed": "Verre no pudo iniciarse"
   },
   "de": {
+    "native.noMicrophone": "Kein Mikrofon gefunden.",
     "native.openVerre": "Verre öffnen",
     "native.quit": "Beenden",
     "native.quitBody": "Sitzungen oder Hintergrundprozesse laufen noch. Beim Beenden werden sie gestoppt.",
     "native.startFailed": "Verre konnte nicht gestartet werden"
   },
   "fr": {
+    "native.noMicrophone": "Aucun microphone trouvé.",
     "native.openVerre": "Ouvrir Verre",
     "native.quit": "Quitter",
     "native.quitBody": "Des sessions ou des processus en arrière-plan sont encore en cours. Quitter les arrête.",

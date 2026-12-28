@@ -24,7 +24,9 @@ use super::{
     project_menu::ProjectMenu,
     rows,
     sign_in::{self, SignIn},
-    usage, widgets,
+    usage,
+    voice::VoiceControl,
+    widgets,
 };
 use crate::{model::Model, theme};
 
@@ -117,6 +119,10 @@ impl NewThreadView {
             // Another folder's draft is shown; typing goes on in it.
             self.focus_composer(window, cx);
         }
+    }
+
+    pub fn voice(&self, cx: &App) -> Option<Entity<VoiceControl>> {
+        self.composer.read(cx).voice()
     }
 
     pub fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {

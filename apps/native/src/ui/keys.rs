@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{App, Global, Keystroke, Window};
+use gpui_kit::{App, Global, Keystroke, Modifiers, Window};
 use verre_client::keyboard::{self, Command, Press};
 
 use crate::model::Model;
@@ -59,6 +59,26 @@ pub fn press(keystroke: &Keystroke) -> Press {
         key: if typed { String::new() } else { key.to_owned() },
     }
 }
+/// The modifiers held, in a shortcut's terms.
+pub fn held(modifiers: &Modifiers) -> Press {
+    let mac = cfg!(target_os = "macos");
+    Press {
+        primary: if mac {
+            modifiers.platform
+        } else {
+            modifiers.control
+        },
+        ctrl: if mac {
+            modifiers.control
+        } else {
+            modifiers.platform
+        },
+        alt: modifiers.alt,
+        shift: modifiers.shift,
+        key: String::new(),
+    }
+}
+
 /// The shortcut a command runs on, formatted for this platform; empty when turned off.
 pub fn label(model: &Model, command: Command) -> String {
     keyboard::format(

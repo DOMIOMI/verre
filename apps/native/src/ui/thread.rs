@@ -29,6 +29,7 @@ use super::{
     rows,
     sign_in::{self, SignIn, SignedIn},
     timeline::{TimelineEvent, TimelineView},
+    voice::VoiceControl,
     widgets,
 };
 use crate::{model::Model, theme};
@@ -381,6 +382,10 @@ impl ThreadView {
                 store.refresh_worktrees(&cwd);
             })
         });
+    }
+
+    pub fn voice(&self, cx: &App) -> Option<Entity<VoiceControl>> {
+        self.composer.read(cx).voice()
     }
 
     pub fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {

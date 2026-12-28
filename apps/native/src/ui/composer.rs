@@ -35,6 +35,7 @@ use verre_proto::{
     rpc::{AgentMentionsResult, FsFindResult},
 };
 
+use super::voice::{Typed, VoiceControl};
 use super::widgets::dp;
 use super::{
     lightbox,
@@ -146,6 +147,7 @@ pub struct Composer {
     /// The setting last chosen inside More options.
     more_picked: Option<String>,
     fit: Fit,
+    voice: Entity<VoiceControl>,
     _ticker: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -164,8 +166,12 @@ impl Composer {
                 .auto_grow(1, 12)
                 .placeholder(placeholder(model.read(cx), &spec))
         });
+        let voice = cx.new(|cx| VoiceControl::new(model.clone(), input.clone(), cx));
         let subscriptions =
             vec![
+                cx.subscribe_in(&voice, window, |this, _, _: &Typed, window, cx| {
+                    this.changed(window, cx)
+                }),
                 cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
                     match event {
                         InputEvent::Change => this.changed(window, cx),
@@ -214,6 +220,7 @@ impl Composer {
             more_open: false,
             more_picked: None,
             fit: Fit::default(),
+            voice,
             // Reset times and snapshot ages in the limit chips move on their own.
             _ticker: cx.spawn(async move |this, cx| {
                 loop {
@@ -228,7 +235,23 @@ impl Composer {
             _subscriptions: subscriptions,
         };
         this.sync(window, cx);
+        this.aim_voice(cx);
         this
+    }
+
+    /// The microphone of a box that can be typed in.
+    pub fn voice(&self) -> Option<Entity<VoiceControl>> {
+        (!self.spec.read_only).then(|| self.voice.clone())
+    }
+
+    fn aim_voice(&mut self, cx: &mut Context<Self>) {
+        let spec = &self.spec;
+        self.voice.update(cx, |voice, cx| {
+            voice.set_target(&spec.key, spec.cwd.as_deref(), &spec.agent_name, cx);
+            if spec.read_only {
+                voice.cancel(cx);
+            }
+        });
     }
 
     pub fn set_spec(&mut self, spec: Spec, window: &mut Window, cx: &mut Context<Self>) {
@@ -248,6 +271,7 @@ impl Composer {
             self.synced = "\u{0}".into();
             self.sync(window, cx);
         }
+        self.aim_voice(cx);
         cx.notify();
     }
 
@@ -1880,7 +1904,12 @@ impl Render for Composer {
             .min_w_0()
             .child(self.add_menu(cx))
             .child(slots);
-        let mut actions = div().flex().flex_none().items_center().gap(dp(6.));
+        let mut actions = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(dp(6.))
+            .children(self.voice());
         if sending && cancellable {
             actions = actions.child(
                 widgets::icon_button("take-back", "square", take_back).on_click(cx.listener(

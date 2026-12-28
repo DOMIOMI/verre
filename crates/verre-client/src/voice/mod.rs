@@ -6,4 +6,4 @@ mod text;
 
 pub use audio::{mono, AudioSegment, Recorder, Recording};
 pub use flow::{Act, Gesture, Phase, Polish, Session, Source};
-pub use text::{context_terms, insert_transcript, stitch_transcript, Inserted, Span};
+pub use text::{context_terms, insert_transcript, size_label, stitch_transcript, Inserted, Span};

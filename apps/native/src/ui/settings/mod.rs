@@ -8,6 +8,7 @@ mod keyboard;
 mod notifications;
 mod parts;
 mod storage;
+mod voice;
 
 use std::collections::HashMap;
 
@@ -50,6 +51,7 @@ pub struct SettingsView {
     keyboard: keyboard::State,
     agents: agents::State,
     storage: storage::State,
+    voice: voice::State,
     about: about::State,
     scroll: ScrollHandle,
     _observe: Subscription,
@@ -97,6 +99,7 @@ impl SettingsView {
             keyboard: Default::default(),
             agents: Default::default(),
             storage: Default::default(),
+            voice: Default::default(),
             about: Default::default(),
             scroll: ScrollHandle::new(),
             _observe: observe,
@@ -126,10 +129,12 @@ impl SettingsView {
         self.keyboard = Default::default();
         self.agents = Default::default();
         self.storage = Default::default();
+        self.voice = Default::default();
         self.about = Default::default();
         match self.section {
             SettingsSection::Agents => self.enter_agents(cx),
             SettingsSection::Storage => self.act(cx, |store| store.refresh_storage()),
+            SettingsSection::Voice => self.act(cx, |store| store.refresh_voice()),
             _ => {}
         }
         self.fields.clear();
@@ -217,7 +222,7 @@ impl SettingsView {
             "idle" => self.commit_idle(value, window, cx),
             "days" => self.commit_days(value, window, cx),
             "font-size" => self.commit_font_size(value, window, cx),
-            _ => {}
+            _ => self.commit_voice(key, value, window, cx),
         }
     }
 
@@ -282,6 +287,7 @@ impl SettingsView {
             SettingsSection::Keyboard => self.keyboard_page(cx),
             SettingsSection::Agents => self.agents_page(window, cx),
             SettingsSection::Storage => self.storage_page(cx),
+            SettingsSection::Voice => self.voice_page(window, cx),
             SettingsSection::About => self.about_page(window, cx),
             _ => div().into_any_element(),
         }
