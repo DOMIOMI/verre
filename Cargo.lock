@@ -10653,7 +10653,9 @@ dependencies = [
  "chrono",
  "cpal",
  "gpui-kit",
+ "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "png",
  "raw-window-handle",
  "serde",
@@ -10666,6 +10668,7 @@ dependencies = [
  "verre-client",
  "verre-core",
  "verre-proto",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
 

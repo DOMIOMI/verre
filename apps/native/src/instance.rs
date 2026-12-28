@@ -7,6 +7,20 @@ use std::{ffi::OsStr, sync::OnceLock};
 /// The installed program name, which the updater keeps.
 const INSTALLED_STEM: &str = "verre-desktop";
 
+/// The installed app's identifier, which its Start menu shortcut and bundle carry.
+pub const APP_ID: &str = "io.github.eveningstudy.verre";
+
+/// The identity and name notifications are shown under. All side-by-side copies share one, so
+/// they neither pose as the installed app nor leave a registration per run.
+pub fn identity() -> (&'static str, String) {
+    let id = if tag().is_none() {
+        APP_ID
+    } else {
+        "io.github.eveningstudy.verre.side-by-side"
+    };
+    (id, title("Verre"))
+}
+
 /// `None` for the installed app; otherwise what tells this copy apart.
 pub fn tag() -> Option<&'static str> {
     static TAG: OnceLock<Option<String>> = OnceLock::new();

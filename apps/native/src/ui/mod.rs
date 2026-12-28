@@ -23,11 +23,9 @@ use std::sync::Arc;
 use gpui_kit::*;
 use verre_client::{i18n, prefs};
 
-use crate::{backend::Backend, desktop, model::Model, placement, theme};
+use crate::{backend::Backend, desktop, instance, model::Model, placement, theme};
 
 pub use shell::ask_quit;
-
-const APP_ID: &str = "io.github.eveningstudy.verre";
 
 /// The window's frame: no system title bar on Windows and macOS, the system one on Linux.
 fn window_options(restore: &placement::Restore, show: bool) -> WindowOptions {
@@ -37,14 +35,14 @@ fn window_options(restore: &placement::Restore, show: bool) -> WindowOptions {
         show,
         focus: show,
         titlebar: Some(TitlebarOptions {
-            title: Some(crate::instance::title("Verre").into()),
+            title: Some(instance::title("Verre").into()),
             appears_transparent: !cfg!(target_os = "linux"),
             traffic_light_position: Some(point(px(16.), px(17.))),
         }),
         app_owns_titlebar_drag: cfg!(target_os = "macos"),
         window_decorations: cfg!(target_os = "linux").then_some(WindowDecorations::Server),
         window_min_size: Some(size(px(900.), px(600.))),
-        app_id: Some(APP_ID.into()),
+        app_id: Some(instance::APP_ID.into()),
         ..Default::default()
     }
 }
@@ -82,7 +80,8 @@ pub fn open_main_window(
         }
     })
     .detach();
-    desktop::install(model.clone(), cx);
+    // Before the window: notifications need the app's identity set first.
+    desktop::install(model.clone(), backend.core.clone(), cx);
     let restore = placement::restore(&backend.core, cx);
     let options = window_options(&restore, !autostart);
     let opened = gpui_kit::open_window(options, cx, move |window, cx| {

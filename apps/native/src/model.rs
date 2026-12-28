@@ -138,7 +138,8 @@ impl Model {
                 } => self.backend.read_attachment(attachment, reference),
                 Effect::FocusComposer(key) => cx.emit(ModelEvent::FocusComposer(key)),
                 Effect::Chime(kind, sound) => drop(desktop::chime::play(kind, sound)),
-                Effect::Badge(_) | Effect::SwitchHost { .. } => {}
+                Effect::Badge(badge) => desktop::set_badge(badge, cx),
+                Effect::SwitchHost { .. } => {}
             }
         }
         for request in requests {

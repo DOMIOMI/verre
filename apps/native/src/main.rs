@@ -6,6 +6,10 @@
 mod assets;
 mod autostart;
 mod backend;
+/// The WebView shell's drawing of the Windows taskbar badge, so both builds show the same one.
+#[cfg(any(windows, test))]
+#[path = "../../desktop/src-tauri/src/badge.rs"]
+mod badge_art;
 mod desktop;
 mod instance;
 mod model;
