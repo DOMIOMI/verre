@@ -6,7 +6,7 @@ listed behaved as the web does, as far as reading the code can tell.
 
 - `[x]` closed since the audit.
 - `[ ]` still missing or partial; the note says what is left.
-- "later" belongs to a separate task (math, diagrams and charts, cross-message selection, voice,
+- "later" belongs to a separate task (math, diagrams and charts, voice,
   remote hosts and pairing, updater).
 
 ## Chat rendering
@@ -125,8 +125,8 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] RENDER-241 done: nothing to release; the view closes on Escape, backdrop click or the close button.
 - [x] RENDER-245 done: running labels shine (2.2s, 30 steps); off when Windows animations are off; macOS and Linux do not read that setting.
 - [x] RENDER-P25 done: diff lines and counts are computed once per diff text.
-- [ ] RENDER-B01 later (selection across messages).
-- [ ] RENDER-B02 partial: a selection copies the text as shown; no HTML flavour.
+- [x] RENDER-B01 done: the app owns one selection over the loaded thread (see porting-notes.md, Conversation selection). Touch handles are not built.
+- [x] RENDER-B02 done: plain text laid out as the browser does; HTML too on Windows. Elsewhere the copy is plain text only.
 - [x] RENDER-B03 done: right click on selected text offers Copy; link and file menus take over on those.
 - [ ] RENDER-B23 partial: accessibility tree is what the kit provides.
 

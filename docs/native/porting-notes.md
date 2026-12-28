@@ -39,6 +39,31 @@ behaviour to reproduce, with web source lines.
 - Keep web behaviour exactly (order of items, defaults, confirmations, toasts, disabled states).
   A web bug may be fixed in native, but report it.
 
+## Conversation selection
+
+The list draws only the rows in view, so the app owns the selection; no view in the timeline
+uses GPUI's own (`TextView::selectable(false)`, no `SelectableText`).
+
+- `verre_client::selection` holds the model: a position is (timeline item, text in that item,
+  byte offset). Markdown offsets index the source as shown, which is what
+  `TextViewState::source_offset_for_point` reports. A copy is built from the items, so it needs
+  no rows. `Reader` lists a row's selectable texts and must follow what the timeline draws.
+- `ui/timeline_select.rs` registers each painted text, reads the pointer, scrolls at the edges,
+  paints the selection and writes the clipboard. A new selectable text needs a `Reader` entry and
+  a `Paint::markdown` or `Slot` around its view, under the same key.
+- Per frame it looks only at the rows in view and the two rows where the selection ends.
+
+Copied, in reading order: user message text (all of it, also when clipped), agent messages,
+thoughts and tool details that are open (text, command, output, diff lines, input and output
+data), and plan entries. Left out: folded groups and details, row labels, diff file headers,
+buttons, times, turn footers, notices, request cards and attachments. Output past 1000 lines is
+not drawn, so it is not copied either.
+
+The layout follows the browser: a line break between messages, a blank line after a paragraph or
+heading, one line per list item, table row and code line, tabs between table cells, no list
+markers, math as its source. On Windows the clipboard holds CRLF text and HTML.
+
+"Every loaded message" bounds Select All: older history that has not been read is not in it.
 ## Verifying
 
 ```powershell
