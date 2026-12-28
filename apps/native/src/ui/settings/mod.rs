@@ -1,11 +1,13 @@
 //! Settings: the section list beside one section, with the fields that keep their text.
 
+mod about;
 mod agents;
 mod appearance;
 mod general;
 mod keyboard;
 mod notifications;
 mod parts;
+mod storage;
 
 use std::collections::HashMap;
 
@@ -47,6 +49,8 @@ pub struct SettingsView {
     appearance: appearance::State,
     keyboard: keyboard::State,
     agents: agents::State,
+    storage: storage::State,
+    about: about::State,
     scroll: ScrollHandle,
     _observe: Subscription,
     _activation: Subscription,
@@ -92,6 +96,8 @@ impl SettingsView {
             appearance: Default::default(),
             keyboard: Default::default(),
             agents: Default::default(),
+            storage: Default::default(),
+            about: Default::default(),
             scroll: ScrollHandle::new(),
             _observe: observe,
             _activation: activation,
@@ -119,8 +125,12 @@ impl SettingsView {
         self.stop_recording(cx);
         self.keyboard = Default::default();
         self.agents = Default::default();
-        if self.section == SettingsSection::Agents {
-            self.enter_agents(cx);
+        self.storage = Default::default();
+        self.about = Default::default();
+        match self.section {
+            SettingsSection::Agents => self.enter_agents(cx),
+            SettingsSection::Storage => self.act(cx, |store| store.refresh_storage()),
+            _ => {}
         }
         self.fields.clear();
         self.custom_days =
@@ -224,6 +234,8 @@ impl SettingsView {
             })
             .collect();
         let muted = theme::color(cx, "mutedForeground");
+        let offered = store.updates.offered();
+        let dot = theme::color(cx, "primary");
         let accent = theme::color(cx, "accent");
         let foreground = theme::color(cx, "foreground");
         div()
@@ -252,6 +264,9 @@ impl SettingsView {
                     .hover(move |style| style.bg(accent).text_color(foreground))
                     .child(widgets::icon(icon, 16., muted))
                     .child(div().truncate().child(label))
+                    .when(section == SettingsSection::About && offered, |d| {
+                        d.child(div().ml_auto().size(dp(6.)).rounded_full().bg(dot))
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.act(cx, |store| store.navigate(Route::Settings(section), true))
                     }))
@@ -266,6 +281,8 @@ impl SettingsView {
             SettingsSection::Notifications => self.notifications(cx),
             SettingsSection::Keyboard => self.keyboard_page(cx),
             SettingsSection::Agents => self.agents_page(window, cx),
+            SettingsSection::Storage => self.storage_page(cx),
+            SettingsSection::About => self.about_page(window, cx),
             _ => div().into_any_element(),
         }
     }
