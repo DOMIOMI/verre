@@ -40,6 +40,30 @@ fn system_reduced() -> bool {
     false
 }
 
+/// A status dot fading out and back every two seconds (`status-pulse`).
+pub fn pulse(id: &str, dot: Div) -> AnyElement {
+    if reduced() {
+        return dot.into_any_element();
+    }
+    dot.with_animation(
+        ElementId::Name(format!("pulse:{id}").into()),
+        Animation::new(Duration::from_secs(2)).repeat(),
+        |dot, delta| dot.opacity(pulse_opacity(delta)),
+    )
+    .into_any_element()
+}
+
+/// Full until 40%, half from 50% to 90%, with six steps between.
+fn pulse_opacity(phase: f32) -> f32 {
+    let step = |from: f32| ((phase - from) / 0.1 * 6.).floor() / 6.;
+    match phase {
+        p if p < 0.4 => 1.,
+        p if p < 0.5 => 1. - 0.5 * step(0.4),
+        p if p < 0.9 => 0.5,
+        _ => 0.5 + 0.5 * step(0.9),
+    }
+}
+
 /// The highlight at `phase` (0 to 1) of its way across `text`.
 fn band(text: &str, phase: f32, base: Hsla, bright: Hsla) -> Vec<(Range<usize>, HighlightStyle)> {
     let count = text.chars().count() as f32;

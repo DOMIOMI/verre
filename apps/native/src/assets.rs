@@ -60,6 +60,7 @@ gpui_kit::assets::icon_assets!(
         FolderGit2,
         ChevronsDownUp,
         ChevronsUpDown,
+        CircleArrowUp,
         CircleCheck,
         CircleDashed,
         CircleDot,

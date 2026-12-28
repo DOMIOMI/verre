@@ -22,7 +22,7 @@ use verre_client::{
 use verre_proto::ThreadSummary;
 
 use super::widgets::dp;
-use super::{actions as app_actions, dialogs, hosts, keys, usage, widgets};
+use super::{actions as app_actions, dialogs, hosts, keys, motion, usage, widgets};
 use crate::{
     model::{Model, now_ms},
     theme,
@@ -38,7 +38,32 @@ pub struct SidebarView {
     revision: u64,
     _observe: Subscription,
     _tick: Task<()>,
-    footer: Option<(bool, bool, bool, bool, verre_client::store::Status)>,
+    footer: Option<Footer>,
+}
+
+type Footer = (
+    bool,
+    bool,
+    bool,
+    bool,
+    verre_client::store::Status,
+    Option<(bool, String)>,
+);
+
+/// The footer's update pill: whether it is installing, and its label. A paired device never has
+/// one.
+fn update_pill(store: &verre_client::store::Store) -> Option<(bool, String)> {
+    if store.device.as_ref().is_some_and(|d| d.remote_client) {
+        return None;
+    }
+    let update = store.offered_update()?;
+    let label = if update.installing {
+        store.tr("update.sidebarUpdating").to_owned()
+    } else {
+        let version = format!("v{}", update.new_version()?);
+        store.trv("update.sidebarPill", &[("version", &version)])
+    };
+    Some((update.installing, label))
 }
 
 /// A localised label for how long ago something happened.
@@ -100,8 +125,9 @@ impl SidebarView {
             matches!(store.route, Route::New { .. }),
             matches!(store.route, Route::Settings(_)),
             store.connection,
+            update_pill(store),
         );
-        if self.footer != Some(footer) {
+        if self.footer.as_ref() != Some(&footer) {
             self.footer = Some(footer);
             cx.notify();
         }
@@ -1233,6 +1259,50 @@ impl Render for SidebarView {
         let settings_open = matches!(store.route, Route::Settings(_));
         let composing = matches!(store.route, Route::New { .. });
         let narrow = model.narrow;
+        let pill = update_pill(store).map(|(installing, label)| {
+            let model = self.model.clone();
+            let border = theme::color(cx, "sidebarBorder");
+            let active = theme::color(cx, "sidebarRowActive");
+            div()
+                .id("update-pill")
+                .tab_index(0)
+                .focus_visible(|s| s.bg(theme::color(cx, "sidebarRowActive")))
+                .h(dp(28.))
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(dp(6.))
+                .px(dp(10.))
+                .rounded_full()
+                .border_1()
+                .border_color(border.opacity(0.8))
+                .bg(hover.opacity(0.8))
+                .hover(|s| s.bg(active))
+                .cursor_pointer()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(foreground)
+                .map(|d| {
+                    if installing {
+                        d.child(Spinner::new().xsmall().color(foreground))
+                    } else {
+                        d.child(widgets::icon(
+                            "circle-arrow-up",
+                            14.,
+                            theme::color(cx, "primary"),
+                        ))
+                    }
+                })
+                .child(div().min_w_0().truncate().child(label))
+                .on_click(move |_, _, cx| {
+                    model.update(cx, |model, cx| {
+                        model.act(cx, |store| {
+                            store.navigate(Route::Settings(SettingsSection::About), false)
+                        })
+                    });
+                })
+        });
         let usage_button = usage::overview_button(&self.model, cx);
         let switcher = hosts::switcher(&self.model, cx)
             .map(|switcher| div().occlude().min_w_0().flex().child(switcher));
@@ -1355,14 +1425,21 @@ impl Render for SidebarView {
                     })
             })
             .children(usage_button)
-            .child(div().flex_1())
+            .map(|d| match pill {
+                Some(pill) => d.child(pill),
+                None => d.child(div().flex_1()),
+            })
             .when(connection != verre_client::store::Status::Open, |d| {
+                let dot = div()
+                    .size(dp(6.))
+                    .rounded_full()
+                    .bg(theme::color(cx, "warning"));
                 d.child(widgets::with_tooltip(
                     div()
                         .id("connection")
-                        .size(dp(6.))
-                        .rounded_full()
-                        .bg(theme::color(cx, "warning")),
+                        .flex_none()
+                        .mr(dp(4.))
+                        .child(motion::pulse("connection", dot)),
                     lost,
                 ))
             });
