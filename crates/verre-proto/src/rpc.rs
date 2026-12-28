@@ -1444,10 +1444,15 @@ pub struct Settings {
     /// Installs new releases of Verre by itself while nobody is using it. Works only where
     /// `AppInfo.selfUpdate` is true.
     pub auto_update: bool,
+    /// Include published beta versions when checking for updates on this machine.
+    pub beta_updates: bool,
 }
 
 #[test]
 fn automatic_updates_default_off() {
+    assert!(!serde_json::from_str::<Settings>("{}").unwrap().beta_updates);
+    let beta = serde_json::from_str::<Settings>(r#"{"betaUpdates":true}"#).unwrap();
+    assert!(beta.beta_updates && !beta.auto_update);
     assert!(!serde_json::from_str::<Settings>("{}").unwrap().auto_update);
 }
 
@@ -1476,6 +1481,7 @@ impl Default for Settings {
             voice: VoiceSettings::default(),
             auto_title: false,
             auto_update: false,
+            beta_updates: false,
         }
     }
 }

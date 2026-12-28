@@ -182,6 +182,8 @@ async fn browser_fixture(path: &Path, cwd: &Path) {
         prompts: Default::default(),
         attaches: Default::default(),
         hold_attach: Default::default(),
+        side_started: Default::default(),
+        side_finish: Default::default(),
         detaches: Default::default(),
         shutdowns: Default::default(),
         background: Arc::new(true.into()),
@@ -280,6 +282,8 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
         prompts: Default::default(),
         attaches: Default::default(),
         hold_attach: Default::default(),
+        side_started: Default::default(),
+        side_finish: Default::default(),
         detaches: Default::default(),
         shutdowns: Default::default(),
         background: Default::default(),
@@ -1210,6 +1214,31 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
         .iter()
         .all(|event| event["event"] != "thread.event"));
     assert_eq!(fake.attaches.load(Ordering::Relaxed), 1);
+    let held = first
+        .send_request(
+            "threads.sideQuestion",
+            json!({"threadId":id, "question":"Hold?"}),
+        )
+        .await;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        fake.side_started.notified(),
+    )
+    .await
+    .unwrap();
+    let duplicate = second
+        .request(
+            "threads.sideQuestion",
+            json!({"threadId":id, "question":"Again?"}),
+        )
+        .await;
+    assert_eq!(duplicate["error"]["code"], "busy");
+    second.call("agents.list", json!({})).await;
+    fake.side_finish.notify_one();
+    assert_eq!(
+        first.recv_response(held).await["error"]["message"],
+        "sample timed out"
+    );
     for (question, answer) in [
         ("One?", "Side answer: One? after []"),
         ("Two?", "Side answer: Two? after [\"One?\"]"),

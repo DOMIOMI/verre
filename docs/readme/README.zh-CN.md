@@ -9,7 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/EveningStudy/verre/releases"><strong>下载安装</strong></a> ·
+  <a href="https://github.com/EveningStudy/verre/releases/latest"><strong>下载安装</strong></a> ·
+  <a href="https://github.com/EveningStudy/verre/releases">Beta</a> ·
   <a href="../remote.md">远程访问</a> ·
   <a href="../ARCHITECTURE.md">架构说明</a> ·
   <a href="../../CONTRIBUTING.md">参与贡献</a>
@@ -76,7 +77,7 @@ Verre 直接按各家官方协议拉起代理，并完整保留你本机的配�
 
 ## 安装
 
-前往 [Releases](https://github.com/EveningStudy/verre/releases) 下载对应平台的桌面安装包或无窗口版 `verre` CLI：
+前往 [Releases](https://github.com/EveningStudy/verre/releases/latest) 下载对应平台的桌面安装包或无窗口版 `verre` CLI：
 
 - **Windows：** NSIS 安装包（`*-setup.exe`）与独立 `verre` CLI。
 - **macOS：** Apple Silicon 与 Intel 版本的 `.dmg` / `.app` 与 `verre` CLI。

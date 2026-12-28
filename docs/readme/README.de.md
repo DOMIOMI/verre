@@ -9,7 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/EveningStudy/verre/releases"><strong>Download</strong></a> ·
+  <a href="https://github.com/EveningStudy/verre/releases/latest"><strong>Download</strong></a> ·
+  <a href="https://github.com/EveningStudy/verre/releases">Beta</a> ·
   <a href="../remote.md">Fernzugriff</a> ·
   <a href="../ARCHITECTURE.md">Architektur</a> ·
   <a href="../../CONTRIBUTING.md">Mitwirken</a>
@@ -76,7 +77,7 @@ Verre startet direkt das offizielle CLI-Protokoll des jeweiligen Agenten mit dei
 
 ## Installation
 
-Desktop-Installer oder das fensterlose `verre`-CLI gibt es unter [Releases](https://github.com/EveningStudy/verre/releases):
+Desktop-Installer oder das fensterlose `verre`-CLI gibt es unter [Releases](https://github.com/EveningStudy/verre/releases/latest):
 
 - **Windows:** NSIS-Installer (`*-setup.exe`) und portables `verre`-CLI.
 - **macOS:** `.dmg` / `.app` für Apple Silicon & Intel sowie `verre`-CLI.

@@ -61,6 +61,7 @@ pub struct AcpAgent {
     name: String,
     spec: SpawnSpec,
     runtime_scope: RuntimeScope,
+    background_replay: bool,
     steering: bool,
     version: OnceCell<Option<String>>,
     runtimes: Mutex<HashMap<RuntimeKey, RuntimeSlot>>,
@@ -138,6 +139,7 @@ impl AcpAgent {
             name: name.into(),
             spec,
             runtime_scope: RuntimeScope::Shared,
+            background_replay: false,
             version: OnceCell::new(),
             runtimes: Mutex::new(HashMap::new()),
             directories: Mutex::new(HashMap::new()),
@@ -150,6 +152,11 @@ impl AcpAgent {
             resume_command: None,
             unused: Arc::default(),
         }
+    }
+
+    pub fn with_background_replay(mut self) -> Self {
+        self.background_replay = true;
+        self
     }
 
     pub fn with_runtime_scope(mut self, scope: RuntimeScope) -> Self {
@@ -1184,6 +1191,10 @@ impl Agent for AcpAgent {
             self.mark_refused(page);
         }
         Ok(page)
+    }
+
+    fn background_replay(&self) -> bool {
+        self.background_replay
     }
 
     async fn read_without_runtime(&self, native_id: &str) -> Result<Option<Transcript>> {

@@ -11149,7 +11149,7 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "verre-agent-acp"
-version = "0.8.9"
+version = "0.8.10"
 dependencies = [
  "humantime",
  "percent-encoding",
@@ -11164,7 +11164,7 @@ dependencies = [
 
 [[package]]
 name = "verre-agent-api"
-version = "0.8.9"
+version = "0.8.10"
 dependencies = [
  "async-trait",
  "libc",
@@ -11180,7 +11180,7 @@ dependencies = [
 
 [[package]]
 name = "verre-agent-claude"
-version = "0.8.9"
+version = "0.8.10"
 dependencies = [
  "getrandom 0.3.4",
  "memchr",
@@ -11194,7 +11194,7 @@ dependencies = [
 
 [[package]]
 name = "verre-agent-codex"
-version = "0.8.9"
+version = "0.8.10"
 dependencies = [
  "getrandom 0.3.4",
  "serde_json",
@@ -11206,7 +11206,7 @@ dependencies = [
 
 [[package]]
 name = "verre-cli"
-version = "0.8.9"
+version = "0.8.10"
 dependencies = [
  "clap",
  "open",
@@ -11232,7 +11232,7 @@ dependencies = [
 
 [[package]]
 name = "verre-core"
-version = "0.8.9"
+version = "0.8.10"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -11276,7 +11276,7 @@ dependencies = [
 
 [[package]]
 name = "verre-desktop"
-version = "0.8.9"
+version = "0.8.10"
 dependencies = [
  "anyhow",
  "auto-launch",
@@ -11346,7 +11346,7 @@ dependencies = [
 
 [[package]]
 name = "verre-proto"
-version = "0.8.9"
+version = "0.8.10"
 dependencies = [
  "serde",
  "serde_json",
@@ -11355,7 +11355,7 @@ dependencies = [
 
 [[package]]
 name = "verre-store-antigravity"
-version = "0.8.9"
+version = "0.8.10"
 dependencies = [
  "rusqlite",
  "serde_json",
@@ -11366,7 +11366,7 @@ dependencies = [
 
 [[package]]
 name = "verre-store-sqlite"
-version = "0.8.9"
+version = "0.8.10"
 dependencies = [
  "rusqlite",
 ]

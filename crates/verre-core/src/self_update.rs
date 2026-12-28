@@ -43,6 +43,16 @@ struct Source {
 }
 
 impl SelfUpdater {
+    async fn latest(&self) -> Result<Option<Release>> {
+        let mut source = self.source.clone();
+        let beta = crate::updater::beta_enabled(&self.core);
+        source.manifest = crate::updater::update_manifest(beta, &source.manifest).await?;
+        Ok(source
+            .latest()
+            .await?
+            .filter(|release| crate::updater::accepts_version(beta, &release.version)))
+    }
+
     pub fn new(core: &Arc<Core>, pubkey: Option<&str>) -> std::io::Result<Arc<Self>> {
         let exe = std::env::current_exe()?;
         remove_unfinished(&exe);
@@ -83,8 +93,13 @@ impl UpdateDriver for SelfUpdater {
             if !self.can_install() {
                 return check_github_latest().await;
             }
-            let Ok(Some(release)) = self.source.latest().await else {
-                return check_github_latest().await;
+            let release = match self.latest().await {
+                Ok(Some(release)) => release,
+                Ok(None) if crate::updater::beta_enabled(&self.core) => {
+                    return Err(crate::internal("No signed update for this platform"))
+                }
+                Err(error) if crate::updater::beta_enabled(&self.core) => return Err(error),
+                _ => return check_github_latest().await,
             };
             let available = is_newer_version(&self.source.current, &release.version);
             Ok(UpdateCheckResult {
@@ -107,7 +122,6 @@ impl UpdateDriver for SelfUpdater {
         Box::pin(async move {
             let installing = Installing::begin(&self.installing)?;
             let Some(release) = self
-                .source
                 .latest()
                 .await?
                 .filter(|release| is_newer_version(&self.source.current, &release.version))

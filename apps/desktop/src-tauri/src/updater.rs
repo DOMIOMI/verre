@@ -9,8 +9,9 @@ use tokio::sync::Mutex;
 use verre_agent_api::{AgentError, Result};
 use verre_core::{
     updater::{
-        check_github_latest, release_highlights, release_notes, release_page, Installing, Proceed,
-        Progress, Publish, UpdateDriver, UpdateFuture,
+        accepts_version, beta_enabled, check_github_latest, release_highlights, release_notes,
+        release_page, update_manifest, Installing, Proceed, Progress, Publish, UpdateDriver,
+        UpdateFuture,
     },
     Core,
 };
@@ -25,7 +26,7 @@ const UPDATER_PUBKEY: Option<&str> = option_env!("VERRE_UPDATER_PUBKEY");
 pub struct DesktopUpdater {
     app: AppHandle,
     core: Weak<Core>,
-    pending: Mutex<Option<Update>>,
+    pending: Mutex<Option<(bool, Update)>>,
     installing: Arc<AtomicBool>,
 }
 
@@ -44,14 +45,14 @@ impl DesktopUpdater {
     }
 
     /// The newest release in the signed feed, if it is newer than this one.
-    async fn latest(&self) -> Result<Option<Update>> {
+    async fn latest(&self, beta: bool) -> Result<Option<Update>> {
         let unavailable = |error: tauri_plugin_updater::Error| {
             AgentError::new(
                 ErrorCode::AgentUnavailable,
                 format!("Could not get the update: {error}"),
             )
         };
-        let endpoint = Url::parse(UPDATER_ENDPOINT)
+        let endpoint = Url::parse(&update_manifest(beta, UPDATER_ENDPOINT).await?)
             .map_err(|error| AgentError::new(ErrorCode::Internal, error.to_string()))?;
         self.app
             .updater_builder()
@@ -62,6 +63,7 @@ impl DesktopUpdater {
             .check()
             .await
             .map_err(unavailable)
+            .map(|found| found.filter(|update| accepts_version(beta, &update.version)))
     }
 }
 
@@ -78,8 +80,11 @@ impl UpdateDriver for DesktopUpdater {
             if !self.can_install() {
                 return check_github_latest().await;
             }
-            let Ok(latest) = self.latest().await else {
-                return check_github_latest().await;
+            let beta = beta_enabled(&self.core);
+            let latest = match self.latest(beta).await {
+                Ok(latest) => latest,
+                Err(error) if beta => return Err(error),
+                Err(_) => return check_github_latest().await,
             };
             let current_version = env!("CARGO_PKG_VERSION").to_owned();
             let Some(update) = latest else {
@@ -99,7 +104,7 @@ impl UpdateDriver for DesktopUpdater {
                 None => release_notes(&version).await,
             };
             let published_at = update.date.map(|date| date.to_string());
-            *self.pending.lock().await = Some(update);
+            *self.pending.lock().await = Some((beta, update));
             Ok(UpdateCheckResult {
                 current_version,
                 release_url: Some(release_page(&version)),
@@ -115,10 +120,17 @@ impl UpdateDriver for DesktopUpdater {
     fn install(&self, publish: Publish, proceed: Proceed) -> UpdateFuture<'_, bool> {
         Box::pin(async move {
             let installing = Installing::begin(&self.installing)?;
-            let pending = self.pending.lock().await.take();
+            let beta = beta_enabled(&self.core);
+            let pending = self
+                .pending
+                .lock()
+                .await
+                .take()
+                .filter(|(channel, _)| *channel == beta)
+                .map(|(_, update)| update);
             let update = match pending {
                 Some(update) => update,
-                None => match self.latest().await? {
+                None => match self.latest(beta).await? {
                     Some(update) => update,
                     None => return Ok(false),
                 },

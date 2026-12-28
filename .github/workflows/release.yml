@@ -597,6 +597,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           draft: true
+          prerelease: ${{ contains(inputs.tag, '-') }}
           tag_name: ${{ env.RELEASE_TAG }}
           name: Verre ${{ env.RELEASE_TAG }}
           body_path: release-body.md

@@ -584,6 +584,10 @@ pub trait Agent: Send + Sync + 'static {
     async fn list_without_runtime(&self) -> Result<Option<SessionPage>> {
         Ok(None)
     }
+    /// Whether a background indexer may use read() without changing the session lifecycle.
+    fn background_replay(&self) -> bool {
+        true
+    }
     /// Read stored items without creating a live Verre session.
     async fn read(&self, native_id: &str, cwd: Option<&Path>) -> Result<Transcript>;
     async fn read_without_runtime(&self, _native_id: &str) -> Result<Option<Transcript>> {
