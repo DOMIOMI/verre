@@ -16,15 +16,15 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] RENDER-005 done: reconnecting and two retries.
 - [x] RENDER-006 done: sign-in card in the thread view, also after a refused send.
 - [x] RENDER-007 done: bare header with spinner and sidebar button.
-- [ ] RENDER-010 partial: the child drawer hides pending requests instead of showing them inline.
-- [ ] RENDER-014 partial: header tooltip lacks the worktree badge, main repository path and source.
-- [ ] RENDER-015 missing: source labels (`sourceLabel.ts`).
-- [ ] RENDER-018 partial: double-click and Rename open a dialog instead of renaming inline.
-- [ ] RENDER-020 partial: header pills do not show which drawer is open.
-- [ ] RENDER-021 partial: a second click does not close the list opened from a child peek.
-- [ ] RENDER-022 partial: changes pill tooltip has no count or shortcut.
-- [ ] RENDER-024 partial: raw log has no shortcut label; resume command does not open a terminal.
-- [ ] RENDER-025 partial: the menu has no source and path footer.
+- [x] RENDER-010 done differently: the child drawer docks its pending requests under the timeline instead of inline in it (not exercised: needs a delegating agent).
+- [x] RENDER-014 done: agent and model, branch with worktree badge, main repository, folder and source.
+- [x] RENDER-015 done: `verre_client::format::source_label`, unit-tested.
+- [x] RENDER-018 done: double-click renames inline (all selected); Enter or blur commits, Escape cancels. The menu's Rename still opens the dialog.
+- [x] RENDER-020 done: pills look pressed while their drawer is open.
+- [x] RENDER-021 done: a second click also closes the list opened from a child peek.
+- [x] RENDER-022 done: tooltip has the count and shortcut.
+- [x] RENDER-024 done: raw log shows its shortcut; continuing in a terminal was already there.
+- [x] RENDER-025 done: source and folder footer under the header menu.
 - [x] RENDER-046 done: an in-progress call at or before the last turn end of an unobserved thread shows no spinner or shine.
 - [x] RENDER-051 done: the outgoing message shows its pictures above the text (not exercised on screen: needs a pasted image).
 - [x] RENDER-052 done: see INPUT-074.

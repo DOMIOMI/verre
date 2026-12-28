@@ -192,6 +192,11 @@ pub fn thread_menu(
         tr("thread.delete"),
         tr("sidebar.hideChildren"),
     ];
+    let raw_label = super::keys::hint(
+        model.read(cx),
+        labels[6],
+        verre_client::keyboard::Command::RawLog,
+    );
     let item =
         |label: &str, icon: &str| PopupMenuItem::new(label.to_owned()).icon(widgets::lucide(icon));
     let id = id.to_owned();
@@ -338,7 +343,7 @@ pub fn thread_menu(
     }
     {
         let (model, id) = (model.clone(), id.clone());
-        menu = menu.item(item(labels[6], "scroll-text").on_click(move |_, _, cx| {
+        menu = menu.item(item(&raw_label, "scroll-text").on_click(move |_, _, cx| {
             let id = id.clone();
             model.update(cx, |model, cx| {
                 model.act(cx, |store| {

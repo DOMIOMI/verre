@@ -30,6 +30,7 @@ use super::widgets::dp;
 use super::{
     actions as app_actions, chrome, code, lightbox,
     markdown::{Links, MarkdownCache, Source},
+    requests::RequestDock,
     rows,
     timeline::TimelineView,
     widgets,
@@ -166,6 +167,8 @@ pub struct Drawer {
     raw: Option<Raw>,
     preview: Option<Preview>,
     child: Option<Entity<TimelineView>>,
+    /// The linked session's pending requests, which its timeline leaves out.
+    child_requests: Option<Entity<RequestDock>>,
     side_input: Option<(String, Entity<TextareaState>, Subscription)>,
     side_scroll: ScrollHandle,
     markdown: MarkdownCache,
@@ -188,6 +191,7 @@ impl Drawer {
             raw: None,
             preview: None,
             child: None,
+            child_requests: None,
             side_input: None,
             side_scroll: ScrollHandle::new(),
             markdown: MarkdownCache::default(),
@@ -209,6 +213,7 @@ impl Drawer {
             if let Some(RightDrawer::Child { thread, .. }) = &self.drawer {
                 self.release(thread.clone(), cx);
                 self.child = None;
+                self.child_requests = None;
             }
             self.drawer = next.clone();
             match &next {
@@ -219,6 +224,8 @@ impl Drawer {
                     self.child = Some(cx.new(|cx| {
                         TimelineView::new(self.model.clone(), id.clone(), false, window, cx)
                     }));
+                    self.child_requests =
+                        Some(cx.new(|cx| RequestDock::new(self.model.clone(), id.clone(), cx)));
                 }
                 Some(RightDrawer::Preview { cwd, path, line }) => {
                     self.load_preview(cwd.clone(), path.clone(), line.is_some(), cx)
@@ -1156,6 +1163,12 @@ impl Drawer {
         );
         self.frame(title, actions, controls, cx)
             .child(div().flex_1().min_h_0().children(self.child.clone()))
+            .child(
+                div()
+                    .flex_none()
+                    .px(dp(12.))
+                    .children(self.child_requests.clone()),
+            )
             .into_any_element()
     }
 

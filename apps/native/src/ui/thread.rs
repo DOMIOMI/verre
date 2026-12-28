@@ -1,26 +1,30 @@
 //! One conversation: header, timeline, pending requests and the message box.
 
 use gpui_kit::component::{
-    Sizable as _, Size,
+    Selectable as _, Sizable as _, Size,
     button::{Button, ButtonVariants as _},
+    input::{Escape, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     spinner::Spinner,
+    tooltip::Tooltip,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
     RequestError,
-    format::{basename, path_key, tilde_path},
+    composer::recorded_label,
+    format::{basename, path_key, source_label, tilde_path},
+    keyboard::Command,
     sidebar::is_quick_chat_folder,
     store::{RightDrawer, Route, SendKind, Status},
 };
-use verre_proto::{ThreadStatus, ThreadSummary, rpc::OpenTarget};
+use verre_proto::{ConfigCategory, ThreadSource, ThreadStatus, ThreadSummary, rpc::OpenTarget};
 
+use super::keys;
 use super::widgets::dp;
 use super::{
     actions as app_actions, chrome,
     composer::{Composer, Spec},
-    dialogs,
     requests::RequestDock,
     rows,
     sign_in::{self, SignIn, SignedIn},
@@ -41,8 +45,69 @@ pub struct ThreadView {
     sign_in: Option<(Entity<SignIn>, Subscription)>,
     /// Automatic reopens after the connection dropped while loading.
     retries: u8,
+    /// The title being edited in the header.
+    renaming: Option<(Entity<InputState>, Subscription)>,
     _observe: Subscription,
     _quotes: Subscription,
+}
+
+/// What the header's tooltip says about where the thread runs.
+#[derive(Clone)]
+struct Place {
+    agent: String,
+    model: Option<String>,
+    branch: Option<String>,
+    worktree: Option<&'static str>,
+    main_root: Option<String>,
+    cwd: Option<String>,
+    source: Option<String>,
+}
+
+impl Place {
+    fn lines(&self, cx: &App) -> Div {
+        let muted = theme::color(cx, "mutedForeground");
+        let row = || div().flex().items_center().gap(dp(4.)).text_color(muted);
+        div()
+            .flex()
+            .flex_col()
+            .gap(dp(2.))
+            .max_w(dp(384.))
+            .text_xs()
+            .child(
+                div()
+                    .flex()
+                    .gap(dp(6.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(self.agent.clone())
+                    .children(
+                        self.model
+                            .as_ref()
+                            .map(|model| div().text_color(muted).child(format!("· {model}"))),
+                    ),
+            )
+            .children(self.branch.as_ref().map(|branch| {
+                row()
+                    .child(widgets::icon("git-branch", 12., muted))
+                    .child(div().font_family(rows::mono(cx)).child(branch.clone()))
+                    .children(self.worktree.map(|badge| format!("· {badge}")))
+            }))
+            .children(self.main_root.as_ref().map(|root| {
+                row()
+                    .child(widgets::icon("folder-git-2", 12., muted))
+                    .child(root.clone())
+            }))
+            .children(self.cwd.as_ref().map(|cwd| {
+                div()
+                    .font_family(rows::mono(cx))
+                    .text_color(muted)
+                    .child(cwd.clone())
+            }))
+            .children(
+                self.source
+                    .as_ref()
+                    .map(|source| div().text_color(muted).child(source.clone())),
+            )
+    }
 }
 
 /// What the composer of this thread writes to.
@@ -124,6 +189,7 @@ impl ThreadView {
             idle_seen: false,
             sign_in: None,
             retries: 0,
+            renaming: None,
             _observe: observe,
             _quotes: quotes,
         };
@@ -364,16 +430,51 @@ impl ThreadView {
             .filter(|_| !quick)
             .and_then(|c| store.git_status.get(c))
             .and_then(|s| s.branch.clone());
-        let tooltip = [
-            agent.map(|a| a.name.clone()),
-            summary.model.clone(),
+        let locale = store.language();
+        let option = store.open.get(&self.thread_id).and_then(|open| {
+            open.options
+                .iter()
+                .find(|option| option.category == ConfigCategory::Model)
+        });
+        let chosen = option
+            .map(|option| option.current_value.as_str())
+            .filter(|value| !value.is_empty())
+            .or(summary.model.as_deref())
+            .map(|value| recorded_label(option, value, locale));
+        let worktrees = cwd
+            .as_deref()
+            .filter(|_| !quick)
+            .and_then(|c| store.worktrees.get(c))
+            .filter(|w| w.is_repo);
+        let worktree = worktrees.and_then(|w| {
+            w.worktrees
+                .iter()
+                .find(|tree| tree.is_current && !tree.is_main)
+        });
+        let main_root = worktree
+            .and(worktrees)
+            .and_then(|w| w.main_root.as_deref())
+            .map(|root| store.trv("worktree.mainRepo", &[("path", &tilde_path(root, &home))]));
+        let source = (summary.source != ThreadSource::Verre).then(|| {
+            let source = source_label(
+                summary.source,
+                summary.origin.as_deref(),
+                &summary.agent_id,
+                agent.map(|a| a.name.as_str()),
+                locale,
+            );
+            store.trv("thread.from", &[("source", &source)])
+        });
+        let place = Place {
+            agent: agent.map_or_else(|| summary.agent_id.clone(), |a| a.name.clone()),
+            model: chosen,
             branch,
-            cwd.as_deref().map(|c| tilde_path(c, &home)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
+            worktree: worktree.map(|_| store.tr("worktree.badge")),
+            main_root,
+            cwd: cwd.as_deref().map(|c| tilde_path(c, &home)),
+            source: source.clone(),
+        };
+        let footer = (source, place.cwd.clone());
         let muted = theme::color(cx, "mutedForeground");
         let attaching = store.attaching.contains(&self.thread_id);
         let parent = summary
@@ -396,9 +497,13 @@ impl ThreadView {
             .items_center()
             .gap(dp(6.))
             .text_sm();
-        left = left.child(widgets::with_tooltip(
+        left = left.child(
             div()
                 .id("where")
+                .tooltip(move |window, cx| {
+                    let place = place.clone();
+                    Tooltip::element(move |_, cx| place.lines(cx)).build(window, cx)
+                })
                 .flex()
                 .items_center()
                 .gap(dp(6.))
@@ -417,8 +522,7 @@ impl ThreadView {
                 .when_some(project_label.clone(), |d, label| {
                     d.child(div().max_w(dp(144.)).truncate().child(label))
                 }),
-            tooltip,
-        ));
+        );
         if project_label.is_some() {
             left = left.child(chevron());
         }
@@ -448,21 +552,36 @@ impl ThreadView {
                 )
                 .child(chevron());
         }
-        let rename_model = self.model.clone();
-        let rename_id = self.thread_id.clone();
-        left = left.child(
-            div()
-                .id("title")
+        left = left.child(match &self.renaming {
+            Some((input, _)) => div()
+                .flex_1()
                 .min_w_0()
-                .truncate()
-                .font_weight(FontWeight::MEDIUM)
-                .child(summary.title.clone())
-                .on_click(move |event: &ClickEvent, window, cx| {
-                    if event.click_count() == 2 {
-                        dialogs::rename(rename_model.clone(), &rename_id, window, cx);
-                    }
-                }),
-        );
+                .max_w(dp(448.))
+                .occlude()
+                .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+                    cx.stop_propagation();
+                    this.renaming = None;
+                    cx.notify();
+                }))
+                .child(Input::new(input).small())
+                .into_any_element(),
+            None => {
+                let title = summary.title.clone();
+                div()
+                    .id("title")
+                    .min_w_0()
+                    .truncate()
+                    .occlude()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(summary.title.clone())
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        if event.click_count() == 2 {
+                            this.start_rename(title.clone(), window, cx);
+                        }
+                    }))
+                    .into_any_element()
+            }
+        });
         if summary.pinned {
             left = left.child(widgets::icon("pin", 12., muted.opacity(0.7)));
         }
@@ -486,11 +605,22 @@ impl ThreadView {
         let menu_model = self.model.clone();
         let menu_id = self.thread_id.clone();
         let more = self.model.read(cx).store.tr("thread.more");
+        let (source, path) = footer;
         right = right.child(
-            widgets::icon_button("thread-more", "ellipsis", more)
-                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
-                    app_actions::thread_menu(menu, menu_model.clone(), &menu_id, cx)
-                }),
+            widgets::icon_button("thread-more", "ellipsis", more).dropdown_menu_with_anchor(
+                Anchor::TopRight,
+                move |menu, _, cx| {
+                    let mut menu = app_actions::thread_menu(menu, menu_model.clone(), &menu_id, cx);
+                    // Where the session comes from and lives, under the actions.
+                    if source.is_some() || path.is_some() {
+                        menu = menu.separator();
+                        for line in [source.clone(), path.clone()].into_iter().flatten() {
+                            menu = menu.label(line);
+                        }
+                    }
+                    menu
+                },
+            ),
         );
 
         let model = self.model.read(cx);
@@ -510,6 +640,35 @@ impl ThreadView {
         .child(left)
         .child(right.occlude())
         .into_any_element()
+    }
+
+    fn start_rename(&mut self, title: String, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(title.clone()));
+        let events = cx.subscribe_in(&input, window, move |this, input, event, _, cx| {
+            if !matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                return;
+            }
+            // Only the first of these counts.
+            if this.renaming.take().is_none() {
+                return;
+            }
+            let value = input.read(cx).value().trim().to_string();
+            if !value.is_empty() && value != title {
+                let id = this.thread_id.clone();
+                this.model.update(cx, |model, cx| {
+                    model.act(cx, |store| {
+                        store.update_thread(&id, serde_json::json!({ "title": value }), |_, _| {})
+                    })
+                });
+            }
+            cx.notify();
+        });
+        input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+        self.renaming = Some((input, events));
+        cx.notify();
     }
 
     fn side_pill(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -570,6 +729,7 @@ impl ThreadView {
     fn changes_pill(&mut self, cwd: Option<&str>, cx: &mut Context<Self>) -> Option<AnyElement> {
         let store = &self.model.read(cx).store;
         let status = cwd.and_then(|c| store.git_status.get(c));
+        let open = store.right_drawer == Some(RightDrawer::Changes);
         let (count, added, removed) = match status.filter(|s| s.is_repo && s.dirty) {
             Some(status) => (
                 status.files.len(),
@@ -599,12 +759,17 @@ impl ThreadView {
         if count == 0 {
             return None;
         }
-        let label = store.tr("changes.pill");
+        let label = keys::hint(
+            self.model.read(cx),
+            &store.trv("changes.pill", &[("n", &count.to_string())]),
+            Command::Changes,
+        );
         let model = self.model.clone();
         Some(
             Button::new("changes")
                 .ghost()
                 .small()
+                .selected(open)
                 .tooltip(label)
                 .child(
                     div()
@@ -642,9 +807,20 @@ impl ThreadView {
     ) -> AnyElement {
         let model = self.model.clone();
         let muted = theme::color(cx, "mutedForeground");
+        // The list stays pressed while one of its sessions is peeked at, and closes it too.
+        let open = match (&drawer, &self.model.read(cx).store.right_drawer) {
+            (RightDrawer::Side, Some(RightDrawer::Side)) => true,
+            (RightDrawer::Side, _) => false,
+            (_, Some(RightDrawer::Children { parent })) => *parent == self.thread_id,
+            (_, Some(RightDrawer::Child { from_parent, .. })) => {
+                from_parent.as_ref() == Some(&self.thread_id)
+            }
+            _ => false,
+        };
         Button::new(id)
             .ghost()
             .small()
+            .selected(open)
             .child(
                 div()
                     .flex()
@@ -663,7 +839,13 @@ impl ThreadView {
             .on_click(move |_, _, cx| {
                 let drawer = drawer.clone();
                 model.update(cx, |model, cx| {
-                    model.act(cx, |store| store.toggle_drawer(drawer))
+                    model.act(cx, |store| {
+                        if open {
+                            store.close_drawer()
+                        } else {
+                            store.open_drawer(drawer)
+                        }
+                    })
                 });
             })
             .into_any_element()

@@ -57,6 +57,7 @@ gpui_kit::assets::icon_assets!(
         AtSign,
         Brain,
         Circle,
+        FolderGit2,
         ChevronsDownUp,
         ChevronsUpDown,
         CircleDashed,

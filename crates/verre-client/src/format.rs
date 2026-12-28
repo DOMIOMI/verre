@@ -1,6 +1,9 @@
 //! Port of `apps/web/src/lib/format.ts`. Calendar dates need the local time zone, so the UI
 //! formats those itself.
 
+use verre_proto::ThreadSource;
+
+use crate::i18n;
 /// Which translation and count describe how long ago something was; `None` for a week-old or
 /// older time within a month, and `Date` beyond that.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -361,5 +364,82 @@ mod tests {
         assert_eq!(short_version("codex-cli 0.55.0 (abc)"), "0.55.0");
         assert_eq!(short_version("2.1.0-beta.1"), "2.1.0-beta.1");
         assert_eq!(short_version("unknown"), "unknown");
+    }
+}
+
+/// Where a session was created, from the agent's own records (`sourceLabel.ts`).
+pub fn source_label(
+    source: ThreadSource,
+    origin: Option<&str>,
+    agent_id: &str,
+    agent_name: Option<&str>,
+    locale: &str,
+) -> String {
+    let origin = origin.map(str::trim).filter(|origin| !origin.is_empty());
+    let known = origin.and_then(|origin| match origin {
+        "codex_exec" => Some("codex exec"),
+        "codex_cli_rs" => Some("Codex CLI"),
+        "codex_vscode" => Some("Codex IDE"),
+        "codex_cloud" => Some("Codex Cloud"),
+        "claude-desktop" => Some("Claude Desktop"),
+        "claude-vscode" => Some("Claude Code IDE"),
+        "sdk-cli" => Some("Claude Agent SDK"),
+        "agy" => Some("agy"),
+        _ => None,
+    });
+    if let Some(known) = known {
+        return known.to_owned();
+    }
+    let name = agent_name.unwrap_or(agent_id);
+    let key = match source {
+        ThreadSource::Verre => return "Verre".to_owned(),
+        ThreadSource::Exec => {
+            return match agent_id {
+                "codex" => "codex exec".to_owned(),
+                "claude" => "claude -p".to_owned(),
+                "antigravity" => "agy -p".to_owned(),
+                "devin" => "devin -p".to_owned(),
+                other => format!("{other} exec"),
+            };
+        }
+        ThreadSource::Unknown => None,
+        ThreadSource::Desktop => Some("source.desktop"),
+        ThreadSource::Cli => Some("source.cli"),
+        ThreadSource::Ide => Some("source.ide"),
+        ThreadSource::Cloud => Some("source.cloud"),
+    };
+    // An origin written as a name is shown as it is.
+    if let Some(origin) =
+        origin.filter(|o| o.contains(|c: char| c.is_ascii_uppercase() || c == ' '))
+    {
+        return origin.to_owned();
+    }
+    match key {
+        Some(key) => format!("{name} {}", i18n::lookup(locale, key)),
+        None => name.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+
+    #[test]
+    fn names_where_a_session_was_created() {
+        let label =
+            |source, origin, agent| source_label(source, origin, agent, Some("Codex"), "en");
+        assert_eq!(
+            label(ThreadSource::Cli, Some("codex_cli_rs"), "codex"),
+            "Codex CLI"
+        );
+        assert_eq!(label(ThreadSource::Verre, None, "codex"), "Verre");
+        assert_eq!(label(ThreadSource::Exec, None, "claude"), "claude -p");
+        assert_eq!(label(ThreadSource::Exec, None, "kiro"), "kiro exec");
+        assert_eq!(
+            label(ThreadSource::Ide, Some("My Editor"), "codex"),
+            "My Editor"
+        );
+        assert_eq!(label(ThreadSource::Unknown, Some("x"), "codex"), "Codex");
+        assert_eq!(label(ThreadSource::Cli, None, "codex"), "Codex CLI");
     }
 }
