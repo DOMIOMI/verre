@@ -7,6 +7,7 @@ mod dialogs;
 mod drawer;
 mod export;
 mod find;
+mod history;
 mod keys;
 mod markdown;
 mod new_thread;

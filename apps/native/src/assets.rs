@@ -96,6 +96,7 @@ gpui_kit::assets::icon_assets!(
         Plug,
         Quote,
         RotateCcw,
+        RotateCcwClock,
         Save,
         ScrollText,
         Send,

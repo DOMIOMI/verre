@@ -757,3 +757,39 @@ fn a_send_refused_for_sign_in_is_remembered_for_its_thread() {
     assert!(h.store.sign_in_required.contains("t1"));
     assert_eq!(h.store.draft("t1").map(|d| d.text.as_str()), Some("hi"));
 }
+
+#[test]
+fn history_is_edited_only_while_the_thread_is_at_rest_and_its_agent_is_usable() {
+    let mut h = Harness::new();
+    h.open_thread("t", 1, vec![user_item(1)]);
+    assert!(h.store.history_capabilities("t").is_none(), "no agent yet");
+    h.store.agents = vec![serde_json::from_value(json!({
+        "id": "claude", "name": "Claude", "kind": "acp", "installed": true,
+        "path": null, "version": null, "error": null,
+        "auth": {"state": "unknown", "methods": [], "account": null},
+        "capabilities": {"imageInput": false, "midTurnInput": false, "resume": true,
+            "listSessions": false,
+            "historyEdit": {"rollbackConversation": true, "rewindFiles": false,
+                "previewRewindFiles": false}},
+    }))
+    .unwrap()];
+    let rolls_back = |h: &Harness| {
+        h.store
+            .history_capabilities("t")
+            .is_some_and(|c| c.history_edit.rollback_conversation)
+    };
+    assert!(rolls_back(&h));
+    let set = |h: &mut Harness, status: &str| {
+        let mut changed = summary("t");
+        changed["status"] = json!(status);
+        h.event(json!({"event": "threads.upserted", "data": {"threads": [changed]}}));
+    };
+    set(&mut h, "running");
+    assert!(!rolls_back(&h), "a running thread");
+    set(&mut h, "idle");
+    assert!(rolls_back(&h));
+    let settings = h.store.settings.as_mut().unwrap();
+    let agent = settings.agents.entry("claude".into()).or_default();
+    agent.enabled = false;
+    assert!(!rolls_back(&h), "a disabled agent");
+}

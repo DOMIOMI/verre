@@ -9,7 +9,7 @@ use verre_proto::{
         RewindFilesResult, ThreadOpenResult, ThreadResult, ThreadSideQuestionResult, VoiceStatus,
         WorktreesResult,
     },
-    ContentBlock, RequestResolution, SideAnswer,
+    AgentCapabilities, ContentBlock, RequestResolution, SideAnswer,
 };
 
 use super::{RightDrawer, Route, Store, VoiceProgress};
@@ -447,6 +447,32 @@ impl Store {
             params["line"] = line.into();
         }
         self.send_or_toast("workspace.openExternal", params);
+    }
+
+    /// What a thread's history may be edited or branched with right now: nothing while it runs,
+    /// has queued messages, or its agent cannot be used.
+    pub fn history_capabilities(&self, thread_id: &str) -> Option<&AgentCapabilities> {
+        let summary = self
+            .threads
+            .get(thread_id)
+            .or_else(|| self.open.get(thread_id).map(|o| &o.summary))?;
+        let queued = self
+            .open
+            .get(thread_id)
+            .is_some_and(|o| !o.queue.is_empty());
+        let busy = crate::thread_state::is_busy(summary.status);
+        let disabled = self
+            .settings
+            .as_ref()
+            .and_then(|s| s.agents.get(&summary.agent_id))
+            .is_some_and(|agent| !agent.enabled);
+        if !summary.resumable || busy || queued || disabled {
+            return None;
+        }
+        self.agents
+            .iter()
+            .find(|a| a.id == summary.agent_id && a.installed && a.error.is_none())
+            .map(|agent| &agent.capabilities)
     }
 
     // --- side questions -------------------------------------------------------------------------

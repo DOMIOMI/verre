@@ -42,7 +42,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] RENDER-098 partial: a failed find reads "No results" (web bug, `threadFind.tsx:251`).
 - [ ] RENDER-118 partial: long user text is clipped by line and byte count, without the fade.
 - [ ] RENDER-119 partial: message images do not open a lightbox.
-- [ ] RENDER-121 partial: user rows have no rewind or edit actions.
+- [x] RENDER-121 done: rewind and edit actions on user messages.
 - [ ] RENDER-124 missing: no blinking caret after streaming text.
 - [ ] RENDER-127 partial: expanded reasoning does not follow the stream.
 - [ ] RENDER-128 partial: reasoning rows show no timestamp.
@@ -57,13 +57,13 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] RENDER-153 missing: turns without `turn_end` get no copy footer.
 - [ ] RENDER-156 partial: footer shows raw model and effort ids.
 - [ ] RENDER-157 missing: no turn details popover.
-- [ ] RENDER-160 partial: fork ignores whether the agent is enabled.
-- [ ] RENDER-161 partial: same, for every history action.
-- [ ] RENDER-162 missing: edit from here, edit in new branch, edit in new chat.
-- [ ] RENDER-163 missing: edit confirmation dialog.
-- [ ] RENDER-164 missing: what happens after an edit.
-- [ ] RENDER-165 missing: rewind files dialog.
-- [ ] RENDER-166 missing: rewind results.
+- [x] RENDER-160 done: fork and history actions use one capability check, including a disabled agent.
+- [x] RENDER-161 done: same check.
+- [x] RENDER-162 done: edit from here (rollback), edit in new branch, edit in new chat.
+- [x] RENDER-163 done: confirmation dialog; only rollback was exercised on screen (the fakes cannot branch).
+- [x] RENDER-164 done: draft restored and focused, or the branch opens.
+- [x] RENDER-165 done: rewind dialog with preview.
+- [x] RENDER-166 done: refusal, skipped files and success toast.
 - [x] RENDER-167 done: single newlines break lines.
 - [x] RENDER-168 done: web heading sizes.
 - [x] RENDER-174 done: raw HTML shows as text.
@@ -191,15 +191,15 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] INPUT-175 missing: number badges.
 - [ ] INPUT-176 partial: focus does not stay in the card between questions.
 - [ ] INPUT-180 missing: digits and badges on approval buttons.
-- [ ] INPUT-184 missing: "Edit from here".
-- [ ] INPUT-185 missing: "Edit in new chat / branch".
-- [ ] INPUT-186 missing: edit confirmation.
-- [ ] INPUT-187 missing: rollback flow and "Release and edit".
-- [ ] INPUT-188 missing: restoring the draft after a refused rollback (store only).
-- [ ] INPUT-189 missing: branch and new-chat edit flows.
-- [ ] INPUT-190 missing: "Some images could not be restored".
-- [ ] INPUT-191 partial: see RENDER-160.
-- [ ] INPUT-192 missing: rewind files.
+- [x] INPUT-184 done: rollback edit.
+- [x] INPUT-185 done: branch and new-chat edit (not exercised on screen).
+- [x] INPUT-186 done: confirmation dialog.
+- [x] INPUT-187 done: rollback, with "Release and edit" after a background-work refusal (not exercised on screen).
+- [x] INPUT-188 done: the store restores the draft.
+- [x] INPUT-189 done: branch and new-chat flows (not exercised on screen).
+- [x] INPUT-190 done: notice when images cannot be restored.
+- [x] INPUT-191 done: see RENDER-160.
+- [x] INPUT-192 done: rewind files.
 - [ ] INPUT-197 later (voice).
 - [ ] INPUT-P01 missing: mention target cache.
 - [ ] INPUT-P15 missing: composer fit.

@@ -196,8 +196,12 @@ impl Composer {
         let text = self.draft_text(cx);
         if text != self.synced {
             self.synced = text.clone();
-            self.input
-                .update(cx, |input, cx| input.set_value(text, window, cx));
+            self.input.update(cx, |input, cx| {
+                let end = text.len();
+                input.set_value(text, window, cx);
+                // As a browser does when a box's value is replaced: the caret goes to the end.
+                input.set_selected_range(end..end, cx);
+            });
         }
         cx.notify();
     }

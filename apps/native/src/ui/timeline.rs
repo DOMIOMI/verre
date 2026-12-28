@@ -20,7 +20,7 @@ use verre_client::{
     markdown::Files,
     store::{OpenThread, Paged, Stage},
     thread_state::is_catalog_stub,
-    timeline::{self, Segment, Timeline},
+    timeline::{self, EditAction, Segment, Timeline},
 };
 use verre_proto::{
     ContentBlock, Item, ItemKind, NoticeLevel, PlanStatus, RequestBody, RequestResolution,
@@ -29,6 +29,7 @@ use verre_proto::{
 
 use super::widgets::dp;
 use super::{
+    history,
     markdown::{Links, MarkdownCache, Parsed, Source},
     rows,
     timeline_find::Matches,
@@ -51,6 +52,34 @@ enum Entry {
     Working,
     /// The button reading on from a window over older history.
     Newer,
+}
+
+/// Which messages can be edited or have their files rewound, derived again when the items or
+/// what the agent allows change.
+#[derive(Default)]
+struct Edits {
+    seen: (u64, usize, [bool; 4]),
+    actions: HashMap<String, EditAction>,
+    last_user_message: Option<String>,
+}
+
+impl Edits {
+    fn rewind(&self) -> bool {
+        self.seen.2[2]
+    }
+
+    fn preview(&self) -> bool {
+        self.seen.2[3]
+    }
+}
+
+fn user_content(model: &Model, thread: &str, item: &str) -> Option<Vec<ContentBlock>> {
+    let thread = model.store.open.get(thread)?;
+    let found = thread.timeline().0.iter().find(|i| i.id == item)?;
+    match &found.kind {
+        ItemKind::UserMessage { content } => Some(content.clone()),
+        _ => None,
+    }
 }
 
 pub enum TimelineEvent {
@@ -77,6 +106,7 @@ pub struct TimelineView {
     prefilled: u8,
     /// Whether the rows are a window over older history, where the end is not the latest.
     detached: bool,
+    edits: Edits,
     /// A newer page failed; only the button asks again.
     newer_failed: Rc<Cell<bool>>,
     /// Whether this is the thread's own view rather than a drawer: only that one has find,
@@ -154,6 +184,7 @@ impl TimelineView {
             near_top,
             prefilled: 0,
             detached: false,
+            edits: Edits::default(),
             newer_failed: Rc::default(),
             primary,
             matches: Matches::default(),
@@ -180,6 +211,118 @@ impl TimelineView {
         self.model.update(cx, |model, cx| {
             model.act(cx, |store| store.load_older(&id, || true, false, |_, _| {}))
         });
+    }
+
+    fn refresh_edits(&mut self, cx: &App) {
+        let model = self.model.read(cx);
+        let caps = model.store.history_capabilities(&self.thread_id);
+        let rollback = caps.is_some_and(|c| c.history_edit.rollback_conversation);
+        let branch = self.primary && !rollback && caps.is_some_and(|c| c.fork.at_turn);
+        let flags = [
+            rollback,
+            branch,
+            caps.is_some_and(|c| c.history_edit.rewind_files),
+            caps.is_some_and(|c| c.history_edit.preview_rewind_files),
+        ];
+        let Some(thread) = self.thread(model) else {
+            self.edits = Edits::default();
+            return;
+        };
+        let (items, has_more) = thread.timeline();
+        let seen = (thread.revision, items.len(), flags);
+        if seen == self.edits.seen {
+            return;
+        }
+        let last_user_message = rollback
+            .then(|| {
+                thread
+                    .items
+                    .iter()
+                    .rev()
+                    .find(|i| matches!(i.kind, ItemKind::UserMessage { .. }))
+                    .map(|i| i.id.clone())
+            })
+            .flatten();
+        self.edits = Edits {
+            seen,
+            actions: timeline::edit_actions(
+                items,
+                has_more,
+                rollback,
+                branch,
+                last_user_message.as_deref(),
+            ),
+            last_user_message,
+        };
+    }
+
+    /// The rewind and edit buttons of a user message.
+    fn history_buttons(&self, id: &str, cx: &App) -> Vec<AnyElement> {
+        let store = &self.model.read(cx).store;
+        let mut buttons = Vec::new();
+        if self.edits.rewind() {
+            let (model, thread, message) =
+                (self.model.clone(), self.thread_id.clone(), id.to_owned());
+            let preview = self.edits.preview();
+            buttons.push(
+                widgets::icon_button(
+                    SharedString::from(format!("rewind:{id}")),
+                    "rotate-ccw-clock",
+                    store.tr("history.rewindFiles"),
+                )
+                .xsmall()
+                .on_click(move |_, window, cx| {
+                    history::rewind(
+                        model.clone(),
+                        thread.clone(),
+                        message.clone(),
+                        preview,
+                        window,
+                        cx,
+                    )
+                })
+                .into_any_element(),
+            );
+        }
+        if let Some(action) = self.edits.actions.get(id).cloned() {
+            let label = store.tr(match action {
+                EditAction::Rollback { .. } => "history.rollback",
+                EditAction::Fork { .. } => "history.editInBranch",
+                EditAction::NewThread => "history.editInNewChat",
+            });
+            let (model, thread, message) =
+                (self.model.clone(), self.thread_id.clone(), id.to_owned());
+            let last = self.edits.last_user_message.clone();
+            buttons.push(
+                widgets::icon_button(SharedString::from(format!("edit:{id}")), "pencil", label)
+                    .xsmall()
+                    .on_click(move |_, window, cx| {
+                        let Some(content) = user_content(model.read(cx), &thread, &message) else {
+                            return;
+                        };
+                        let edit = match &action {
+                            EditAction::Rollback { turn_id } => {
+                                let Some(last) = last.clone() else {
+                                    return;
+                                };
+                                history::Edit::Rollback {
+                                    turn: turn_id.clone(),
+                                    last_user_message: last,
+                                    content,
+                                }
+                            }
+                            EditAction::Fork { turn_id } => history::Edit::Fork {
+                                turn: turn_id.clone(),
+                                content,
+                            },
+                            EditAction::NewThread => history::Edit::NewThread { content },
+                        };
+                        history::edit(model.clone(), thread.clone(), edit, window, cx)
+                    })
+                    .into_any_element(),
+            );
+        }
+        buttons
     }
 
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -605,6 +748,7 @@ impl TimelineView {
         });
         let toggle_id = id.clone();
         let copy_text = text.clone();
+        let history_buttons = self.history_buttons(&id, cx);
         let time = item.ts.map(rows::clock).unwrap_or_default();
         let group = SharedString::from(format!("user-row:{id}"));
         let highlights = self.mark_text(&id, &text, cx);
@@ -677,7 +821,8 @@ impl TimelineView {
                     .child(rows::copy_button(
                         SharedString::from(format!("copy:{id}")),
                         copy_text,
-                    )),
+                    ))
+                    .children(history_buttons),
             )
             .into_any_element()
     }
@@ -1354,28 +1499,10 @@ impl TimelineView {
 
     fn fork_button(&mut self, item: &Item, cx: &mut Context<Self>) -> Option<AnyElement> {
         let model = self.model.read(cx);
-        let thread = self.thread(model)?;
-        let summary = &thread.summary;
-        let agent = model
-            .store
-            .agents
-            .iter()
-            .find(|a| a.id == summary.agent_id)?;
-        if !summary.resumable
-            || matches!(
-                summary.status,
-                ThreadStatus::Running | ThreadStatus::AwaitingInput
-            )
-            || !thread.queue.is_empty()
-            || !agent.installed
-            || agent.error.is_some()
-        {
-            return None;
-        }
+        let capabilities = model.store.history_capabilities(&self.thread_id)?;
         let turn = item.turn_id.clone();
-        let at_turn =
-            agent.capabilities.fork.at_turn && timeline::is_native_turn_id(turn.as_deref());
-        let whole = agent.capabilities.fork.whole
+        let at_turn = capabilities.fork.at_turn && timeline::is_native_turn_id(turn.as_deref());
+        let whole = capabilities.fork.whole
             && self.timeline.last_turn_end.as_deref() == Some(item.id.as_str());
         if !at_turn && !whole {
             return None;
@@ -1546,6 +1673,7 @@ impl Render for TimelineView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A frame can be drawn before the model's observers run; its rows must match the items.
         self.refresh(cx);
+        self.refresh_edits(cx);
         let rail = self.turn_rail(window, cx);
         let quote_bar = self.quote_bar(window, cx);
         let watch = self.watch_layout(cx);
