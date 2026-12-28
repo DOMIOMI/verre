@@ -615,6 +615,10 @@ impl Store {
 
     // --- Git ------------------------------------------------------------------------------------
 
+    pub fn git_status_loading(&self, cwd: &str) -> bool {
+        self.actions.git.contains(cwd)
+    }
+
     pub fn refresh_git_status(&mut self, cwd: &str) {
         if !self.actions.git.insert(cwd.to_owned()) {
             return;

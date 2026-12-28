@@ -609,6 +609,7 @@ impl Drawer {
         }
         actions.push(
             widgets::icon_button("refresh-changes", "refresh-cw", refresh)
+                .loading(store.git_status_loading(&cwd))
                 .disabled(cwd.is_empty())
                 .on_click(cx.listener(|this, _, _, cx| this.refresh_status(cx)))
                 .into_any_element(),

@@ -39,6 +39,15 @@ pub enum Stage {
 }
 
 /// A message that left the composer and has not reached its agent yet.
+/// After this long of starting an agent, the message explains what may be holding it.
+pub const SLOW_START_MS: i64 = 10_000;
+
+impl Outgoing {
+    pub fn slow(&self, now: i64) -> bool {
+        self.starting && now - self.since > SLOW_START_MS
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outgoing {
     pub id: String,
@@ -926,6 +935,9 @@ impl Store {
                 after,
             },
         );
+        if starting {
+            self.schedule(SLOW_START_MS + 100, Timer::SlowStart);
+        }
         if let Some(thread) = self.open.get_mut(key) {
             thread.history = None;
             thread.loading_newer = false;

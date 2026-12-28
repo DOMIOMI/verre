@@ -334,7 +334,9 @@ impl TimelineView {
                 .open
                 .get(&self.thread_id)
                 .map_or(0, |t| t.revision),
-            outgoing.map_or(0, |o| o.since as u64 + o.stage as u64),
+            outgoing.map_or(0, |o| {
+                o.since as u64 + o.stage as u64 + 8 * u64::from(o.slow(now_ms()))
+            }),
             model.store.outgoing.len(),
         );
         if stamp == self.seen {
@@ -1579,8 +1581,11 @@ impl TimelineView {
         } else {
             model.store.tr("composer.sending").to_owned()
         };
-        let slow = outgoing.starting && now_ms() - outgoing.since > 10_000;
-        let hint = slow.then(|| model.store.tr("composer.startingSlow"));
+        let hint = outgoing.slow(now_ms()).then(|| {
+            model
+                .store
+                .trv("composer.startingSlow", &[("agent", &agent)])
+        });
         let cancel = model.store.tr("common.cancel");
         let connected = model.store.connection == verre_client::store::Status::Open;
         rows::outgoing(

@@ -675,10 +675,13 @@ impl Render for NewThreadView {
             .pb(dp(16.));
         match &outgoing {
             Some(outgoing) => {
+                let slow_hint = outgoing
+                    .slow(crate::model::now_ms())
+                    .then(|| store.trv("composer.startingSlow", &[("agent", &agent_name)]));
                 let text = store.trv("composer.starting", &[("agent", &agent_name)]);
                 body = body.justify_end().child(rows::column(
                     model,
-                    rows::outgoing(outgoing, text, None, None::<Div>, cx),
+                    rows::outgoing(outgoing, text, slow_hint, None::<Div>, cx),
                 ));
             }
             None => {

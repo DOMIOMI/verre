@@ -461,7 +461,7 @@ pub fn cursor(cx: &App) -> impl IntoElement {
 pub fn outgoing(
     outgoing: &Outgoing,
     status: String,
-    hint: Option<&'static str>,
+    hint: Option<String>,
     cancel: Option<impl IntoElement>,
     cx: &App,
 ) -> AnyElement {

@@ -27,7 +27,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] RENDER-025 partial: the menu has no source and path footer.
 - [ ] RENDER-046 partial: calls after the last turn end of an unobserved thread never show as running.
 - [ ] RENDER-051 partial: the outgoing message shows icons instead of image previews.
-- [ ] RENDER-052 partial: the slow-start hint appears only when something else repaints.
+- [x] RENDER-052 done: see INPUT-074.
 - [ ] RENDER-054 partial: follow mode is GPUI's list; the web's 48px threshold is not reproduced.
 - [ ] RENDER-059 missing: PageUp/Down, Home, End, arrows and Space do not scroll the conversation.
 - [ ] RENDER-060 missing: scroll keys for the focused or last-touched timeline.
@@ -148,7 +148,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] INPUT-055 done: files dropped anywhere go to the box on screen (not exercised: the driver cannot drag).
 - [x] INPUT-061 done: a late pick writes to the draft it started from.
 - [x] INPUT-063 done: thumbnails (user message, tool, composer attachment, drawer preview) open the lightbox.
-- [ ] INPUT-074 partial: see RENDER-052.
+- [x] INPUT-074 done: the hint appears after 10 s of starting (also RENDER-052).
 - [x] INPUT-082 done: see RENDER-006.
 - [x] INPUT-095 done: draft warnings can be closed.
 - [x] INPUT-106 done: drafts are written when the window loses focus and on quit.
@@ -232,14 +232,14 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] SHELL-117 done: file links open the preview drawer.
 - [x] SHELL-119 done: launch outcome.
 - [x] SHELL-120 done: same order as the web.
-- [ ] SHELL-122 partial: expand and collapse all added; the refresh button has no spinner (the store keeps no in-flight state for git status).
+- [x] SHELL-122 done: expand and collapse all, and a spinner on refresh.
 - [x] SHELL-126 done: full path tooltip.
 - [x] SHELL-127 done: open in editor on each row.
-- [ ] SHELL-129 partial: reveal added; buttons do not fold into More actions in a narrow drawer.
-- [ ] SHELL-132 partial: source view has no line numbers, target line or wrap setting.
+- [ ] SHELL-129 partial: reveal added; buttons do not fold into More actions, which the web does only below 16rem (the drawer column is at least 340px).
+- [ ] SHELL-132 partial: no line numbers, target line or wrap setting: it needs a per-preview editor view instead of the fenced Markdown block.
 - [x] SHELL-134 done differently: native rasterises SVG as a picture via GPUI's own renderer rather than interpreting it as DOM/HTML, so there is nothing to sanitise the way DOMPurify guards the web's blob-URL `<img>`.
 - [x] SHELL-135 done: preview images (raster and SVG) open the lightbox.
-- [ ] SHELL-136 partial: PDFs open externally.
+- [ ] SHELL-136 partial: skipped: GPUI draws no PDF, and a renderer would be a heavy dependency; the open-externally card is the web's own fallback.
 - [x] SHELL-142 done: copy button per row, text selectable.
 - [x] SHELL-143 done: the note is shown.
 - [ ] SHELL-144 later (hosts).
@@ -260,7 +260,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] SHELL-169 done: tooltips.
 - [ ] SHELL-B01 partial: rings on sidebar, popup, chip and request rows; timeline rows are RENDER-130.
 - [x] SHELL-B02 done: sidebar rows, popup rows and request choices are tab stops; Tab leaves the message box.
-- [ ] SHELL-B03 partial: accessibility tree is what the kit provides.
+- [ ] SHELL-B03 partial: skipped: the accessibility tree is what the kit provides.
 
 ## State and protocol
 

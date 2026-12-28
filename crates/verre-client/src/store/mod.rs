@@ -287,10 +287,15 @@ pub struct VoiceProgress {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Timer {
     Toast(u64),
-    Delivered { key: String, id: String },
+    Delivered {
+        key: String,
+        id: String,
+    },
     Prefs,
     Recovery,
     Updates,
+    /// A start has taken long enough for its hint.
+    SlowStart,
 }
 
 /// What the app knows when it starts.
@@ -576,6 +581,7 @@ impl Store {
             Timer::Prefs => self.flush_prefs(),
             Timer::Recovery => self.write_recovery_now(),
             Timer::Updates => self.scheduled_update_check(),
+            Timer::SlowStart => self.touch(),
         }
     }
 
