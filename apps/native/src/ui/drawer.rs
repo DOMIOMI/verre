@@ -929,6 +929,7 @@ impl Drawer {
                                 None,
                                 &self.model,
                                 true,
+                                None,
                                 cx,
                             ))
                             .when(diff.truncated, |d| {

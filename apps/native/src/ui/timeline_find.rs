@@ -17,13 +17,22 @@ use crate::theme;
 const FRAMES: u8 = 30;
 
 /// What the open bar asks the timeline to mark.
+/// What one view's highlights were made from.
+#[derive(PartialEq)]
+struct Painted {
+    text: RenderedText,
+    query: Option<String>,
+    active: Option<usize>,
+    selected: Option<std::ops::Range<usize>>,
+}
+
 #[derive(Default)]
 pub struct Matches {
     pub bar: Option<(Entity<FindBar>, Subscription)>,
     /// The match being shown.
     pub active: Option<Occurrence>,
     /// The text each message was last marked for.
-    painted: std::collections::HashMap<String, (RenderedText, String, Option<usize>)>,
+    painted: std::collections::HashMap<String, Painted>,
     /// Where the active match of a plain-text message was drawn.
     pub line: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Bumped for each match shown, so its line is reported again.
@@ -97,43 +106,60 @@ impl TimelineView {
         }
     }
 
-    /// Marks the matches in an agent message, when its text or the search changed.
+    /// Paints the matches and the selected text of one Markdown view, when its text, the
+    /// search or the selection changed. `key` names the view; thoughts are not searched.
     pub(super) fn mark_message(
         &mut self,
-        id: &str,
+        key: &str,
+        item: &str,
+        part: &str,
         state: &Entity<TextViewState>,
         cx: &mut Context<Self>,
     ) {
-        let Some(query) = self.find_query(cx) else {
-            if self.matches.painted.remove(id).is_some() {
+        let query = self.find_query(cx).filter(|_| part.is_empty());
+        let text = state.read(cx).rendered_text();
+        let selected = self.selecting.paint.range(item, part, text.source().len());
+        if query.is_none() && selected.is_none() {
+            if self.matches.painted.remove(key).is_some() {
                 state.update(cx, |state, cx| state.clear_range_highlights(cx));
             }
             return;
+        }
+        let painted = Painted {
+            text,
+            active: self.active_in(item).filter(|_| query.is_some()),
+            query,
+            selected,
         };
-        let active = self.active_in(id);
-        let text = state.read(cx).rendered_text();
-        if self
-            .matches
-            .painted
-            .get(id)
-            .is_some_and(|(t, q, a)| *t == text && *q == query && *a == active)
-        {
+        if self.matches.painted.get(key) == Some(&painted) {
             return;
         }
-        let marks = marks(text.as_str(), &query, active, cx)
-            .into_iter()
-            .map(|(range, background, foreground)| {
+        let mut highlights = Vec::new();
+        if let Some(query) = &painted.query {
+            for (range, background, foreground) in
+                marks(painted.text.as_str(), query, painted.active, cx)
+            {
                 let mark = RangeHighlight::new(range, background);
-                foreground.map_or(mark.clone(), |color| mark.with_foreground(color))
-            })
-            .collect::<Vec<_>>();
+                highlights
+                    .push(foreground.map_or(mark.clone(), |color| mark.with_foreground(color)));
+            }
+        }
+        // Later highlights paint over earlier ones, so the selection shows through matches.
+        if let Some(range) = painted
+            .selected
+            .clone()
+            .and_then(|source| painted.text.range_for_source(source))
+        {
+            highlights.push(RangeHighlight::new(
+                range,
+                self.selecting.paint.background(),
+            ));
+        }
         state.update(cx, |state, cx| {
             // The ranges come from this very text, so they are valid.
-            let _ = state.set_range_highlights(marks, cx);
+            let _ = state.set_range_highlights(highlights, cx);
         });
-        self.matches
-            .painted
-            .insert(id.to_owned(), (text, query, active));
+        self.matches.painted.insert(key.to_owned(), painted);
     }
 
     /// The styled matches of a plain-text message.
@@ -291,6 +317,7 @@ impl TimelineView {
         let prefill = find::prefill(&selected).map(str::to_owned);
         // The search box takes the selection, as focusing one does in a browser.
         gpui_kit::base::TextSelection::clear(window, cx);
+        self.clear_selection(cx);
         self.hide_quote_bar(cx);
         let thread = self.thread_id.clone();
         self.model.update(cx, |model, cx| {

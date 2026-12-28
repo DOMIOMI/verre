@@ -16,6 +16,7 @@ pub mod palette;
 pub mod prefs;
 pub mod questions;
 pub mod quote;
+pub mod selection;
 pub mod sidebar;
 pub mod store;
 pub mod theme;

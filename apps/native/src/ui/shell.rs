@@ -778,7 +778,7 @@ impl Shell {
         if press.key == "escape"
             && let Some(timeline) = self.quote_bar(window, cx)
         {
-            timeline.update(cx, |timeline, cx| timeline.hide_quote_bar(cx));
+            timeline.update(cx, |timeline, cx| timeline.clear_selection(cx));
             cx.stop_propagation();
             return;
         }

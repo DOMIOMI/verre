@@ -37,6 +37,7 @@ use super::{
     timeline_find::Matches,
     timeline_quote::Quoting,
     timeline_scroll::{PREFETCH_ROWS, Scroll, Touched},
+    timeline_select::{Selecting, Slot},
     timeline_turns::Turns,
     turn_footer, widgets,
 };
@@ -142,6 +143,7 @@ pub struct TimelineView {
     pub(super) matches: Matches,
     pub(super) turns: Turns,
     pub(super) quoting: Quoting,
+    pub(super) selecting: Selecting,
     /// Bumped to abandon a jump that has not landed.
     pub(super) jumps: Rc<Cell<u64>>,
     _observe: Subscription,
@@ -225,6 +227,7 @@ impl TimelineView {
             matches: Matches::default(),
             turns: Turns::new(cx),
             quoting: Quoting::new(cx),
+            selecting: Selecting::default(),
             jumps: Rc::default(),
             _observe: observe,
             _blur: None,
@@ -298,19 +301,18 @@ impl TimelineView {
 
     /// Right-clicking a selection offers to copy it; links and file references, which open
     /// their own menu on release, replace it.
-    fn selection_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.selection_text(window, cx);
-        if text.trim().is_empty() {
+    fn selection_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(copied) = self.selected(cx).map(Rc::new) else {
             return;
-        }
+        };
         let label = self.model.read(cx).store.tr("common.copy");
         let build: MenuBuilder = Rc::new(move |menu, _, _| {
-            let text = text.clone();
+            let copied = copied.clone();
             menu.item(
                 PopupMenuItem::new(label)
                     .icon(widgets::lucide("copy"))
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+                    .on_click(move |_, window, cx| {
+                        super::timeline_select::write(&copied, window, cx)
                     }),
             )
         });
@@ -428,6 +430,7 @@ impl TimelineView {
             .map_or(thread.summary.status, |t| t.status);
         let running = status == ThreadStatus::Running;
         let built = timeline::build(items, running, true);
+        let item_rows = Selecting::index(items, &built.segments);
         let mut keys: Vec<String> = built
             .segments
             .iter()
@@ -476,6 +479,7 @@ impl TimelineView {
         self.keys = keys;
         self.entries = entries;
         self.timeline = built;
+        self.selecting.rows = item_rows;
         if detached != self.detached {
             self.detached = detached;
             if detached {
@@ -569,6 +573,7 @@ impl TimelineView {
         let Some(entry) = self.entries.get(row).cloned() else {
             return div().into_any_element();
         };
+        self.paint_row(row, cx);
         let older = (row == 0).then(|| self.older_button(cx)).flatten();
         let element = match entry {
             Entry::Segment(at) => self.segment(row, at, window, cx),
@@ -775,7 +780,7 @@ impl TimelineView {
                 self.reasoning(row, item, text, *streaming, cx)
             }
             ItemKind::ToolCall(call) => self.tool(row, item, call, window, cx),
-            ItemKind::Plan { entries } => self.plan(entries, cx),
+            ItemKind::Plan { entries } => self.plan(&item.id, entries, cx),
             ItemKind::Notice { level, text, .. } => self.notice(&item.id, *level, text, cx),
             ItemKind::Request(request) => self.resolved_request(request, cx),
             ItemKind::TurnEnd {
@@ -835,18 +840,21 @@ impl TimelineView {
             .active_in(&id)
             .and_then(|n| highlights.get(n.min(highlights.len().saturating_sub(1))))
             .map(|(range, _)| range.clone());
-        // A new id for each match shown, so the line of the active one is reported again.
-        let plain_id = match active {
-            Some(_) => format!("plain:{id}:{}", self.matches.shown),
-            None => format!("plain:{id}"),
+        let paint = self.selecting.paint.clone();
+        let slot = Slot {
+            paint: &paint,
+            item: &id,
+            part: String::new(),
         };
-        let mut plain = gpui_kit::base::SelectableText::new(ElementId::Name(plain_id.into()), text)
-            .highlights(highlights);
+        let len = text.len();
+        let (mut plain, layout) = slot.run(0, len, len, text.clone().into(), highlights);
         if let Some(range) = active {
             let line = self.matches.line.clone();
-            plain = plain
-                .reveal_range(range)
-                .on_reveal(move |bounds, _, _| line.set(Some(bounds)));
+            plain = plain.on_prepaint(move |_, _, _| {
+                if let Some(at) = layout.position_for_index(range.start) {
+                    line.set(Some(Bounds::new(at, size(px(0.), layout.line_height()))));
+                }
+            });
         }
         let bubble = div()
             .max_w(relative(0.8))
@@ -951,7 +959,7 @@ impl TimelineView {
             return rows::cursor(cx).into_any_element();
         }
         let (parsed, links) = self.parsed(&item.id, text, true, cx);
-        self.mark_message(&item.id, &parsed.state, cx);
+        self.mark_message(&item.id, &item.id, "", &parsed.state, cx);
         let muted = theme::color(cx, "mutedForeground");
         let fallback = self.timeline.fallbacks.get(&item.id).cloned();
         let caret = streaming.then(|| {
@@ -961,7 +969,12 @@ impl TimelineView {
         div()
             .w_full()
             .when(grouped, |d| d.text_sm().text_color(muted).py(dp(4.)))
-            .child(super::markdown::view(&parsed, &links, cx))
+            .child(self.selecting.paint.markdown(
+                &item.id,
+                "",
+                &parsed.state,
+                super::markdown::view(&parsed, &links, cx).selectable(false),
+            ))
             .children(caret)
             .children(fallback.map(|answer| turn_footer::answer_footer(&item.id, answer)))
             .into_any_element()
@@ -1045,7 +1058,9 @@ impl TimelineView {
             d.on_click(cx.listener(move |this, _, _, cx| this.toggle(&header_id, row, cx)))
         });
         let body = open.then(|| {
-            let (parsed, links) = self.parsed(&format!("thought:{id}"), text, false, cx);
+            let key = format!("thought:{id}");
+            let (parsed, links) = self.parsed(&key, text, false, cx);
+            self.mark_message(&key, &id, "thought", &parsed.state, cx);
             let body = div()
                 .id(ElementId::Name(format!("thought-body:{id}").into()))
                 .ml(dp(32.))
@@ -1053,7 +1068,12 @@ impl TimelineView {
                 .overflow_y_scroll()
                 .text_sm()
                 .text_color(muted)
-                .child(super::markdown::view(&parsed, &links, cx));
+                .child(self.selecting.paint.markdown(
+                    &id,
+                    "thought",
+                    &parsed.state,
+                    super::markdown::view(&parsed, &links, cx).selectable(false),
+                ));
             self.follow_box(&id, body, cx)
         });
         div()
@@ -1409,11 +1429,22 @@ impl TimelineView {
                 .border_1()
                 .border_color(theme::color(cx, "border"))
                 .p(dp(8.));
+            let outer = self.selecting.paint.nest.clone();
+            self.selecting.paint.nest = outer.clone().or_else(|| Some(item.id.clone()));
             for step in steps {
                 list = list.child(self.item(row, step, true, window, cx));
             }
+            self.selecting.paint.nest = outer;
             body = body.child(self.follow_box(&item.id, list, cx));
         }
+        let paint = self.selecting.paint.clone();
+        let slot = |part: String| {
+            Some(Slot {
+                paint: &paint,
+                item: &item.id,
+                part,
+            })
+        };
         let hide_content =
             nested.as_ref().is_some_and(|s| !s.is_empty()) && call.status != ToolStatus::Failed;
         if !hide_content {
@@ -1422,9 +1453,20 @@ impl TimelineView {
             for (index, content) in call.content.iter().enumerate() {
                 let key = format!("{}:{index}", item.id);
                 body = body.child(match content {
-                    ToolContent::Text { text } => code::text_block(&key, text, cx),
+                    ToolContent::Text { text } => {
+                        code::text_block(&key, text, slot(format!("c{index}")), cx)
+                    }
                     ToolContent::Diff { .. } => {
-                        code::diff_block(&key, content, cwd.as_deref(), &self.model, false, cx)
+                        let select = slot(format!("c{index}"));
+                        code::diff_block(
+                            &key,
+                            content,
+                            cwd.as_deref(),
+                            &self.model,
+                            false,
+                            select,
+                            cx,
+                        )
                     }
                     ToolContent::Terminal {
                         command,
@@ -1438,6 +1480,7 @@ impl TimelineView {
                         *exit_code,
                         running,
                         &self.model,
+                        slot(format!("c{index}")),
                         cx,
                     ),
                     ToolContent::Image { mime_type, data } => {
@@ -1460,6 +1503,7 @@ impl TimelineView {
                         &format!("{raw_key}:in"),
                         &input_label,
                         input,
+                        slot("raw:in".into()),
                         cx,
                     ));
                 }
@@ -1468,6 +1512,7 @@ impl TimelineView {
                         &format!("{raw_key}:out"),
                         &output_label,
                         output,
+                        slot("raw:out".into()),
                         cx,
                     ));
                 }
@@ -1497,7 +1542,13 @@ impl TimelineView {
         body.into_any_element()
     }
 
-    fn plan(&mut self, entries: &[verre_proto::PlanEntry], cx: &mut Context<Self>) -> AnyElement {
+    fn plan(
+        &mut self,
+        id: &str,
+        entries: &[verre_proto::PlanEntry],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let paint = self.selecting.paint.clone();
         let store = &self.model.read(cx).store;
         let done = entries
             .iter()
@@ -1529,7 +1580,7 @@ impl TimelineView {
                     .child(div().font_weight(FontWeight::MEDIUM).child(title))
                     .child(div().text_xs().text_color(muted).child(progress)),
             )
-            .children(entries.iter().map(|entry| {
+            .children(entries.iter().enumerate().map(|(at, entry)| {
                 let (icon, color) = match entry.status {
                     PlanStatus::Completed => ("check", theme::color(cx, "success")),
                     PlanStatus::InProgress => ("circle-dot", theme::color(cx, "info")),
@@ -1548,7 +1599,14 @@ impl TimelineView {
                             .when(entry.status == PlanStatus::InProgress, |d| {
                                 d.font_weight(FontWeight::MEDIUM)
                             })
-                            .child(entry.content.clone()),
+                            .child(
+                                Slot {
+                                    paint: &paint,
+                                    item: id,
+                                    part: format!("plan:{at}"),
+                                }
+                                .text(entry.content.clone(), Vec::new()),
+                            ),
                     )
             }))
             .into_any_element()
@@ -1839,8 +1897,11 @@ impl Render for TimelineView {
         // A frame can be drawn before the model's observers run; its rows must match the items.
         self.refresh(cx);
         self.refresh_edits(cx);
+        self.place_selection(cx);
         let rail = self.turn_rail(window, cx);
+        // Placed by the texts of the last frame, which the rows then replace.
         let quote_bar = self.quote_bar(window, cx);
+        self.forget_runs();
         let watch = self.watch_layout(cx);
         self.scroll.zoom = window.rem_size() / px(16.);
         let away = !self.at_bottom();
@@ -1851,6 +1912,19 @@ impl Render for TimelineView {
             .size_full()
             .track_focus(&self.scroll.focus)
             .on_key_down(cx.listener(Self::scroll_key_down))
+            // Ahead of the views inside, which would copy a selection of their own.
+            .capture_action(
+                cx.listener(|this, _: &gpui_kit::base::input::Copy, window, cx| {
+                    let typing = window
+                        .context_stack()
+                        .iter()
+                        .any(|context| context.contains("Input"));
+                    if !typing && this.copy_selection(window, cx) {
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::select_press))
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                 let view = cx.weak_entity();
                 cx.set_global(Touched(Some(view)));
@@ -1868,8 +1942,8 @@ impl Render for TimelineView {
             )
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    this.selection_menu(event.position, window, cx)
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.selection_menu(event.position, cx)
                 }),
             )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
@@ -1877,8 +1951,18 @@ impl Render for TimelineView {
                     auto.pointer = event.position;
                 }
             }))
-            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                this.press_outside_bar(event.position, cx)
+            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                this.press_outside_bar(event.position, cx);
+                // Typing elsewhere drops the selection, as focusing a field does in a browser.
+                cx.on_next_frame(window, |this, window, cx| {
+                    let typing = window
+                        .context_stack()
+                        .iter()
+                        .any(|context| context.contains("Input"));
+                    if typing {
+                        this.clear_selection(cx);
+                    }
+                });
             }))
             .on_mouse_up(
                 MouseButton::Left,
@@ -1896,6 +1980,7 @@ impl Render for TimelineView {
             )
             .child(list(self.list.clone(), cx.processor(Self::render_row)).size_full())
             .child(watch)
+            .child(self.drag_watch(cx))
             .child(Scrollbar::vertical(&self.list))
             .children(empty)
             .children(rail)

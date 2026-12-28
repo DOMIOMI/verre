@@ -33,6 +33,7 @@ mod timeline_find;
 mod timeline_jump;
 mod timeline_quote;
 mod timeline_scroll;
+mod timeline_select;
 mod timeline_turns;
 mod turn_footer;
 mod usage;

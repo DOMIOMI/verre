@@ -269,6 +269,11 @@ impl TimelineView {
             return;
         }
         let delta = (away - dead * away.signum()) * 0.15;
+        self.nudge(delta, cx);
+    }
+
+    /// Scrolls by `delta` for a held pointer, reading older history near the top.
+    pub(super) fn nudge(&mut self, delta: Pixels, cx: &mut Context<Self>) {
         if delta < px(0.) || !self.list.is_following_tail() {
             let max = self.list.max_offset_for_scrollbar().y;
             let current = -self.list.scroll_px_offset_for_scrollbar().y;
@@ -307,6 +312,21 @@ impl TimelineView {
         // Space on a focused row or button presses it.
         let pressing = event.keystroke.key == "space" && !self.scroll.focus.is_focused(window);
         if typing || pressing || window.has_active_dialog(cx) {
+            return;
+        }
+        let keys = &event.keystroke;
+        if keys.key == "a"
+            && keys.modifiers.secondary(cx)
+            && !keys.modifiers.shift
+            && !keys.modifiers.alt
+        {
+            cx.stop_propagation();
+            self.select_all(window, cx);
+            self.selection_released(Point::default(), window, cx);
+            return;
+        }
+        if keys.key == "escape" && self.clear_selection(cx) {
+            cx.stop_propagation();
             return;
         }
         if let Some(step) = step(&event.keystroke) {

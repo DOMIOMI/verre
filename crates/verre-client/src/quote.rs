@@ -1,21 +1,9 @@
 //! Quoting selected message text, ported from `apps/web/src/lib/quote.ts`.
 
-/// The text selected in one message. A selection across messages has one part per message.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SelectedPart {
-    pub item_id: String,
-    /// Whether the message is an agent answer.
-    pub answer: bool,
-    /// The selected text as rendered.
-    pub text: String,
-}
-
-/// The block quoting a selection, when it can be quoted: so far, text of one agent answer.
-pub fn quote_block(parts: &[SelectedPart]) -> Option<String> {
-    match parts {
-        [part] if part.answer && !part.text.trim().is_empty() => Some(quote_markdown(&part.text)),
-        _ => None,
-    }
+/// The block quoting a selection, when it can be quoted: any text that takes in part of an
+/// agent answer, across messages too.
+pub fn quote_block(selected: &str, answer: bool) -> Option<String> {
+    (answer && !selected.trim().is_empty()).then(|| quote_markdown(selected))
 }
 
 /// A Markdown blockquote of the selected lines, keeping indentation, trailing spaces and inner
@@ -102,16 +90,9 @@ mod tests {
     }
 
     #[test]
-    fn only_text_of_one_agent_answer_is_quoted() {
-        let part = |answer, text: &str| SelectedPart {
-            item_id: "a".into(),
-            answer,
-            text: text.into(),
-        };
-        assert_eq!(quote_block(&[part(true, "hi")]), Some("> hi".into()));
-        assert_eq!(quote_block(&[part(false, "hi")]), None);
-        assert_eq!(quote_block(&[part(true, "  ")]), None);
-        assert_eq!(quote_block(&[part(true, "a"), part(true, "b")]), None);
-        assert_eq!(quote_block(&[]), None);
+    fn only_a_selection_with_agent_text_is_quoted() {
+        assert_eq!(quote_block("a\nb", true), Some("> a\n> b".into()));
+        assert_eq!(quote_block("hi", false), None);
+        assert_eq!(quote_block("  ", true), None);
     }
 }

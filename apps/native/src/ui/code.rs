@@ -11,11 +11,13 @@ use std::{
     time::Duration,
 };
 
+use super::timeline_select::Slot;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, button::Button, clipboard::Clipboard};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::Value;
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxSet};
+use verre_client::selection::{SHOWN_LINES, shown};
 use verre_client::{
     format::relative_to_cwd,
     timeline::{DiffLine, LineKind, diff_lines, unwrap_shell},
@@ -26,7 +28,6 @@ use super::widgets::{self, dp};
 use crate::{model::Model, theme};
 
 /// Lines drawn in one box; the rest is reached by copying.
-const SHOWN_LINES: usize = 1000;
 /// Longer code stays plain, as in the web app.
 const HIGHLIGHT_LIMIT: usize = 60_000;
 /// Highlighted lines and parsed diffs kept before starting over.
@@ -229,6 +230,20 @@ pub fn open_file_button(
         })
 }
 
+/// Plain text that joins the conversation's selection when it is given a place in it.
+fn selectable(
+    select: Option<Slot>,
+    text: String,
+    highlights: Vec<(Range<usize>, HighlightStyle)>,
+) -> AnyElement {
+    match select {
+        Some(slot) => slot.text(text, highlights).into_any_element(),
+        None => StyledText::new(text)
+            .with_highlights(highlights)
+            .into_any_element(),
+    }
+}
+
 fn panel(cx: &App) -> Div {
     div()
         .min_w_0()
@@ -270,17 +285,6 @@ fn copy_whole(key: &str, whole: impl FnOnce() -> String, truncated: bool) -> Opt
         .then(|| Clipboard::new(SharedString::from(format!("copy-whole:{key}"))).value(whole()))
 }
 
-/// The first lines of `text` that are drawn, and whether some are not.
-fn shown(text: &str) -> (String, bool) {
-    let mut lines = text.lines();
-    let shown = lines
-        .by_ref()
-        .take(SHOWN_LINES)
-        .collect::<Vec<_>>()
-        .join("\n");
-    (shown, lines.next().is_some())
-}
-
 /// A diff with its file header; `bare` leaves the header to the caller.
 pub fn diff_block(
     key: &str,
@@ -288,6 +292,7 @@ pub fn diff_block(
     cwd: Option<&str>,
     model: &Entity<Model>,
     bare: bool,
+    select: Option<Slot>,
     cx: &App,
 ) -> AnyElement {
     let ToolContent::Diff {
@@ -373,12 +378,25 @@ pub fn diff_block(
                 truncated,
             ))
     });
+    // Each line's place in the block's text, which joins them without the gutter.
+    let mut next = 0;
+    let lines: Vec<(usize, &DiffLine)> = diff
+        .lines
+        .iter()
+        .take(SHOWN_LINES)
+        .map(|line| {
+            let base = next;
+            next += line.text.len() + 1;
+            (base, line)
+        })
+        .collect();
+    let total = next.saturating_sub(1);
     let body = mono_text(cx)
         .flex()
         .flex_col()
         .when(!wrap, |d| d.items_start())
         .py(dp(4.))
-        .children(diff.lines.iter().take(SHOWN_LINES).map(|line| {
+        .children(lines.into_iter().map(|(base, line)| {
             let (mark, background, color) = match line.kind {
                 LineKind::Add => ("+", Some(theme::color(cx, "diffAddition")), added),
                 LineKind::Del => ("−", Some(theme::color(cx, "diffDeletion")), removed),
@@ -421,7 +439,15 @@ pub fn diff_block(
                                 d.whitespace_nowrap()
                             }
                         })
-                        .child(StyledText::new(text).with_highlights(highlights)),
+                        .child(match &select {
+                            Some(slot) => slot
+                                .run(base, line.text.len(), total, text.into(), highlights)
+                                .0
+                                .into_any_element(),
+                            None => StyledText::new(text)
+                                .with_highlights(highlights)
+                                .into_any_element(),
+                        }),
                 )
         }));
     let body = scroll_box(format!("diff:{key}"), 384.)
@@ -446,6 +472,7 @@ fn running_cursor(cx: &App) -> impl IntoElement {
         )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn terminal_block(
     key: &str,
     command: Option<&str>,
@@ -453,6 +480,7 @@ pub fn terminal_block(
     exit_code: Option<i32>,
     running: bool,
     model: &Entity<Model>,
+    select: Option<Slot>,
     cx: &App,
 ) -> AnyElement {
     let muted = theme::color(cx, "mutedForeground");
@@ -476,7 +504,14 @@ pub fn terminal_block(
             .items_start()
             .font_family(super::rows::mono(cx))
             .child(div().text_color(muted).child("$"))
-            .child(div().flex_1().min_w_0().child(unwrap_shell(command)))
+            .child(div().flex_1().min_w_0().child(selectable(
+                select.as_ref().map(|slot| Slot {
+                    part: format!("{}:command", slot.part),
+                    ..slot.clone()
+                }),
+                unwrap_shell(command),
+                Vec::new(),
+            )))
             .children(exit)
     });
     let body = (!output.is_empty() || running).then(|| {
@@ -485,10 +520,7 @@ pub fn terminal_block(
                 .px(dp(12.))
                 .py(dp(8.))
                 .when(!text.is_empty(), |d| {
-                    d.child(gpui_kit::base::SelectableText::new(
-                        ElementId::Name(format!("output:{key}").into()),
-                        text,
-                    ))
+                    d.child(selectable(select.clone(), text, Vec::new()))
                 })
                 .when(running, |d| d.child(running_cursor(cx)))
                 .children(copy_whole(key, || output.to_owned(), truncated)),
@@ -498,15 +530,12 @@ pub fn terminal_block(
 }
 
 /// Plain output of a tool, as written.
-pub fn text_block(key: &str, text: &str, cx: &App) -> AnyElement {
+pub fn text_block(key: &str, text: &str, select: Option<Slot>, cx: &App) -> AnyElement {
     let (body, truncated) = shown(text);
     scroll_box(format!("text:{key}"), 256.)
         .child(
             mono_text(cx)
-                .child(gpui_kit::base::SelectableText::new(
-                    ElementId::Name(format!("text-body:{key}").into()),
-                    body,
-                ))
+                .child(selectable(select, body, Vec::new()))
                 .children(copy_whole(key, || text.to_owned(), truncated)),
         )
         .into_any_element()
@@ -530,7 +559,13 @@ fn json_text(value: &Value, cx: &App) -> (String, Vec<(Range<usize>, HighlightSt
     (text, highlights, truncated)
 }
 
-pub fn json_block(key: &str, label: &str, value: &Value, cx: &App) -> AnyElement {
+pub fn json_block(
+    key: &str,
+    label: &str,
+    value: &Value,
+    select: Option<Slot>,
+    cx: &App,
+) -> AnyElement {
     let (text, highlights, truncated) = json_text(value, cx);
     let head = header(cx)
         .py(dp(4.))
@@ -544,13 +579,10 @@ pub fn json_block(key: &str, label: &str, value: &Value, cx: &App) -> AnyElement
             truncated,
         ));
     let body = scroll_box(format!("json:{key}"), 256.).child(
-        mono_text(cx).px(dp(12.)).py(dp(8.)).child(
-            gpui_kit::base::SelectableText::new(
-                ElementId::Name(format!("json-body:{key}").into()),
-                text,
-            )
-            .highlights(highlights),
-        ),
+        mono_text(cx)
+            .px(dp(12.))
+            .py(dp(8.))
+            .child(selectable(select, text, highlights)),
     );
     panel(cx).child(head).child(body).into_any_element()
 }

@@ -3,16 +3,10 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use gpui_kit::base::text::CaretAffinity;
 use gpui_kit::base::{ElementExt as _, TextSelection};
-use gpui_kit::component::text::TextViewState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use verre_client::{
-    quote::{self, SelectedPart},
-    timeline::Segment,
-};
-use verre_proto::ItemKind;
+use verre_client::quote;
 
 use super::timeline::{TimelineEvent, TimelineView};
 use super::widgets::{self, dp};
@@ -28,8 +22,8 @@ enum Ask {
 }
 
 pub struct Quoting {
-    /// The answer whose selection the bar acts on.
-    shown: Option<String>,
+    /// Whether the bar was asked for.
+    shown: bool,
     /// Whether the last frame drew the bar; keys and presses reach it only then.
     visible: bool,
     /// Where the bar was last drawn.
@@ -41,7 +35,7 @@ pub struct Quoting {
 impl Quoting {
     pub fn new(cx: &mut App) -> Self {
         Self {
-            shown: None,
+            shown: false,
             visible: false,
             bar: Rc::default(),
             quote: cx.focus_handle().tab_stop(true),
@@ -50,77 +44,20 @@ impl Quoting {
     }
 }
 
-/// The selected text as rendered, which is what a quote repeats.
-fn rendered(state: &TextViewState) -> String {
-    let text = state.rendered_text();
-    state
-        .selected_source_range()
-        .and_then(|source| text.range_for_source(source))
-        .and_then(|range| text.as_str().get(range).map(str::to_owned))
-        .unwrap_or_else(|| state.selected_text())
-}
-
 impl TimelineView {
-    /// What is selected, one part per message. Text selected outside the answers in view is a
-    /// part of its own, so it is never silently left out.
-    fn selected_parts(&self, window: &mut Window, cx: &mut App) -> Vec<SelectedPart> {
-        let all = TextSelection::selected_text(window, cx);
-        if all.trim().is_empty() {
-            return Vec::new();
+    /// The text of the selection as a copy takes it, to seed the find bar; text selected
+    /// outside the conversation counts too.
+    pub(super) fn selection_text(&self, window: &mut Window, cx: &mut App) -> String {
+        match self.selected(cx) {
+            Some(copied) => copied.text,
+            None => TextSelection::selected_text(window, cx),
         }
-        let mut parts = Vec::new();
-        let mut covered = String::new();
-        if let (Some((first, last)), Some(thread)) =
-            (self.visible_rows(), self.thread(self.model.read(cx)))
-        {
-            let (items, _) = thread.timeline();
-            for segment in self
-                .timeline
-                .segments
-                .iter()
-                .skip(first)
-                .take(last + 1 - first)
-            {
-                let at = match segment {
-                    Segment::Item(at) => std::slice::from_ref(at),
-                    Segment::Group { items: group, .. } => group,
-                };
-                for item in at.iter().filter_map(|&i| items.get(i)) {
-                    if !matches!(item.kind, ItemKind::AgentMessage { .. }) {
-                        continue;
-                    }
-                    let Some(state) = self.markdown.get(&item.id) else {
-                        continue;
-                    };
-                    let state = state.read(cx);
-                    let selected = state.selected_text();
-                    if !selected.trim().is_empty() {
-                        covered.push_str(&selected);
-                        parts.push(SelectedPart {
-                            item_id: item.id.clone(),
-                            answer: true,
-                            text: rendered(state),
-                        });
-                    }
-                }
-            }
-        }
-        if covered.trim() != all.trim() {
-            parts.push(SelectedPart {
-                item_id: String::new(),
-                answer: false,
-                text: all,
-            });
-        }
-        parts
     }
 
-    /// The text of the selection as shown, to seed the find bar.
-    pub(super) fn selection_text(&self, window: &mut Window, cx: &mut App) -> String {
-        match self.selected_parts(window, cx).as_slice() {
-            [part] => part.text.clone(),
-            _ => TextSelection::selected_text(window, cx),
-        }
+    /// The quote of the selection, when it takes in part of an agent answer.
+    fn quotable(&self, cx: &App) -> Option<String> {
+        let copied = self.selected(cx)?;
+        quote::quote_block(&copied.text, copied.answer)
     }
 
     /// Whether quoting and side questions are on offer for this thread.
@@ -135,7 +72,7 @@ impl TimelineView {
     }
 
     pub(super) fn hide_quote_bar(&mut self, cx: &mut Context<Self>) -> bool {
-        let shown = self.quoting.shown.take().is_some();
+        let shown = std::mem::take(&mut self.quoting.shown);
         self.quoting.visible = false;
         if shown {
             cx.notify();
@@ -165,7 +102,7 @@ impl TimelineView {
 
     /// A press outside the bar hides it; the selection it starts shows it again.
     pub(super) fn press_outside_bar(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.quoting.shown.is_some() && !self.over_bar(position) {
+        if self.quoting.shown && !self.over_bar(position) {
             self.hide_quote_bar(cx);
         }
     }
@@ -185,11 +122,9 @@ impl TimelineView {
             return;
         }
         cx.on_next_frame(window, |_, window, cx| {
-            cx.on_next_frame(window, |this, window, cx| {
+            cx.on_next_frame(window, |this, _, cx| {
                 let (quote, side) = this.offers(cx);
-                let parts = this.selected_parts(window, cx);
-                let shown = ((quote || side) && quote::quote_block(&parts).is_some())
-                    .then(|| parts[0].item_id.clone());
+                let shown = (quote || side) && this.quotable(cx).is_some();
                 if shown != this.quoting.shown {
                     this.quoting.shown = shown;
                     cx.notify();
@@ -202,15 +137,13 @@ impl TimelineView {
     /// Takes the selection as it is now, since it can change after the bar appeared, and acts on
     /// it. A selection that no longer fits is left alone.
     fn take_selection(&mut self, ask: Ask, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let parts = self.selected_parts(window, cx);
+        let block = self.quotable(cx);
         self.hide_quote_bar(cx);
-        let Some(block) = quote::quote_block(&parts) else {
+        let Some(block) = block else {
             return false;
         };
+        self.clear_selection(cx);
         TextSelection::clear(window, cx);
-        if let Some(state) = self.markdown.get(&parts[0].item_id) {
-            state.update(cx, |state, cx| state.clear_selection(cx));
-        }
         match ask {
             Ask::Quote => cx.emit(TimelineEvent::Quote(block)),
             Ask::Side => {
@@ -244,21 +177,16 @@ impl TimelineView {
 
     /// The bar under the selection's end, or above its start when there is no room.
     fn place_quote_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let id = self.quoting.shown.clone()?;
+        if !self.quoting.shown {
+            return None;
+        }
         let (quote, side) = self.offers(cx);
-        let state = self.markdown.get(&id)?;
-        let state = state.read(cx);
-        let source = state.selected_source_range()?;
         let viewport = self.list.viewport_bounds();
         let visible = |line: &Bounds<Pixels>| {
             line.bottom() > viewport.top() && line.top() < viewport.bottom()
         };
-        let first = state
-            .bounds_for_source_offset(source.start, CaretAffinity::Downstream)
-            .filter(visible);
-        let last = state
-            .bounds_for_source_offset(source.end, CaretAffinity::Upstream)
-            .filter(visible);
+        let (first, last) = self.selection_ends(cx);
+        let (first, last) = (first.filter(visible), last.filter(visible));
         let (first, last) = (first.or(last)?, last.or(first)?);
         let zoom = window.rem_size() / px(16.);
         let (gap, edge) = (px(GAP * zoom), px(EDGE * zoom));
