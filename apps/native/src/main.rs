@@ -14,6 +14,7 @@ mod desktop;
 mod instance;
 mod model;
 mod placement;
+mod rich;
 mod single;
 mod theme;
 mod ui;
