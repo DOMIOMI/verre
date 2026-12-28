@@ -562,6 +562,16 @@ impl App {
                 let list: Vec<String> = latencies.iter().map(|v| format!("{v:.1}")).collect();
                 format!("{{\"latenciesMs\":[{}],\"missed\":{missed}}}", list.join(","))
             }
+            // Every frame since the mark: time, pixels changed, share unlike the reference.
+            "frames" => {
+                let capture = self.capture.lock().unwrap();
+                let mut lines = String::from("ms,changed,offReference\n");
+                for frame in capture.frames.iter().filter(|f| f.at >= self.mark) {
+                    lines += &format!("{:.1},{},{:.4}\n", self.since_mark(frame.at), frame.changed, frame.off_reference);
+                }
+                std::fs::write(rest, lines).expect("write");
+                "{}".into()
+            }
             "pid" => format!("{{\"pid\":{}}}", self.child.id()),
             other => format!("{{\"error\":\"unknown command {other}\"}}"),
         }
