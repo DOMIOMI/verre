@@ -4,13 +4,14 @@ use gpui_kit::component::{
     Sizable as _, Size,
     button::{Button, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenuItem},
+    popover::Popover,
     spinner::Spinner,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
     format::{path_key, short_version, tilde_path},
-    sidebar::{is_quick_chat_folder, is_scratch_or_temp},
+    sidebar::is_quick_chat_folder,
     store::{Route, SendKind, SettingsSection, compose_key},
 };
 use verre_proto::AuthState;
@@ -19,7 +20,9 @@ use super::widgets::dp;
 use super::{
     chrome,
     composer::{Composer, ComposerEvent, Spec},
-    dialogs, rows,
+    dialogs,
+    project_menu::ProjectMenu,
+    rows,
     sign_in::{self, SignIn},
     usage, widgets,
 };
@@ -30,6 +33,7 @@ pub struct NewThreadView {
     project: Option<String>,
     agent: Option<String>,
     composer: Entity<Composer>,
+    projects: Option<Entity<ProjectMenu>>,
     sign_in: Option<(String, Entity<SignIn>)>,
     _subscriptions: Vec<Subscription>,
 }
@@ -89,6 +93,7 @@ impl NewThreadView {
             project,
             agent,
             composer,
+            projects: None,
             sign_in: None,
             _subscriptions: subscriptions,
         };
@@ -109,6 +114,8 @@ impl NewThreadView {
             self.project = project;
             self.agent = agent;
             self.sync(window, cx);
+            // Another folder's draft is shown; typing goes on in it.
+            self.focus_composer(window, cx);
         }
     }
 
@@ -319,101 +326,106 @@ impl NewThreadView {
             .into_any_element()
     }
 
-    fn project_picker(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let store = &self.model.read(cx).store;
-        let app = store.app.clone();
-        let home = app.as_ref().map(|a| a.home_dir.clone()).unwrap_or_default();
-        let mut projects: Vec<verre_proto::Project> = store
-            .projects
-            .iter()
-            .filter(|p| {
-                p.exists
-                    && !p.hidden
-                    && !is_scratch_or_temp(&p.path)
-                    && !is_quick_chat_folder(&p.path, &store.projects, app.as_ref())
-            })
-            .cloned()
-            .collect();
-        projects.sort_by(|a, b| {
-            b.pinned
-                .cmp(&a.pinned)
-                .then_with(|| b.last_activity_at.cmp(&a.last_activity_at))
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    fn toggle_projects(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !open {
+            self.projects = None;
+            return cx.notify();
+        }
+        let (entity, adder, model) = (cx.weak_entity(), cx.weak_entity(), self.model.clone());
+        let shared = self.model.clone();
+        let menu = cx.new(|cx| {
+            ProjectMenu::new(
+                shared,
+                move |path, _, cx| {
+                    let _ = entity.update(cx, |this, cx| {
+                        this.projects = None;
+                        this.select_folder(path, cx);
+                        cx.notify();
+                    });
+                },
+                move |window, cx| {
+                    let _ = adder.update(cx, |this, cx| {
+                        this.projects = None;
+                        cx.notify();
+                    });
+                    dialogs::add_project(model.clone(), window, cx)
+                },
+                window,
+                cx,
+            )
         });
+        let focus = menu.read(cx).focus_handle(cx);
+        window.defer(cx, move |window, cx| focus.focus(window, cx));
+        self.projects = Some(menu);
+        cx.notify();
+    }
+
+    fn project_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let store = &self.model.read(cx).store;
+        let home = store
+            .app
+            .as_ref()
+            .map(|a| a.home_dir.clone())
+            .unwrap_or_default();
         let current = store.new_thread_cwd();
-        let quick = store.tr("composer.quickChat");
-        let add = store.tr("composer.addFolder");
         let label = current.as_ref().map_or_else(
-            || quick.to_owned(),
+            || store.tr("composer.quickChat").to_owned(),
             |_| store.new_thread_folder_name().unwrap_or_default(),
         );
-        let can_add = store.host.is_none();
-        let entity = cx.entity();
-        let model = self.model.clone();
-        let selected = current.as_deref().map(path_key);
-        Button::new("project-picker")
-            .ghost()
-            .small()
-            .dropdown_caret(true)
-            .icon(widgets::lucide(if current.is_some() {
-                "folder"
-            } else {
-                "message-square"
-            }))
-            .label(label)
-            .dropdown_menu(move |mut menu, _, _| {
-                menu = menu.min_w(px(300.)).scrollable(true).max_h(px(352.));
-                let quick_entity = entity.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(quick)
-                        .icon(widgets::lucide("message-square"))
-                        .checked(selected.is_none())
-                        .on_click(move |_, _, cx| {
-                            quick_entity.update(cx, |this, cx| this.select_folder(None, cx))
-                        }),
-                );
-                for project in &projects {
-                    let entity = entity.clone();
-                    let path = project.path.clone();
-                    let (name, shown) = (project.name.clone(), tilde_path(&project.path, &home));
-                    let checked = selected.as_deref() == Some(path_key(&project.path).as_str());
-                    menu = menu.item(
-                        PopupMenuItem::element(move |_, cx| {
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(dp(8.))
-                                .child(widgets::monogram(&name, cx))
-                                .child(name.clone())
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(theme::color(cx, "mutedForeground"))
-                                        .child(shown.clone()),
-                                )
-                        })
-                        .checked(checked)
-                        .on_click(move |_, _, cx| {
-                            let path = path.clone();
-                            entity.update(cx, |this, cx| this.select_folder(Some(path), cx))
-                        }),
-                    );
-                }
-                let model = model.clone();
-                menu.separator().item(
-                    PopupMenuItem::new(add)
-                        .icon(widgets::lucide("folder-plus"))
-                        .disabled(!can_add)
-                        .on_click(move |_, window, cx| {
-                            dialogs::add_project(model.clone(), window, cx)
-                        }),
-                )
+        let title = store.tr("composer.project");
+        let missing = store.missing_folder();
+        let muted = theme::color(cx, "mutedForeground");
+        let icon = match &current {
+            None => widgets::icon("message-square", 14., muted).into_any_element(),
+            Some(_) if missing => widgets::icon("folder-x", 14., muted).into_any_element(),
+            Some(_) => widgets::monogram(&label, cx)
+                .size(dp(14.))
+                .into_any_element(),
+        };
+        // The path only from 640px up.
+        let path = current
+            .as_ref()
+            .filter(|_| window.viewport_size().width >= px(640.))
+            .map(|cwd| tilde_path(cwd, &home));
+        let weak = cx.weak_entity();
+        let menu = self.projects.clone();
+        Popover::new("project-menu")
+            .anchor(Anchor::BottomLeft)
+            .p_0()
+            .trigger(
+                Button::new("project-picker")
+                    .ghost()
+                    .small()
+                    .tooltip(title)
+                    .dropdown_caret(true)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(dp(6.))
+                            .child(icon)
+                            .child(div().max_w(dp(192.)).truncate().child(label))
+                            .children(path.map(|path| {
+                                div()
+                                    .max_w(dp(192.))
+                                    .truncate()
+                                    .font_family(rows::mono(cx))
+                                    .text_xs()
+                                    .text_color(muted.opacity(0.7))
+                                    .child(path)
+                            })),
+                    ),
+            )
+            .open(menu.is_some())
+            .on_open_change(move |open, window, cx| {
+                let _ = weak.update(cx, |this, cx| this.toggle_projects(*open, window, cx));
+            })
+            .when_some(menu, |p, menu| {
+                let focus = menu.read(cx).focus_handle(cx);
+                p.track_focus(&focus).content(move |_, _, _| menu.clone())
             })
             .into_any_element()
     }
-
     fn worktree_picker(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let store = &self.model.read(cx).store;
         let cwd = store.new_thread_cwd()?;
@@ -452,6 +464,11 @@ impl NewThreadView {
             store.tr("worktree.badge"),
         );
         let entity = cx.entity();
+        let home = store
+            .app
+            .as_ref()
+            .map(|a| a.home_dir.clone())
+            .unwrap_or_default();
         Some(
             Button::new("worktree-picker")
                 .ghost()
@@ -470,13 +487,22 @@ impl NewThreadView {
                         };
                         let entity = entity.clone();
                         let path = worktree.path.clone();
+                        let name = format!("{} · {marker}", branch_of(worktree));
+                        let shown = tilde_path(&worktree.path, &home);
                         menu = menu.item(
-                            PopupMenuItem::new(format!("{} · {marker}", branch_of(worktree)))
-                                .checked(path_key(&worktree.path) == path_key(&cwd))
-                                .on_click(move |_, _, cx| {
-                                    let path = path.clone();
-                                    entity.update(cx, |this, cx| this.select_folder(Some(path), cx))
-                                }),
+                            PopupMenuItem::element(move |_, cx| {
+                                div().flex().flex_col().child(name.clone()).child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme::color(cx, "mutedForeground"))
+                                        .child(shown.clone()),
+                                )
+                            })
+                            .checked(path_key(&worktree.path) == path_key(&cwd))
+                            .on_click(move |_, _, cx| {
+                                let path = path.clone();
+                                entity.update(cx, |this, cx| this.select_folder(Some(path), cx))
+                            }),
                         );
                     }
                     menu
@@ -489,7 +515,7 @@ impl NewThreadView {
 impl Render for NewThreadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let agent_picker = self.agent_picker(cx);
-        let project_picker = self.project_picker(cx);
+        let project_picker = self.project_picker(window, cx);
         let worktree_picker = self.worktree_picker(cx);
         let model = self.model.read(cx);
         let store = &model.store;

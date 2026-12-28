@@ -9,7 +9,7 @@ use gpui_kit::*;
 use verre_client::store::Route;
 use verre_proto::ThreadSummary;
 
-use super::widgets::dp;
+use super::{folders, widgets::dp};
 use crate::{model::Model, theme};
 
 /// Title, explanation and two buttons; the confirm button runs `confirm`.
@@ -266,25 +266,11 @@ fn show_delete(
     );
 }
 
-pub fn add_project(model: Entity<Model>, _: &mut Window, cx: &mut App) {
-    let local = model.read(cx).store.host.is_none();
-    if !local {
+pub fn add_project(model: Entity<Model>, window: &mut Window, cx: &mut App) {
+    if model.read(cx).store.host.is_some() {
         return;
     }
-    let receiver = cx.prompt_for_paths(PathPromptOptions {
-        files: false,
-        directories: true,
-        multiple: false,
-        prompt: None,
-    });
-    cx.spawn(async move |cx| {
-        let Ok(Ok(Some(mut paths))) = receiver.await else {
-            return;
-        };
-        let Some(path) = paths.pop() else {
-            return;
-        };
-        let path = path.to_string_lossy().into_owned();
+    folders::browse(model.clone(), window, cx, move |path, cx| {
         model.update(cx, |model, cx| {
             model.act(cx, |store| {
                 store.add_project(&path, |store, result| match result {
@@ -302,10 +288,8 @@ pub fn add_project(model: Entity<Model>, _: &mut Window, cx: &mut App) {
                 })
             })
         });
-    })
-    .detach();
+    });
 }
-
 pub fn archive_project(
     model: Entity<Model>,
     path: &str,

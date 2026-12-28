@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use verre_proto::{rpc::AppInfo, Project, ThreadSource, ThreadStatus, ThreadSummary};
 
 use crate::{
-    format::{basename, path_key},
+    format::{basename, path_key, tilde_path},
     prefs::{SidebarOrder, SidebarScope},
     store::{compare_active, is_active_root, Store},
     thread_state::{self, Attention},
@@ -958,6 +958,127 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
     builder.rows
 }
 
+/// The new thread page's folder list (`ProjectPicker.tsx`).
+#[derive(Debug, Default, PartialEq)]
+pub struct FolderChoices<'a> {
+    pub quick: bool,
+    pub recent: Vec<&'a Project>,
+    /// Quiet longer than the sidebar's activity setting; empty while searching.
+    pub older: Vec<&'a Project>,
+}
+
+fn activity_at(project: &Project) -> i64 {
+    if project.thread_count == 0 {
+        project.last_activity_at
+    } else {
+        project.last_root_activity_at
+    }
+    .unwrap_or(0)
+}
+
+/// Pinned first, then by activity and name. A search needs every term in the name, path or `~`
+/// path; otherwise pinned, selected, empty and recently used folders stay above the rest.
+pub fn folder_choices<'a>(
+    projects: impl IntoIterator<Item = &'a Project>,
+    query: &str,
+    quick_name: &str,
+    home: &str,
+    activity_days: u32,
+    selected: Option<&str>,
+    now: i64,
+) -> FolderChoices<'a> {
+    let mut list: Vec<&Project> = projects.into_iter().collect();
+    list.sort_by(|a, b| {
+        b.pinned
+            .cmp(&a.pinned)
+            .then_with(|| activity_at(b).cmp(&activity_at(a)))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    let query = query.to_lowercase();
+    let terms: Vec<&str> = query.split_whitespace().collect();
+    if !terms.is_empty() {
+        let holds = |text: String| {
+            let text = text.to_lowercase();
+            terms.iter().all(|term| text.contains(term))
+        };
+        list.retain(|p| {
+            holds(format!(
+                "{} {} {}",
+                p.name,
+                p.path,
+                tilde_path(&p.path, home)
+            ))
+        });
+        return FolderChoices {
+            quick: holds(format!("{quick_name} quick scratch")),
+            recent: list,
+            older: Vec::new(),
+        };
+    }
+    let cutoff = (activity_days != 0).then(|| now - i64::from(activity_days) * DAY);
+    let selected = selected.map(path_key);
+    let (recent, older) = list.into_iter().partition(|p| {
+        cutoff.is_none_or(|cutoff| {
+            p.pinned
+                || p.thread_count == 0
+                || selected.as_deref() == Some(path_key(&p.path).as_str())
+                || activity_at(p) >= cutoff
+        })
+    });
+    FolderChoices {
+        quick: true,
+        recent,
+        older,
+    }
+}
+
+#[cfg(test)]
+mod folder_choice_tests {
+    use super::*;
+
+    fn project(path: &str, pinned: bool, threads: u32, at: i64) -> Project {
+        Project {
+            path: path.into(),
+            name: path.rsplit('/').next().unwrap().into(),
+            exists: true,
+            pinned,
+            hidden: false,
+            added: false,
+            thread_count: threads,
+            last_activity_at: Some(at),
+            root_thread_count: threads,
+            last_root_activity_at: Some(at),
+        }
+    }
+
+    #[test]
+    fn older_folders_split_off_and_a_search_spans_them() {
+        let now = 40 * DAY;
+        let list = [
+            project("/home/me/old", false, 1, DAY),
+            project("/home/me/new", false, 1, 39 * DAY),
+            project("/home/me/pinned", true, 1, DAY),
+            project("/home/me/empty", false, 0, DAY),
+        ];
+        let names = |list: &[&Project]| list.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+        let found = folder_choices(&list, "", "Quick chat", "/home/me", 7, None, now);
+        assert!(found.quick);
+        assert_eq!(names(&found.recent), ["pinned", "new", "empty"]);
+        assert_eq!(names(&found.older), ["old"]);
+        let found = folder_choices(&list, "", "Quick chat", "/home/me", 0, None, now);
+        assert!(found.older.is_empty());
+        let chosen = Some("/home/me/old");
+        let found = folder_choices(&list, "", "Quick chat", "/home/me", 7, chosen, now);
+        assert!(found.older.is_empty());
+        let found = folder_choices(&list, "~/ old", "Quick chat", "/home/me", 7, None, now);
+        assert_eq!(
+            (found.quick, names(&found.recent)),
+            (false, vec!["old".to_owned()])
+        );
+        let found = folder_choices(&list, "scratch", "Quick chat", "/home/me", 7, None, now);
+        assert_eq!((found.quick, found.recent.len()), (true, 0));
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

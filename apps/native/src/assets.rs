@@ -51,6 +51,7 @@ const AGENTS: &[(&str, &[u8])] = embed![
 gpui_kit::assets::icon_assets!(
     Lucide,
     [
+        AppWindow,
         Archive,
         ArchiveRestore,
         AtSign,
@@ -96,6 +97,7 @@ gpui_kit::assets::icon_assets!(
         Pin,
         PinOff,
         Plug,
+        Puzzle,
         Quote,
         RotateCcw,
         RotateCcwClock,
@@ -106,6 +108,7 @@ gpui_kit::assets::icon_assets!(
         ShieldOff,
         Slash,
         SlidersHorizontal,
+        Sparkles,
         SquareArrowOutUpRight,
         SquareCheck,
         SquarePen,

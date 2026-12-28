@@ -178,13 +178,13 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] INPUT-148 done: last agent and project are remembered (771cb15).
 - [x] INPUT-149 done.
 - [x] INPUT-150 done: sign-in card on the new thread page.
-- [ ] INPUT-153 partial: pinned projects have no pin mark.
-- [ ] INPUT-154 missing: "Older projects" split.
-- [ ] INPUT-155 missing: project search.
-- [ ] INPUT-156 partial: the menu is not anchored upward.
-- [ ] INPUT-157 partial: "Add folder…" opens the system dialog, not the folder browser.
-- [ ] INPUT-158 partial: the trigger shows no path.
-- [ ] INPUT-159 partial: worktree rows lack the path.
+- [x] INPUT-153 done: pin mark.
+- [x] INPUT-154 done: Older projects split (unit-tested).
+- [x] INPUT-155 done: search (unit-tested).
+- [x] INPUT-156 done: popup opens upward.
+- [x] INPUT-157 done: folder browser.
+- [x] INPUT-158 done: monogram, name and path from 640px.
+- [x] INPUT-159 done: rows show the path.
 - [x] INPUT-165 done: question text is Markdown; detail and body scroll.
 - [x] INPUT-172 done: a refused answer re-enables the card and toasts.
 - [x] INPUT-174 done: digits choose with focus in the card.
@@ -254,9 +254,9 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] SHELL-153 later (updater).
 - [ ] SHELL-154 later (updater).
 - [ ] SHELL-155 later (updater).
-- [ ] SHELL-156 missing: folder browser.
-- [ ] SHELL-157 missing: folder browser.
-- [ ] SHELL-158 missing: folder browser.
+- [x] SHELL-156 done: folder browser dialog.
+- [x] SHELL-157 done: a typed path is opened before it is chosen.
+- [x] SHELL-158 done: System... opens the OS dialog (it starts where the OS chooses: GPUI takes no start folder).
 - [ ] SHELL-169 partial: caption buttons have no tooltips.
 - [ ] SHELL-B01 partial: keyboard focus rings only where the kit draws them.
 - [ ] SHELL-B02 partial: custom rows are not in the tab order.
