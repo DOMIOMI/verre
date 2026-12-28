@@ -107,7 +107,7 @@ $env:CODEX_HOME="$t\user\.codex"; $env:CLAUDE_CONFIG_DIR="$t\user\.claude"; $env
 $env:PATH="C:\Windows\System32;C:\Windows"   # no agent binary is found
 ```
 
-(Set these only for the app process; cargo needs the real profile.) Test with fake ACP agents
+(Set these only for the app process; cargo needs the real profile.) A narrowed `PATH` is not enough on Windows: Verre also reads the saved `PATH` from the registry, so point every built-in agent's `binaryPath` in the temporary `config.json` at a file that does not exist, and disable it. Test with fake ACP agents
 from `crates/verre-core/tests/fixtures` added as custom agents.
 
 Screenshots: run `target\debug\verre-native.exe` with that environment, `GPUI_KIT_DRIVER=stdin`,
