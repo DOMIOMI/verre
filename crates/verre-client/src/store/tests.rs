@@ -978,3 +978,27 @@ fn a_clicked_notification_of_another_host_switches_to_its_thread() {
         thread: Some("t".into()),
     }));
 }
+
+#[test]
+fn a_setting_of_this_computer_shows_while_the_shown_host_is_away() {
+    let mut harness = Harness {
+        store: Store::new(Init {
+            host: Some(HOST.into()),
+            now: 1_000,
+            ..Init::default()
+        }),
+        sent: Vec::new(),
+        effects: Vec::new(),
+    };
+    harness.open_conn(Conn::Device);
+    harness.store.fetch_settings();
+    harness.answer_all("settings.get", settings());
+    let mut changed = settings();
+    changed["closeToTray"] = true.into();
+    harness
+        .store
+        .update_settings(json!({"closeToTray": true}), |_, _| {});
+    harness.answer_on(Conn::Device, "settings.update", changed.clone());
+    harness.answer_on(Conn::Device, "settings.get", changed);
+    assert!(harness.store.settings.as_ref().unwrap().close_to_tray);
+}

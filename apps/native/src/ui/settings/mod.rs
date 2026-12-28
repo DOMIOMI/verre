@@ -246,7 +246,7 @@ impl SettingsView {
             })
             .collect();
         let muted = theme::color(cx, "mutedForeground");
-        let offered = store.updates.offered();
+        let offered = store.offered_update().is_some();
         let dot = theme::color(cx, "primary");
         let accent = theme::color(cx, "accent");
         let foreground = theme::color(cx, "foreground");

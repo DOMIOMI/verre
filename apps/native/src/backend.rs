@@ -510,7 +510,8 @@ impl HostLink {
                 () = sleep_until(beat) => {
                     let ping = RpcRequest { id: beats, method: "app.ping".into(), params: json!({}) };
                     beats -= 1;
-                    beat += HEARTBEAT_EVERY;
+                    // From now, so waking from sleep does not send the missed ones at once.
+                    beat = Instant::now() + HEARTBEAT_EVERY;
                     deadline.get_or_insert(Instant::now() + HEARTBEAT_TIMEOUT);
                     if connection.requests.try_send(ping).is_err() {
                         break;

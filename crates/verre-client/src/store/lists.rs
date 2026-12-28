@@ -393,6 +393,14 @@ impl Store {
             if let Ok(settings) = serde_json::from_value(device.clone()) {
                 store.device_settings = Some(settings);
             }
+            // What this computer owns shows now, even while the host is away.
+            let shown = store.settings.as_ref().map(serde_json::to_value);
+            if let Some(Ok(shown)) = shown {
+                if let Some(settings) = merge_settings(&device, shown) {
+                    store.settings = Some(settings);
+                    store.touch_lists();
+                }
+            }
             store.call_on::<Value>(Conn::Host, "settings.get", json!({}), move |store, host| {
                 if let Some(settings) = host.ok().and_then(|host| merge_settings(&device, host)) {
                     store.settings = Some(settings);
