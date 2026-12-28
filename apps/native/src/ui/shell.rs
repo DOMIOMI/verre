@@ -1356,6 +1356,7 @@ impl Render for Shell {
             .text_color(theme::color(cx, "foreground"))
             .key_context("Verre")
             .track_focus(&self.focus)
+            .child(super::wheel::as_webview())
             .on_action(cx.listener(|this, _: &app::NewThread, _, cx| this.new_thread(cx)))
             .on_action(
                 cx.listener(|this, _: &app::OpenPalette, window, cx| {

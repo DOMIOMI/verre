@@ -40,6 +40,7 @@ mod timeline_turns;
 mod turn_footer;
 mod usage;
 mod voice;
+mod wheel;
 mod widgets;
 
 use std::sync::Arc;
