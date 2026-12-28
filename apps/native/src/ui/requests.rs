@@ -591,11 +591,20 @@ impl Render for RequestDock {
         let shown = self.shown.clone();
         let cards: Vec<AnyElement> = shown
             .iter()
-            .map(|request| match &request.body {
-                RequestBody::Permission { .. } => self.permission(request, cx),
-                RequestBody::Questions { questions } => {
-                    self.question_card(request, questions, window, cx)
-                }
+            .map(|request| {
+                let card = match &request.body {
+                    RequestBody::Permission { .. } => self.permission(request, cx),
+                    RequestBody::Questions { questions } => {
+                        self.question_card(request, questions, window, cx)
+                    }
+                };
+                // Two pending cards both have "next" and "choice" controls.
+                div()
+                    .id(ElementId::Name(
+                        format!("request:{}", request.request_id).into(),
+                    ))
+                    .child(card)
+                    .into_any_element()
             })
             .collect();
         div()

@@ -286,6 +286,44 @@ impl<'a> Builder<'a> {
     }
 }
 
+/// One key per row for element ids, stable while the row stays where it is. A thread can be
+/// listed twice (under Active or Pinned and again in its project), so a key names its section.
+pub fn row_keys(rows: &[Row]) -> Vec<String> {
+    let mut section = String::new();
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    rows.iter()
+        .map(|row| {
+            let own = match row {
+                Row::Heading { heading, .. } => {
+                    section = format!("{heading:?}");
+                    "heading".to_owned()
+                }
+                Row::Project { path, .. } => {
+                    section = format!("project {path}");
+                    "project".to_owned()
+                }
+                Row::Section { group, .. } => {
+                    section = group.key().to_owned();
+                    "section".to_owned()
+                }
+                Row::Thread { id, parent, .. } => {
+                    format!("thread {id} {}", parent.as_deref().unwrap_or_default())
+                }
+                Row::More { path, .. } => format!("more {path}"),
+                Row::Automated { group, .. } => format!("automated {group}"),
+                Row::Note { note, nested, .. } => format!("note {note:?} {nested}"),
+                Row::LoadAll => "load all".to_owned(),
+            };
+            let key = format!("{section}/{own}");
+            let repeat = seen.entry(key.clone()).or_default();
+            *repeat += 1;
+            match *repeat {
+                1 => key,
+                n => format!("{key}#{n}"),
+            }
+        })
+        .collect()
+}
 /// The rows of the sidebar, in order. `now` decides which folders count as older.
 pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
     let filters = &store.filters;
@@ -1010,5 +1048,45 @@ mod tests {
                 "s Archived false",
             ]
         );
+    }
+
+    #[test]
+    fn a_thread_listed_twice_gets_two_keys() {
+        let mut store = Store::new(Init {
+            visible: true,
+            now: 100 * DAY,
+            ..Init::default()
+        });
+        store.projects = vec![project("/code/a")];
+        store.threads_loaded = true;
+        let mut pinned = summary("pinned");
+        pinned.cwd = Some("/code/a".into());
+        pinned.updated_at = 100 * DAY;
+        pinned.pinned = true;
+        pinned.child_count = 1;
+        let mut child = summary("child");
+        child.parent = Some(verre_proto::ThreadParent {
+            thread_id: "pinned".into(),
+            call_id: None,
+            confidence: verre_proto::LinkConfidence::Exact,
+        });
+        store.threads.insert(pinned.id.clone(), pinned);
+        store.threads.insert(child.id.clone(), child);
+        let view = ViewState {
+            children_open: HashSet::from(["pinned".to_owned()]),
+            ..ViewState::default()
+        };
+        let rows = rows(&store, &view, 100 * DAY);
+        let listed = |id: &str| {
+            rows.iter()
+                .filter(|row| matches!(row, Row::Thread { id: found, .. } if found == id))
+                .count()
+        };
+        assert_eq!((listed("pinned"), listed("child")), (2, 2));
+        let keys = row_keys(&rows);
+        assert_eq!(keys.len(), rows.len());
+        assert_eq!(keys.iter().collect::<HashSet<_>>().len(), rows.len());
+        assert!(keys.contains(&"Pinned/thread pinned ".to_owned()));
+        assert!(keys.contains(&"project /code/a/thread pinned ".to_owned()));
     }
 }

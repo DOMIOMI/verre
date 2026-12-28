@@ -440,7 +440,7 @@ impl TimelineView {
             }
             ItemKind::ToolCall(call) => self.tool(row, item, call, window, cx),
             ItemKind::Plan { entries } => self.plan(entries, cx),
-            ItemKind::Notice { level, text, .. } => self.notice(*level, text, cx),
+            ItemKind::Notice { level, text, .. } => self.notice(&item.id, *level, text, cx),
             ItemKind::Request(request) => self.resolved_request(request, cx),
             ItemKind::TurnEnd {
                 stop_reason,
@@ -728,7 +728,7 @@ impl TimelineView {
             d.on_click(cx.listener(move |this, _, _, cx| this.toggle(&header_id, row, cx)))
         });
         let body = open.then(|| self.tool_body(row, item, call, nested, window, cx));
-        let children = self.delegations(call, cx);
+        let children = self.delegations(&item.id, call, cx);
         div()
             .flex()
             .flex_col()
@@ -738,7 +738,12 @@ impl TimelineView {
             .into_any_element()
     }
 
-    fn delegations(&mut self, call: &ToolCall, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn delegations(
+        &mut self,
+        item: &str,
+        call: &ToolCall,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let model = self.model.read(cx);
         let store = &model.store;
         call.child_thread_ids
@@ -789,7 +794,7 @@ impl TimelineView {
                     .mt(dp(4.))
                     .child(
                         div()
-                            .id(ElementId::Name(format!("delegated:{child}").into()))
+                            .id(ElementId::Name(format!("delegated:{item}:{child}").into()))
                             .flex()
                             .items_center()
                             .gap(dp(8.))
@@ -1017,7 +1022,13 @@ impl TimelineView {
             .into_any_element()
     }
 
-    fn notice(&mut self, level: NoticeLevel, text: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn notice(
+        &mut self,
+        id: &str,
+        level: NoticeLevel,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (icon, role) = match level {
             NoticeLevel::Error => ("circle-alert", "errorForeground"),
             NoticeLevel::Warning => ("triangle-alert", "warningForeground"),
@@ -1027,7 +1038,7 @@ impl TimelineView {
         let full: SharedString = text.to_owned().into();
         widgets::with_tooltip(
             div()
-                .id(ElementId::Name(format!("notice:{text}").into()))
+                .id(ElementId::Name(format!("notice:{id}").into()))
                 .flex()
                 .items_center()
                 .gap(dp(8.))

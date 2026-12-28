@@ -31,6 +31,8 @@ pub struct SidebarView {
     model: Entity<Model>,
     view: ViewState,
     rows: Vec<Row>,
+    /// Element id of each row, so a thread listed twice does not repeat ids.
+    keys: Vec<SharedString>,
     list: ListState,
     revision: u64,
     _observe: Subscription,
@@ -74,6 +76,7 @@ impl SidebarView {
             model,
             view: ViewState::default(),
             rows: Vec::new(),
+            keys: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             revision: u64::MAX,
             _observe: observe,
@@ -110,6 +113,10 @@ impl SidebarView {
         let old = self.rows.len() - suffix;
         let new = rows.len() - suffix;
         self.list.splice(prefix..old, new - prefix);
+        self.keys = sidebar::row_keys(&rows)
+            .into_iter()
+            .map(Into::into)
+            .collect();
         self.rows = rows;
         cx.notify();
     }
@@ -123,7 +130,8 @@ impl SidebarView {
     }
 
     fn row(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(row) = self.rows.get(at).cloned() else {
+        let (Some(row), Some(key)) = (self.rows.get(at).cloned(), self.keys.get(at).cloned())
+        else {
             return div().into_any_element();
         };
         let element = match row {
@@ -152,7 +160,12 @@ impl SidebarView {
             } => self.note(note, in_project, nested, cx),
             Row::LoadAll => self.load_all(cx),
         };
-        div().w_full().px(dp(8.)).child(element).into_any_element()
+        div()
+            .id(ElementId::Name(key))
+            .w_full()
+            .px(dp(8.))
+            .child(element)
+            .into_any_element()
     }
 
     fn heading(&mut self, heading: Heading, count: usize, cx: &mut Context<Self>) -> AnyElement {
