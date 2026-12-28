@@ -37,7 +37,7 @@ pub struct SidebarView {
     revision: u64,
     _observe: Subscription,
     _tick: Task<()>,
-    footer: Option<(bool, bool, bool, verre_client::store::Status)>,
+    footer: Option<(bool, bool, bool, bool, verre_client::store::Status)>,
 }
 
 /// A localised label for how long ago something happened.
@@ -92,7 +92,9 @@ impl SidebarView {
         let store = &self.model.read(cx).store;
         let revision = store.lists_revision;
         // What the rows' revision does not cover: the footer and the current page.
+        let narrow = self.model.read(cx).narrow;
         let footer = (
+            narrow,
             store.agents.iter().any(|a| !a.rate_limits.is_empty()),
             matches!(store.route, Route::New { .. }),
             matches!(store.route, Route::Settings(_)),
@@ -1147,6 +1149,7 @@ impl Render for SidebarView {
         let scope_label = store.tr("sidebar.scopeVerreFull");
         let settings_open = matches!(store.route, Route::Settings(_));
         let composing = matches!(store.route, Route::New { .. });
+        let narrow = model.narrow;
         let usage_button = usage::overview_button(&self.model, cx);
         let _ = window;
 
@@ -1159,26 +1162,34 @@ impl Render for SidebarView {
             .pl(dp(16.))
             .pr(dp(8.))
             .window_control_area(WindowControlArea::Drag)
-            .child(
-                svg()
-                    .path("verre.svg")
-                    .size(rems(18. / 16.))
-                    .text_color(foreground),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .ml(dp(4.))
-                    .truncate()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(store.tr("app.name")),
-            )
-            .child({
+            // macOS has its traffic lights there, so the mark and name are left out.
+            .map(|d| {
+                if cfg!(target_os = "macos") {
+                    return d.child(div().flex_1());
+                }
+                d.child(
+                    svg()
+                        .path("verre.svg")
+                        .size(rems(18. / 16.))
+                        .text_color(foreground),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .ml(dp(4.))
+                        .truncate()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(store.tr("app.name")),
+                )
+            })
+            .when(!narrow, |d| {
                 let model = self.model.clone();
-                widgets::icon_button("collapse-sidebar", "panel-left-close", collapse)
-                    .xsmall()
-                    .on_click(move |_, _, cx| app_actions::toggle_sidebar(&model, cx))
+                d.child(
+                    widgets::icon_button("collapse-sidebar", "panel-left-close", collapse)
+                        .xsmall()
+                        .on_click(move |_, _, cx| app_actions::toggle_sidebar(&model, cx)),
+                )
             });
 
         let search_row = div()

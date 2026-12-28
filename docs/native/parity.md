@@ -212,9 +212,9 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] SHELL-018 done: see RENDER-003 to 006.
 - [x] SHELL-019 done: a shell-level lightbox layer (apps/native/src/ui/lightbox.rs), deferred above the popup.
 - [ ] SHELL-020 later (hosts): window title.
-- [ ] SHELL-024 missing: no narrow layout (zoom above about 1.17 reaches it in the web app).
-- [ ] SHELL-028 partial: mouse back and forward work while a dialog is open.
-- [ ] SHELL-034 partial: macOS title row keeps the mark and name.
+- [x] SHELL-024 done: narrow windows (under 768 design pixels) slide the sidebar over the page; backdrop, Escape and navigation close it.
+- [x] SHELL-028 done: side buttons are ignored under dialogs, menus, the palette, pictures and the drawer.
+- [x] SHELL-034 done: macOS leaves out the mark and name (not run on a Mac).
 - [x] SHELL-035 done: New thread is highlighted on the new thread page.
 - [ ] SHELL-037 partial: footer has the usage button; the update pill belongs to the updater task.
 - [ ] SHELL-038 later (updater).
@@ -228,7 +228,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] SHELL-085 partial: a kept project is a toast, not a dialog offering Hide.
 - [ ] SHELL-087 partial: delete can be confirmed when the preview failed; no Retry.
 - [ ] SHELL-099 later (remote): web push.
-- [ ] SHELL-114 missing: no overlay drawer (no narrow layout).
+- [x] SHELL-114 done: the right drawer overlays a narrow window.
 - [x] SHELL-117 done: file links open the preview drawer.
 - [ ] SHELL-119 partial: linked list rows show no failed or cancelled launch outcome.
 - [ ] SHELL-120 partial: same.

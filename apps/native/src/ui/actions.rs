@@ -18,6 +18,10 @@ pub fn navigate(model: &Entity<Model>, route: Route, cx: &mut App) {
 
 pub fn toggle_sidebar(model: &Entity<Model>, cx: &mut App) {
     model.update(cx, |model, cx| {
+        if model.narrow {
+            model.sidebar_overlay = !model.sidebar_overlay;
+            return cx.notify();
+        }
         let collapsed = model.store.ui.sidebar_collapsed;
         model.act(cx, |store| {
             store.save_pref("sidebarCollapsed", (!collapsed).into(), false)

@@ -29,7 +29,8 @@ pub fn drawer_shown(model: &Model) -> bool {
 
 /// Room a header keeps at its end for the caption buttons.
 pub fn end_inset(slot: Slot, model: &Model) -> f32 {
-    if !custom_caption() || (slot == Slot::Main && drawer_shown(model)) {
+    // A narrow window's drawer lies over the header instead of beside it.
+    if !custom_caption() || (slot == Slot::Main && drawer_shown(model) && !model.narrow) {
         return 0.;
     }
     CAPTION_WIDTH * 3. + 14.
@@ -37,7 +38,8 @@ pub fn end_inset(slot: Slot, model: &Model) -> f32 {
 
 /// Room a main header keeps at its start for the traffic lights.
 pub fn start_inset(model: &Model, window: &Window) -> f32 {
-    if cfg!(target_os = "macos") && model.store.ui.sidebar_collapsed && !window.is_fullscreen() {
+    let hidden = model.store.ui.sidebar_collapsed || model.narrow;
+    if cfg!(target_os = "macos") && hidden && !window.is_fullscreen() {
         90. / model.store.ui.ui_zoom as f32
     } else {
         0.
@@ -65,15 +67,21 @@ pub fn drag_region(element: Div) -> Div {
 
 /// Brings a collapsed sidebar back; part of every main header.
 pub fn expand_button(model: &Entity<Model>, cx: &App) -> Option<Div> {
-    let store = &model.read(cx).store;
-    if !store.ui.sidebar_collapsed {
+    let state = model.read(cx);
+    let (store, narrow) = (&state.store, state.narrow);
+    if !narrow && !store.ui.sidebar_collapsed {
         return None;
     }
-    let label = keys::hint(model.read(cx), store.tr("sidebar.expand"), Command::Sidebar);
+    let (key, icon) = if narrow {
+        ("sidebar.toggle", "panel-left")
+    } else {
+        ("sidebar.expand", "panel-left-open")
+    };
+    let label = keys::hint(state, store.tr(key), Command::Sidebar);
     let model = model.clone();
     Some(
         div().occlude().flex_none().child(
-            widgets::icon_button("expand-sidebar", "panel-left-open", label)
+            widgets::icon_button("expand-sidebar", icon, label)
                 .on_click(move |_, _, cx| app_actions::toggle_sidebar(&model, cx)),
         ),
     )

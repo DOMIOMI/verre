@@ -57,6 +57,9 @@ enum Panel {
     Drawer,
 }
 
+/// Below this the sidebar and drawer slide over the page (the web's `md` breakpoint).
+const NARROW_WIDTH: f32 = 768.;
+
 #[derive(Clone, Copy)]
 struct Resize {
     panel: Panel,
@@ -89,6 +92,9 @@ pub struct Shell {
     save_placement: Option<Task<()>>,
     popup: Option<Popup>,
     lightbox: Option<OpenLightbox>,
+    /// Grows each time the narrow sidebar opens, so it slides in once.
+    overlays: u64,
+    overlay_open: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -189,6 +195,7 @@ impl Shell {
                 this.apply_theme(window, cx);
             }),
             cx.observe_window_bounds(window, |this, window, cx| {
+                this.measure(window, cx);
                 cx.notify();
                 // Replacing the task drops the previous one, so only a settled window is saved.
                 this.save_placement = Some(cx.spawn_in(window, async |this, cx| {
@@ -240,6 +247,8 @@ impl Shell {
             save_placement: None,
             popup: None,
             lightbox: None,
+            overlays: 0,
+            overlay_open: false,
             _subscriptions: subscriptions,
         };
         this.sync(window, cx);
@@ -260,8 +269,21 @@ impl Shell {
         let collapsed = store.ui.sidebar_collapsed;
         let prompt = store.detach_prompt.clone();
         if self.route.as_ref() != Some(&route) {
+            // Going anywhere closes the narrow sidebar.
+            if self.route.is_some() {
+                self.show_overlay(false, cx);
+            }
             self.route = Some(route.clone());
             self.show(route, window, cx);
+        }
+        self.measure(window, cx);
+        let overlay = self.model.read(cx).sidebar_overlay;
+        if overlay != self.overlay_open {
+            self.overlay_open = overlay;
+            if overlay {
+                self.overlays += 1;
+                window.focus(&self.focus, cx);
+            }
         }
         if collapsed != self.collapsed {
             self.collapsed = collapsed;
@@ -274,6 +296,112 @@ impl Shell {
             }
         }
         cx.notify();
+    }
+
+    /// Whether the window has room for the columns side by side.
+    fn measure(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let zoom = self.model.read(cx).store.ui.ui_zoom as f32;
+        let narrow = f32::from(window.viewport_size().width) / zoom < NARROW_WIDTH;
+        if narrow != self.model.read(cx).narrow {
+            self.model.update(cx, |model, cx| {
+                model.narrow = narrow;
+                model.sidebar_overlay = false;
+                cx.notify();
+            });
+        }
+    }
+
+    fn show_overlay(&mut self, open: bool, cx: &mut Context<Self>) {
+        if open != self.model.read(cx).sidebar_overlay {
+            self.model.update(cx, |model, cx| {
+                model.sidebar_overlay = open;
+                cx.notify();
+            });
+        }
+    }
+
+    /// No dialog, menu, palette, picture or drawer is in front of the page.
+    fn unobstructed(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        !window.has_active_dialog(cx)
+            && self.popup.is_none()
+            && self.palette.is_none()
+            && self.lightbox.is_none()
+            && !self.model.read(cx).sidebar_overlay
+    }
+
+    /// The sidebar or drawer of a narrow window, over the page and behind the caption buttons.
+    fn overlay(&self, side: Panel, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let rem = window.rem_size();
+        let viewport = window.viewport_size().width;
+        let width = match side {
+            Panel::Sidebar => (rem * 20.).min(viewport - rem * 3.),
+            Panel::Drawer => (rem * 32.).min(viewport),
+        };
+        let panel = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w(width)
+            .occlude()
+            .shadow_lg()
+            .map(|d| match side {
+                Panel::Sidebar => d
+                    .bg(theme::color(cx, "sidebar"))
+                    .text_color(theme::color(cx, "sidebarForeground"))
+                    .child(self.sidebar.clone()),
+                Panel::Drawer => d
+                    .bg(theme::color(cx, "background"))
+                    .child(self.drawer.clone()),
+            });
+        let slide = |from_left: bool, duration: u64| {
+            (
+                Animation::new(Duration::from_millis(duration)).with_easing(ease_out_quint()),
+                move |panel: Div, progress: f32| {
+                    let offset = width * (progress - 1.);
+                    if from_left {
+                        panel.left(offset)
+                    } else {
+                        panel.right(offset)
+                    }
+                },
+            )
+        };
+        let panel = match side {
+            Panel::Sidebar => {
+                let (animation, place) = slide(true, 250);
+                panel
+                    .with_animation(("sidebar-drawer", self.overlays), animation, place)
+                    .into_any_element()
+            }
+            Panel::Drawer => {
+                let (animation, place) = slide(false, 220);
+                panel
+                    .with_animation("right-drawer", animation, place)
+                    .into_any_element()
+            }
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .child(
+                div()
+                    .id(match side {
+                        Panel::Sidebar => "sidebar-backdrop",
+                        Panel::Drawer => "drawer-backdrop",
+                    })
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .bg(black().opacity(0.4))
+                    .on_click(cx.listener(move |this, _, _, cx| match side {
+                        Panel::Sidebar => this.show_overlay(false, cx),
+                        Panel::Drawer => {
+                            this.act(cx, |store| store.close_drawer());
+                        }
+                    })),
+            )
+            .child(panel)
+            .into_any_element()
     }
 
     fn show(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
@@ -467,6 +595,15 @@ impl Shell {
             && !timeline.read(cx).quote_bar_focused(window, cx)
         {
             timeline.update(cx, |timeline, cx| timeline.focus_quote_bar(window, cx));
+            return true;
+        }
+        if press.is_bare()
+            && press.key == "escape"
+            && self.model.read(cx).sidebar_overlay
+            && self.popup.is_none()
+            && !window.has_active_dialog(cx)
+        {
+            self.show_overlay(false, cx);
             return true;
         }
         if press.is_bare() {
@@ -1029,8 +1166,16 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let show_drawer = chrome::drawer_shown(self.model.read(cx));
-        let sidebar = self.sidebar_column(cx);
-        let drawer = show_drawer.then(|| self.drawer_column(window, cx));
+        let narrow = self.model.read(cx).narrow;
+        let sidebar = (!narrow).then(|| self.sidebar_column(cx));
+        let drawer = (show_drawer && !narrow).then(|| self.drawer_column(window, cx));
+        let mut overlays = Vec::new();
+        if narrow && show_drawer {
+            overlays.push(self.overlay(Panel::Drawer, window, cx));
+        }
+        if narrow && self.model.read(cx).sidebar_overlay {
+            overlays.push(self.overlay(Panel::Sidebar, window, cx));
+        }
         let main = match &self.main {
             Main::Empty => self.start_page(window, cx),
             Main::Thread(view) => view.clone().into_any_element(),
@@ -1057,14 +1202,18 @@ impl Render for Shell {
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
-                cx.listener(|this, _, _, cx| {
-                    this.act(cx, |store| store.go_back());
+                cx.listener(|this, _, window, cx| {
+                    if this.unobstructed(window, cx) {
+                        this.act(cx, |store| store.go_back());
+                    }
                 }),
             )
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Forward),
-                cx.listener(|this, _, _, cx| {
-                    this.act(cx, |store| store.go_forward());
+                cx.listener(|this, _, window, cx| {
+                    if this.unobstructed(window, cx) {
+                        this.act(cx, |store| store.go_forward());
+                    }
                 }),
             )
             .on_mouse_move(cx.listener(Self::resize))
@@ -1072,9 +1221,10 @@ impl Render for Shell {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.finish_resize(cx)),
             )
-            .child(sidebar)
+            .children(sidebar)
             .child(div().flex_1().min_w_0().h_full().child(main))
             .children(drawer)
+            .children(overlays)
             .children(chrome::caption_buttons(window, cx))
             .children(banner.map(|banner| deferred(banner).with_priority(2)))
             .children(toasts.map(|toasts| deferred(toasts).with_priority(3)))

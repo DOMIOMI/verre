@@ -92,6 +92,7 @@ gpui_kit::assets::icon_assets!(
         Monitor,
         Moon,
         Paintbrush,
+        PanelLeft,
         Pencil,
         Plus,
         Pin,
