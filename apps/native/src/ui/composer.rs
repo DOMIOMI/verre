@@ -34,6 +34,17 @@ use crate::{
 const IMAGE_LIMIT: u64 = 20 * 1024 * 1024;
 const MESSAGE_LIMIT: u64 = 24 * 1024 * 1024;
 
+/// Windows puts a screenshot on the clipboard as a bitmap, which agents do not take; a
+/// browser's paste always hands over a PNG instead, so the native box matches that.
+fn bmp_to_png(bytes: &[u8]) -> Option<Vec<u8>> {
+    let decoded = image::load_from_memory_with_format(bytes, image::ImageFormat::Bmp).ok()?;
+    let mut png = Vec::new();
+    decoded
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
+    Some(png)
+}
+
 /// What the box writes to and how it sends.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spec {
@@ -572,10 +583,19 @@ impl Composer {
         for entry in item.entries() {
             match entry {
                 ClipboardEntry::Image(image) => {
+                    // Windows puts a screenshot on the clipboard as a bitmap, which agents
+                    // do not take; a browser's paste always hands over a PNG instead.
+                    let (mime, bytes) = match image.format {
+                        ImageFormat::Bmp => match bmp_to_png(&image.bytes) {
+                            Some(png) => ("image/png".to_owned(), png),
+                            None => continue,
+                        },
+                        format => (format.mime_type().to_owned(), image.bytes.clone()),
+                    };
                     images.push((
-                        image.format.mime_type().to_owned(),
-                        image.bytes.len() as u64,
-                        AttachmentSource::Bytes(image.bytes.clone().into()),
+                        mime,
+                        bytes.len() as u64,
+                        AttachmentSource::Bytes(bytes.into()),
                     ));
                 }
                 ClipboardEntry::ExternalPaths(external) => {
