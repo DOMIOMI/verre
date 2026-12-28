@@ -19,7 +19,7 @@ use verre_client::{
     markdown::Files,
     store::{RightDrawer, Route},
     thread_state,
-    timeline::{diff_lines, diff_stats},
+    timeline::diff_stats,
 };
 use verre_proto::{
     Item, ItemKind, RawDirection, RawEntry, ThreadStatus, ToolContent, ToolKind, ToolStatus,
@@ -28,7 +28,7 @@ use verre_proto::{
 
 use super::widgets::dp;
 use super::{
-    actions as app_actions, chrome, lightbox,
+    actions as app_actions, chrome, code, lightbox,
     markdown::{Links, MarkdownCache, Source},
     rows,
     timeline::TimelineView,
@@ -907,8 +907,7 @@ impl Drawer {
                         new_text: diff.new_text.clone(),
                         unified: diff.diff.clone(),
                     };
-                    let lines = diff_lines(&content);
-                    if lines.is_empty() {
+                    if code::diff(&content).lines.is_empty() {
                         div()
                             .p(dp(8.))
                             .text_xs()
@@ -917,7 +916,14 @@ impl Drawer {
                             .into_any_element()
                     } else {
                         div()
-                            .child(rows::diff_block(&format!("git:{path}"), path, &lines, cx))
+                            .child(code::diff_block(
+                                &format!("git:{path}"),
+                                &content,
+                                None,
+                                &self.model,
+                                true,
+                                cx,
+                            ))
                             .when(diff.truncated, |d| {
                                 d.child(div().text_xs().text_color(muted).child(labels.2))
                             })

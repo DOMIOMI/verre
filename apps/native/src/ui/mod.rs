@@ -2,6 +2,7 @@
 
 mod actions;
 mod chrome;
+mod code;
 mod composer;
 mod dialogs;
 mod drawer;

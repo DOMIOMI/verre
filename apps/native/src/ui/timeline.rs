@@ -29,7 +29,7 @@ use verre_proto::{
 
 use super::widgets::dp;
 use super::{
-    history,
+    code, history,
     markdown::{Links, MarkdownCache, Parsed, Source},
     rows,
     timeline_find::Matches,
@@ -965,11 +965,7 @@ impl TimelineView {
         let expandable = !call.content.is_empty() || call.input.is_some() || call.output.is_some();
         let nested = timeline::subagent_items(call, item.ordinal);
         let store = &self.model.read(cx).store;
-        let observed = self
-            .thread(self.model.read(cx))
-            .map(|t| t.summary.live || t.summary.status == ThreadStatus::Running)
-            .unwrap_or(false);
-        let running = call.status == ToolStatus::InProgress && observed;
+        let running = call.status == ToolStatus::InProgress && self.observed(cx);
         let failed = call.status == ToolStatus::Failed;
         let muted = theme::color(cx, "mutedForeground");
         let error = theme::color(cx, "errorForeground");
@@ -1066,6 +1062,12 @@ impl TimelineView {
             .children(body)
             .children(children)
             .into_any_element()
+    }
+
+    /// Whether something is attached that would report a call as finished.
+    fn observed(&self, cx: &App) -> bool {
+        self.thread(self.model.read(cx))
+            .is_some_and(|t| t.summary.live || t.summary.status == ThreadStatus::Running)
     }
 
     fn delegations(
@@ -1246,16 +1248,29 @@ impl TimelineView {
         let hide_content =
             nested.as_ref().is_some_and(|s| !s.is_empty()) && call.status != ToolStatus::Failed;
         if !hide_content {
+            let cwd = self.cwd(cx);
+            let running = call.status == ToolStatus::InProgress && self.observed(cx);
             for (index, content) in call.content.iter().enumerate() {
                 let key = format!("{}:{index}", item.id);
                 body = body.child(match content {
-                    ToolContent::Text { text } => rows::text_block(&key, text, cx),
-                    ToolContent::Diff { path, .. } => {
-                        rows::diff_block(&key, path, &timeline::diff_lines(content), cx)
+                    ToolContent::Text { text } => code::text_block(&key, text, cx),
+                    ToolContent::Diff { .. } => {
+                        code::diff_block(&key, content, cwd.as_deref(), &self.model, false, cx)
                     }
                     ToolContent::Terminal {
-                        command, output, ..
-                    } => rows::terminal_block(&key, command.as_deref(), output, cx),
+                        command,
+                        output,
+                        exit_code,
+                        ..
+                    } => code::terminal_block(
+                        &key,
+                        command.as_deref(),
+                        output,
+                        *exit_code,
+                        running,
+                        &self.model,
+                        cx,
+                    ),
                     ToolContent::Image { mime_type, data } => {
                         rows::inline_image(&key, mime_type, data, &self.model)
                     }
@@ -1272,7 +1287,7 @@ impl TimelineView {
                 let input_label = format!("{} · {name}", store.tr("item.input"));
                 let output_label = store.tr("item.output").to_owned();
                 if let Some(input) = &call.input {
-                    body = body.child(rows::json_block(
+                    body = body.child(code::json_block(
                         &format!("{raw_key}:in"),
                         &input_label,
                         input,
@@ -1280,7 +1295,7 @@ impl TimelineView {
                     ));
                 }
                 if let Some(output) = &call.output {
-                    body = body.child(rows::json_block(
+                    body = body.child(code::json_block(
                         &format!("{raw_key}:out"),
                         &output_label,
                         output,

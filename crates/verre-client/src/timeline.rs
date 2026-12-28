@@ -2,6 +2,10 @@
 //! `Timeline.tsx`, `Items.tsx`, `diffLines.ts`, `subagent.ts`, `turnMeta.ts`, `historyEdit.ts`.
 
 use std::collections::{HashMap, HashSet};
+use std::{
+    cell::RefCell,
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
 use serde_json::Value;
 use verre_proto::{
@@ -121,6 +125,37 @@ pub fn diff_lines(content: &ToolContent) -> Vec<DiffLine> {
     }
 }
 
+/// The counts of one diff, kept by its text: rows ask again on every frame.
+fn counted(block: &ToolContent) -> (u64, u64) {
+    thread_local! {
+        static COUNTED: RefCell<HashMap<u64, (u64, u64)>> = RefCell::default();
+    }
+    let mut hasher = DefaultHasher::new();
+    if let ToolContent::Diff {
+        old_text,
+        new_text,
+        unified,
+        ..
+    } = block
+    {
+        (old_text, new_text, unified).hash(&mut hasher);
+    }
+    let key = hasher.finish();
+    if let Some(found) = COUNTED.with_borrow(|counted| counted.get(&key).copied()) {
+        return found;
+    }
+    let lines = diff_lines(block);
+    let count = |kind: LineKind| lines.iter().filter(|line| line.kind == kind).count() as u64;
+    let found = (count(LineKind::Add), count(LineKind::Del));
+    COUNTED.with_borrow_mut(|counted| {
+        if counted.len() >= 1000 {
+            counted.clear();
+        }
+        counted.insert(key, found);
+    });
+    found
+}
+
 /// Added and removed lines, also from bodies a history page left out.
 pub fn diff_stats(content: &[ToolContent]) -> (u64, u64) {
     let (mut added, mut removed) = (0u64, 0u64);
@@ -133,13 +168,9 @@ pub fn diff_stats(content: &[ToolContent]) -> (u64, u64) {
                 }
             }
             ToolContent::Diff { .. } => {
-                for line in diff_lines(block) {
-                    match line.kind {
-                        LineKind::Add => added += 1,
-                        LineKind::Del => removed += 1,
-                        _ => {}
-                    }
-                }
+                let (a, r) = counted(block);
+                added += a;
+                removed += r;
             }
             _ => {}
         }

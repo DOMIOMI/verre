@@ -82,7 +82,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] RENDER-191 done: file link context menu.
 - [ ] RENDER-193 partial: file links are link-coloured with a tooltip instead of highlighting on hover.
 - [ ] RENDER-196 partial: the wrap toggle applies to every block of its message, not one block.
-- [ ] RENDER-197 partial: Markdown code follows the setting; diffs and the source preview do not yet.
+- [x] RENDER-197 done: Markdown code, the source preview (a fenced block) and diffs follow the setting.
 - [ ] RENDER-198 partial: highlighting uses syntect grammars, not highlight.js.
 - [ ] RENDER-201 partial: tables use the kit's defaults.
 - [ ] RENDER-202 partial: no minimum column width rule.
@@ -112,19 +112,19 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] RENDER-226 later (charts).
 - [ ] RENDER-227 later (charts).
 - [ ] RENDER-228 later (charts).
-- [ ] RENDER-229 partial: terminal blocks have no exit code or running cursor.
-- [ ] RENDER-230 partial: diff header shows the absolute path, no "new file", counts or open button.
-- [ ] RENDER-231 partial: diffs ignore wrap and have no syntax colours.
-- [ ] RENDER-234 partial: JSON is not highlighted.
+- [x] RENDER-229 done: `$ command`, "exit N", 18rem output box and a pulsing cursor while running (not exercised on screen: ACP has no terminal blocks).
+- [x] RENDER-230 done: path relative to the folder with the full one as tooltip, open button on hover, "new file", +N −M; the changes drawer draws the bare form.
+- [x] RENDER-231 done: +/− gutter, backgrounds, per-line syntax colours by extension, wrap setting, 24rem scroll. Past 1000 lines a copy button gives the whole text.
+- [x] RENDER-234 done: uppercase label, highlighted pretty JSON, plain strings, 16rem.
 - [x] RENDER-235 done: tool text is plain monospace.
-- [ ] RENDER-236 missing: open-file button.
+- [x] RENDER-236 done: opens the editor, or copies the path without a folder or on a remote client.
 - [x] RENDER-237 done: lightbox layer over the whole window, with backdrop and toolbar.
 - [x] RENDER-238 done: fit/actual-size toggle.
 - [x] RENDER-239 done: copy image to the clipboard (not screenshotted; code path mirrors export::copy_markdown).
 - [x] RENDER-240 done: download, via the OS save dialog (not exercised by the driver: the dialog blocks headlessly).
 - [x] RENDER-241 done: nothing to release; the view closes on Escape, backdrop click or the close button.
 - [ ] RENDER-245 missing: running labels do not shine.
-- [ ] RENDER-P25 partial: inline diff stats are recounted on each render.
+- [x] RENDER-P25 done: diff lines and counts are computed once per diff text.
 - [ ] RENDER-B01 later (selection across messages).
 - [ ] RENDER-B02 partial: selections copy Markdown source; no rich text flavour.
 - [ ] RENDER-B03 missing: no context menu on selected text.

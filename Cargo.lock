@@ -10665,6 +10665,7 @@ dependencies = [
  "sys-locale",
  "tokio",
  "tray-icon",
+ "two-face",
  "verre-agent-api",
  "verre-client",
  "verre-core",
