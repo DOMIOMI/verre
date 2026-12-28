@@ -636,7 +636,7 @@ impl SettingsView {
                 14.,
                 muted,
             ))
-            .child(title)
+            .child(div().flex_1().min_w_0().child(title))
             .when(read_only, |d| d.opacity(0.6))
             .when(!read_only, |d| {
                 d.cursor_pointer()

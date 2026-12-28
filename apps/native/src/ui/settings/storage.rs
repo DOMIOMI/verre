@@ -37,22 +37,17 @@ fn part_label(kind: StoragePartKind) -> (&'static str, Option<&'static str>) {
 
 /// The folder's path and size, above whatever says what it holds.
 fn folder_hint(folder: &StorageFolder, note: Option<AnyElement>, cx: &App) -> AnyElement {
+    // A word joiner keeps a drive letter with the path; line breaking would strand "C:".
+    let path = display_path(Some(&folder.path)).replacen(":\\", ":\u{2060}\\", 1);
+    // One run of text, so the size follows the path on whatever line it ends.
+    // A family override only takes runs that lie inside it, so the path is made its own run.
+    let line = StyledText::new(format!("{path} · {}", bytes(folder.bytes)))
+        .with_highlights([(0..path.len(), HighlightStyle::default())])
+        .with_font_family_overrides([(0..path.len(), rows::mono(cx))]);
     div()
         .flex()
         .flex_col()
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_x(dp(4.))
-                .child(
-                    div()
-                        .min_w_0()
-                        .font_family(rows::mono(cx))
-                        .child(display_path(Some(&folder.path)).to_owned()),
-                )
-                .child(div().child(format!("· {}", bytes(folder.bytes)))),
-        )
+        .child(div().child(line))
         .children(note.map(|note| div().mt(dp(2.)).child(note)))
         .into_any_element()
 }
