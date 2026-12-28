@@ -33,6 +33,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Fewer changed pixels than this is a blinking caret or nothing.
 const CHANGE: usize = 60;
+/// A narrow letter and the caret that moves past it; a blink alone changes less.
+const TYPED: usize = 40;
 
 fn now_us() -> i64 {
     let (mut count, mut frequency) = (0i64, 0i64);
@@ -545,7 +547,7 @@ impl App {
                         thread::sleep(Duration::from_millis(2));
                         let found = {
                             let capture = self.capture.lock().unwrap();
-                            capture.frames.iter().find(|f| f.at >= sent && f.changed_in_region > CHANGE).map(|f| f.at)
+                            capture.frames.iter().find(|f| f.at >= sent && f.changed_in_region > TYPED).map(|f| f.at)
                         };
                         if let Some(at) = found {
                             latencies.push((at - sent) as f64 / 1000.0);
