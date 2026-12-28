@@ -345,6 +345,7 @@ pub fn overview_button(model: &Entity<Model>, cx: &App) -> Option<AnyElement> {
             .p_0()
             .trigger(
                 Button::new("usage-limits")
+                    .on_click(|_, _, _| {})
                     .ghost()
                     .icon(widgets::lucide("gauge"))
                     .tooltip(label),

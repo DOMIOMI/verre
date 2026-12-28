@@ -49,6 +49,64 @@ pub fn agent_icon(agent_id: &str, size: f32, cx: &App) -> AnyElement {
     }
 }
 
+/// A row that shows or hides what is under it: says which, and a screen reader's expand and
+/// collapse do what a click does.
+pub fn disclosure(
+    element: Stateful<Div>,
+    open: bool,
+    toggle: impl Fn(&mut App) + 'static,
+) -> Stateful<Div> {
+    use gpui_kit::accesskit::Action;
+    let toggle = std::rc::Rc::new(toggle);
+    let collapse = toggle.clone();
+    element
+        .role(Role::Button)
+        .aria_expanded(open)
+        .on_a11y_action(Action::Expand, move |_, _, cx| {
+            if !open {
+                toggle(cx)
+            }
+        })
+        .on_a11y_action(Action::Collapse, move |_, _, cx| {
+            if open {
+                collapse(cx)
+            }
+        })
+}
+
+/// A menu's trigger opens on mouse down, which assistive technology cannot ask for. A click
+/// handler makes it invocable: GPUI answers Invoke with a press at the button's centre.
+pub fn invocable(button: Button) -> Button {
+    button.on_click(|_, _, _| {})
+}
+
+/// A row's title; a plain string also names the row for assistive technology.
+pub trait RowTitle: IntoElement {
+    fn name(&self) -> Option<SharedString> {
+        None
+    }
+}
+
+impl RowTitle for Div {}
+
+impl RowTitle for SharedString {
+    fn name(&self) -> Option<SharedString> {
+        Some(self.clone())
+    }
+}
+
+impl RowTitle for String {
+    fn name(&self) -> Option<SharedString> {
+        Some(self.clone().into())
+    }
+}
+
+impl RowTitle for &'static str {
+    fn name(&self) -> Option<SharedString> {
+        Some((*self).into())
+    }
+}
+
 /// A square ghost button holding one icon, with a tooltip.
 pub fn icon_button(id: impl Into<ElementId>, name: &str, label: impl Into<SharedString>) -> Button {
     Button::new(id.into())

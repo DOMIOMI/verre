@@ -318,6 +318,7 @@ impl Shell {
 
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let store = &self.model.read(cx).store;
+        set_component_locale(store.language());
         let route = store.route.clone();
         let collapsed = store.ui.sidebar_collapsed;
         let prompt = store.detach_prompt.clone();
@@ -1437,5 +1438,18 @@ impl Render for Shell {
                     .as_ref()
                     .map(|open| deferred(open.view.clone()).with_priority(6)),
             )
+    }
+}
+
+/// The component library's own strings, in the app's language where it has them.
+fn set_component_locale(language: &str) {
+    let locale = match language {
+        "zh" => "zh-CN",
+        "zh-Hant" => "zh-TW",
+        "pt" => "pt-BR",
+        other => other,
+    };
+    if *gpui_kit::component::locale() != *locale {
+        gpui_kit::component::set_locale(locale);
     }
 }

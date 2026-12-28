@@ -53,6 +53,22 @@ pub fn icon_box(icon: impl IntoElement) -> Div {
         .child(icon)
 }
 
+/// Names a work row. One that expands is a button with that state, the rest read as text.
+pub fn log_name(
+    header: Stateful<Div>,
+    name: String,
+    open: Option<bool>,
+    toggle: impl Fn(&mut App) + 'static,
+) -> Stateful<Div> {
+    match open {
+        Some(open) => super::widgets::disclosure(header, open, toggle),
+        None => header
+            .role(Role::Label)
+            .aria_value(SharedString::from(name.clone())),
+    }
+    .aria_label(name)
+}
+
 /// The one-line header of a work row; `open` is `None` for rows that cannot expand.
 pub fn log_header(
     id: impl Into<ElementId>,

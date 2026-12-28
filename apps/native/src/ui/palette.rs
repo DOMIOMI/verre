@@ -750,8 +750,15 @@ impl PaletteView {
                 .line_clamp(2)
                 .child(StyledText::new(text).with_highlights(highlights))
         });
+        let spoken = match &entry.context {
+            Some(context) => format!("{} · {context}", entry.title),
+            None => entry.title.to_string(),
+        };
         div()
             .id(ElementId::Name(format!("palette:{}", entry.key).into()))
+            .role(Role::ListBoxOption)
+            .aria_label(spoken)
+            .aria_selected(selected)
             .flex_none()
             .w_full()
             .flex()
@@ -845,6 +852,7 @@ impl Render for PaletteView {
         });
         let mut list = div()
             .id("palette-list")
+            .role(Role::ListBox)
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)

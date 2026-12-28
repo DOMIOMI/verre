@@ -261,6 +261,9 @@ impl SettingsView {
                 let current = section == self.section;
                 div()
                     .id(section.name())
+                    .role(Role::Tab)
+                    .aria_label(SharedString::from(label.to_owned()))
+                    .aria_selected(current)
                     .h(dp(32.))
                     .flex_none()
                     .flex()

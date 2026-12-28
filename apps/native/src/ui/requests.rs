@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -647,6 +648,18 @@ impl RequestDock {
             body = body.child(
                 div()
                     .id(("choice", index))
+                    .role(if question.multi_select {
+                        Role::CheckBox
+                    } else {
+                        Role::RadioButton
+                    })
+                    .aria_label(match &choice.description {
+                        Some(more) if *more != choice.label && !more.is_empty() => {
+                            format!("{}. {more}", choice.label)
+                        }
+                        _ => choice.label.to_string(),
+                    })
+                    .aria_toggled(selected.into())
                     .flex()
                     .flex_none()
                     .items_start()
@@ -780,11 +793,26 @@ impl Render for RequestDock {
                         self.question_card(request, questions, window, cx)
                     }
                 };
+                let waiting = self.model.read(cx).store.tr("request.waiting");
+                let mut spoken = vec![waiting, request.title.as_str()];
+                spoken.extend(request.detail.as_deref().filter(|d| *d != request.title));
+                if let RequestBody::Questions { questions } = &request.body {
+                    spoken.extend(questions.iter().map(|q| q.text.as_str()));
+                }
+                // Drawn nowhere; the card's own text has no accessibility nodes.
+                let said = LiveRegion::new(
+                    ElementId::Name(format!("request-said:{}", request.request_id).into()),
+                    spoken.join(". "),
+                )
+                .absolute()
+                .size_0()
+                .overflow_hidden();
                 // Two pending cards both have "next" and "choice" controls.
                 div()
                     .id(ElementId::Name(
                         format!("request:{}", request.request_id).into(),
                     ))
+                    .child(said)
                     .child(card)
                     .into_any_element()
             })

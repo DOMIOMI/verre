@@ -14,7 +14,10 @@ use gpui_kit::*;
 use super::SettingsView;
 use crate::{
     theme,
-    ui::{widgets, widgets::dp},
+    ui::{
+        widgets,
+        widgets::{RowTitle, dp},
+    },
 };
 
 pub fn section_title(title: impl Into<SharedString>, action: Option<AnyElement>) -> Div {
@@ -75,13 +78,26 @@ pub fn group(rows: Vec<AnyElement>, cx: &App) -> Div {
 
 /// A label and hint with a control beside them; the control wraps below when space runs out.
 pub fn row(
-    label: impl IntoElement,
+    label: impl RowTitle,
     hint: Option<SharedString>,
     control: Option<AnyElement>,
     cx: &App,
 ) -> AnyElement {
+    let name = label.name();
+    let described = hint.clone();
     let hint = hint.map(|hint| div().child(hint).into_any_element());
-    rich_row(label, hint, control, cx)
+    let row = rich_row(label, hint, control, cx);
+    let Some(name) = name else {
+        return row;
+    };
+    // The title and hint are plain text with no node; the group around the control says them.
+    div()
+        .id(ElementId::Name(name.clone()))
+        .role(Role::Group)
+        .aria_label(name)
+        .when_some(described, |d, hint| d.aria_description(hint))
+        .child(row)
+        .into_any_element()
 }
 
 /// `row` with a hint of more than one piece of text.
@@ -210,6 +226,9 @@ pub fn segmented_disabled<S: Into<Segment>>(
             let on_select = on_select.clone();
             div()
                 .id(ElementId::Name(format!("{id}:{value}").into()))
+                .role(Role::RadioButton)
+                .aria_label(label.clone())
+                .aria_toggled(current.into())
                 .h(dp(24.))
                 .px(dp(10.))
                 .flex()
@@ -249,7 +268,10 @@ pub fn select(
 ) -> AnyElement {
     let view = cx.weak_entity();
     let on_select = Rc::new(on_select);
+    let current = current.into();
     Button::new(id)
+        .accessibility_label(current.clone())
+        .on_click(|_, _, _| {})
         .outline()
         .small()
         .disabled(disabled)
@@ -260,7 +282,7 @@ pub fn select(
                 .items_center()
                 .justify_between()
                 .gap(dp(8.))
-                .child(div().truncate().child(current.into()))
+                .child(div().truncate().child(current))
                 .child(widgets::icon(
                     "chevron-down",
                     14.,

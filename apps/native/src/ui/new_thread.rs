@@ -247,6 +247,7 @@ impl NewThreadView {
             .map(|a| widgets::agent_icon(&a.id, 14., cx));
         let model = self.model.clone();
         Button::new("agent-picker")
+            .on_click(|_, _, _| {})
             .ghost()
             .small()
             .dropdown_caret(true)
@@ -266,6 +267,7 @@ impl NewThreadView {
                 for (id, name, detail, usable) in &entries {
                     let model = model.clone();
                     let id = id.clone();
+                    let spoken = format!("{name} {detail}");
                     let (agent_id, name, detail) = (id.clone(), name.clone(), detail.clone());
                     menu = menu.item(
                         PopupMenuItem::element(move |_, cx| {
@@ -285,6 +287,7 @@ impl NewThreadView {
                                         .child(detail.clone()),
                                 )
                         })
+                        .accessibility_label(spoken)
                         .disabled(!usable)
                         .on_click(move |_, _, cx| {
                             let id = id.clone();
@@ -402,6 +405,7 @@ impl NewThreadView {
             .p_0()
             .trigger(
                 Button::new("project-picker")
+                    .on_click(|_, _, _| {})
                     .ghost()
                     .small()
                     .tooltip(title)
@@ -479,6 +483,7 @@ impl NewThreadView {
             .unwrap_or_default();
         Some(
             Button::new("worktree-picker")
+                .on_click(|_, _, _| {})
                 .ghost()
                 .small()
                 .dropdown_caret(true)
@@ -497,6 +502,7 @@ impl NewThreadView {
                         let path = worktree.path.clone();
                         let name = format!("{} · {marker}", branch_of(worktree));
                         let shown = tilde_path(&worktree.path, &home);
+                        let spoken = format!("{name}. {shown}");
                         menu = menu.item(
                             PopupMenuItem::element(move |_, cx| {
                                 div().flex().flex_col().child(name.clone()).child(
@@ -506,6 +512,7 @@ impl NewThreadView {
                                         .child(shown.clone()),
                                 )
                             })
+                            .accessibility_label(spoken)
                             .checked(path_key(&worktree.path) == path_key(&cwd))
                             .on_click(move |_, _, cx| {
                                 let path = path.clone();

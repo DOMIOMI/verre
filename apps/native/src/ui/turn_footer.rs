@@ -219,7 +219,7 @@ impl TimelineView {
                 d.child(
                     Popover::new(SharedString::from(format!("turn-details:{}", item.id)))
                         .anchor(Anchor::BottomLeft)
-                        .trigger(trigger)
+                        .trigger(widgets::invocable(trigger))
                         .content(move |_, _, _| {
                             div()
                                 .flex()

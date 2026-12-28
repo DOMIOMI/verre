@@ -405,6 +405,7 @@ pub fn thread_menu(
             )
         } else {
             let label = labels[14].to_owned();
+            let spoken = format!("{label}. {unsupported}");
             menu.item(
                 PopupMenuItem::element(move |_, cx| {
                     div().flex().flex_col().child(label.clone()).child(
@@ -415,6 +416,7 @@ pub fn thread_menu(
                     )
                 })
                 .icon(widgets::lucide("trash"))
+                .accessibility_label(spoken)
                 .disabled(true),
             )
         };

@@ -13,7 +13,10 @@ use serde_json::json;
 use verre_client::store::{Route, SettingsSection, Status, Store};
 use verre_proto::rpc::{HostState, SavedHost};
 
-use super::{widgets, widgets::dp};
+use super::{
+    widgets,
+    widgets::{RowTitle, dp},
+};
 use crate::{model::Model, theme};
 
 /// Whether this window can show more than one machine. Nothing about hosts appears before that.
@@ -51,14 +54,36 @@ pub fn tag(store: &Store, cx: &App) -> Option<AnyElement> {
 }
 
 /// A settings row's label, marked when what it changes belongs to the shown host.
-pub fn row_label(label: impl Into<SharedString>, store: &Store, cx: &App) -> Div {
-    div()
+pub fn row_label(label: impl Into<SharedString>, store: &Store, cx: &App) -> Tagged {
+    let name = label.into();
+    let element = div()
         .flex()
         .flex_wrap()
         .items_center()
         .gap(dp(8.))
-        .child(label.into())
-        .children(tag(store, cx))
+        .child(name.clone())
+        .children(tag(store, cx));
+    Tagged { name, element }
+}
+
+/// A row title that carries the host tag and still names its row.
+pub struct Tagged {
+    name: SharedString,
+    element: Div,
+}
+
+impl IntoElement for Tagged {
+    type Element = Div;
+
+    fn into_element(self) -> Div {
+        self.element
+    }
+}
+
+impl RowTitle for Tagged {
+    fn name(&self) -> Option<SharedString> {
+        Some(self.name.clone())
+    }
 }
 
 /// What one menu entry says about its machine.
@@ -112,6 +137,7 @@ pub fn switcher(model: &Entity<Model>, cx: &App) -> Option<AnyElement> {
     let dot = theme::color(cx, if urgent { "warning" } else { "info" });
     let model = model.clone();
     let button = Button::new("host-switch")
+        .on_click(|_, _, _| {})
         .ghost()
         .small()
         .accessibility_label(label)
@@ -141,6 +167,14 @@ pub fn switcher(model: &Entity<Model>, cx: &App) -> Option<AnyElement> {
                     "server"
                 };
                 let (model, id) = (model.clone(), entry.id.clone());
+                let count = awaiting + unread;
+                let spoken = if is_offline {
+                    format!("{name}, {offline_label}")
+                } else if count > 0 {
+                    format!("{name}, {count}")
+                } else {
+                    name.to_string()
+                };
                 menu = menu.item(
                     PopupMenuItem::element(move |_, cx| {
                         let count = awaiting + unread;
@@ -176,6 +210,7 @@ pub fn switcher(model: &Entity<Model>, cx: &App) -> Option<AnyElement> {
                             })
                     })
                     .checked(current)
+                    .accessibility_label(spoken)
                     .on_click(move |_, _, cx| {
                         let id = id.clone();
                         model.update(cx, |model, cx| {

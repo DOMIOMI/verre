@@ -74,7 +74,7 @@ impl SettingsView {
         );
         let (idle_label, idle_hint) = (t("settings.idleRelease"), t("settings.idleReleaseHint"));
         let system = t("settings.languageSystem");
-        let idle_row = hosts::row_label(idle_label, store, cx);
+        let idle_row = hosts::row_label(idle_label.clone(), store, cx);
         let editors: Vec<(String, SharedString)> = EDITORS
             .iter()
             .map(|id| (id.to_string(), t(&format!("settings.editor.{id}"))))
@@ -130,7 +130,11 @@ impl SettingsView {
         let idle = self.field("idle", idle, window, cx);
         let idle = div()
             .w(dp(80.))
-            .child(Input::new(&idle).disabled(!manage || settings.is_none()))
+            .child(
+                Input::new(&idle)
+                    .aria_label(idle_label)
+                    .disabled(!manage || settings.is_none()),
+            )
             .into_any_element();
         let mut page = div()
             .flex()

@@ -742,7 +742,7 @@ impl VoiceControl {
         Popover::new("voice-setup-popover")
             .anchor(Anchor::BottomRight)
             .p(dp(12.))
-            .trigger(trigger)
+            .trigger(widgets::invocable(trigger))
             .open(self.setup_open)
             .on_open_change(cx.listener(|this, open: &bool, _, cx| {
                 this.setup_open = *open;

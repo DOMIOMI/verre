@@ -76,6 +76,7 @@ pub fn menu(data: &TableData, model: &Entity<Model>, window: &mut Window, cx: &m
     let tooltip = store.tr(if done { "common.copied" } else { "table.copy" });
     let table = table(data);
     let button = Button::new("table-copy")
+        .on_click(|_, _, _| {})
         .ghost()
         .xsmall()
         .icon(widgets::lucide(if done { "check" } else { "copy" }))

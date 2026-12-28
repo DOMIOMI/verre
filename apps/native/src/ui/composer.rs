@@ -856,9 +856,13 @@ impl Composer {
             .anchor(Anchor::BottomLeft)
             .p(dp(6.))
             .trigger(
-                widgets::icon_button("more-options-trigger", "sliders-horizontal", label)
-                    .xsmall()
-                    .disabled(disabled),
+                widgets::invocable(widgets::icon_button(
+                    "more-options-trigger",
+                    "sliders-horizontal",
+                    label,
+                ))
+                .xsmall()
+                .disabled(disabled),
             )
             .open(self.more_open)
             .on_open_change(move |open, _, cx| {
@@ -1016,11 +1020,15 @@ impl Composer {
                 .trv("composer.noImages", &[("agent", name)])
         });
         let entity = cx.entity();
-        widgets::icon_button("composer-add", "plus", attach)
+        widgets::invocable(widgets::icon_button("composer-add", "plus", attach))
             .xsmall()
             .disabled(self.spec.read_only)
             .dropdown_menu(move |menu, _, _| {
                 let attach_entity = entity.clone();
+                let spoken = match &no_images {
+                    Some(hint) => format!("{attach}. {hint}"),
+                    None => attach.to_string(),
+                };
                 let item = match no_images.clone() {
                     None => PopupMenuItem::new(attach),
                     Some(hint) => PopupMenuItem::element(move |_, cx| {
@@ -1032,6 +1040,7 @@ impl Composer {
                         )
                     }),
                 };
+                let item = item.accessibility_label(spoken);
                 let mut menu = menu.item(item.icon(widgets::lucide("image-plus")).on_click(
                     move |_, window, cx| {
                         attach_entity.update(cx, |this, cx| this.pick_files(window, cx))
@@ -1761,7 +1770,7 @@ fn option_picker(from: &Pickers, option: &ConfigOption, shape: Shape, cx: &App) 
     Popover::new(SharedString::from(format!("picker:{}", option.id)))
         .anchor(Anchor::BottomLeft)
         .p_0()
-        .trigger(button)
+        .trigger(widgets::invocable(button))
         .when(shrinks, |p| {
             p.trigger_style(StyleRefinement::default().min_w_0().flex_shrink(1.))
                 .min_w_0()

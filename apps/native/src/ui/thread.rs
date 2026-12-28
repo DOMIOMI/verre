@@ -612,9 +612,8 @@ impl ThreadView {
         let more = self.model.read(cx).store.tr("thread.more");
         let (source, path) = footer;
         right = right.child(
-            widgets::icon_button("thread-more", "ellipsis", more).dropdown_menu_with_anchor(
-                Anchor::TopRight,
-                move |menu, _, cx| {
+            widgets::invocable(widgets::icon_button("thread-more", "ellipsis", more))
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
                     let mut menu = app_actions::thread_menu(menu, menu_model.clone(), &menu_id, cx);
                     // Where the session comes from and lives, under the actions.
                     if source.is_some() || path.is_some() {
@@ -624,8 +623,7 @@ impl ThreadView {
                         }
                     }
                     menu
-                },
-            ),
+                }),
         );
 
         let model = self.model.read(cx);
@@ -869,25 +867,27 @@ impl ThreadView {
             (store.tr("open.folder"), "folder-open", OpenTarget::Folder),
         ];
         let model = self.model.clone();
-        widgets::icon_button("open-external", "square-arrow-out-up-right", title)
-            .dropdown_menu(move |mut menu, _, _| {
-                for (label, icon, target) in items {
-                    let (model, cwd) = (model.clone(), cwd.clone());
-                    menu = menu.item(
-                        PopupMenuItem::new(label)
-                            .icon(widgets::lucide(icon))
-                            .on_click(move |_, _, cx| {
-                                model.update(cx, |model, cx| {
-                                    model.act(cx, |store| {
-                                        store.open_external(&cwd, target, None, None)
-                                    })
-                                });
-                            }),
-                    );
-                }
-                menu
-            })
-            .into_any_element()
+        widgets::invocable(widgets::icon_button(
+            "open-external",
+            "square-arrow-out-up-right",
+            title,
+        ))
+        .dropdown_menu(move |mut menu, _, _| {
+            for (label, icon, target) in items {
+                let (model, cwd) = (model.clone(), cwd.clone());
+                menu = menu.item(
+                    PopupMenuItem::new(label)
+                        .icon(widgets::lucide(icon))
+                        .on_click(move |_, _, cx| {
+                            model.update(cx, |model, cx| {
+                                model.act(cx, |store| store.open_external(&cwd, target, None, None))
+                            });
+                        }),
+                );
+            }
+            menu
+        })
+        .into_any_element()
     }
 }
 

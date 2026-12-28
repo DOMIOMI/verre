@@ -299,7 +299,8 @@ impl SidebarView {
                     .xsmall()
                     .icon(widgets::lucide("list-filter"))
                     .tooltip(label)
-                    .when(active, |b| b.text_color(theme::color(cx, "primary"))),
+                    .when(active, |b| b.text_color(theme::color(cx, "primary")))
+                    .on_click(|_, _, _| {}),
             )
             .content(move |_, _, cx| filter_panel(&model, cx))
     }
@@ -339,9 +340,20 @@ impl SidebarView {
         };
         let group = SharedString::from(format!("project-{path}"));
         let toggle_path = path.clone();
+        let spoken = match &suffix {
+            Some(suffix) => format!("{name} {suffix}"),
+            None => name.clone(),
+        };
+        let expand = {
+            let (model, path) = (self.model.clone(), path.clone());
+            move |cx: &mut App| {
+                model.update(cx, |model, cx| {
+                    model.act(cx, |store| store.set_project_expanded(&path, collapsed))
+                });
+            }
+        };
         let header = div()
             .id(ElementId::Name(format!("project:{path}").into()))
-            .tab_index(0)
             .focus_visible(|s| s.bg(theme::color(cx, "sidebarRowHover")))
             .group(group.clone())
             .h(dp(32.))
@@ -441,6 +453,9 @@ impl SidebarView {
                     model.act(cx, |store| store.set_project_expanded(&path, collapsed))
                 });
             }));
+        let header = widgets::disclosure(header, !collapsed, expand)
+            .aria_label(spoken)
+            .tab_index(0);
         let wrapper = div().pt(dp(8.));
         if !real {
             return wrapper.child(header).into_any_element();
@@ -512,6 +527,10 @@ impl SidebarView {
             None => thread.title.clone(),
         };
         let title = thread.title.clone();
+        let spoken_title = match status {
+            Some((word, ..)) => format!("{title}, {}", store.tr(word)),
+            None => title.clone(),
+        };
         let agent = thread.agent_id.clone();
         let pinned = thread.pinned;
         let id_owned = id.to_owned();
@@ -522,6 +541,9 @@ impl SidebarView {
                 format!("thread:{id}:{}", parent.as_deref().unwrap_or("")).into(),
             ))
             .tab_index(0)
+            .role(Role::ListItem)
+            .aria_label(spoken_title)
+            .aria_selected(active)
             .focus_visible(|s| s.bg(theme::color(cx, "sidebarRowHover")))
             .group(group.clone())
             .relative()
@@ -763,6 +785,8 @@ impl SidebarView {
             .cursor_pointer()
             .hover(|s| s.bg(hover))
             .when(load && loading, |d| d.child(Spinner::new().xsmall()))
+            .role(Role::Button)
+            .aria_label(label.clone())
             .child(label)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if load {
@@ -793,43 +817,57 @@ impl SidebarView {
     ) -> AnyElement {
         let muted = theme::color(cx, "sidebarMutedForeground");
         let hover = theme::color(cx, "sidebarRowHover");
+        let spoken = label.clone();
+        let toggle = {
+            let (model, key) = (self.model.clone(), key.clone());
+            move |cx: &mut App| {
+                model.update(cx, |model, cx| {
+                    model.act(cx, |store| store.set_sidebar_group_open(&key, !open))
+                });
+            }
+        };
         div()
             .h(dp(height))
             .flex()
             .items_end()
             .child(
-                div()
-                    .id(ElementId::Name(format!("group:{key}").into()))
-                    .tab_index(0)
-                    .focus_visible(|s| s.bg(theme::color(cx, "sidebarRowHover")))
-                    .h(dp(29.))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(dp(8.))
-                    .px(dp(10.))
-                    .rounded(dp(6.))
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(muted)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(hover))
-                    .child(widgets::icon(
-                        if open {
-                            "chevron-down"
-                        } else {
-                            "chevron-right"
-                        },
-                        12.,
-                        muted,
-                    ))
-                    .child(div().flex_1().truncate().child(label))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let key = key.clone();
-                        this.model.update(cx, |model, cx| {
-                            model.act(cx, |store| store.set_sidebar_group_open(&key, !open))
-                        });
-                    })),
+                widgets::disclosure(
+                    div().id(ElementId::Name(format!("group-row:{key}").into())),
+                    open,
+                    toggle,
+                )
+                .aria_label(spoken)
+                .id(ElementId::Name(format!("group:{key}").into()))
+                .tab_index(0)
+                .focus_visible(|s| s.bg(theme::color(cx, "sidebarRowHover")))
+                .h(dp(29.))
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(dp(8.))
+                .px(dp(10.))
+                .rounded(dp(6.))
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(muted)
+                .cursor_pointer()
+                .hover(|s| s.bg(hover))
+                .child(widgets::icon(
+                    if open {
+                        "chevron-down"
+                    } else {
+                        "chevron-right"
+                    },
+                    12.,
+                    muted,
+                ))
+                .child(div().flex_1().truncate().child(label))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let key = key.clone();
+                    this.model.update(cx, |model, cx| {
+                        model.act(cx, |store| store.set_sidebar_group_open(&key, !open))
+                    });
+                })),
             )
             .into_any_element()
     }
@@ -947,6 +985,9 @@ fn filter_panel(model: &Entity<Model>, cx: &App) -> AnyElement {
             let model = model.clone();
             div()
                 .id(SharedString::from(id))
+                .role(Role::MenuItemCheckBox)
+                .aria_label(label.clone())
+                .aria_toggled(checked.into())
                 .flex()
                 .items_center()
                 .gap(dp(8.))
@@ -1265,6 +1306,8 @@ impl Render for SidebarView {
             let active = theme::color(cx, "sidebarRowActive");
             div()
                 .id("update-pill")
+                .role(Role::Button)
+                .aria_label(label.clone())
                 .tab_index(0)
                 .focus_visible(|s| s.bg(theme::color(cx, "sidebarRowActive")))
                 .h(dp(28.))
@@ -1364,6 +1407,8 @@ impl Render for SidebarView {
             .child(
                 div()
                     .id("sidebar-search")
+                    .role(Role::Button)
+                    .aria_label(search)
                     .tab_index(0)
                     .focus_visible(|s| s.bg(theme::color(cx, "sidebarRowHover")))
                     .h(dp(32.))

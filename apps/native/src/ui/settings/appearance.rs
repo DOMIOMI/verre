@@ -811,7 +811,7 @@ impl SettingsView {
                                 this.step_font_size(-0.5, window, cx);
                                 cx.stop_propagation();
                             }))
-                            .child(Input::new(&size_field)),
+                            .child(Input::new(&size_field).aria_label(scale_label.clone())),
                     )
                     .child(
                         div()
@@ -838,13 +838,16 @@ impl SettingsView {
         );
         let (interface_control, code_control) = match &self.appearance.fonts {
             Some(fonts) => {
-                let picker = |state: &Entity<SelectState<SearchableVec<Family>>>| {
+                let picker = |state: &Entity<SelectState<SearchableVec<Family>>>, name| {
                     div()
                         .w(dp(224.))
-                        .child(Select::new(state).small())
+                        .child(Select::new(state).small().accessibility_label(name))
                         .into_any_element()
                 };
-                (Some(picker(&fonts.interface)), Some(picker(&fonts.mono)))
+                (
+                    Some(picker(&fonts.interface, interface_label.clone())),
+                    Some(picker(&fonts.mono, code_label.clone())),
+                )
             }
             None => (None, None),
         };

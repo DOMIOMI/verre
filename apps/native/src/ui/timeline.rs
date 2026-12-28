@@ -553,6 +553,14 @@ impl TimelineView {
             .into_any_element()
     }
 
+    /// `toggle` for a caller that has no view at hand.
+    fn toggler(&self, id: &str, row: usize, cx: &Context<Self>) -> impl Fn(&mut App) + 'static {
+        let (view, id) = (cx.weak_entity(), id.to_owned());
+        move |cx| {
+            let _ = view.update(cx, |this, cx| this.toggle(&id, row, cx));
+        }
+    }
+
     pub fn toggle(&mut self, id: &str, row: usize, cx: &mut Context<Self>) {
         if self.expanded.remove(id) {
             // Opening again starts at the newest content.
@@ -646,12 +654,15 @@ impl TimelineView {
         let open = self.expanded.contains(&id);
         let summary = timeline::work_summary(steps.iter());
         let store = &self.model.read(cx).store;
+        let said = std::cell::RefCell::new(Vec::new());
         let plural = |n: usize, one: &str, many: &str| {
-            if n == 1 {
+            let words = if n == 1 {
                 store.tr(one).to_owned()
             } else {
                 store.trv(many, &[("n", &n.to_string())])
-            }
+            };
+            said.borrow_mut().push(words.clone());
+            words
         };
         let muted = theme::color(cx, "mutedForeground");
         let error = theme::color(cx, "errorForeground");
@@ -722,6 +733,7 @@ impl TimelineView {
             }
             label.push(part);
         }
+        let spoken = said.borrow().join(" · ");
         let header_id = id.clone();
         let header = rows::log_header(
             SharedString::from(format!("group:{id}")),
@@ -744,6 +756,7 @@ impl TimelineView {
             cx,
         )
         .on_click(cx.listener(move |this, _, _, cx| this.toggle(&header_id, row, cx)));
+        let header = rows::log_name(header, spoken, Some(open), self.toggler(&id, row, cx));
         let mut body = div().flex().flex_col().child(header);
         if open {
             let mut list = div()
@@ -872,6 +885,9 @@ impl TimelineView {
                 let surface = theme::color(cx, "messageSurface");
                 div()
                     .id(ElementId::Name(format!("user-text:{id}").into()))
+                    // The styled text has no node of its own.
+                    .role(Role::Label)
+                    .aria_value(SharedString::from(text.clone()))
                     .relative()
                     .flex()
                     .flex_col()
@@ -1031,6 +1047,7 @@ impl TimelineView {
         });
         let muted = theme::color(cx, "mutedForeground");
         let expandable = !preview.is_empty();
+        let spoken = format!("{label} {preview}");
         let header_id = id.clone();
         let header = rows::log_header(
             SharedString::from(format!("reasoning:{id}")),
@@ -1058,6 +1075,8 @@ impl TimelineView {
         .when(expandable, |d| {
             d.on_click(cx.listener(move |this, _, _, cx| this.toggle(&header_id, row, cx)))
         });
+        let toggle = self.toggler(&id, row, cx);
+        let header = rows::log_name(header, spoken, expandable.then_some(open), toggle);
         let body = open.then(|| {
             let key = format!("thought:{id}");
             let (parsed, links) = self.parsed(&key, text, false, cx);
@@ -1143,6 +1162,12 @@ impl TimelineView {
         };
         let pending = call.status == ToolStatus::Pending;
         let title_full = call.title.clone();
+        let spoken = [Some(&title), activity.as_ref(), status_label.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(" · ");
         let header_id = id.clone();
         let header = rows::log_header(
             SharedString::from(format!("tool:{id}")),
@@ -1190,6 +1215,8 @@ impl TimelineView {
             let header_id = header_id.clone();
             d.on_click(cx.listener(move |this, _, _, cx| this.toggle(&header_id, row, cx)))
         });
+        let toggle = self.toggler(&item.id, row, cx);
+        let header = rows::log_name(header, spoken, expandable.then_some(open), toggle);
         let header = if title_full.is_empty() {
             header
         } else {
