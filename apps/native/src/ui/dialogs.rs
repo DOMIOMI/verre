@@ -56,17 +56,21 @@ pub fn confirm_closing(
         let confirm = confirm.clone();
         let closed = closed.clone();
         let muted = theme::color(cx, "mutedForeground");
+        // Closing from a button does not run `on_close`, so the buttons run `closed` themselves.
+        let done = closed.clone();
         let button = Button::new("confirm")
             .label(action)
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);
                 confirm(window, cx);
+                done(cx);
             });
         let button = if destructive {
             button.danger()
         } else {
             button.primary()
         };
+        let cancelled = closed.clone();
         dialog
             .title(title.clone())
             .w(px(420.))
@@ -82,12 +86,12 @@ pub fn confirm_closing(
                             .flex()
                             .justify_end()
                             .gap(dp(8.))
-                            .child(
-                                Button::new("cancel")
-                                    .ghost()
-                                    .label(cancel)
-                                    .on_click(|_, window, cx| window.close_dialog(cx)),
-                            )
+                            .child(Button::new("cancel").ghost().label(cancel).on_click(
+                                move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    cancelled(cx);
+                                },
+                            ))
                             .child(button),
                     ),
             )
