@@ -210,7 +210,12 @@ impl TimelineView {
                     .xsmall()
                     .compact()
                     .tooltip(summary)
-                    .child(div().text_size(rems(11. / 16.)).text_color(muted).child(meta));
+                    .child(
+                        div()
+                            .text_size(rems(11. / 16.))
+                            .text_color(muted)
+                            .child(meta),
+                    );
                 d.child(
                     Popover::new(SharedString::from(format!("turn-details:{}", item.id)))
                         .anchor(Anchor::BottomLeft)
