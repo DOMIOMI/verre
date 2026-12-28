@@ -226,8 +226,15 @@ impl Render for Picker {
             let checked = choice.value == self.current;
             let label = div().min_w_0().line_clamp(2).child(choice.label.clone());
             let long = choice.label.chars().count() > 48;
+            let spoken = match &choice.description {
+                Some(more) if !more.is_empty() => format!("{}. {more}", choice.label),
+                _ => choice.label.to_string(),
+            };
             let row = self
                 .row(index, cx)
+                .role(Role::ListBoxOption)
+                .aria_label(spoken)
+                .aria_selected(checked)
                 .when(choice.danger, |d| {
                     d.child(
                         div()
@@ -274,6 +281,8 @@ impl Render for Picker {
         if self.reset.is_some() {
             rows.push(
                 self.row(shown.len(), cx)
+                    .role(Role::Button)
+                    .aria_label(self.labels.reset.clone())
                     .mt(dp(4.))
                     .items_center()
                     .border_t_1()

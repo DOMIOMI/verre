@@ -207,6 +207,12 @@ impl Render for ProjectMenu {
                     }
                 }))
                 .on_click(cx.listener(move |this, _, window, cx| this.choose(index, window, cx)));
+            let spoken = match &entry {
+                Entry::Quick => quick_name.to_string(),
+                Entry::Folder(project) => {
+                    format!("{} · {}", project.name, tilde_path(&project.path, &home))
+                }
+            };
             let (row, checked) = match entry {
                 Entry::Quick => (
                     row.child(widgets::icon("message-square", 16., muted))
@@ -245,6 +251,10 @@ impl Render for ProjectMenu {
             let row = row.when(checked, |d| {
                 d.child(widgets::icon("check", 14., theme::color(cx, "foreground")))
             });
+            let row = row
+                .role(Role::ListBoxOption)
+                .aria_label(spoken)
+                .aria_selected(checked);
             list.push(row.into_any_element());
         }
         div()
@@ -302,6 +312,8 @@ impl Render for ProjectMenu {
                 div().border_t_1().border_color(border).p(dp(4.)).child(
                     div()
                         .id("add-folder")
+                        .role(Role::Button)
+                        .aria_label(add_label)
                         .flex()
                         .items_center()
                         .gap(dp(8.))

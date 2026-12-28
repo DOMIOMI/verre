@@ -201,6 +201,8 @@ impl Shell {
                     }
                 },
             ),
+            // A collapsed sidebar leaves the tree; shortcuts keep working if it held the focus.
+            cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.model.read(cx).backend.wake();
@@ -1063,6 +1065,14 @@ impl Shell {
         let collapsed = self.collapsed || preview.is_some_and(|resize| resize.collapse);
         let target = if collapsed { 0. } else { width };
         let animating = self.collapses > 0 && preview.is_none();
+        // Drawn while it is open or still sliding shut; after that its controls must not be
+        // reachable by Tab or a screen reader.
+        let sidebar = self.sidebar.clone();
+        let content = move |column: Div, progress: f32| {
+            column.when(target > 0. || progress < 1., |d| {
+                d.child(div().h_full().w(dp(width)).child(sidebar.clone()))
+            })
+        };
         let column = div()
             .h_full()
             .flex_none()
@@ -1070,21 +1080,20 @@ impl Shell {
             .bg(theme::color(cx, "sidebar"))
             .text_color(theme::color(cx, "sidebarForeground"))
             .border_color(theme::color(cx, "sidebarBorder"))
-            .when(target > 0., |d| d.border_r_1())
-            .when(target > 0. || animating, |d| {
-                d.child(div().h_full().w(dp(width)).child(self.sidebar.clone()))
-            });
+            .when(target > 0., |d| d.border_r_1());
         let column = if animating {
             let from = if collapsed { width } else { 0. };
             column
                 .with_animation(
                     ("sidebar-collapse", self.collapses),
                     Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()),
-                    move |column, progress| column.w(dp(from + (target - from) * progress)),
+                    move |column, progress| {
+                        content(column.w(dp(from + (target - from) * progress)), progress)
+                    },
                 )
                 .into_any_element()
         } else {
-            column.w(dp(target)).into_any_element()
+            content(column.w(dp(target)), 1.).into_any_element()
         };
         div()
             .relative()

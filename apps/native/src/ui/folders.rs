@@ -237,7 +237,9 @@ impl Render for FolderBrowser {
                             )
                             .when(!entry.is_dir, |d| d.text_color(muted.opacity(0.7)))
                             .when(entry.is_dir, |d| {
-                                d.child(widgets::icon("chevron-right", 14., muted))
+                                d.role(Role::Button)
+                                    .aria_label(SharedString::from(entry.name.clone()))
+                                    .child(widgets::icon("chevron-right", 14., muted))
                                     .cursor_pointer()
                                     .hover(|s| s.bg(accent))
                                     .tab_index(0)

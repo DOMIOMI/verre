@@ -381,7 +381,7 @@ impl SettingsView {
         ))
         .checked(enabled)
         .disabled(!manage)
-        .accessibility_label(label)
+        .accessibility_label(format!("{label} {}", agent.name))
         .on_click(cx.listener(move |this, on: &bool, _, cx| {
             let mut changed = serde_json::Map::new();
             changed.insert(id.clone(), json!({ "enabled": on }));
@@ -617,8 +617,23 @@ impl SettingsView {
         let muted = theme::color(cx, "mutedForeground");
         let (accent, foreground) = (theme::color(cx, "accent"), theme::color(cx, "foreground"));
         let id = agent.id.clone();
+        let spoken = format!("{} · {title}", agent.name);
         let disclosure = div()
             .id(ElementId::Name(format!("options:{}", agent.id).into()))
+            .when(!read_only, |d| {
+                let (view, id) = (cx.weak_entity(), agent.id.clone());
+                widgets::disclosure(d, open, move |cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        if !this.agents.unfolded.remove(&id) {
+                            this.agents.unfolded.insert(id.clone());
+                        }
+                        cx.notify();
+                    });
+                })
+                .aria_label(spoken)
+                .tab_index(0)
+                .focus_visible(|s| s.bg(accent))
+            })
             .flex()
             .items_center()
             .gap(dp(8.))

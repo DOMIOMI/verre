@@ -247,7 +247,7 @@ pub fn segmented_disabled<S: Into<Segment>>(
                 )
                 .child(label)
                 .when(!disabled, |d| {
-                    d.on_click(
+                    d.tab_index(0).focus_visible(|s| s.bg(surface)).on_click(
                         cx.listener(move |this, _, window, cx| on_select(this, value, window, cx)),
                     )
                 })

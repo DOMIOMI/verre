@@ -264,6 +264,8 @@ impl SettingsView {
                     .role(Role::Tab)
                     .aria_label(SharedString::from(label.to_owned()))
                     .aria_selected(current)
+                    .tab_index(0)
+                    .focus_visible(move |s| s.bg(accent))
                     .h(dp(32.))
                     .flex_none()
                     .flex()

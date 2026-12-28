@@ -926,6 +926,9 @@ impl TimelineView {
                 d.child(
                     div()
                         .id(ElementId::Name(format!("show-more:{id}").into()))
+                        .role(Role::Button)
+                        .aria_label(SharedString::from(more))
+                        .tab_index(0)
                         .text_xs()
                         .opacity(0.7)
                         .cursor_pointer()

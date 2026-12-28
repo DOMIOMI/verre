@@ -117,6 +117,8 @@ fn caption(area: WindowControlArea, icon: &str, label: &'static str, cx: &App) -
     div()
         .id(SharedString::from(icon.to_owned()))
         .window_control_area(area)
+        .role(Role::Button)
+        .aria_label(label)
         .occlude()
         .w(widgets::dp(CAPTION_WIDTH))
         .h_full()

@@ -832,12 +832,11 @@ impl SidebarView {
             .items_end()
             .child(
                 widgets::disclosure(
-                    div().id(ElementId::Name(format!("group-row:{key}").into())),
+                    div().id(ElementId::Name(format!("group:{key}").into())),
                     open,
                     toggle,
                 )
                 .aria_label(spoken)
-                .id(ElementId::Name(format!("group:{key}").into()))
                 .tab_index(0)
                 .focus_visible(|s| s.bg(theme::color(cx, "sidebarRowHover")))
                 .h(dp(29.))

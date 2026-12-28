@@ -247,6 +247,7 @@ impl NewThreadView {
             .map(|a| widgets::agent_icon(&a.id, 14., cx));
         let model = self.model.clone();
         Button::new("agent-picker")
+            .accessibility_label(label.clone())
             .on_click(|_, _, _| {})
             .ghost()
             .small()
@@ -405,6 +406,7 @@ impl NewThreadView {
             .p_0()
             .trigger(
                 Button::new("project-picker")
+                    .accessibility_label(label.clone())
                     .on_click(|_, _, _| {})
                     .ghost()
                     .small()
