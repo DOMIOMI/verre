@@ -649,6 +649,7 @@ export const de: Record<MessageKey, string> = {
   "history.rewound": "Dateien zurückgespult",
   "drawer.children": "Verknüpfte Sitzungen ({n})",
   "drawer.noChildren": "Keine verknüpften Sitzungen gefunden.",
+  "side.timeout": "Zeitüberschreitung bei der Codex-Nebenfrage. Die Unterhaltung bleibt unverändert. Versuche es später erneut.",
   "side.title": "Nebenfrage",
   "side.placeholder": "Fragen, ohne die Unterhaltung zu erweitern…",
   "side.ask": "Fragen",

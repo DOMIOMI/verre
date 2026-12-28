@@ -649,6 +649,7 @@ export const fr: Record<MessageKey, string> = {
   "history.rewound": "Fichiers rétablis",
   "drawer.children": "Sessions liées ({n})",
   "drawer.noChildren": "Aucune session liée trouvée.",
+  "side.timeout": "Délai de réponse de Codex dépassé. La conversation reste inchangée. Réessayez plus tard.",
   "side.title": "Question en aparté",
   "side.placeholder": "Demander sans rien ajouter à la conversation…",
   "side.ask": "Demander",

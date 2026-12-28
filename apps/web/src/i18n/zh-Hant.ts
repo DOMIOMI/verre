@@ -649,6 +649,7 @@ export const zhHant: Record<MessageKey, string> = {
   "history.rewound": "檔案已回溯",
   "drawer.children": "關聯工作階段（{n}）",
   "drawer.noChildren": "找不到關聯工作階段。",
+  "side.timeout": "Codex 旁問逾時。主對話不受影響，可稍後重試。",
   "side.title": "旁問",
   "side.placeholder": "提問，不加入對話…",
   "side.ask": "提問",

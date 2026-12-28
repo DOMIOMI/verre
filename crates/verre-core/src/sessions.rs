@@ -141,7 +141,7 @@ struct Timeline {
     /// are cached under this key once the agent confirms a turn.
     initial_options: Option<StartingOptions>,
     history_reload_needed: bool,
-    side_questions: usize,
+    side_question_pending: bool,
     side_answers: Vec<SideAnswer>,
     /// A live session added items since the timeline was last built from stored history.
     session_items: bool,
@@ -746,7 +746,7 @@ struct SideQuestion<'thread>(&'thread Thread);
 impl Drop for SideQuestion<'_> {
     fn drop(&mut self) {
         let mut state = self.0.state.lock().unwrap();
-        state.side_questions -= 1;
+        state.side_question_pending = false;
         state.last_activity = Instant::now();
     }
 }
@@ -2305,8 +2305,14 @@ impl Thread {
         }
         let session = {
             let _operation = self.operations.lock().await;
+            if self.state.lock().unwrap().side_question_pending {
+                return Err(AgentError::new(
+                    ErrorCode::Busy,
+                    "A side question is already in progress",
+                ));
+            }
             let session = self.attach(None).await?;
-            self.state.lock().unwrap().side_questions += 1;
+            self.state.lock().unwrap().side_question_pending = true;
             session
         };
         let _pending = SideQuestion(self);
@@ -2654,7 +2660,7 @@ impl Timeline {
             unapplied_choices: Vec::new(),
             initial_options: None,
             history_reload_needed: false,
-            side_questions: 0,
+            side_question_pending: false,
             side_answers: Vec::new(),
             session_items: false,
             tool_updates: HashMap::new(),
@@ -2697,7 +2703,7 @@ impl Timeline {
     }
 
     fn editable_history(&self) -> Result<ThreadSummary> {
-        if self.active() || !self.queue.is_empty() || self.side_questions > 0 {
+        if self.active() || !self.queue.is_empty() || self.side_question_pending {
             return Err(AgentError::new(
                 ErrorCode::Busy,
                 "Wait for the current turn, queued messages and side questions to finish before editing history",
@@ -2736,7 +2742,7 @@ impl Timeline {
     fn can_release_idle(&self, idle: Duration) -> bool {
         !self.active()
             && (self.queue.is_empty() || self.queue_held)
-            && self.side_questions == 0
+            && !self.side_question_pending
             && self.last_activity.elapsed() >= idle
     }
 

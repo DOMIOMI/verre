@@ -1,5 +1,5 @@
 import { ArrowDownIcon, LayersIcon } from "lucide-react";
-import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { ThreadTurn } from "~/api/bindings/ThreadTurn";
 import type { ConfigOption, ContentBlock, Item, ItemOf, RewindFilesResult } from "~/api/types";
@@ -511,7 +511,7 @@ function WorkingRow({ threadId, turnKey, seedTs }: { threadId: string; turnKey: 
   );
 }
 
-function TimelineRows({ rows, model, items, threadId, isPrimary }: { rows: Segment[]; model: RowModel; items: Item[]; threadId: string; isPrimary: boolean }) {
+const TimelineRows = memo(function TimelineRows({ rows, model, items, threadId, isPrimary }: { rows: Segment[]; model: RowModel; items: Item[]; threadId: string; isPrimary: boolean }) {
   const t = useT();
   const cwd = useStore((s) => s.open[threadId]?.summary.cwd ?? null);
   const threadStatus = useStore((s) => s.open[threadId]?.summary.status);
@@ -674,7 +674,7 @@ function TimelineRows({ rows, model, items, threadId, isPrimary }: { rows: Segme
       ) : null}
     </ThreadCwdContext>
   );
-}
+});
 
 type EditTarget =
   | { kind: "rollback"; turnId: string; lastUserMessageId: string; content: ContentBlock[] }

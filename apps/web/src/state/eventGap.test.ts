@@ -34,7 +34,7 @@ vi.hoisted(() => {
   });
 });
 
-const { startSync, useStore } = await import("./store");
+const { actions, startSync, useStore } = await import("./store");
 
 const ROUND_TRIP = 200;
 const EVENT_EVERY = 30;
@@ -82,4 +82,18 @@ it("catches up after missed events while the answer keeps streaming", async () =
   await vi.advanceTimersByTimeAsync(ROUND_TRIP);
   expect(opens()).toBe(2);
   expect(opened().items).toEqual([answer()]);
+});
+
+it("keeps one side request per thread and preserves a newer draft on timeout", async () => {
+  request.mockRejectedValueOnce(new Error("JSON-RPC error -32603: sample timed out"));
+  expect(actions.askSide("thread", "first")).toBe(true);
+  expect(actions.askSide("thread", "again")).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(useStore.getState().sideDrafts.thread).toBe("first");
+  request.mockRejectedValueOnce(new Error("sample timed out"));
+  expect(actions.askSide("thread", "first")).toBe(true);
+  actions.setSideDraft("thread", "new text");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(useStore.getState().sideDrafts.thread).toBe("new text");
+  expect(useStore.getState().sideQuestions.thread).toHaveLength(1);
 });

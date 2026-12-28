@@ -649,6 +649,7 @@ export const es: Record<MessageKey, string> = {
   "history.rewound": "Archivos revertidos",
   "drawer.children": "Sesiones vinculadas ({n})",
   "drawer.noChildren": "No se encontraron sesiones vinculadas.",
+  "side.timeout": "Se agotó el tiempo de espera de Codex. La conversación no ha cambiado. Inténtalo más tarde.",
   "side.title": "Pregunta aparte",
   "side.placeholder": "Pregunta sin añadir nada a la conversación…",
   "side.ask": "Preguntar",

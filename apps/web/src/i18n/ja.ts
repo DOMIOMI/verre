@@ -649,6 +649,7 @@ export const ja: Record<MessageKey, string> = {
   "history.rewound": "ファイルを戻しました",
   "drawer.children": "リンク済みセッション ({n})",
   "drawer.noChildren": "リンク済みセッションが見つかりません。",
+  "side.timeout": "Codex の回答がタイムアウトしました。会話に変更はありません。後でもう一度お試しください。",
   "side.title": "サイド質問",
   "side.placeholder": "会話に追加せずに質問…",
   "side.ask": "質問する",

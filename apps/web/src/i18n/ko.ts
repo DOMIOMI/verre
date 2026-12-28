@@ -649,6 +649,7 @@ export const ko: Record<MessageKey, string> = {
   "history.rewound": "파일을 되돌렸습니다",
   "drawer.children": "연결된 세션 ({n})",
   "drawer.noChildren": "연결된 세션을 찾지 못했습니다.",
+  "side.timeout": "Codex 응답 시간이 초과되었습니다. 대화는 변경되지 않았습니다. 나중에 다시 시도하세요.",
   "side.title": "곁 질문",
   "side.placeholder": "대화에 추가하지 않고 질문…",
   "side.ask": "질문",
