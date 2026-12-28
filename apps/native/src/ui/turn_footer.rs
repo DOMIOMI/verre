@@ -1,10 +1,12 @@
 //! The line under a turn: stop reason, copy, fork and what the turn ran with
 //! (`TurnEnd` and `AnswerFooter` in `apps/web/src/components/chat/Items.tsx`).
 
-use std::time::Duration;
-
 use chrono::Datelike as _;
-use gpui_kit::component::hover_card::HoverCard;
+use gpui_kit::component::{
+    Sizable as _,
+    button::{Button, ButtonVariants as _},
+    popover::Popover,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
@@ -196,15 +198,22 @@ impl TimelineView {
                 )
             })
             .when(!meta.is_empty(), |d| {
-                let trigger = div()
-                    .id(ElementId::Name(format!("turn-meta:{}", item.id).into()))
-                    .cursor_pointer()
-                    .hover(move |s| s.text_color(foreground))
-                    .child(meta);
+                // Pointing shows the details as a tooltip; a click, Enter or Space opens them.
+                let summary = (!setup.is_empty())
+                    .then(|| setup.clone())
+                    .into_iter()
+                    .chain(details.iter().cloned())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let trigger = Button::new(SharedString::from(format!("turn-meta:{}", item.id)))
+                    .ghost()
+                    .xsmall()
+                    .compact()
+                    .tooltip(summary)
+                    .child(div().text_size(rems(11. / 16.)).text_color(muted).child(meta));
                 d.child(
-                    HoverCard::new(SharedString::from(format!("turn-details:{}", item.id)))
+                    Popover::new(SharedString::from(format!("turn-details:{}", item.id)))
                         .anchor(Anchor::BottomLeft)
-                        .open_delay(Duration::from_millis(200))
                         .trigger(trigger)
                         .content(move |_, _, _| {
                             div()

@@ -9,7 +9,7 @@ use std::{
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
-    input::{InputEvent, Textarea, TextareaState},
+    input::{Editor, EditorState, InputEvent, Textarea, TextareaState},
     spinner::Spinner,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -138,9 +138,58 @@ struct Preview {
     source: bool,
     /// The file as a picture, decoded once: an image, or an SVG's rendered view.
     picture: Option<Arc<Image>>,
+    /// The read-only source view, with the wrap setting it was given.
+    editor: Option<(Entity<EditorState>, bool)>,
 }
 
 impl Preview {
+    /// The text and language of the source view, unless a rendered view shows instead. A line
+    /// to point at always shows the source.
+    fn source_text(&self, line: Option<u32>) -> Option<(&str, &str)> {
+        let Loaded::Ready(result) = &self.result else {
+            return None;
+        };
+        let FilePreviewContent::Text { text, language, .. } = &result.content else {
+            return None;
+        };
+        let markdown = language.as_deref() == Some("markdown") || self.path.ends_with(".md");
+        let rendered = !self.source && line.is_none() && (markdown || self.picture.is_some());
+        (!rendered).then(|| (text.as_str(), language.as_deref().unwrap_or("plaintext")))
+    }
+
+    /// Builds the source view once it shows, and keeps its wrapping up to date.
+    fn sync_editor(
+        &mut self,
+        line: Option<u32>,
+        wrap: bool,
+        window: &mut Window,
+        cx: &mut Context<Drawer>,
+    ) {
+        if let Some((editor, wrapped)) = &mut self.editor {
+            if *wrapped != wrap {
+                *wrapped = wrap;
+                editor.update(cx, |state, cx| state.set_soft_wrap(wrap, window, cx));
+            }
+            return;
+        }
+        let Some((text, language)) = self.source_text(line) else {
+            return;
+        };
+        let (text, language) = (text.to_owned(), language.to_owned());
+        let editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language(language)
+                .line_number(true)
+                .folding(false)
+                .soft_wrap(wrap)
+                .default_value(text)
+        });
+        if let Some(line) = line {
+            reveal_line(&editor, line, window);
+        }
+        self.editor = Some((editor, wrap));
+    }
+
     fn decode_picture(&self) -> Option<Arc<Image>> {
         let Loaded::Ready(result) = &self.result else {
             return None;
@@ -161,6 +210,42 @@ impl Preview {
     }
 }
 
+/// Selects line `line` (from 1) and brings it near the middle, once the view has been laid out.
+/// The view only scrolls as far as it must, so it is first sent some lines further down, which a
+/// frame later leaves those lines below the one wanted.
+fn reveal_line(editor: &Entity<EditorState>, line: u32, window: &mut Window) {
+    /// Lines kept in view below the one pointed at.
+    const BELOW: usize = 12;
+    let editor = editor.downgrade();
+    window.on_next_frame(move |window, cx| {
+        let Ok((selected, below)) = editor.update(cx, |state, cx| {
+            let text = state.value();
+            let before = line.saturating_sub(1) as usize;
+            let length = |skip: usize, take: usize| -> usize {
+                text.split_inclusive('\n')
+                    .skip(skip)
+                    .take(take)
+                    .map(str::len)
+                    .sum()
+            };
+            let start = length(0, before);
+            let end = start + text[start..start + length(before, 1)].trim_end().len();
+            let below = start + length(before, BELOW);
+            state.set_selected_range(below..below, cx);
+            (start..end, below)
+        }) else {
+            return;
+        };
+        window.on_next_frame(move |_, cx| {
+            let _ = editor.update(cx, |state, cx| {
+                // Unless the reader has already moved on.
+                if state.selected_range() == (below..below) {
+                    state.set_selected_range(selected, cx);
+                }
+            });
+        });
+    });
+}
 pub struct Drawer {
     model: Entity<Model>,
     changes: Changes,
@@ -387,6 +472,7 @@ impl Drawer {
             result: Loaded::Loading,
             source,
             picture: None,
+            editor: None,
         });
         let receiver = self.model.update(cx, |model, cx| {
             model.ask::<WorkspaceFileResult>(
@@ -1515,12 +1601,15 @@ impl Drawer {
         &mut self,
         line: Option<u32>,
         controls: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if let Some(preview) = &mut self.preview
-            && preview.picture.is_none()
-        {
-            preview.picture = preview.decode_picture();
+        let wrap = self.model.read(cx).store.ui.code_wrap;
+        if let Some(preview) = &mut self.preview {
+            if preview.picture.is_none() {
+                preview.picture = preview.decode_picture();
+            }
+            preview.sync_editor(line, wrap, window, cx);
         }
         let Some(preview) = &self.preview else {
             return div().into_any_element();
@@ -1542,6 +1631,12 @@ impl Drawer {
         let mut resolved = None;
         // Markdown and SVG have a rendered view beside their source.
         let mut rendered_view = false;
+        // The source view scrolls by itself, in the room the drawer leaves it.
+        let source_view = preview
+            .source_text(line)
+            .and(preview.editor.as_ref())
+            .map(|(editor, _)| editor.clone());
+        let fills = source_view.is_some();
         let body = match &preview.result {
             Loaded::Loading => div().p(dp(16.)).child(Spinner::new()).into_any_element(),
             Loaded::Failed(error) => {
@@ -1585,32 +1680,32 @@ impl Drawer {
                             column = column
                                 .child(div().text_xs().text_color(muted).child(truncated_note));
                         }
-                        let links = Links {
-                            model: self.model.clone(),
-                            cwd: None,
-                        };
-                        let kind = Source {
-                            agent: false,
-                            files: Files::Absolute,
-                        };
-                        if let Some(picture) = picture.clone().filter(|_| !source && line.is_none())
-                        {
+                        if let Some(editor) = &source_view {
+                            column = column.size_full().child(
+                                div().flex_1().min_h_0().text_xs().child(
+                                    Editor::new(editor)
+                                        .readonly(true)
+                                        .appearance(false)
+                                        .bordered(false)
+                                        .h(relative(1.)),
+                                ),
+                            );
+                        } else if let Some(picture) = picture.clone().filter(|_| !source) {
                             column = column.child(self.preview_picture(picture, &name));
-                        } else if is_markdown && !source && line.is_none() {
+                        } else {
+                            let links = Links {
+                                model: self.model.clone(),
+                                cwd: None,
+                            };
+                            let kind = Source {
+                                agent: false,
+                                files: Files::Absolute,
+                            };
                             let parsed =
                                 self.markdown
                                     .parsed(&format!("preview:{path}"), &text, kind, cx);
                             column = column
                                 .text_sm()
-                                .child(super::markdown::view(&parsed, &links, cx));
-                        } else {
-                            let language = language.unwrap_or_default();
-                            let fenced = format!("````{language}\n{text}\n````");
-                            let parsed =
-                                self.markdown
-                                    .parsed(&format!("source:{path}"), &fenced, kind, cx);
-                            column = column
-                                .text_xs()
                                 .child(super::markdown::view(&parsed, &links, cx));
                         }
                         column.into_any_element()
@@ -1732,18 +1827,21 @@ impl Drawer {
             })
             .into_any_element();
         self.frame(title, actions, controls, cx)
-            .child(
+            .child(if fills {
+                div().flex_1().min_h_0().child(body).into_any_element()
+            } else {
                 div()
                     .id("preview-scroll")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(body),
-            )
+                    .child(body)
+                    .into_any_element()
+            })
             .into_any_element()
     }
 
-    fn body(&mut self, controls: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn body(&mut self, controls: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.drawer.clone() {
             Some(RightDrawer::Changes) => self.changes_view(controls, cx),
             Some(RightDrawer::Children { parent }) => self.children_view(&parent, controls, cx),
@@ -1753,15 +1851,17 @@ impl Drawer {
             }) => self.child_view(&thread, from_parent.as_deref(), controls, cx),
             Some(RightDrawer::Side) => self.side_view(controls, cx),
             Some(RightDrawer::Raw) => self.raw_view(controls, cx),
-            Some(RightDrawer::Preview { line, .. }) => self.preview_view(line, controls, cx),
+            Some(RightDrawer::Preview { line, .. }) => {
+                self.preview_view(line, controls, window, cx)
+            }
             None => div().into_any_element(),
         }
     }
 }
 
 impl Render for Drawer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let controls = chrome::end_inset(chrome::Slot::Drawer, self.model.read(cx));
-        self.body(controls, cx)
+        self.body(controls, window, cx)
     }
 }
