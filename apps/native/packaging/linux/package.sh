@@ -38,7 +38,7 @@ desktop-file-validate "$root/usr/share/applications/Verre.desktop"
 mkdir -p "$root/DEBIAN"
 cat > "$root/DEBIAN/control" <<EOF
 Package: verre
-Version: $version
+Version: ${version/-beta./~beta.}
 Architecture: amd64
 Maintainer: EveningStudy
 Section: devel

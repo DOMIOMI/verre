@@ -21,7 +21,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/verre-desktop"
 chmod +x "$app/Contents/MacOS/verre-desktop"
 cp "$tauri/icons/icon.icns" "$app/Contents/Resources/icon.icns"
-sed "s/@VERSION@/$version/g" "$here/Info.plist" > "$app/Contents/Info.plist"
+sed "s/@VERSION@/${version%%-*}/g" "$here/Info.plist" > "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 
 sign=(codesign --force --sign "$identity")

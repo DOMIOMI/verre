@@ -12,8 +12,9 @@ use verre_core::{
     Core,
     update_feed::{self, Release},
     updater::{
-        Installing, Proceed, Progress, Publish, UpdateDriver, UpdateFuture, check_github_latest,
-        is_newer_version, release_highlights, release_notes, release_page,
+        Installing, Proceed, Progress, Publish, UpdateDriver, UpdateFuture, accepts_version,
+        beta_enabled, check_github_latest, is_newer_version, release_highlights, release_notes,
+        release_page, update_manifest,
     },
 };
 use verre_proto::rpc::UpdateCheckResult;
@@ -29,7 +30,7 @@ const PUBKEY: Option<&str> = option_env!("VERRE_UPDATER_PUBKEY");
 
 struct Updater {
     core: Weak<Core>,
-    pending: Mutex<Option<Release>>,
+    pending: Mutex<Option<(bool, Release)>>,
     installing: Arc<AtomicBool>,
     /// Asks the UI thread to quit, which stops the agents and the server.
     quit: mpsc::UnboundedSender<()>,
@@ -64,14 +65,17 @@ fn platforms() -> [String; 2] {
     [format!("{platform}-{installer}"), platform]
 }
 
-async fn latest() -> Result<Option<Release>> {
+async fn latest(beta: bool) -> Result<Option<Release>> {
+    let manifest = match ENDPOINT {
+        Some(url) => url.to_owned(),
+        None => update_manifest(beta, update_feed::MANIFEST).await?,
+    };
     let [specific, general] = platforms();
-    let release = update_feed::latest(
-        ENDPOINT.unwrap_or(update_feed::MANIFEST),
-        &[&specific, &general],
-    )
-    .await?;
-    Ok(release.filter(|release| is_newer_version(env!("CARGO_PKG_VERSION"), &release.version)))
+    let release = update_feed::latest(&manifest, &[&specific, &general]).await?;
+    Ok(release.filter(|release| {
+        accepts_version(beta, &release.version)
+            && is_newer_version(env!("CARGO_PKG_VERSION"), &release.version)
+    }))
 }
 
 impl UpdateDriver for Updater {
@@ -89,8 +93,11 @@ impl UpdateDriver for Updater {
             if !self.can_install() {
                 return check_github_latest().await;
             }
-            let Ok(latest) = latest().await else {
-                return check_github_latest().await;
+            let beta = beta_enabled(&self.core);
+            let latest = match latest(beta).await {
+                Ok(latest) => latest,
+                Err(error) if beta => return Err(error),
+                Err(_) => return check_github_latest().await,
             };
             let current_version = env!("CARGO_PKG_VERSION").to_owned();
             let Some(release) = latest else {
@@ -110,7 +117,7 @@ impl UpdateDriver for Updater {
                 None => release_notes(&version).await,
             };
             let published_at = release.published_at.clone();
-            *self.pending.lock().unwrap() = Some(release);
+            *self.pending.lock().unwrap() = Some((beta, release));
             Ok(UpdateCheckResult {
                 current_version,
                 release_url: Some(release_page(&version)),
@@ -126,10 +133,17 @@ impl UpdateDriver for Updater {
     fn install(&self, publish: Publish, proceed: Proceed) -> UpdateFuture<'_, bool> {
         Box::pin(async move {
             let installing = Installing::begin(&self.installing)?;
-            let pending = self.pending.lock().unwrap().take();
+            let beta = beta_enabled(&self.core);
+            let pending = self
+                .pending
+                .lock()
+                .unwrap()
+                .take()
+                .filter(|(channel, _)| *channel == beta)
+                .map(|(_, release)| release);
             let release = match pending {
                 Some(release) => release,
-                None => match latest().await? {
+                None => match latest(beta).await? {
                     Some(release) => release,
                     None => return Ok(false),
                 },

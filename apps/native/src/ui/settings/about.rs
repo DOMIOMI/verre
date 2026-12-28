@@ -29,6 +29,7 @@ use crate::{
 pub(super) struct State {
     /// The active-work question is on screen.
     asking: bool,
+    enable_beta: Option<Machine>,
     /// The machine whose automatic update switch is being saved.
     saving: Option<Machine>,
     notes: MarkdownCache,
@@ -63,6 +64,33 @@ impl SettingsView {
             });
         })
         .detach();
+    }
+
+    fn ask_for_beta(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(machine) = self.about.enable_beta.take() else {
+            return;
+        };
+        let store = &self.model.read(cx).store;
+        let title = store.tr("update.betaTitle").to_owned();
+        let body = store.tr("update.betaBody").to_owned();
+        let (cancel, confirm) = (store.tr("common.cancel"), store.tr("update.betaConfirm"));
+        let model = self.model.clone();
+        window.defer(cx, move |window, cx| {
+            dialogs::confirm(
+                title,
+                body,
+                cancel,
+                confirm,
+                false,
+                window,
+                cx,
+                move |_, cx| {
+                    model.update(cx, |model, cx| {
+                        model.act(cx, |store| store.set_beta_updates(machine, true))
+                    });
+                },
+            );
+        });
     }
 
     /// Asks before an update stops running work.
@@ -162,6 +190,9 @@ impl SettingsView {
             .check
             .clone()
             .filter(|check| check.notes.is_some() || check.release_url.is_some());
+        let beta = store.beta_updates(machine);
+        let beta_label = t("update.beta");
+        let beta_hint = t("update.betaHint");
         let automatic = info
             .is_some_and(|info| info.self_update)
             .then(|| store.auto_update(machine));
@@ -323,11 +354,34 @@ impl SettingsView {
                 cx,
             ));
         }
+        if let Some(beta) = beta.filter(|_| manages && automatic.is_some()) {
+            let id = match machine {
+                Machine::Device => "beta-updates",
+                Machine::Host => "host-beta-updates",
+            };
+            let control = switch(
+                id,
+                beta_label.clone(),
+                beta,
+                checking || installing || self.about.saving == Some(machine),
+                move |this, on, cx| {
+                    if on {
+                        this.about.enable_beta = Some(machine);
+                        cx.notify();
+                    } else {
+                        this.act(cx, |store| store.set_beta_updates(machine, false));
+                    }
+                },
+                cx,
+            );
+            entries.push(row(beta_label, Some(beta_hint), Some(control), cx));
+        }
         entries
     }
 
     pub(super) fn about_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.ask_to_stop_work(window, cx);
+        self.ask_for_beta(window, cx);
         let store = &self.model.read(cx).store;
         let t = |key: &str| SharedString::from(store.tr(key));
         let [title, version_label, machine_label, protocol_label] = [

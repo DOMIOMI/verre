@@ -617,10 +617,9 @@ impl Composer {
                             store.toast_error(message);
                             return;
                         }
-                        store.update_draft(&key, |draft| draft.text.clear());
                         store.open_drawer(verre_client::store::RightDrawer::Side);
-                        if !question.is_empty() {
-                            store.ask_side(&thread, &question);
+                        if question.is_empty() || store.ask_side(&thread, &question) {
+                            store.update_draft(&key, |draft| draft.text.clear());
                         }
                     })
                 });

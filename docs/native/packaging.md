@@ -74,3 +74,9 @@ native app and keeps the data.
   template and passed the old updater's arguments by hand.
 - The Linux AppImage smoke test drove the WebView shell and was removed from the release
   workflow.
+
+## Beta releases
+
+Use a tag such as v1.0.0-beta.1 on the native revision and run the release workflow from that tag. Verify the draft is marked as a pre-release, check all six signatures, and leave the latest stable release unchanged. The default updater reads the stable feed. Users can opt in under Settings → About, independently of automatic installation. Turning off beta updates does not downgrade an existing installation.
+
+The macOS bundle uses the numeric part of the version. The About page and the updater compare the complete version. Debian package versions use a tilde before beta so the final version sorts later.

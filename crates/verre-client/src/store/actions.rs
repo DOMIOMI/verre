@@ -512,29 +512,41 @@ impl Store {
         self.open_drawer(RightDrawer::Side);
     }
 
-    pub fn ask_side(&mut self, thread_id: &str, question: &str) {
+    pub fn ask_side(&mut self, thread_id: &str, question: &str) -> bool {
+        let entries = self.side_questions.entry(thread_id.to_owned()).or_default();
+        if entries.iter().any(|entry| entry.error.is_none()) {
+            return false;
+        }
+        entries.retain(|entry| entry.question != question);
+        entries.drain(..entries.len().saturating_sub(19));
         self.actions.side_ids += 1;
         let id = self.actions.side_ids;
-        self.side_questions
-            .entry(thread_id.to_owned())
-            .or_default()
-            .push(SideQuestion {
-                id,
-                question: question.to_owned(),
-                error: None,
-            });
+        entries.push(SideQuestion {
+            id,
+            question: question.to_owned(),
+            error: None,
+        });
         let params = json!({"threadId": thread_id, "question": question});
         let (thread_id, question) = (thread_id.to_owned(), question.to_owned());
         self.call::<ThreadSideQuestionResult>(
             "threads.sideQuestion",
             params,
             move |store, result| {
+                let timeout = store.tr("side.timeout");
                 if let Some(list) = store.side_questions.get_mut(&thread_id) {
                     match &result {
                         Ok(_) => list.retain(|entry| entry.id != id),
                         Err(error) => {
                             if let Some(entry) = list.iter_mut().find(|entry| entry.id == id) {
-                                entry.error = Some(error.message.clone());
+                                entry.error = Some(if error.message.contains("sample timed out") {
+                                    timeout.to_owned()
+                                } else {
+                                    error.message.clone()
+                                });
+                                store
+                                    .side_drafts
+                                    .entry(thread_id.clone())
+                                    .or_insert_with(|| question.clone());
                             }
                         }
                     }
@@ -559,6 +571,7 @@ impl Store {
             },
         );
         self.touch();
+        true
     }
 
     pub fn clear_side(&mut self, thread_id: &str) {

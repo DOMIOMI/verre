@@ -173,6 +173,42 @@ impl Store {
         settings.as_ref().map(|settings| settings.auto_update)
     }
 
+    pub fn beta_updates(&self, machine: Machine) -> Option<bool> {
+        match machine {
+            Machine::Device => &self.device_settings,
+            Machine::Host => &self.settings,
+        }
+        .as_ref()
+        .map(|s| s.beta_updates)
+    }
+
+    pub fn set_beta_updates(&mut self, machine: Machine, on: bool) {
+        let updates = self.updates_mut(machine);
+        if updates.installing || updates.checking {
+            return;
+        }
+        updates.check = None;
+        updates.progress = None;
+        updates.confirm = false;
+        updates.checking = true;
+        self.call_on::<Value>(
+            machine.conn(),
+            "settings.update",
+            json!({"patch":{"betaUpdates":on}}),
+            move |store, result| {
+                store.updates_mut(machine).checking = false;
+                match result {
+                    Ok(settings) if settings["betaUpdates"] == on => {
+                        store.fetch_settings();
+                        store.check_update(machine);
+                    }
+                    Ok(_) => store.toast_error("Update the host to enable beta releases"),
+                    Err(error) => store.toast_error(error.message),
+                }
+            },
+        );
+    }
+
     pub fn set_auto_update(
         &mut self,
         machine: Machine,
