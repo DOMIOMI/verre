@@ -174,8 +174,16 @@ impl Render for Lightbox {
             .clone()
             .use_render_image(window, cx)
             .map(|render| {
+                // A drawing is rasterized finer than its size; a picture is not.
+                let fine = match self.picture.image.format() {
+                    ImageFormat::Svg => SMOOTH_SVG_SCALE_FACTOR,
+                    _ => 1.,
+                };
                 let size = render.size(0);
-                (size.width.0 as f32 * scale, size.height.0 as f32 * scale)
+                (
+                    size.width.0 as f32 * scale / fine,
+                    size.height.0 as f32 * scale / fine,
+                )
             });
         let viewport = window.viewport_size();
         let picture = natural.map(|(width, height)| {
