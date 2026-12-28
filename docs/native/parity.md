@@ -1,0 +1,278 @@
+# Native app parity checklist
+
+Audit of `docs/native/inventory/{chat-rendering,input,shell,state}.md` against `apps/native` and
+`crates/verre-client`. Only IDs that were missing or partial at the audit are listed; an ID not
+listed behaved as the web does, as far as reading the code can tell.
+
+- `[x]` closed since the audit.
+- `[ ]` still missing or partial; the note says what is left.
+- "later" belongs to a separate task (math, diagrams and charts, cross-message selection, voice,
+  remote hosts and pairing, updater).
+
+## Chat rendering
+
+- [ ] RENDER-003 missing: open failure shows nothing but a toast; no message, Retry or Back to list.
+- [ ] RENDER-004 missing: Back to list.
+- [ ] RENDER-005 missing: reconnecting state and two automatic retries after a disconnected open.
+- [ ] RENDER-006 missing: no sign-in card in the thread view.
+- [ ] RENDER-007 partial: the bare header has no spinner or sidebar button.
+- [ ] RENDER-010 partial: the child drawer hides pending requests instead of showing them inline.
+- [ ] RENDER-014 partial: header tooltip lacks the worktree badge, main repository path and source.
+- [ ] RENDER-015 missing: source labels (`sourceLabel.ts`).
+- [ ] RENDER-018 partial: double-click and Rename open a dialog instead of renaming inline.
+- [ ] RENDER-020 partial: header pills do not show which drawer is open.
+- [ ] RENDER-021 partial: a second click does not close the list opened from a child peek.
+- [ ] RENDER-022 partial: changes pill tooltip has no count or shortcut.
+- [ ] RENDER-024 partial: raw log has no shortcut label; resume command does not open a terminal.
+- [ ] RENDER-025 partial: the menu has no source and path footer.
+- [ ] RENDER-046 partial: calls after the last turn end of an unobserved thread never show as running.
+- [ ] RENDER-051 partial: the outgoing message shows icons instead of image previews.
+- [ ] RENDER-052 partial: the slow-start hint appears only when something else repaints.
+- [ ] RENDER-054 partial: follow mode is GPUI's list; the web's 48px threshold is not reproduced.
+- [ ] RENDER-059 missing: PageUp/Down, Home, End, arrows and Space do not scroll the conversation.
+- [ ] RENDER-060 missing: scroll keys for the focused or last-touched timeline.
+- [ ] RENDER-061 missing: tabbing through the timeline does not release follow.
+- [ ] RENDER-063 missing: middle-click autoscroll.
+- [ ] RENDER-069 missing: reading position is not remembered per thread.
+- [ ] RENDER-070 missing: returning to a deep position does not reload it.
+- [ ] RENDER-073 missing: no "Load older messages" button.
+- [ ] RENDER-075 partial: a failed older page has no button to retry.
+- [ ] RENDER-078 partial: short pages are prefilled by row count, not by two viewports.
+- [ ] RENDER-102 partial: a match opens its group; long user text is judged by length, not height.
+- [ ] RENDER-098 partial: a failed find reads "No results" (web bug, `threadFind.tsx:251`).
+- [ ] RENDER-118 partial: long user text is clipped by line and byte count, without the fade.
+- [ ] RENDER-119 partial: message images do not open a lightbox.
+- [ ] RENDER-121 partial: user rows have no rewind or edit actions.
+- [ ] RENDER-124 missing: no blinking caret after streaming text.
+- [ ] RENDER-127 partial: expanded reasoning does not follow the stream.
+- [ ] RENDER-128 partial: reasoning rows show no timestamp.
+- [ ] RENDER-130 partial: work rows cannot be reached or toggled by keyboard.
+- [ ] RENDER-133 partial: no full-title tooltip on tool rows.
+- [ ] RENDER-138 partial: a tool body that fails to load is requested again without end.
+- [ ] RENDER-139 partial: tool images do not open a lightbox.
+- [ ] RENDER-142 partial: nested steps do not follow the newest one.
+- [ ] RENDER-143 partial: the open child's capsule is not highlighted.
+- [ ] RENDER-144 partial: a failed call has no exit code tooltip.
+- [ ] RENDER-149 missing: digits do not pick an approval option.
+- [ ] RENDER-153 missing: turns without `turn_end` get no copy footer.
+- [ ] RENDER-156 partial: footer shows raw model and effort ids.
+- [ ] RENDER-157 missing: no turn details popover.
+- [ ] RENDER-160 partial: fork ignores whether the agent is enabled.
+- [ ] RENDER-161 partial: same, for every history action.
+- [ ] RENDER-162 missing: edit from here, edit in new branch, edit in new chat.
+- [ ] RENDER-163 missing: edit confirmation dialog.
+- [ ] RENDER-164 missing: what happens after an edit.
+- [ ] RENDER-165 missing: rewind files dialog.
+- [ ] RENDER-166 missing: rewind results.
+- [ ] RENDER-167 partial: single newlines join into one line.
+- [ ] RENDER-168 partial: heading levels and sizes are the kit's defaults.
+- [ ] RENDER-174 partial: raw HTML is interpreted.
+- [ ] RENDER-175 partial: Markdown images are fetched from the network.
+- [ ] RENDER-179 missing: Codex citation markers render as unknown glyphs.
+- [ ] RENDER-181 partial: web links have no URL tooltip.
+- [ ] RENDER-182 missing: web link context menu.
+- [ ] RENDER-183 partial: bare URL autolinking follows GFM, not the web's CJK-aware rules.
+- [ ] RENDER-184 partial: bare URL trimming follows GFM.
+- [ ] RENDER-185 missing: inline code naming a file is not a file link.
+- [ ] RENDER-186 missing: line suffixes.
+- [ ] RENDER-187 missing: `file://` and local path links.
+- [ ] RENDER-188 missing: `<ref_file>` and `<ref_snippet>` tags.
+- [ ] RENDER-189 missing: preview, editor and reveal on click.
+- [ ] RENDER-190 missing: network paths are copied only.
+- [ ] RENDER-191 missing: file link context menu.
+- [ ] RENDER-193 missing: file link hover highlight and tooltip.
+- [ ] RENDER-196 partial: code block header has no wrap toggle.
+- [ ] RENDER-197 missing: the "wrap code" setting is ignored.
+- [ ] RENDER-198 partial: highlighting uses syntect grammars, not highlight.js.
+- [ ] RENDER-201 partial: tables use the kit's defaults.
+- [ ] RENDER-202 partial: no minimum column width rule.
+- [ ] RENDER-203 missing: no table copy menu.
+- [ ] RENDER-204 missing: table serializers.
+- [ ] RENDER-205 missing: rich table copy.
+- [ ] RENDER-206 later (math).
+- [ ] RENDER-207 later (math).
+- [ ] RENDER-208 later (math).
+- [ ] RENDER-209 later (math).
+- [ ] RENDER-210 later (math).
+- [ ] RENDER-211 later (math).
+- [ ] RENDER-212 later (math).
+- [ ] RENDER-213 later (Mermaid).
+- [ ] RENDER-214 later (Mermaid).
+- [ ] RENDER-215 later (Mermaid).
+- [ ] RENDER-216 later (Mermaid).
+- [ ] RENDER-217 later (Mermaid).
+- [ ] RENDER-218 later (Mermaid).
+- [ ] RENDER-219 later (charts).
+- [ ] RENDER-220 later (charts).
+- [ ] RENDER-221 later (charts).
+- [ ] RENDER-222 later (charts).
+- [ ] RENDER-223 later (charts).
+- [ ] RENDER-224 later (charts).
+- [ ] RENDER-225 later (charts).
+- [ ] RENDER-226 later (charts).
+- [ ] RENDER-227 later (charts).
+- [ ] RENDER-228 later (charts).
+- [ ] RENDER-229 partial: terminal blocks have no exit code or running cursor.
+- [ ] RENDER-230 partial: diff header shows the absolute path, no "new file", counts or open button.
+- [ ] RENDER-231 partial: diffs ignore wrap and have no syntax colours.
+- [ ] RENDER-234 partial: JSON is not highlighted.
+- [ ] RENDER-235 partial: tool text is rendered as Markdown.
+- [ ] RENDER-236 missing: open-file button.
+- [ ] RENDER-237 missing: image lightbox.
+- [ ] RENDER-238 missing: fit and actual size.
+- [ ] RENDER-239 missing: copy image.
+- [ ] RENDER-240 missing: download image.
+- [ ] RENDER-241 missing: nothing to release without a lightbox.
+- [ ] RENDER-245 missing: running labels do not shine.
+- [ ] RENDER-P25 partial: inline diff stats are recounted on each render.
+- [ ] RENDER-B01 later (selection across messages).
+- [ ] RENDER-B02 partial: selections copy Markdown source; no rich text flavour.
+- [ ] RENDER-B03 missing: no context menu on selected text.
+- [ ] RENDER-B23 partial: accessibility tree is what the kit provides.
+
+## Input
+
+- [ ] INPUT-002 partial: the box grows to 12 lines, not 40% of the window.
+- [ ] INPUT-006 partial: Enter has no explicit IME composition guard in the composer.
+- [ ] INPUT-007 partial: Alt+Enter is not known to add a line.
+- [ ] INPUT-017 partial: caret position is lost when switching threads.
+- [ ] INPUT-024 partial: moving the caret out of a `/` or `@` token leaves the menu open.
+- [ ] INPUT-028 missing: skills, plugins and apps in the `@` menu.
+- [ ] INPUT-029 missing: their ranking and grouping.
+- [ ] INPUT-032 partial: one heading instead of one per kind.
+- [ ] INPUT-033 partial: the highlighted row is not scrolled into view.
+- [ ] INPUT-040 partial: "Mention in message" from Changes does not focus the box.
+- [ ] INPUT-048 partial: a pasted BMP (Windows screenshots) is rejected as not an image.
+- [ ] INPUT-050 partial: the Add menu has no hint for agents without image input.
+- [ ] INPUT-052 partial: same as 048.
+- [ ] INPUT-055 partial: files can be dropped on the composer only.
+- [ ] INPUT-061 partial: files picked after switching threads are lost.
+- [ ] INPUT-063 missing: thumbnails do not open a lightbox.
+- [ ] INPUT-074 partial: see RENDER-052.
+- [ ] INPUT-082 missing: a send that needs sign-in shows no card.
+- [ ] INPUT-095 partial: draft warnings cannot be dismissed.
+- [ ] INPUT-106 partial: drafts are not flushed when the window loses focus.
+- [ ] INPUT-107 partial: closing the Add menu may not return focus to the box.
+- [ ] INPUT-109 missing: settings do not collapse to icons in a narrow row.
+- [ ] INPUT-110 missing: safe settings do not move into More options.
+- [ ] INPUT-111 missing: model label truncation steps.
+- [ ] INPUT-112 missing: refit on size changes.
+- [ ] INPUT-113 partial: More options is a flat menu, not one picker per row.
+- [ ] INPUT-115 partial: context chip has no ring.
+- [ ] INPUT-116 partial: no second row; limits missing and context sits beside Send.
+- [ ] INPUT-118 partial: non-default safe modes are not emphasised.
+- [ ] INPUT-122 partial: menu rows have no descriptions or full-label tooltip.
+- [ ] INPUT-123 missing: "Reset to default" on a danger value.
+- [ ] INPUT-124 partial: long menus do not open at the current choice.
+- [ ] INPUT-125 missing: searchable picker above 12 choices.
+- [ ] INPUT-126 missing: its keyboard behaviour.
+- [ ] INPUT-130 missing: rate limit source rules in the UI.
+- [ ] INPUT-131 missing: composer limit chip.
+- [ ] INPUT-132 missing: short labels in the UI.
+- [ ] INPUT-133 missing: used or left, warning tones.
+- [ ] INPUT-134 missing: limit tooltip.
+- [ ] INPUT-135 missing: reset and age wording.
+- [ ] INPUT-136 missing: sidebar usage overview.
+- [ ] INPUT-139 partial: no spinner while agents refresh.
+- [ ] INPUT-143 partial: no "Options…" button or "after the first message" note as in the web.
+- [ ] INPUT-148 partial: the last agent and project are not remembered.
+- [ ] INPUT-149 partial: heading only; see 150.
+- [ ] INPUT-150 missing: sign-in card on the new thread page.
+- [ ] INPUT-153 partial: pinned projects have no pin mark.
+- [ ] INPUT-154 missing: "Older projects" split.
+- [ ] INPUT-155 missing: project search.
+- [ ] INPUT-156 partial: the menu is not anchored upward.
+- [ ] INPUT-157 partial: "Add folder…" opens the system dialog, not the folder browser.
+- [ ] INPUT-158 partial: the trigger shows no path.
+- [ ] INPUT-159 partial: worktree rows lack the path.
+- [ ] INPUT-165 partial: question text is plain and the body does not scroll.
+- [ ] INPUT-172 partial: a failed answer leaves the card disabled.
+- [ ] INPUT-174 missing: digits do not pick a question choice.
+- [ ] INPUT-175 missing: number badges.
+- [ ] INPUT-176 partial: focus does not stay in the card between questions.
+- [ ] INPUT-180 missing: digits and badges on approval buttons.
+- [ ] INPUT-184 missing: "Edit from here".
+- [ ] INPUT-185 missing: "Edit in new chat / branch".
+- [ ] INPUT-186 missing: edit confirmation.
+- [ ] INPUT-187 missing: rollback flow and "Release and edit".
+- [ ] INPUT-188 missing: restoring the draft after a refused rollback (store only).
+- [ ] INPUT-189 missing: branch and new-chat edit flows.
+- [ ] INPUT-190 missing: "Some images could not be restored".
+- [ ] INPUT-191 partial: see RENDER-160.
+- [ ] INPUT-192 missing: rewind files.
+- [ ] INPUT-197 later (voice).
+- [ ] INPUT-P01 missing: mention target cache.
+- [ ] INPUT-P15 missing: composer fit.
+- [ ] INPUT-B02 missing: spellcheck.
+
+## Shell
+
+- [ ] SHELL-002 later (remote): auth states and pairing page.
+- [ ] SHELL-012 later (hosts): refused host screen.
+- [ ] SHELL-018 missing: failed thread load (see RENDER-003 to 006).
+- [ ] SHELL-019 partial: no lightbox layer.
+- [ ] SHELL-020 later (hosts): window title.
+- [ ] SHELL-024 missing: no narrow layout (zoom above about 1.17 reaches it in the web app).
+- [ ] SHELL-028 partial: mouse back and forward work while a dialog is open.
+- [ ] SHELL-034 partial: macOS title row keeps the mark and name.
+- [ ] SHELL-035 partial: "New thread" is not marked current.
+- [ ] SHELL-037 partial: footer has no usage button or update pill.
+- [ ] SHELL-038 later (updater).
+- [ ] SHELL-061 partial: filter menu closes on each toggle; no hidden count.
+- [ ] SHELL-062 partial: Verre scope does not tint the filter button.
+- [ ] SHELL-068 partial: rows never show the status word.
+- [ ] SHELL-073 partial: no "Mark as viewed", open folder or continue in terminal.
+- [ ] SHELL-075 partial: the resume command is copied without opening a terminal.
+- [ ] SHELL-077 partial: "Delete…" is hidden instead of disabled with a reason.
+- [ ] SHELL-084 partial: archive-inactive toast has no Undo or Retry.
+- [ ] SHELL-085 partial: a kept project is a toast, not a dialog offering Hide.
+- [ ] SHELL-087 partial: delete can be confirmed when the preview failed; no Retry.
+- [ ] SHELL-099 later (remote): web push.
+- [ ] SHELL-114 missing: no overlay drawer (no narrow layout).
+- [ ] SHELL-117 partial: file links do not open the preview drawer.
+- [ ] SHELL-119 partial: linked list rows show no failed or cancelled launch outcome.
+- [ ] SHELL-120 partial: same.
+- [ ] SHELL-122 partial: no expand/collapse all or refresh spinner.
+- [ ] SHELL-126 partial: no full path tooltip on changed files.
+- [ ] SHELL-127 partial: changed files have no open-in-editor action.
+- [ ] SHELL-129 partial: preview header has no reveal or size-driven folding.
+- [ ] SHELL-132 partial: source view has no line numbers, target line or wrap setting.
+- [ ] SHELL-134 partial: SVG is not sanitised or opened in a lightbox.
+- [ ] SHELL-135 partial: preview images do not open a lightbox.
+- [ ] SHELL-136 partial: PDFs open externally.
+- [ ] SHELL-142 partial: raw rows have no copy button and are not selectable.
+- [ ] SHELL-143 partial: no "older entries were dropped" note.
+- [ ] SHELL-144 later (hosts).
+- [ ] SHELL-145 later (hosts).
+- [ ] SHELL-146 later (hosts).
+- [ ] SHELL-147 later (hosts).
+- [ ] SHELL-148 later (hosts).
+- [ ] SHELL-149 later (hosts).
+- [ ] SHELL-150 later (hosts).
+- [ ] SHELL-151 later (hosts).
+- [ ] SHELL-152 later (updater).
+- [ ] SHELL-153 later (updater).
+- [ ] SHELL-154 later (updater).
+- [ ] SHELL-155 later (updater).
+- [ ] SHELL-156 missing: folder browser.
+- [ ] SHELL-157 missing: folder browser.
+- [ ] SHELL-158 missing: folder browser.
+- [ ] SHELL-169 partial: caption buttons have no tooltips.
+- [ ] SHELL-B01 partial: keyboard focus rings only where the kit draws them.
+- [ ] SHELL-B02 partial: custom rows are not in the tab order.
+- [ ] SHELL-B03 partial: accessibility tree is what the kit provides.
+
+## State and protocol
+
+Transport, auth and list loading run in-process or are ported in `verre-client`.
+
+- [ ] STATE-027 later (hosts), through STATE-034.
+- [ ] STATE-058 partial: the failure is toasted but the view is not told.
+- [ ] STATE-062 missing: retry after a disconnected open.
+- [ ] STATE-083 partial: no error with Retry for a collapsed body.
+- [ ] STATE-138 partial: no way to acknowledge a failure from the UI.
+- [ ] STATE-150 later (hosts), through STATE-159.
+- [ ] STATE-170 partial: see SHELL-087.
+- [ ] STATE-172 partial: the terminal hand-off does not wait for the release.
+- [ ] STATE-178 later (voice).
+- [ ] STATE-181 later (updater), through STATE-183.
