@@ -182,7 +182,8 @@ impl Model {
                 Effect::Badge(badge) => desktop::set_badge(badge, cx),
                 Effect::SwitchHost { host, thread } => self.switch_host(host, thread, cx),
                 Effect::ConnectHost(host) => self.backend.watch(host),
-                Effect::DisconnectHost(host) => self.backend.unwatch(host),            }
+                Effect::DisconnectHost(host) => self.backend.unwatch(host),
+            }
         }
         for request in requests {
             self.backend.send(request);
@@ -206,7 +207,12 @@ impl Model {
     }
 
     /// Starts over on `host`, as the web reloads its page, so nothing of one host reaches another.
-    fn switch_host(&mut self, host: Option<String>, thread: Option<String>, cx: &mut Context<Self>) {
+    fn switch_host(
+        &mut self,
+        host: Option<String>,
+        thread: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if std::mem::replace(&mut self.switching, true) {
             return;
         }

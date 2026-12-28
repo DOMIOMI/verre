@@ -189,16 +189,17 @@ impl SettingsView {
             SharedString::from(store.trv("update.whatsNew", &[("version", &format!("v{version}"))]))
         });
 
-        let check_button = Button::new(("update-check", suffix))
-            .outline()
-            .small()
-            .icon(widgets::lucide("refresh-cw"))
-            .label(if checking { checking_label } else { check })
-            .loading(checking)
-            .disabled(checking || installing)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.act(cx, |store| store.check_update(machine))
-            }));
+        let check_button =
+            Button::new(("update-check", suffix))
+                .outline()
+                .small()
+                .icon(widgets::lucide("refresh-cw"))
+                .label(if checking { checking_label } else { check })
+                .loading(checking)
+                .disabled(checking || installing)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.act(cx, |store| store.check_update(machine))
+                }));
         let install_button = installable.then(|| {
             Button::new(("update-install", suffix))
                 .primary()
@@ -207,11 +208,9 @@ impl SettingsView {
                 .label(if auto { install } else { page })
                 .loading(installing)
                 .disabled(installing)
-                .on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        this.act(cx, |store| store.install_update(machine, false))
-                    }),
-                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.act(cx, |store| store.install_update(machine, false))
+                }))
         });
         let control = div()
             .flex()
@@ -354,7 +353,10 @@ impl SettingsView {
         let protocol = value(protocol, cx);
         entries.push(row(protocol_label, None, protocol, cx));
         let store = &self.model.read(cx).store;
-        let shown = store.app.as_ref().filter(|_| store.shown_host_name().is_some());
+        let shown = store
+            .app
+            .as_ref()
+            .filter(|_| store.shown_host_name().is_some());
         let host = shown.map(|app| {
             let about = format!("{} · {} · {}", app.version, app.hostname, app.platform);
             let label = store.tr("settings.version");

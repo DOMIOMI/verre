@@ -176,8 +176,8 @@ mod tests {
     use super::*;
 
     /// Words the views use that happen to be lucide names too.
-    const NOT_ICONS: [&str; 9] = [
-        "rose", "ratio", "percent", "space", "shell", "diff", "tag", "type", "key",
+    const NOT_ICONS: [&str; 10] = [
+        "rose", "ratio", "percent", "space", "shell", "diff", "tag", "type", "key", "target",
     ];
 
     /// Every string in the views that names a lucide icon must load.

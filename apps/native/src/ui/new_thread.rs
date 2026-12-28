@@ -18,10 +18,9 @@ use verre_proto::AuthState;
 
 use super::widgets::dp;
 use super::{
-    hosts,
     chrome,
     composer::{Composer, ComposerEvent, Spec},
-    dialogs,
+    dialogs, hosts,
     project_menu::ProjectMenu,
     rows,
     sign_in::{self, SignIn},

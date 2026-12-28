@@ -7,6 +7,7 @@ mod general;
 mod keyboard;
 mod notifications;
 mod parts;
+mod remote;
 mod storage;
 mod voice;
 
@@ -53,6 +54,7 @@ pub struct SettingsView {
     storage: storage::State,
     voice: voice::State,
     about: about::State,
+    remote: remote::State,
     scroll: ScrollHandle,
     _observe: Subscription,
     _activation: Subscription,
@@ -78,6 +80,8 @@ impl SettingsView {
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.stop_recording(cx);
+            } else if this.section == SettingsSection::Remote {
+                this.focus_remote(cx);
             }
         });
         // Leaving settings drops an unsaved theme preview and an unfinished recording.
@@ -101,6 +105,7 @@ impl SettingsView {
             storage: Default::default(),
             voice: Default::default(),
             about: Default::default(),
+            remote: Default::default(),
             scroll: ScrollHandle::new(),
             _observe: observe,
             _activation: activation,
@@ -131,8 +136,10 @@ impl SettingsView {
         self.storage = Default::default();
         self.voice = Default::default();
         self.about = Default::default();
+        self.remote = Default::default();
         match self.section {
             SettingsSection::Agents => self.enter_agents(cx),
+            SettingsSection::Remote => self.enter_remote(window, cx),
             SettingsSection::Storage => self.act(cx, |store| store.refresh_storage()),
             SettingsSection::Voice => self.act(cx, |store| store.refresh_voice()),
             _ => {}
@@ -289,7 +296,7 @@ impl SettingsView {
             SettingsSection::Storage => self.storage_page(cx),
             SettingsSection::Voice => self.voice_page(window, cx),
             SettingsSection::About => self.about_page(window, cx),
-            _ => div().into_any_element(),
+            SettingsSection::Remote => self.remote_page(cx),
         }
     }
 }

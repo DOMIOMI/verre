@@ -38,8 +38,8 @@ pub use compose::{
 };
 pub use lists::{compare_active, is_active_root};
 pub use new_thread::NewThread;
-pub use updates::Machine;
 pub use open::Paged;
+pub use updates::Machine;
 
 use crate::{
     drafts::Draft,

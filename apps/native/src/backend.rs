@@ -17,12 +17,12 @@ use tokio::{
     sync::{Notify, mpsc, oneshot},
     time::{Instant, sleep_until},
 };
+use verre_agent_api::AgentError;
 use verre_client::{
     Conn, Frame,
     store::{AttachmentSource, Request, UploadError, Uploaded},
     transport::HostKey,
 };
-use verre_agent_api::AgentError;
 use verre_core::{
     Core,
     home::Home,
@@ -353,7 +353,10 @@ fn connect_local(
                 }
             }
         }
-        feed.send(Incoming::Frame(Conn::Device, Frame::Closed { lost: vec![] }));
+        feed.send(Incoming::Frame(
+            Conn::Device,
+            Frame::Closed { lost: vec![] },
+        ));
     });
     requests
 }
@@ -407,7 +410,10 @@ impl HostLink {
         loop {
             let mut connection = self.local.connect_host(&self.id);
             let Some(info) = self
-                .queue_while(tokio::time::timeout(CONNECT_TIMEOUT, hello(&mut connection)))
+                .queue_while(tokio::time::timeout(
+                    CONNECT_TIMEOUT,
+                    hello(&mut connection),
+                ))
                 .await
             else {
                 return;

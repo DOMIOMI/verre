@@ -294,6 +294,19 @@ pub fn resume_command(parts: &[String], native_id: &str) -> Option<String> {
     )
 }
 
+/// The origin of a host address as the web accepts it: HTTPS with no credentials, path, query or
+/// fragment, lower-cased and without the default port.
+pub fn host_origin(address: &str) -> Option<String> {
+    let address = address.trim().to_ascii_lowercase();
+    let rest = address.strip_prefix("https://")?;
+    let authority = rest.strip_suffix('/').unwrap_or(rest);
+    let invalid = |c: char| matches!(c, '/' | '\\' | '?' | '#' | '@') || c.is_whitespace();
+    if authority.is_empty() || authority.starts_with(':') || authority.contains(invalid) {
+        return None;
+    }
+    let authority = authority.strip_suffix(":443").unwrap_or(authority);
+    Some(format!("https://{authority}"))
+}
 #[cfg(test)]
 mod resume_tests {
     #[test]
@@ -441,5 +454,26 @@ mod source_tests {
         );
         assert_eq!(label(ThreadSource::Unknown, Some("x"), "codex"), "Codex");
         assert_eq!(label(ThreadSource::Cli, None, "codex"), "Codex CLI");
+    }
+
+    #[test]
+    fn a_host_address_is_a_bare_https_origin() {
+        let origin = Some("https://host.example:8443".to_owned());
+        assert_eq!(host_origin(" https://Host.example:8443/ "), origin);
+        assert_eq!(
+            host_origin("https://host.example:443"),
+            Some("https://host.example".to_owned())
+        );
+        for refused in [
+            "http://host.example",
+            "host.example",
+            "https://",
+            "https://host.example/path",
+            "https://me@host.example",
+            "https://host.example?x=1",
+            "https://host.example#pair=1",
+        ] {
+            assert_eq!(host_origin(refused), None, "{refused}");
+        }
     }
 }

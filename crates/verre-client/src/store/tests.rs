@@ -857,9 +857,18 @@ fn a_shown_host_gets_its_requests_and_each_core_keeps_its_own_preferences() {
     harness.reply(&watched, device.clone());
     harness.answer_on(Conn::Device, "prefs.get", device);
     harness.answer_on(Conn::Host, "prefs.get", host);
-    assert!(harness.sent.iter().any(|r| r.method == "agents.list" && r.conn == Conn::Host));
-    assert!(harness.sent.iter().any(|r| r.method == "hosts.list" || r.method == "settings.get"));
-    assert!(harness.sent.iter().all(|r| r.method != "agents.list" || r.conn == Conn::Host));
+    assert!(harness
+        .sent
+        .iter()
+        .any(|r| r.method == "agents.list" && r.conn == Conn::Host));
+    assert!(harness
+        .sent
+        .iter()
+        .any(|r| r.method == "hosts.list" || r.method == "settings.get"));
+    assert!(harness
+        .sent
+        .iter()
+        .all(|r| r.method != "agents.list" || r.conn == Conn::Host));
 
     harness.sent.retain(|r| r.method != "prefs.set");
     harness.store.save_pref("theme", json!("system"), true);
@@ -943,7 +952,9 @@ fn an_unanswering_shown_host_is_asked_about_at_most_every_five_seconds() {
     };
     harness.open_conn(Conn::Device);
     let checks = |harness: &mut Harness| {
-        harness.store.handle(Conn::Host, Frame::Closed { lost: vec![] });
+        harness
+            .store
+            .handle(Conn::Host, Frame::Closed { lost: vec![] });
         harness.drain();
         harness.pending("hosts.check")
     };
