@@ -260,10 +260,16 @@ impl Store {
         }
         let sent = std::mem::take(&mut self.lists.prefs_pending);
         self.lists.prefs_sending = true;
-        let (device, host) = if self.host.is_some() {
-            prefs::split(&self.prefs)
-        } else {
-            (self.prefs.clone(), Prefs::new())
+        // Each core also keeps its own machine's half, which writing only ours would wipe.
+        let (device, host) = match self.host.clone() {
+            Some(id) => {
+                let (device, host) = prefs::split(&self.prefs);
+                (
+                    self.core_merge(super::hosts::THIS_COMPUTER, device),
+                    self.core_merge(&id, host),
+                )
+            }
+            None => (self.prefs.clone(), Prefs::new()),
         };
         let (device_changed, host_changed) = if self.host.is_some() {
             let (device, host) = prefs::split(&sent);
@@ -331,7 +337,8 @@ impl Store {
         let prefs_of = |value: Value| -> Option<Prefs> {
             value.get("prefs").and_then(Value::as_object).cloned()
         };
-        let shown = self.host.is_some();
+        let shown = self.host.clone();
+        let writes = self.core_writes(super::hosts::THIS_COMPUTER);
         self.call_on::<Value>(
             Conn::Device,
             "prefs.get",
@@ -341,21 +348,32 @@ impl Store {
                     return then(store, false);
                 };
                 let device = prefs_of(device);
-                if !shown {
+                let Some(id) = shown else {
                     store.connect_prefs(device);
                     return then(store, true);
-                }
+                };
+                let stored = device.clone().unwrap_or_default();
+                store.core_loaded(super::hosts::THIS_COMPUTER, stored, writes);
+                let writes = store.core_writes(&id);
                 store.call_on::<Value>(Conn::Host, "prefs.get", json!({}), move |store, host| {
                     let Ok(host) = host else {
                         return then(store, false);
                     };
+                    let host = prefs_of(host).unwrap_or_default();
+                    store.core_loaded(&id, host.clone(), writes);
                     let mut merged = prefs::split(&device.unwrap_or_default()).0;
-                    merged.extend(prefs::split(&prefs_of(host).unwrap_or_default()).1);
+                    merged.extend(prefs::split(&host).1);
                     store.connect_prefs(Some(merged));
                     then(store, true);
                 });
             },
         );
+    }
+
+    /// Nothing chosen in this window is still on its way to a core.
+    pub fn prefs_settled(&self) -> bool {
+        !self.lists.prefs_loaded
+            || (self.lists.prefs_pending.is_empty() && !self.lists.prefs_sending)
     }
 
     // --- settings -------------------------------------------------------------------------------

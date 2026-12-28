@@ -686,7 +686,7 @@ fn a_failed_scheduled_check_is_quiet_and_retried_sooner() {
     assert!(h.store.toasts.is_empty());
     h.store.set_now(5_500 + 30 * 60_000);
     h.answer("app.checkUpdate", update_check(false));
-    h.store.check_update();
+    h.store.check_update(Machine::Device);
     let request = h.next("app.checkUpdate");
     h.fail(&request, "agent_unavailable");
     assert_eq!(h.store.toasts.len(), 1, "an asked-for check says why");
@@ -695,13 +695,13 @@ fn a_failed_scheduled_check_is_quiet_and_retried_sooner() {
 #[test]
 fn installing_over_running_work_asks_first() {
     let mut h = Harness::new();
-    h.store.install_update(false);
+    h.store.install_update(Machine::Device, false);
     let request = h.next("app.installUpdate");
     assert_eq!(request.params, json!({}));
     h.fail(&request, "background_work");
     assert!(h.store.updates.confirm && !h.store.updates.installing);
     assert!(h.store.toasts.is_empty());
-    h.store.install_update(true);
+    h.store.install_update(Machine::Device, true);
     assert!(!h.store.updates.confirm);
     let request = h.next("app.installUpdate");
     assert_eq!(request.params, json!({"force": true}));
@@ -792,4 +792,167 @@ fn history_is_edited_only_while_the_thread_is_at_rest_and_its_agent_is_usable() 
     let agent = settings.agents.entry("claude".into()).or_default();
     agent.enabled = false;
     assert!(!rolls_back(&h), "a disabled agent");
+}
+
+const HOST: &str = "0123456789abcdef";
+
+fn host_list() -> Value {
+    json!({"hosts": [{"id": HOST, "name": "Server", "address": "https://server.example"}]})
+}
+
+impl Harness {
+    fn on(conn: Conn, harness: &mut Harness, event: Value) {
+        let event: ServerEvent = serde_json::from_value(event).unwrap();
+        harness.store.handle(conn, Frame::Event(Arc::new(event)));
+        harness.drain();
+    }
+
+    /// Opens a connection to a core and hands back the request for `method` sent over it.
+    fn open_conn(&mut self, conn: Conn) {
+        let info = serde_json::from_value(app_info()).unwrap();
+        let open = Frame::Open {
+            info: Some(Box::new(info)),
+            reconnected: false,
+        };
+        self.store.handle(conn, open);
+        self.drain();
+    }
+
+    fn answer_on(&mut self, conn: Conn, method: &str, result: Value) -> Value {
+        self.drain();
+        let at = self
+            .sent
+            .iter()
+            .position(|r| r.method == method && r.conn == conn)
+            .unwrap_or_else(|| panic!("no {method} on {conn:?} in {:?}", self.sent));
+        let request = self.sent.remove(at);
+        self.reply(&request, result);
+        request.params
+    }
+}
+
+#[test]
+fn a_shown_host_gets_its_requests_and_each_core_keeps_its_own_preferences() {
+    let mut harness = Harness {
+        store: Store::new(Init {
+            host: Some(HOST.into()),
+            visible: true,
+            now: 1_000,
+            ..Init::default()
+        }),
+        sent: Vec::new(),
+        effects: Vec::new(),
+    };
+    harness.open_conn(Conn::Device);
+    harness.open_conn(Conn::Host);
+    harness.answer_on(Conn::Device, "hosts.list", host_list());
+    let device = json!({"prefs": {"theme": "light", "filters": {"agents": ["mine"]}}});
+    let host = json!({"prefs": {"theme": "dark", "lastAgent": "codex"}});
+    let watched = harness
+        .sent
+        .iter()
+        .position(|r| r.method == "prefs.get" && r.conn == Conn::Device)
+        .unwrap();
+    let watched = harness.sent.remove(watched);
+    harness.reply(&watched, device.clone());
+    harness.answer_on(Conn::Device, "prefs.get", device);
+    harness.answer_on(Conn::Host, "prefs.get", host);
+    assert!(harness.sent.iter().any(|r| r.method == "agents.list" && r.conn == Conn::Host));
+    assert!(harness.sent.iter().any(|r| r.method == "hosts.list" || r.method == "settings.get"));
+    assert!(harness.sent.iter().all(|r| r.method != "agents.list" || r.conn == Conn::Host));
+
+    harness.sent.retain(|r| r.method != "prefs.set");
+    harness.store.save_pref("theme", json!("system"), true);
+    let sent = harness.answer_on(Conn::Device, "prefs.set", json!({}));
+    assert_eq!(sent["prefs"]["theme"], "system");
+    assert_eq!(sent["prefs"]["filters"]["agents"][0], "mine");
+
+    harness.store.save_pref("lastAgent", json!("claude"), true);
+    let sent = harness.answer_on(Conn::Host, "prefs.set", json!({}));
+    assert_eq!(sent["prefs"]["lastAgent"], "claude");
+    assert_eq!(sent["prefs"]["theme"], "dark");
+}
+
+#[test]
+fn another_host_is_watched_for_what_waits_there() {
+    let mut harness = Harness::new();
+    harness.effects.clear();
+    Harness::on(
+        Conn::Device,
+        &mut harness,
+        json!({"event": "hosts.updated", "data": host_list()}),
+    );
+    let key = crate::transport::HostKey::parse(HOST).unwrap();
+    let conn = Conn::Watch(key);
+    assert!(harness.effects.contains(&Effect::ConnectHost(key)));
+
+    harness.open_conn(conn);
+    let presence = harness.answer_on(conn, "app.presence", json!({}));
+    assert_eq!(presence["visible"], false);
+    harness.answer_on(conn, "prefs.get", json!({"prefs": {"theme": "dark"}}));
+    let mut running = summary("r");
+    running["status"] = "running".into();
+    harness.answer_on(conn, "threads.active", json!({"threads": [running]}));
+    assert_eq!(harness.store.host_activity(HOST), (0, 0));
+    assert!(harness.sent.iter().all(|r| r.method != "app.notify"));
+
+    let mut asking = summary("r");
+    asking["status"] = "awaiting_input".into();
+    Harness::on(
+        conn,
+        &mut harness,
+        json!({"event": "threads.upserted", "data": {"threads": [asking]}}),
+    );
+    assert_eq!(harness.store.host_activity(HOST), (1, 0));
+    assert_eq!(harness.store.waiting_elsewhere(), (1, true));
+    let alert = harness.next("app.notify");
+    assert_eq!(alert.conn, Conn::Device);
+    assert_eq!(alert.params["hostId"], HOST);
+    assert!(alert.params["body"].as_str().unwrap().ends_with("· Server"));
+
+    Harness::on(
+        conn,
+        &mut harness,
+        json!({"event": "thread.completed", "data": {"thread": summary("done")}}),
+    );
+    assert_eq!(harness.store.host_activity(HOST), (1, 1));
+    let saved = harness.answer_on(conn, "prefs.set", json!({}));
+    assert_eq!(saved["prefs"]["unreadCompleted"]["done"], true);
+    assert_eq!(saved["prefs"]["theme"], "dark");
+
+    harness.effects.clear();
+    Harness::on(
+        Conn::Device,
+        &mut harness,
+        json!({"event": "hosts.updated", "data": {"hosts": []}}),
+    );
+    assert!(harness.effects.contains(&Effect::DisconnectHost(key)));
+    assert_eq!(harness.store.waiting_elsewhere(), (0, false));
+}
+
+#[test]
+fn an_unanswering_shown_host_is_asked_about_at_most_every_five_seconds() {
+    let mut harness = Harness {
+        store: Store::new(Init {
+            host: Some(HOST.into()),
+            now: 1_000,
+            ..Init::default()
+        }),
+        sent: Vec::new(),
+        effects: Vec::new(),
+    };
+    harness.open_conn(Conn::Device);
+    let checks = |harness: &mut Harness| {
+        harness.store.handle(Conn::Host, Frame::Closed { lost: vec![] });
+        harness.drain();
+        harness.pending("hosts.check")
+    };
+    assert_eq!(checks(&mut harness), 1);
+    assert_eq!(checks(&mut harness), 1);
+    harness.store.set_now(7_000);
+    assert_eq!(checks(&mut harness), 2);
+    harness.answer_on(Conn::Device, "hosts.check", json!({"state": "unpaired"}));
+    assert!(harness.store.host_check().is_some());
+    harness.open_conn(Conn::Host);
+    assert!(harness.store.host_check().is_none());
 }

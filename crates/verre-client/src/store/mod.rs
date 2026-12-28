@@ -6,6 +6,7 @@
 
 mod actions;
 mod compose;
+mod hosts;
 mod lists;
 mod new_thread;
 mod open;
@@ -37,6 +38,7 @@ pub use compose::{
 };
 pub use lists::{compare_active, is_active_root};
 pub use new_thread::NewThread;
+pub use updates::Machine;
 pub use open::Paged;
 
 use crate::{
@@ -45,7 +47,7 @@ use crate::{
     notify::{self, Badge},
     prefs::{self, Filters, Prefs},
     thread_state::{self, NotificationKind},
-    transport::{Conn, Frame, RequestError},
+    transport::{Conn, Frame, HostKey, RequestError},
     updates::{Progress, Updates},
 };
 
@@ -98,6 +100,9 @@ pub enum Effect {
         host: Option<String>,
         thread: Option<String>,
     },
+    /// Keep a connection to a saved host the window does not show, as `Conn::Watch`.
+    ConnectHost(HostKey),
+    DisconnectHost(HostKey),
     /// The badge of this computer changed.
     Badge(Badge),
 }
@@ -299,7 +304,7 @@ enum Timer {
     },
     Prefs,
     Recovery,
-    Updates,
+    Updates(Machine),
     /// A start has taken long enough for its hint.
     SlowStart,
 }
@@ -345,7 +350,10 @@ pub struct Store {
     /// Why the latest storage read failed; storage keeps the one before it.
     pub storage_error: Option<String>,
     pub updates: Updates,
+    /// The updates of the host the window shows.
+    pub host_updates: Updates,
     pub hosts: Vec<SavedHost>,
+    hosting: hosts::Hosting,
     pub route: Route,
     history: Vec<Route>,
     history_index: usize,
@@ -417,6 +425,7 @@ impl Default for prefs::Ui {
 impl Store {
     pub fn new(init: Init) -> Self {
         let mut store = Store {
+            hosting: hosts::Hosting::showing(init.host.as_deref()),
             host: init.host,
             agents_loading: true,
             visible: init.visible,
@@ -480,6 +489,14 @@ impl Store {
         }
     }
 
+    /// On this computer the shown core is the device's own.
+    fn shown(&self, conn: Conn) -> Conn {
+        match conn {
+            Conn::Host if self.host.is_none() => Conn::Device,
+            conn => conn,
+        }
+    }
+
     pub(crate) fn request_on(
         &mut self,
         conn: Conn,
@@ -489,11 +506,7 @@ impl Store {
     ) {
         self.next_request += 1;
         let id = self.next_request;
-        let conn = if self.host.is_none() {
-            Conn::Device
-        } else {
-            conn
-        };
+        let conn = self.shown(conn);
         self.callbacks.insert((conn, id), then);
         self.outbox.push(Request {
             conn,
@@ -574,7 +587,7 @@ impl Store {
     }
 
     fn schedule(&mut self, delay: i64, timer: Timer) {
-        if matches!(timer, Timer::Prefs | Timer::Recovery | Timer::Updates) {
+        if matches!(timer, Timer::Prefs | Timer::Recovery | Timer::Updates(_)) {
             self.timers.retain(|(_, existing)| *existing != timer);
         }
         self.timers.push((self.now + delay, timer));
@@ -586,22 +599,50 @@ impl Store {
             Timer::Delivered { key, id } => self.drop_outgoing(&key, &id),
             Timer::Prefs => self.flush_prefs(),
             Timer::Recovery => self.write_recovery_now(),
-            Timer::Updates => self.scheduled_update_check(),
+            Timer::Updates(machine) => self.scheduled_update_check(machine),
             Timer::SlowStart => self.touch(),
         }
     }
 
     pub fn handle(&mut self, conn: Conn, frame: Frame) {
-        let conn = if self.host.is_none() {
-            Conn::Device
-        } else {
-            conn
-        };
+        let conn = self.shown(conn);
+        // With another host shown, this computer is watched over its own connection.
         match frame {
             Frame::Response(response) => self.respond_to(conn, response),
-            Frame::Event(event) => self.event(conn, &event),
-            Frame::Open { info, reconnected } => self.opened(conn, info.map(|i| *i), reconnected),
-            Frame::Closed { lost } => self.closed(conn, lost),
+            Frame::Event(event) => match conn {
+                Conn::Watch(key) => self.watch_event(key.as_str(), &event),
+                conn => {
+                    if conn == Conn::Device {
+                        self.watch_event(hosts::THIS_COMPUTER, &event);
+                    }
+                    self.event(conn, &event);
+                }
+            },
+            Frame::Open { info, reconnected } => match conn {
+                Conn::Watch(key) => self.watch_opened(key.as_str()),
+                conn => {
+                    self.opened(conn, info.map(|i| *i), reconnected);
+                    if conn == Conn::Device {
+                        self.watch_opened(hosts::THIS_COMPUTER);
+                    }
+                }
+            },
+            Frame::Closed { lost } => {
+                match conn {
+                    Conn::Watch(key) => self.watch_closed(key.as_str()),
+                    conn => {
+                        if conn == Conn::Device {
+                            self.watch_closed(hosts::THIS_COMPUTER);
+                        }
+                        self.closed(conn);
+                    }
+                }
+                for id in lost {
+                    if let Some(then) = self.callbacks.remove(&(conn, id)) {
+                        then(self, Err(RequestError::disconnected()));
+                    }
+                }
+            }
         }
         self.touch();
     }
@@ -636,7 +677,13 @@ impl Store {
                     self.device_ready(info);
                 }
             }
-            Conn::Host => self.host_status = Status::Open,
+            Conn::Host => {
+                self.host_status = Status::Open;
+                if let Some(info) = &info {
+                    self.machine_ready(Machine::Host, info.clone());
+                }
+            }
+            Conn::Watch(_) => return,
         }
         let shown = self.host.is_none() || conn == Conn::Host;
         self.touch_lists();
@@ -657,6 +704,7 @@ impl Store {
         if status != Status::Open {
             return;
         }
+        self.shown_host_answers();
         let reconnected = reconnected || self.opened_before;
         self.opened_before = true;
         self.report_presence();
@@ -678,21 +726,18 @@ impl Store {
         }
     }
 
-    fn closed(&mut self, conn: Conn, lost: Vec<u64>) {
+    fn closed(&mut self, conn: Conn) {
         match conn {
             Conn::Device => self.device_status = Status::Closed,
             Conn::Host => self.host_status = Status::Closed,
+            Conn::Watch(_) => return,
         }
         self.connection = self.composite_status();
-        for id in lost {
-            if let Some(then) = self.callbacks.remove(&(conn, id)) {
-                then(self, Err(RequestError::disconnected()));
-            }
-        }
+        self.check_shown_host();
     }
 
     fn device_ready(&mut self, info: AppInfo) {
-        self.device = Some(info);
+        self.device = Some(info.clone());
         self.call::<verre_proto::rpc::HostsResult>("hosts.list", json!({}), |store, result| {
             if let Ok(result) = result {
                 store.apply_hosts(result.hosts);
@@ -706,12 +751,13 @@ impl Store {
             });
         }
         self.badge = Badge::NONE;
-        self.updates_ready();
+        self.machine_ready(Machine::Device, info);
     }
 
     pub fn apply_hosts(&mut self, hosts: Vec<SavedHost>) {
         self.hosts = hosts;
         self.prune_recovery_hosts();
+        self.sync_watches();
         if let Some(host) = &self.host {
             if !self.hosts.iter().any(|saved| saved.id == *host) {
                 self.switch_host(None, None);
@@ -723,6 +769,15 @@ impl Store {
         if host == self.host && thread.is_none() {
             return;
         }
+        self.load_host(host, thread);
+    }
+
+    /// Starts the window over on the shown host, as after pairing with it again.
+    pub fn reload_host(&mut self) {
+        self.load_host(self.host.clone(), None);
+    }
+
+    fn load_host(&mut self, host: Option<String>, thread: Option<String>) {
         self.flush_prefs();
         self.write_recovery_now();
         self.effects.push(Effect::SwitchHost { host, thread });
@@ -732,6 +787,12 @@ impl Store {
 
     fn event(&mut self, conn: Conn, event: &ServerEvent) {
         if self.host.is_some() {
+            // The shown host's update reports on its connection, unlike this computer's.
+            if conn == Conn::Host {
+                if let ServerEvent::UpdateProgress { .. } = event {
+                    return self.update_event(Machine::Host, event);
+                }
+            }
             let device_event = matches!(
                 event,
                 ServerEvent::VoiceProgress { .. }
@@ -799,21 +860,7 @@ impl Store {
                     self.refresh_voice();
                 }
             }
-            ServerEvent::UpdateProgress {
-                stage,
-                downloaded_bytes,
-                total_bytes,
-                done,
-                error,
-            } => self.update_progressed(
-                Progress {
-                    stage: stage.clone(),
-                    downloaded_bytes: *downloaded_bytes,
-                    total_bytes: *total_bytes,
-                    error: error.clone(),
-                },
-                *done,
-            ),
+            ServerEvent::UpdateProgress { .. } => self.update_event(Machine::Device, event),
             ServerEvent::IndexProgress { .. } => {}
             ServerEvent::AppResync {} => {
                 // A reload of lists and open threads, as after a reconnection.
@@ -826,6 +873,26 @@ impl Store {
                 }
             }
         }
+    }
+
+    fn update_event(&mut self, machine: Machine, event: &ServerEvent) {
+        let ServerEvent::UpdateProgress {
+            stage,
+            downloaded_bytes,
+            total_bytes,
+            done,
+            error,
+        } = event
+        else {
+            return;
+        };
+        let progress = Progress {
+            stage: stage.clone(),
+            downloaded_bytes: *downloaded_bytes,
+            total_bytes: *total_bytes,
+            error: error.clone(),
+        };
+        self.update_progressed(machine, progress, *done);
     }
 
     fn thread_event(&mut self, thread_id: &str, seq: u64, event: &ThreadEvent) {

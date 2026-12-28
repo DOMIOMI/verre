@@ -12,6 +12,25 @@ pub enum Conn {
     Device,
     /// The core the window shows: the same as `Device` unless another host is shown.
     Host,
+    /// A saved host the window does not show, followed for what waits there.
+    Watch(HostKey),
+}
+
+/// A saved host's id as the core issues it: 16 hexadecimal digits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HostKey([u8; 16]);
+
+impl HostKey {
+    pub fn parse(id: &str) -> Option<Self> {
+        if !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        id.as_bytes().try_into().ok().map(Self)
+    }
+
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.0).expect("hexadecimal digits")
+    }
 }
 
 pub trait Transport {
