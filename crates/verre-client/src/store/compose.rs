@@ -1015,6 +1015,10 @@ impl Store {
             kind,
             running,
         };
+        // As the web does on submit: the next new thread starts from this agent and project.
+        if !recovering && matches!(send.kind, SendKind::Start { .. }) {
+            self.remember_start();
+        }
         self.request_delivery(send, recovering);
     }
 

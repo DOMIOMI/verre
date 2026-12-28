@@ -8,6 +8,7 @@ use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::Button,
     input::{Input, InputEvent, InputState},
+    tooltip::Tooltip,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -47,6 +48,8 @@ pub struct FindBar {
     items_seen: u64,
     search: Option<Task<()>>,
     refresh: Option<Task<()>>,
+    /// The query whose search failed, and why.
+    failure: Option<(String, SharedString)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -89,6 +92,7 @@ impl FindBar {
             items_seen: 0,
             search: None,
             refresh: None,
+            failure: None,
             _subscriptions: subscriptions,
         };
         this.sync(window, cx);
@@ -187,8 +191,17 @@ impl FindBar {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                // A failed search shows as no results.
-                let found = result.map_or_else(|_| Vec::new(), |r| find::occurrences(&r.matches));
+                // A failed search says so; it must not read as "nothing found".
+                let found = match result {
+                    Ok(result) => {
+                        this.failure = None;
+                        find::occurrences(&result.matches)
+                    }
+                    Err(error) => {
+                        this.failure = Some((key.0.clone(), error.message.into()));
+                        Vec::new()
+                    }
+                };
                 this.found(key, found, cx);
             });
         }));
@@ -259,8 +272,14 @@ impl Render for FindBar {
         let typed = self.query(cx).is_some_and(|q| !q.trim().is_empty());
         let found = self.occurrences(cx);
         let total = found.map_or(0, <[_]>::len);
+        let failure = self
+            .failure
+            .as_ref()
+            .filter(|(query, _)| self.query(cx).as_ref() == Some(query))
+            .map(|(_, message)| message.clone());
         let label = match found {
             _ if !typed => String::new(),
+            _ if failure.is_some() => store.tr("item.failed").into(),
             None => "…".into(),
             Some([]) => store.tr("find.noResults").into(),
             Some(_) => format!("{}/{total}", self.active + 1),
@@ -313,6 +332,10 @@ impl Render for FindBar {
             )
             .child(
                 div()
+                    .id("find-status")
+                    .when_some(failure, |d, message| {
+                        d.tooltip(move |window, cx| Tooltip::new(message.clone()).build(window, cx))
+                    })
                     .flex_none()
                     .px(dp(4.))
                     .text_xs()
