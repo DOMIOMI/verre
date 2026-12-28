@@ -162,8 +162,9 @@ impl Drawer {
                     let id = thread.clone();
                     self.model
                         .update(cx, |model, cx| model.act(cx, |store| store.retain(&id)));
-                    self.child =
-                        Some(cx.new(|cx| TimelineView::new(self.model.clone(), id.clone(), cx)));
+                    self.child = Some(cx.new(|cx| {
+                        TimelineView::new(self.model.clone(), id.clone(), false, window, cx)
+                    }));
                 }
                 Some(RightDrawer::Preview { cwd, path, line }) => {
                     self.load_preview(cwd.clone(), path.clone(), line.is_some(), cx)

@@ -30,7 +30,7 @@ use crate::{model::Model, theme};
 pub struct ThreadView {
     model: Entity<Model>,
     pub thread_id: String,
-    timeline: Entity<TimelineView>,
+    pub timeline: Entity<TimelineView>,
     requests: Entity<RequestDock>,
     composer: Entity<Composer>,
     idle_seen: bool,
@@ -88,7 +88,8 @@ impl ThreadView {
     ) -> Self {
         let id = thread_id.clone();
         model.update(cx, |model, cx| model.act(cx, |store| store.retain(&id)));
-        let timeline = cx.new(|cx| TimelineView::new(model.clone(), thread_id.clone(), cx));
+        let timeline =
+            cx.new(|cx| TimelineView::new(model.clone(), thread_id.clone(), true, window, cx));
         let requests = cx.new(|cx| RequestDock::new(model.clone(), thread_id.clone(), cx));
         let initial = spec(model.read(cx), &thread_id);
         let composer = cx.new(|cx| Composer::new(model.clone(), initial, window, cx));

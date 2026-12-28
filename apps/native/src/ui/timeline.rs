@@ -27,7 +27,7 @@ use verre_proto::{
 };
 
 use super::widgets::dp;
-use super::{markdown::MarkdownCache, rows, widgets};
+use super::{markdown::MarkdownCache, rows, timeline_find::Matches, widgets};
 use crate::{
     model::{Model, now_ms},
     theme,
@@ -58,14 +58,31 @@ pub struct TimelineView {
     working_since: HashMap<String, i64>,
     near_top: Rc<Cell<bool>>,
     prefilled: u8,
+    /// Whether this is the thread's own view rather than a drawer: only that one has find,
+    /// the turn rail and selection actions.
+    pub(super) primary: bool,
+    pub(super) matches: Matches,
+    /// Bumped to abandon a jump that has not landed.
+    pub(super) jumps: Rc<Cell<u64>>,
     _observe: Subscription,
     _clock: Task<()>,
 }
 
 impl TimelineView {
-    pub fn new(model: Entity<Model>, thread_id: String, cx: &mut Context<Self>) -> Self {
-        let observe = cx.observe(&model, |this, _, cx| this.refresh(cx));
-        let list = ListState::new(0, ListAlignment::Bottom, px(600.));
+    pub fn new(
+        model: Entity<Model>,
+        thread_id: String,
+        primary: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let observe = cx.observe_in(&model, window, |this, _, window, cx| {
+            this.refresh(cx);
+            this.sync_find(window, cx);
+        });
+        // Aligned to the top, as the web shows a short thread, and so that rows have known
+        // bounds while following.
+        let list = ListState::new(0, ListAlignment::Top, px(600.));
         list.set_follow_mode(FollowMode::Tail);
         let near_top = Rc::new(Cell::new(false));
         {
@@ -111,14 +128,18 @@ impl TimelineView {
             working_since: HashMap::new(),
             near_top,
             prefilled: 0,
+            primary,
+            matches: Matches::default(),
+            jumps: Rc::default(),
             _observe: observe,
             _clock: clock,
         };
         this.refresh(cx);
+        this.sync_find(window, cx);
         this
     }
 
-    fn thread<'a>(&self, model: &'a Model) -> Option<&'a OpenThread> {
+    pub(super) fn thread<'a>(&self, model: &'a Model) -> Option<&'a OpenThread> {
         model.store.open.get(&self.thread_id)
     }
 
@@ -129,7 +150,7 @@ impl TimelineView {
         });
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
         let model = self.model.read(cx);
         let outgoing = model.store.shown_outgoing(&self.thread_id);
         let stamp = (
@@ -487,6 +508,24 @@ impl TimelineView {
         let copy_text = text.clone();
         let time = item.ts.map(rows::clock).unwrap_or_default();
         let group = SharedString::from(format!("user-row:{id}"));
+        let highlights = self.mark_text(&id, &text, cx);
+        let active = self
+            .active_in(&id)
+            .and_then(|n| highlights.get(n.min(highlights.len().saturating_sub(1))))
+            .map(|(range, _)| range.clone());
+        // A new id for each match shown, so the line of the active one is reported again.
+        let plain_id = match active {
+            Some(_) => format!("plain:{id}:{}", self.matches.shown),
+            None => format!("plain:{id}"),
+        };
+        let mut plain = gpui_kit::base::SelectableText::new(ElementId::Name(plain_id.into()), text)
+            .highlights(highlights);
+        if let Some(range) = active {
+            let line = self.matches.line.clone();
+            plain = plain
+                .reveal_range(range)
+                .on_reveal(move |bounds, _, _| line.set(Some(bounds)));
+        }
         let bubble = div()
             .max_w(relative(0.8))
             .flex()
@@ -501,10 +540,7 @@ impl TimelineView {
                 div()
                     .id(ElementId::Name(format!("user-text:{id}").into()))
                     .when(long && !expanded, |d| d.max_h(dp(176.)).overflow_hidden())
-                    .child(gpui_kit::base::SelectableText::new(
-                        ElementId::Name(format!("plain:{id}").into()),
-                        text,
-                    )),
+                    .child(plain),
             )
             .children(files.iter().map(|path| rows::file_chip(path, cx)))
             .when(long, |d| {
@@ -559,6 +595,7 @@ impl TimelineView {
             return rows::cursor(cx).into_any_element();
         }
         let state = self.markdown.state(&item.id, text, cx);
+        self.mark_message(&item.id, &state, cx);
         let muted = theme::color(cx, "mutedForeground");
         div()
             .w_full()
@@ -1395,6 +1432,16 @@ impl Render for TimelineView {
             .child(list(self.list.clone(), cx.processor(Self::render_row)).size_full())
             .child(Scrollbar::vertical(&self.list))
             .children(empty)
+            .children(self.matches.bar.as_ref().map(|(bar, _)| {
+                div()
+                    .absolute()
+                    .top(dp(8.))
+                    .left(dp(12.))
+                    .right(dp(20.))
+                    .flex()
+                    .justify_end()
+                    .child(bar.clone())
+            }))
             .when(loading_older, |d| {
                 d.child(
                     div()

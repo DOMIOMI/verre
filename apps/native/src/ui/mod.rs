@@ -6,6 +6,7 @@ mod composer;
 mod dialogs;
 mod drawer;
 mod export;
+mod find;
 mod keys;
 mod markdown;
 mod new_thread;
@@ -18,6 +19,8 @@ mod sidebar;
 mod sign_in;
 mod thread;
 mod timeline;
+mod timeline_find;
+mod timeline_jump;
 mod widgets;
 
 use std::sync::Arc;

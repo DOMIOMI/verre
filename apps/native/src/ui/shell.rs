@@ -510,6 +510,7 @@ impl Shell {
         match command {
             Command::Palette => self.toggle_palette(window, cx),
             Command::Sidebar => app::toggle_sidebar(&self.model, cx),
+            Command::Find if self.palette.is_none() => return self.open_find(window, cx),
             Command::NewThread => self.new_thread(cx),
             Command::Changes if thread => {
                 self.act(cx, |store| store.toggle_drawer(RightDrawer::Changes))
@@ -529,6 +530,15 @@ impl Shell {
             Command::Stop if thread && quiet => return self.stop_turn(cx),
             _ => return false,
         }
+        true
+    }
+
+    fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Main::Thread(view) = &self.main else {
+            return false;
+        };
+        let timeline = view.read(cx).timeline.clone();
+        timeline.update(cx, |timeline, cx| timeline.open_find(window, cx));
         true
     }
 

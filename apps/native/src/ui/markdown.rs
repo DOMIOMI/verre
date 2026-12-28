@@ -26,6 +26,11 @@ pub struct MarkdownCache {
 }
 
 impl MarkdownCache {
+    /// The state already kept for `key`.
+    pub fn get(&self, key: &str) -> Option<Entity<TextViewState>> {
+        self.states.get(key).map(|parsed| parsed.state.clone())
+    }
+
     /// The state showing `text` under `key`, parsing only what changed.
     pub fn state(&mut self, key: &str, text: &str, cx: &mut App) -> Entity<TextViewState> {
         if let Some(parsed) = self.states.get_mut(key) {
