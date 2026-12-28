@@ -1,12 +1,13 @@
 //! The conversation of one thread: a virtual list over the rows `verre_client::timeline` derives.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     rc::Rc,
     time::Duration,
 };
 
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{
     Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -121,6 +122,8 @@ pub struct TimelineView {
     /// Expanded rows and groups, by item id.
     pub expanded: HashSet<String>,
     seen: (u64, u64, usize),
+    /// Whether each user message's text is too tall to show whole, as last laid out.
+    tall: Rc<RefCell<HashMap<String, bool>>>,
     /// The scroll boxes following their newest content, by item id.
     follows: HashMap<String, (ScrollHandle, Rc<Cell<bool>>)>,
     scroll_signal: u64,
@@ -209,6 +212,7 @@ impl TimelineView {
             expanded: HashSet::new(),
             seen: (u64::MAX, 0, 0),
             follows: HashMap::new(),
+            tall: Rc::default(),
             scroll_signal: 0,
             working_since: HashMap::new(),
             near_top,
@@ -784,7 +788,13 @@ impl TimelineView {
                 _ => None,
             })
             .collect();
-        let long = text.lines().count() > 8 || text.len() > 700;
+        // Taller than 188px is clipped; before the first layout a guess keeps long text clipped.
+        let long = self
+            .tall
+            .borrow()
+            .get(&id)
+            .copied()
+            .unwrap_or_else(|| text.lines().count() > 8 || text.len() > 700);
         let expanded = self.expanded.contains(&id);
         let store = &self.model.read(cx).store;
         let more = store.tr(if expanded {
@@ -825,12 +835,45 @@ impl TimelineView {
             .py(dp(10.))
             .bg(theme::color(cx, "messageSurface"))
             .text_color(theme::color(cx, "messageForeground"))
-            .child(
+            .child({
+                let (tall, measured, view) = (self.tall.clone(), id.clone(), cx.weak_entity());
+                let limit = px(188. * self.scroll.zoom);
+                let surface = theme::color(cx, "messageSurface");
                 div()
                     .id(ElementId::Name(format!("user-text:{id}").into()))
+                    .relative()
+                    .flex()
+                    .flex_col()
                     .when(long && !expanded, |d| d.max_h(dp(176.)).overflow_hidden())
-                    .child(plain),
-            )
+                    .child(div().flex_none().relative().child(plain).on_prepaint(
+                        move |bounds, window, _| {
+                            let is = bounds.size.height > limit;
+                            if tall.borrow_mut().insert(measured, is) != Some(is) {
+                                window.on_next_frame(move |_, cx| {
+                                    let _ = view.update(cx, |this, cx| {
+                                        this.list.remeasure_items(row..row + 1);
+                                        cx.notify();
+                                    });
+                                });
+                            }
+                        },
+                    ))
+                    .when(long && !expanded, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .right_0()
+                                .h(dp(28.))
+                                .bg(linear_gradient(
+                                    180.,
+                                    linear_color_stop(surface.opacity(0.), 0.),
+                                    linear_color_stop(surface, 1.),
+                                )),
+                        )
+                    })
+            })
             .children(files.iter().map(|path| rows::file_chip(path, cx)))
             .when(long, |d| {
                 d.child(
@@ -1649,9 +1692,11 @@ impl TimelineView {
                 .trv("composer.startingSlow", &[("agent", &agent)])
         });
         let cancel = model.store.tr("common.cancel");
+        let pictures = rows::sent_pictures(&model.store, &outgoing.draft.attachments);
         let connected = model.store.connection == verre_client::store::Status::Open;
         rows::outgoing(
             &outgoing,
+            pictures,
             status,
             hint,
             (connected && outgoing.stage != Stage::Delivered).then(|| {

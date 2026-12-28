@@ -1,12 +1,16 @@
 //! Building blocks of timeline rows.
 
-use std::sync::Arc;
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 use base64::Engine as _;
 use gpui_kit::component::{Sizable as _, clipboard::Clipboard, spinner::Spinner};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use verre_client::{prefs::ChatWidth, store::Outgoing};
+use verre_client::{
+    drafts::Attachment,
+    prefs::ChatWidth,
+    store::{AttachmentSource, Outgoing, Store},
+};
 use verre_proto::ContentBlock;
 
 use super::widgets::dp;
@@ -283,9 +287,40 @@ pub fn cursor(cx: &App) -> impl IntoElement {
         .bg(theme::color(cx, "mutedForeground").opacity(0.6))
 }
 
+/// Pictures of a message on its way, decoded once from what was attached.
+pub fn sent_pictures(store: &Store, attachments: &[Attachment]) -> Vec<Arc<Image>> {
+    thread_local! {
+        static SENT: RefCell<HashMap<u64, Arc<Image>>> = RefCell::default();
+    }
+    attachments
+        .iter()
+        .filter_map(|attachment| {
+            if let Some(image) = SENT.with_borrow(|sent| sent.get(&attachment.id).cloned()) {
+                return Some(image);
+            }
+            let bytes = match store.attachment_source(attachment.id)? {
+                AttachmentSource::Bytes(bytes) => bytes.to_vec(),
+                AttachmentSource::Path(path) => std::fs::read(path).ok()?,
+            };
+            let image = Arc::new(Image::from_bytes(
+                image_format(&attachment.mime_type)?,
+                bytes,
+            ));
+            SENT.with_borrow_mut(|sent| {
+                if sent.len() >= 16 {
+                    sent.clear();
+                }
+                sent.insert(attachment.id, image.clone());
+            });
+            Some(image)
+        })
+        .collect()
+}
+
 /// A sent message that the thread does not show yet.
 pub fn outgoing(
     outgoing: &Outgoing,
+    pictures: Vec<Arc<Image>>,
     status: String,
     hint: Option<String>,
     cancel: Option<impl IntoElement>,
@@ -298,29 +333,29 @@ pub fn outgoing(
         .flex_col()
         .items_end()
         .gap(dp(4.))
-        .child(
-            div()
-                .max_w(relative(0.8))
-                .rounded(dp(16.))
-                .px(dp(14.))
-                .py(dp(10.))
-                .bg(theme::color(cx, "messageSurface"))
-                .opacity(0.8)
-                .when(!outgoing.draft.text.is_empty(), |d| {
-                    d.child(outgoing.draft.text.clone())
-                })
-                .when(!outgoing.draft.attachments.is_empty(), |d| {
-                    d.child(
-                        div().flex().gap(dp(4.)).children(
-                            outgoing
-                                .draft
-                                .attachments
-                                .iter()
-                                .map(|_| widgets::icon("image-plus", 16., muted)),
-                        ),
-                    )
+        .when(!pictures.is_empty(), |d| {
+            d.child(div().flex().flex_wrap().justify_end().gap(dp(8.)).children(
+                pictures.into_iter().map(|picture| {
+                    img(picture)
+                        .max_w(dp(160.))
+                        .max_h(dp(224.))
+                        .rounded(dp(10.))
+                        .object_fit(ObjectFit::Cover)
                 }),
-        )
+            ))
+        })
+        .when(!outgoing.draft.text.is_empty(), |d| {
+            d.child(
+                div()
+                    .max_w(relative(0.8))
+                    .rounded(dp(16.))
+                    .px(dp(14.))
+                    .py(dp(10.))
+                    .bg(theme::color(cx, "messageSurface"))
+                    .opacity(0.8)
+                    .child(outgoing.draft.text.clone()),
+            )
+        })
         .child(
             div()
                 .flex()

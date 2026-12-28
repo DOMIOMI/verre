@@ -26,7 +26,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] RENDER-024 partial: raw log has no shortcut label; resume command does not open a terminal.
 - [ ] RENDER-025 partial: the menu has no source and path footer.
 - [x] RENDER-046 done: an in-progress call at or before the last turn end of an unobserved thread shows no spinner or shine.
-- [ ] RENDER-051 partial: the outgoing message shows icons instead of image previews.
+- [x] RENDER-051 done: the outgoing message shows its pictures above the text (not exercised on screen: needs a pasted image).
 - [x] RENDER-052 done: see INPUT-074.
 - [x] RENDER-054 done: any upward scroll releases; scrolling down to within 48px of the end follows again, and the jump button hides inside that band.
 - [x] RENDER-059 done: PageUp/Down, Home, End, arrows, Space/Shift+Space, Ctrl+Home/End and Meta+arrows (`timeline_scroll::step`).
@@ -38,9 +38,9 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] RENDER-073 done: button above the first row with its loading state.
 - [x] RENDER-075 done: a failed or empty page stops auto-loading; the button retries.
 - [x] RENDER-078 done: short latest pages are filled (3 pages at most) without leaving follow; rows above the view are estimated, as the list does not measure them.
-- [ ] RENDER-102 partial: a match opens its group; long user text is judged by length, not height.
+- [x] RENDER-102 done: folded groups open on a match; long user text is judged by its drawn height and expands.
 - [x] RENDER-098 done: a failed find says so (771cb15).
-- [ ] RENDER-118 partial: long user text is clipped by line and byte count, without the fade.
+- [x] RENDER-118 done: taller than 188px: clipped to 176px with a 28px fade and Show full message / Show less.
 - [x] RENDER-119 done: message images open the lightbox.
 - [x] RENDER-121 done: rewind and edit actions on user messages.
 - [x] RENDER-124 done: blinking caret painted after the last rendered text of the streaming answer.

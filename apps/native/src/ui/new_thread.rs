@@ -681,7 +681,17 @@ impl Render for NewThreadView {
                 let text = store.trv("composer.starting", &[("agent", &agent_name)]);
                 body = body.justify_end().child(rows::column(
                     model,
-                    rows::outgoing(outgoing, text, slow_hint, None::<Div>, cx),
+                    rows::outgoing(
+                        outgoing,
+                        rows::sent_pictures(
+                            &self.model.read(cx).store,
+                            &outgoing.draft.attachments,
+                        ),
+                        text,
+                        slow_hint,
+                        None::<Div>,
+                        cx,
+                    ),
                 ));
             }
             None => {
