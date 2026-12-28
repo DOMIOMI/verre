@@ -84,11 +84,11 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] RENDER-196 partial: the wrap toggle applies to every block of its message, not one block.
 - [x] RENDER-197 done: Markdown code, the source preview (a fenced block) and diffs follow the setting.
 - [ ] RENDER-198 partial: highlighting uses syntect grammars, not highlight.js.
-- [ ] RENDER-201 partial: tables use the kit's defaults.
-- [ ] RENDER-202 partial: no minimum column width rule.
-- [ ] RENDER-203 missing: no table copy menu.
-- [ ] RENDER-204 missing: table serializers.
-- [ ] RENDER-205 missing: rich table copy.
+- [x] RENDER-201 done: rounded bordered table filling the width, shaded header, GFM alignment, top-aligned cells, horizontal scroll when too wide.
+- [ ] RENDER-202 partial: columns keep a readable floor (the kit's, at least 160px or the content) so CJK never collapses; inline code in a long cell can still wrap.
+- [x] RENDER-203 done: Markdown, CSV and rich table menu under each table, check for 1.2s.
+- [x] RENDER-204 done: serializers in `verre_client::markdown::Table`, unit-tested.
+- [x] RENDER-205 done: Windows writes CF_HTML plus Markdown text; elsewhere the HTML source goes as text (the web's fallback). The Windows write was not exercised, to leave the clipboard alone.
 - [ ] RENDER-206 later (math).
 - [ ] RENDER-207 later (math).
 - [ ] RENDER-208 later (math).

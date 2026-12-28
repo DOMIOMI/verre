@@ -333,7 +333,19 @@ pub fn view(parsed: &Parsed, links: &Links, cx: &App) -> TextView {
         code_block.overflow.x = Some(Overflow::Scroll);
         code_block.text.white_space = Some(WhiteSpace::Nowrap);
     }
+    // A column keeps a readable width and a table too wide for the chat scrolls.
+    let mut table = StyleRefinement::default().rounded(dp(8.));
+    table.overflow.x = Some(Overflow::Scroll);
+    let table_owner = links.model.clone();
     let style = TextViewStyle::default()
+        .table(table)
+        .table_head(
+            StyleRefinement::default()
+                .font_weight(FontWeight::SEMIBOLD)
+                .bg(theme::color(cx, "muted")),
+        )
+        // Cells start at the top of their row.
+        .table_cell(StyleRefinement::default().justify_start())
         .code_block(code_block)
         .paragraph_gap(rems(0.65))
         .heading_font_size(move |level, _| {
@@ -357,6 +369,9 @@ pub fn view(parsed: &Parsed, links: &Links, cx: &App) -> TextView {
         .image_source(|_| ImageSource::Resource(Resource::Embedded(SharedString::default())))
         .style(style)
         .on_link_click(move |url, event, _, cx| clicks.click(url, event, cx))
+        .table_actions(move |data, window, cx| {
+            super::table_copy::menu(data, &table_owner, window, cx)
+        })
         .link_tooltip(move |url, window, cx| {
             let text = match link_target(url, cwd) {
                 LinkTarget::File(file) => file.label(),

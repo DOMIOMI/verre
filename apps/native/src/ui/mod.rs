@@ -25,6 +25,7 @@ mod settings;
 mod shell;
 mod sidebar;
 mod sign_in;
+mod table_copy;
 mod thread;
 mod timeline;
 mod timeline_find;

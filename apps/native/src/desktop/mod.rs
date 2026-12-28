@@ -2,6 +2,7 @@
 //! sounds and the taskbar badge.
 
 pub mod chime;
+pub mod clipboard;
 mod taskbar;
 mod tray;
 mod window;
