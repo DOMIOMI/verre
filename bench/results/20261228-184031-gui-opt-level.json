@@ -1,0 +1,1288 @@
+{
+  "schema": 1,
+  "kind": "gui",
+  "machine": {
+    "os": "Microsoft Windows 10.0.26300",
+    "cpu": "AMD Ryzen 9 9955HX 16-Core Processor",
+    "cores": 16,
+    "logicalProcessors": 32,
+    "ramBytes": 33485856768
+  },
+  "gpu": [
+    "NVIDIA GeForce RTX 5070 Ti Laptop GPU driver 32.0.16.1742, 2560x1600@300"
+  ],
+  "webview2": "159.0.4402.78",
+  "history": {
+    "rows": 4501,
+    "turns": 500,
+    "bytes": 4420176
+  },
+  "settings": {
+    "coldRuns": 10,
+    "runs": 5,
+    "idleSeconds": 5,
+    "longIdleSeconds": 0,
+    "wheelNotches": 300,
+    "wheelIntervalMs": 16
+  },
+  "startedAt": "2026-12-28T10:40:31.8429584Z",
+  "builds": {
+    "native-s": {
+      "exeBytes": 79632896,
+      "sha256": "9d5834992b4da00c8f7bac42afdbea4c6ce55e385db3f6404f0cf502fac3498e",
+      "cold": [],
+      "sessions": [
+        {
+          "startMemory": {
+            "privateWorkingSet": 29085696,
+            "privateBytes": 90726400,
+            "gpuDedicated": 37199872,
+            "threads": 123,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 29085696,
+                "privateBytes": 90726400,
+                "gpuDedicated": 37199872
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 5.9,
+            "cpuSeconds": 0.016,
+            "cpuPercentOfOneCore": 0.26,
+            "wakeupsPerSecond": 80.2
+          },
+          "open": {
+            "matchMs": 123.4,
+            "lastChangeMs": 130.0,
+            "offReference": null,
+            "cpuSeconds": 0.734
+          },
+          "openMemory": {
+            "privateWorkingSet": 81690624,
+            "privateBytes": 144658432,
+            "gpuDedicated": 37289984,
+            "threads": 124,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 81690624,
+                "privateBytes": 144658432,
+                "gpuDedicated": 37289984
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 287,
+              "firstFrameMs": 13.6,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 241.68,
+              "cpuSeconds": 2.547
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.8,
+              "frames": 296,
+              "firstFrameMs": 12.2,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 23.33,
+              "cpuSeconds": 2.25
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 103047168,
+            "privateBytes": 167497728,
+            "gpuDedicated": 37289984,
+            "threads": 123,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 103047168,
+                "privateBytes": 167497728,
+                "gpuDedicated": 37289984
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              13.2,
+              14.8,
+              11.9,
+              11.6,
+              14.7,
+              13.3,
+              13.0,
+              15.4,
+              13.7,
+              11.5,
+              12.0,
+              14.4,
+              15.5,
+              14.1,
+              12.9,
+              12.5,
+              12.5,
+              12.5,
+              13.8,
+              11.7,
+              14.4,
+              16.4,
+              15.2,
+              14.3,
+              12.4,
+              12.5,
+              14.1,
+              13.3,
+              17.3,
+              14.3,
+              15.1,
+              12.4,
+              14.4,
+              13.5,
+              12.8
+            ],
+            "missed": 0
+          }
+        },
+        {
+          "startMemory": {
+            "privateWorkingSet": 28770304,
+            "privateBytes": 90447872,
+            "gpuDedicated": 37195776,
+            "threads": 121,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 28770304,
+                "privateBytes": 90447872,
+                "gpuDedicated": 37195776
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 6.0,
+            "cpuSeconds": 0.0,
+            "cpuPercentOfOneCore": 0.0,
+            "wakeupsPerSecond": 79.8
+          },
+          "open": {
+            "matchMs": 129.0,
+            "lastChangeMs": 139.0,
+            "offReference": null,
+            "cpuSeconds": 0.641
+          },
+          "openMemory": {
+            "privateWorkingSet": 81477632,
+            "privateBytes": 143802368,
+            "gpuDedicated": 37285888,
+            "threads": 124,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 81477632,
+                "privateBytes": 143802368,
+                "gpuDedicated": 37285888
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 300,
+              "firstFrameMs": 13.1,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 23.33,
+              "cpuSeconds": 2.469
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.8,
+              "frames": 299,
+              "firstFrameMs": 12.3,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 23.33,
+              "cpuSeconds": 2.25
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 103206912,
+            "privateBytes": 167464960,
+            "gpuDedicated": 37294080,
+            "threads": 122,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 103206912,
+                "privateBytes": 167464960,
+                "gpuDedicated": 37294080
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              13.9,
+              11.7,
+              12.0,
+              11.9,
+              13.0,
+              12.5,
+              14.1,
+              13.7,
+              14.0,
+              18.4,
+              12.0,
+              15.0,
+              15.4,
+              13.9,
+              14.0,
+              13.7,
+              14.9,
+              12.4,
+              15.3,
+              15.7,
+              15.2,
+              14.2,
+              14.7,
+              14.3,
+              13.6,
+              14.8,
+              13.8,
+              12.9,
+              13.9,
+              15.0,
+              14.3,
+              12.1,
+              13.7,
+              15.1,
+              17.4
+            ],
+            "missed": 0
+          }
+        },
+        {
+          "startMemory": {
+            "privateWorkingSet": 28573696,
+            "privateBytes": 90251264,
+            "gpuDedicated": 37195776,
+            "threads": 121,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 28573696,
+                "privateBytes": 90251264,
+                "gpuDedicated": 37195776
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 5.9,
+            "cpuSeconds": 0.0,
+            "cpuPercentOfOneCore": 0.0,
+            "wakeupsPerSecond": 80.2
+          },
+          "open": {
+            "matchMs": 129.2,
+            "lastChangeMs": 135.9,
+            "offReference": null,
+            "cpuSeconds": 0.719
+          },
+          "openMemory": {
+            "privateWorkingSet": 81391616,
+            "privateBytes": 144146432,
+            "gpuDedicated": 37289984,
+            "threads": 123,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 81391616,
+                "privateBytes": 144146432,
+                "gpuDedicated": 37289984
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.8,
+              "frames": 300,
+              "firstFrameMs": 10.4,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 23.33,
+              "cpuSeconds": 2.516
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 300,
+              "firstFrameMs": 13.9,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 23.34,
+              "cpuSeconds": 2.484
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 103571456,
+            "privateBytes": 168267776,
+            "gpuDedicated": 37289984,
+            "threads": 122,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 103571456,
+                "privateBytes": 168267776,
+                "gpuDedicated": 37289984
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              12.8,
+              13.2,
+              14.8,
+              12.4,
+              14.4,
+              12.1,
+              12.3,
+              14.5,
+              12.4,
+              12.5,
+              12.4,
+              14.4,
+              12.2,
+              12.8,
+              13.5,
+              14.7,
+              12.6,
+              12.9,
+              14.8,
+              14.9,
+              15.2,
+              12.9,
+              12.4,
+              12.2,
+              14.0,
+              14.1,
+              15.6,
+              12.7,
+              15.3,
+              14.5,
+              15.2,
+              13.2,
+              12.9,
+              18.9,
+              14.3
+            ],
+            "missed": 0
+          }
+        },
+        {
+          "startMemory": {
+            "privateWorkingSet": 28684288,
+            "privateBytes": 90374144,
+            "gpuDedicated": 37195776,
+            "threads": 121,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 28684288,
+                "privateBytes": 90374144,
+                "gpuDedicated": 37195776
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 6.1,
+            "cpuSeconds": 0.0,
+            "cpuPercentOfOneCore": 0.0,
+            "wakeupsPerSecond": 78.3
+          },
+          "open": {
+            "matchMs": 124.7,
+            "lastChangeMs": 131.3,
+            "offReference": null,
+            "cpuSeconds": 0.766
+          },
+          "openMemory": {
+            "privateWorkingSet": 81743872,
+            "privateBytes": 144224256,
+            "gpuDedicated": 37285888,
+            "threads": 124,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 81743872,
+                "privateBytes": 144224256,
+                "gpuDedicated": 37285888
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 300,
+              "firstFrameMs": 10.8,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 23.34,
+              "cpuSeconds": 2.703
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.8,
+              "frames": 300,
+              "firstFrameMs": 10.6,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 23.34,
+              "cpuSeconds": 2.672
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 103817216,
+            "privateBytes": 167895040,
+            "gpuDedicated": 37294080,
+            "threads": 124,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 103817216,
+                "privateBytes": 167895040,
+                "gpuDedicated": 37294080
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              13.8,
+              14.5,
+              13.9,
+              14.9,
+              13.5,
+              12.3,
+              15.2,
+              12.5,
+              13.5,
+              12.7,
+              13.2,
+              12.0,
+              12.4,
+              12.5,
+              14.1,
+              12.0,
+              14.4,
+              13.8,
+              12.3,
+              16.1,
+              12.1,
+              14.4,
+              13.4,
+              16.7,
+              12.4,
+              13.4,
+              15.0,
+              14.2,
+              14.4,
+              13.0,
+              13.9,
+              12.8,
+              13.2,
+              13.3,
+              13.9
+            ],
+            "missed": 0
+          }
+        },
+        {
+          "startMemory": {
+            "privateWorkingSet": 28377088,
+            "privateBytes": 90079232,
+            "gpuDedicated": 37195776,
+            "threads": 122,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 28377088,
+                "privateBytes": 90079232,
+                "gpuDedicated": 37195776
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 5.9,
+            "cpuSeconds": 0.0,
+            "cpuPercentOfOneCore": 0.0,
+            "wakeupsPerSecond": 84.1
+          },
+          "open": {
+            "matchMs": 129.3,
+            "lastChangeMs": 136.0,
+            "offReference": null,
+            "cpuSeconds": 0.781
+          },
+          "openMemory": {
+            "privateWorkingSet": 81326080,
+            "privateBytes": 143925248,
+            "gpuDedicated": 37220352,
+            "threads": 123,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 81326080,
+                "privateBytes": 143925248,
+                "gpuDedicated": 37220352
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 300,
+              "firstFrameMs": 12.3,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 23.33,
+              "cpuSeconds": 2.312
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.8,
+              "frames": 300,
+              "firstFrameMs": 11.7,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 23.33,
+              "cpuSeconds": 2.625
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 102125568,
+            "privateBytes": 166793216,
+            "gpuDedicated": 37294080,
+            "threads": 122,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 102125568,
+                "privateBytes": 166793216,
+                "gpuDedicated": 37294080
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              15.5,
+              11.6,
+              13.8,
+              12.5,
+              15.0,
+              18.1,
+              14.6,
+              12.6,
+              11.6,
+              14.9,
+              13.7,
+              14.6,
+              13.3,
+              15.7,
+              14.1,
+              12.5,
+              14.0,
+              13.2,
+              13.6,
+              14.7,
+              13.7,
+              14.6,
+              12.8,
+              14.4,
+              13.0,
+              12.2,
+              12.7,
+              14.8,
+              13.2,
+              12.2,
+              12.0,
+              14.4,
+              12.6,
+              12.9,
+              15.0
+            ],
+            "missed": 0
+          }
+        }
+      ],
+      "failedRuns": []
+    },
+    "native-o3": {
+      "exeBytes": 114789888,
+      "sha256": "54d1b85294506bcf570c8fae9b433bd1084dea61fd0dad001bf3bdce7f0ff717",
+      "cold": [],
+      "sessions": [
+        {
+          "startMemory": {
+            "privateWorkingSet": 28663808,
+            "privateBytes": 91271168,
+            "gpuDedicated": 37195776,
+            "threads": 121,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-o3.exe",
+                "kind": "app",
+                "privateWorkingSet": 28663808,
+                "privateBytes": 91271168,
+                "gpuDedicated": 37195776
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 6.0,
+            "cpuSeconds": 0.0,
+            "cpuPercentOfOneCore": 0.0,
+            "wakeupsPerSecond": 99.3
+          },
+          "open": {
+            "matchMs": 123.3,
+            "lastChangeMs": 126.6,
+            "offReference": null,
+            "cpuSeconds": 0.625
+          },
+          "openMemory": {
+            "privateWorkingSet": 81870848,
+            "privateBytes": 145543168,
+            "gpuDedicated": 37285888,
+            "threads": 123,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-o3.exe",
+                "kind": "app",
+                "privateWorkingSet": 81870848,
+                "privateBytes": 145543168,
+                "gpuDedicated": 37285888
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.8,
+              "frames": 300,
+              "firstFrameMs": 12.5,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 23.33,
+              "cpuSeconds": 2.266
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.8,
+              "frames": 300,
+              "firstFrameMs": 10.7,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 23.34,
+              "cpuSeconds": 2.422
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 103505920,
+            "privateBytes": 168337408,
+            "gpuDedicated": 37294080,
+            "threads": 122,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-o3.exe",
+                "kind": "app",
+                "privateWorkingSet": 103505920,
+                "privateBytes": 168337408,
+                "gpuDedicated": 37294080
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              14.9,
+              14.0,
+              12.3,
+              15.1,
+              11.9,
+              14.9,
+              14.0,
+              14.2,
+              16.9,
+              12.1,
+              15.5,
+              14.3,
+              12.4,
+              12.6,
+              38.5,
+              13.2,
+              14.8,
+              13.5,
+              13.2,
+              13.9,
+              15.3,
+              14.6,
+              13.8,
+              14.5,
+              11.6,
+              13.9,
+              12.2,
+              13.0,
+              12.2,
+              12.6,
+              14.6,
+              13.8,
+              15.1,
+              14.9,
+              14.2
+            ],
+            "missed": 0
+          }
+        },
+        {
+          "startMemory": {
+            "privateWorkingSet": 28389376,
+            "privateBytes": 90701824,
+            "gpuDedicated": 37195776,
+            "threads": 121,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-o3.exe",
+                "kind": "app",
+                "privateWorkingSet": 28389376,
+                "privateBytes": 90701824,
+                "gpuDedicated": 37195776
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 6.1,
+            "cpuSeconds": 0.016,
+            "cpuPercentOfOneCore": 0.26,
+            "wakeupsPerSecond": 83.6
+          },
+          "open": {
+            "matchMs": 133.3,
+            "lastChangeMs": 139.9,
+            "offReference": null,
+            "cpuSeconds": 0.594
+          },
+          "openMemory": {
+            "privateWorkingSet": 81207296,
+            "privateBytes": 144228352,
+            "gpuDedicated": 37285888,
+            "threads": 123,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-o3.exe",
+                "kind": "app",
+                "privateWorkingSet": 81207296,
+                "privateBytes": 144228352,
+                "gpuDedicated": 37285888
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 299,
+              "firstFrameMs": 11.4,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 23.34,
+              "cpuSeconds": 2.125
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 300,
+              "firstFrameMs": 10.6,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 23.34,
+              "cpuSeconds": 2.391
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 102678528,
+            "privateBytes": 167792640,
+            "gpuDedicated": 37289984,
+            "threads": 124,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-o3.exe",
+                "kind": "app",
+                "privateWorkingSet": 102678528,
+                "privateBytes": 167792640,
+                "gpuDedicated": 37289984
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              11.8,
+              12.4,
+              12.1,
+              14.5,
+              15.2,
+              13.4,
+              15.2,
+              14.4,
+              13.0,
+              14.5,
+              12.1,
+              14.7,
+              11.5,
+              12.3,
+              11.7,
+              11.8,
+              14.0,
+              11.9,
+              14.8,
+              13.9,
+              12.4,
+              13.8,
+              15.4,
+              11.8,
+              12.5,
+              13.9,
+              14.4,
+              12.7,
+              13.6,
+              12.2,
+              11.9,
+              13.1,
+              14.6,
+              13.9,
+              12.2
+            ],
+            "missed": 0
+          }
+        },
+        {
+          "startMemory": {
+            "privateWorkingSet": 28631040,
+            "privateBytes": 90415104,
+            "gpuDedicated": 37195776,
+            "threads": 123,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-o3.exe",
+                "kind": "app",
+                "privateWorkingSet": 28631040,
+                "privateBytes": 90415104,
+                "gpuDedicated": 37195776
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 5.9,
+            "cpuSeconds": 0.0,
+            "cpuPercentOfOneCore": 0.0,
+            "wakeupsPerSecond": 80.6
+          },
+          "open": {
+            "matchMs": 123.6,
+            "lastChangeMs": 130.3,
+            "offReference": null,
+            "cpuSeconds": 0.719
+          },
+          "openMemory": {
+            "privateWorkingSet": 81477632,
+            "privateBytes": 144191488,
+            "gpuDedicated": 37285888,
+            "threads": 123,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-o3.exe",
+                "kind": "app",
+                "privateWorkingSet": 81477632,
+                "privateBytes": 144191488,
+                "gpuDedicated": 37285888
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 300,
+              "firstFrameMs": 11.2,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 23.34,
+              "cpuSeconds": 2.172
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.8,
+              "frames": 300,
+              "firstFrameMs": 12.4,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 26.67,
+              "cpuSeconds": 2.312
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 104038400,
+            "privateBytes": 168583168,
+            "gpuDedicated": 37294080,
+            "threads": 122,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-o3.exe",
+                "kind": "app",
+                "privateWorkingSet": 104038400,
+                "privateBytes": 168583168,
+                "gpuDedicated": 37294080
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              14.1,
+              12.3,
+              13.5,
+              13.0,
+              12.5,
+              11.4,
+              10.9,
+              14.4,
+              12.4,
+              12.2,
+              13.1,
+              13.6,
+              11.8,
+              13.5,
+              14.8,
+              11.7,
+              14.7,
+              15.0,
+              11.5,
+              15.2,
+              14.3,
+              11.9,
+              15.3,
+              15.6,
+              14.6,
+              11.8,
+              11.9,
+              12.0,
+              12.4,
+              12.6,
+              14.0,
+              13.7,
+              14.6,
+              13.4,
+              14.6
+            ],
+            "missed": 0
+          }
+        },
+        {
+          "startMemory": {
+            "privateWorkingSet": 28229632,
+            "privateBytes": 90832896,
+            "gpuDedicated": 37195776,
+            "threads": 121,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-o3.exe",
+                "kind": "app",
+                "privateWorkingSet": 28229632,
+                "privateBytes": 90832896,
+                "gpuDedicated": 37195776
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 5.9,
+            "cpuSeconds": 0.0,
+            "cpuPercentOfOneCore": 0.0,
+            "wakeupsPerSecond": 81.0
+          },
+          "open": {
+            "matchMs": 129.4,
+            "lastChangeMs": 136.1,
+            "offReference": null,
+            "cpuSeconds": 0.828
+          },
+          "openMemory": {
+            "privateWorkingSet": 81076224,
+            "privateBytes": 144781312,
+            "gpuDedicated": 37220352,
+            "threads": 124,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-o3.exe",
+                "kind": "app",
+                "privateWorkingSet": 81076224,
+                "privateBytes": 144781312,
+                "gpuDedicated": 37220352
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 300,
+              "firstFrameMs": 12.0,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 23.33,
+              "cpuSeconds": 2.125
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.8,
+              "frames": 299,
+              "firstFrameMs": 13.4,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 20.0,
+              "cpuSeconds": 2.188
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 102531072,
+            "privateBytes": 167800832,
+            "gpuDedicated": 37289984,
+            "threads": 122,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-o3.exe",
+                "kind": "app",
+                "privateWorkingSet": 102531072,
+                "privateBytes": 167800832,
+                "gpuDedicated": 37289984
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              12.6,
+              14.1,
+              11.4,
+              14.3,
+              15.2,
+              13.6,
+              15.2,
+              11.3,
+              11.3,
+              12.0,
+              13.8,
+              14.9,
+              12.1,
+              12.5,
+              14.4,
+              13.5,
+              13.7,
+              12.2,
+              14.8,
+              15.8,
+              12.6,
+              12.4,
+              14.1,
+              12.7,
+              12.7,
+              13.2,
+              14.1,
+              14.9,
+              11.9,
+              12.4,
+              18.4,
+              14.9,
+              14.1,
+              18.7,
+              15.5
+            ],
+            "missed": 0
+          }
+        },
+        {
+          "startMemory": {
+            "privateWorkingSet": 28553216,
+            "privateBytes": 91963392,
+            "gpuDedicated": 37195776,
+            "threads": 121,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-o3.exe",
+                "kind": "app",
+                "privateWorkingSet": 28553216,
+                "privateBytes": 91963392,
+                "gpuDedicated": 37195776
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 5.9,
+            "cpuSeconds": 0.0,
+            "cpuPercentOfOneCore": 0.0,
+            "wakeupsPerSecond": 80.4
+          },
+          "open": {
+            "matchMs": 139.3,
+            "lastChangeMs": 146.0,
+            "offReference": null,
+            "cpuSeconds": 0.797
+          },
+          "openMemory": {
+            "privateWorkingSet": 81031168,
+            "privateBytes": 145539072,
+            "gpuDedicated": 37285888,
+            "threads": 124,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-o3.exe",
+                "kind": "app",
+                "privateWorkingSet": 81031168,
+                "privateBytes": 145539072,
+                "gpuDedicated": 37285888
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 284,
+              "firstFrameMs": 13.3,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 276.68,
+              "cpuSeconds": 2.203
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 291,
+              "firstFrameMs": 14.1,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 20.0,
+              "cpuSeconds": 2.125
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 102588416,
+            "privateBytes": 168456192,
+            "gpuDedicated": 37289984,
+            "threads": 122,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-o3.exe",
+                "kind": "app",
+                "privateWorkingSet": 102588416,
+                "privateBytes": 168456192,
+                "gpuDedicated": 37289984
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              13.0,
+              13.1,
+              15.8,
+              14.7,
+              12.0,
+              11.8,
+              15.0,
+              13.1,
+              12.4,
+              12.0,
+              12.3,
+              12.3,
+              12.3,
+              13.4,
+              13.1,
+              14.2,
+              17.2,
+              14.3,
+              15.2,
+              12.3,
+              12.1,
+              11.4,
+              14.7,
+              12.2,
+              12.1,
+              14.2,
+              14.5,
+              13.2,
+              11.9,
+              14.4,
+              11.8,
+              14.4,
+              13.9,
+              12.5,
+              13.6
+            ],
+            "missed": 0
+          }
+        }
+      ],
+      "failedRuns": []
+    }
+  },
+  "finishedAt": "2026-12-28T10:55:46.9990060Z"
+}

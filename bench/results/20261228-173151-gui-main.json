@@ -1,0 +1,2747 @@
+{
+  "schema": 1,
+  "kind": "gui",
+  "machine": {
+    "os": "Microsoft Windows 10.0.26300",
+    "cpu": "AMD Ryzen 9 9955HX 16-Core Processor",
+    "cores": 16,
+    "logicalProcessors": 32,
+    "ramBytes": 33485856768
+  },
+  "gpu": [
+    "NVIDIA GeForce RTX 5070 Ti Laptop GPU driver 32.0.16.1742, 2560x1600@300"
+  ],
+  "webview2": "159.0.4402.78",
+  "history": {
+    "rows": 4501,
+    "turns": 500,
+    "bytes": 4420176
+  },
+  "settings": {
+    "coldRuns": 10,
+    "runs": 3,
+    "idleSeconds": 30,
+    "longIdleSeconds": 300,
+    "wheelNotches": 300,
+    "wheelIntervalMs": 16
+  },
+  "startedAt": "2026-12-28T09:31:51.3166247Z",
+  "builds": {
+    "v0.8.9": {
+      "exeBytes": 18712576,
+      "sha256": "f7ed4c353c2533915a1aad3c31c5ddee1be309f2c1563b5e1bc80842239a6d12",
+      "cold": [
+        {
+          "windowMs": 609.4,
+          "contentMs": 1048.3,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 571.7,
+          "contentMs": 1031.1,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 576.5,
+          "contentMs": 1028.3,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 564.3,
+          "contentMs": 982.3,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 576.3,
+          "contentMs": 1038.5,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 573.3,
+          "contentMs": 1069.0,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 553.6,
+          "contentMs": 1019.4,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 578.1,
+          "contentMs": 1035.7,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 573.6,
+          "contentMs": 1017.6,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 582.6,
+          "contentMs": 1042.4,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        }
+      ],
+      "sessions": [
+        {
+          "startMemory": {
+            "privateWorkingSet": 199667712,
+            "privateBytes": 343670784,
+            "gpuDedicated": 71958528,
+            "threads": 341,
+            "processes": 7,
+            "byProcess": [
+              {
+                "name": "verre-089.exe",
+                "kind": "app",
+                "privateWorkingSet": 61145088,
+                "privateBytes": 68669440,
+                "gpuDedicated": 270336
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 58785792,
+                "privateBytes": 68837376,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1703936,
+                "privateBytes": 2822144,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 33185792,
+                "privateBytes": 135516160,
+                "gpuDedicated": 71688192
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7802880,
+                "privateBytes": 13012992,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2940928,
+                "privateBytes": 8605696,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 34103296,
+                "privateBytes": 46206976,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 32.9,
+            "cpuSeconds": 0.609,
+            "cpuPercentOfOneCore": 1.85,
+            "wakeupsPerSecond": 384.0
+          },
+          "open": {
+            "matchMs": 276.6,
+            "lastChangeMs": 293.3,
+            "offReference": null,
+            "cpuSeconds": 0.672
+          },
+          "openMemory": {
+            "privateWorkingSet": 232042496,
+            "privateBytes": 382148608,
+            "gpuDedicated": 73433088,
+            "threads": 366,
+            "processes": 8,
+            "byProcess": [
+              {
+                "name": "verre-089.exe",
+                "kind": "app",
+                "privateWorkingSet": 72187904,
+                "privateBytes": 80396288,
+                "gpuDedicated": 270336
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 57810944,
+                "privateBytes": 67731456,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1974272,
+                "privateBytes": 3411968,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 35053568,
+                "privateBytes": 139374592,
+                "gpuDedicated": 73162752
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7512064,
+                "privateBytes": 12517376,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2867200,
+                "privateBytes": 8499200,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 51109888,
+                "privateBytes": 61865984,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 3526656,
+                "privateBytes": 8351744,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.8,
+              "frames": 844,
+              "firstFrameMs": 25.4,
+              "gapP50Ms": 6.67,
+              "gapP95Ms": 10.0,
+              "gapMaxMs": 46.67,
+              "cpuSeconds": 8.25
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.8,
+              "frames": 892,
+              "firstFrameMs": 24.7,
+              "gapP50Ms": 3.34,
+              "gapP95Ms": 10.0,
+              "gapMaxMs": 20.0,
+              "cpuSeconds": 7.859
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 399687680,
+            "privateBytes": 541605888,
+            "gpuDedicated": 63397888,
+            "threads": 371,
+            "processes": 8,
+            "byProcess": [
+              {
+                "name": "verre-089.exe",
+                "kind": "app",
+                "privateWorkingSet": 72929280,
+                "privateBytes": 81813504,
+                "gpuDedicated": 270336
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 57569280,
+                "privateBytes": 67526656,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1982464,
+                "privateBytes": 3420160,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 38125568,
+                "privateBytes": 132460544,
+                "gpuDedicated": 63127552
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7319552,
+                "privateBytes": 12357632,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2867200,
+                "privateBytes": 8499200,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 215392256,
+                "privateBytes": 227201024,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 3502080,
+                "privateBytes": 8327168,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              15.5,
+              64.4,
+              14.9,
+              11.3,
+              16.1,
+              14.6,
+              13.7,
+              15.0,
+              15.0,
+              12.6,
+              14.5,
+              12.6,
+              11.8,
+              15.0,
+              12.9,
+              12.9,
+              15.9,
+              14.9,
+              14.6,
+              16.2,
+              13.9,
+              14.3,
+              12.2,
+              12.7,
+              17.5,
+              13.3,
+              15.0,
+              14.7,
+              13.2,
+              14.5,
+              12.5,
+              15.8,
+              12.0,
+              12.9,
+              15.8
+            ],
+            "missed": 0
+          },
+          "longIdle": {
+            "seconds": 64.6,
+            "cpuSeconds": 1.906,
+            "cpuPercentOfOneCore": 2.95,
+            "wakeupsPerSecond": 805.1
+          },
+          "longIdleMemory": {
+            "privateWorkingSet": 400568320,
+            "privateBytes": 508694528,
+            "gpuDedicated": 33263616,
+            "threads": 359,
+            "processes": 8,
+            "byProcess": [
+              {
+                "name": "verre-089.exe",
+                "kind": "app",
+                "privateWorkingSet": 73375744,
+                "privateBytes": 82239488,
+                "gpuDedicated": 270336
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 59604992,
+                "privateBytes": 69533696,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1880064,
+                "privateBytes": 3244032,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 37924864,
+                "privateBytes": 99078144,
+                "gpuDedicated": 32993280
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7606272,
+                "privateBytes": 12636160,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2899968,
+                "privateBytes": 8556544,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 213872640,
+                "privateBytes": 225226752,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 3403776,
+                "privateBytes": 8179712,
+                "gpuDedicated": 0
+              }
+            ]
+          }
+        },
+        {
+          "startMemory": {
+            "privateWorkingSet": 198889472,
+            "privateBytes": 343613440,
+            "gpuDedicated": 71925760,
+            "threads": 343,
+            "processes": 7,
+            "byProcess": [
+              {
+                "name": "verre-089.exe",
+                "kind": "app",
+                "privateWorkingSet": 61251584,
+                "privateBytes": 68771840,
+                "gpuDedicated": 270336
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 58929152,
+                "privateBytes": 69959680,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1708032,
+                "privateBytes": 2822144,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 33071104,
+                "privateBytes": 136572928,
+                "gpuDedicated": 71655424
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7548928,
+                "privateBytes": 12779520,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2932736,
+                "privateBytes": 7557120,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 33447936,
+                "privateBytes": 45150208,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 33.1,
+            "cpuSeconds": 0.578,
+            "cpuPercentOfOneCore": 1.75,
+            "wakeupsPerSecond": 330.3
+          },
+          "open": {
+            "matchMs": 800.4,
+            "lastChangeMs": 810.4,
+            "offReference": null,
+            "cpuSeconds": 1.203
+          },
+          "openMemory": {
+            "privateWorkingSet": 231497728,
+            "privateBytes": 384315392,
+            "gpuDedicated": 74133504,
+            "threads": 364,
+            "processes": 8,
+            "byProcess": [
+              {
+                "name": "verre-089.exe",
+                "kind": "app",
+                "privateWorkingSet": 72237056,
+                "privateBytes": 80248832,
+                "gpuDedicated": 270336
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 57573376,
+                "privateBytes": 68788224,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1974272,
+                "privateBytes": 3407872,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 36118528,
+                "privateBytes": 143089664,
+                "gpuDedicated": 73863168
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7454720,
+                "privateBytes": 12554240,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2867200,
+                "privateBytes": 7458816,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 49745920,
+                "privateBytes": 60416000,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 3526656,
+                "privateBytes": 8351744,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 878,
+              "firstFrameMs": 20.1,
+              "gapP50Ms": 3.33,
+              "gapP95Ms": 10.0,
+              "gapMaxMs": 40.0,
+              "cpuSeconds": 8.438
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 867,
+              "firstFrameMs": 27.9,
+              "gapP50Ms": 3.33,
+              "gapP95Ms": 10.0,
+              "gapMaxMs": 23.33,
+              "cpuSeconds": 7.328
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 403468288,
+            "privateBytes": 565272576,
+            "gpuDedicated": 79523840,
+            "threads": 371,
+            "processes": 8,
+            "byProcess": [
+              {
+                "name": "verre-089.exe",
+                "kind": "app",
+                "privateWorkingSet": 73592832,
+                "privateBytes": 82333696,
+                "gpuDedicated": 270336
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 57884672,
+                "privateBytes": 68771840,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1974272,
+                "privateBytes": 3407872,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 38674432,
+                "privateBytes": 153452544,
+                "gpuDedicated": 79253504
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7262208,
+                "privateBytes": 12320768,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2867200,
+                "privateBytes": 7458816,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 217751552,
+                "privateBytes": 229240832,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 3461120,
+                "privateBytes": 8286208,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              16.3,
+              32.7,
+              15.3,
+              13.9,
+              15.1,
+              15.1,
+              14.0,
+              15.2,
+              13.3,
+              16.1,
+              13.2,
+              14.7,
+              11.8,
+              13.0,
+              14.0,
+              12.0,
+              14.9,
+              12.6,
+              12.9,
+              14.5,
+              13.8,
+              13.5,
+              14.0,
+              15.2,
+              14.5,
+              13.8,
+              14.6,
+              16.8,
+              13.9,
+              15.0,
+              14.2,
+              14.9,
+              13.4,
+              14.4,
+              14.5
+            ],
+            "missed": 0
+          },
+          "longIdle": {
+            "seconds": 63.3,
+            "cpuSeconds": 1.547,
+            "cpuPercentOfOneCore": 2.44,
+            "wakeupsPerSecond": 731.6
+          },
+          "longIdleMemory": {
+            "privateWorkingSet": 405852160,
+            "privateBytes": 514805760,
+            "gpuDedicated": 32940032,
+            "threads": 362,
+            "processes": 8,
+            "byProcess": [
+              {
+                "name": "verre-089.exe",
+                "kind": "app",
+                "privateWorkingSet": 73777152,
+                "privateBytes": 82534400,
+                "gpuDedicated": 270336
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 59781120,
+                "privateBytes": 70742016,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1875968,
+                "privateBytes": 3235840,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 38793216,
+                "privateBytes": 100663296,
+                "gpuDedicated": 32669696
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7389184,
+                "privateBytes": 12460032,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2899968,
+                "privateBytes": 7516160,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 217927680,
+                "privateBytes": 229470208,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 3407872,
+                "privateBytes": 8183808,
+                "gpuDedicated": 0
+              }
+            ]
+          }
+        },
+        {
+          "startMemory": {
+            "privateWorkingSet": 201060352,
+            "privateBytes": 350130176,
+            "gpuDedicated": 74735616,
+            "threads": 342,
+            "processes": 7,
+            "byProcess": [
+              {
+                "name": "verre-089.exe",
+                "kind": "app",
+                "privateWorkingSet": 61374464,
+                "privateBytes": 68796416,
+                "gpuDedicated": 270336
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 59437056,
+                "privateBytes": 70524928,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1724416,
+                "privateBytes": 2846720,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 33931264,
+                "privateBytes": 141836288,
+                "gpuDedicated": 74465280
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7786496,
+                "privateBytes": 12992512,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2936832,
+                "privateBytes": 7557120,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 33869824,
+                "privateBytes": 45576192,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 33.1,
+            "cpuSeconds": 0.344,
+            "cpuPercentOfOneCore": 1.04,
+            "wakeupsPerSecond": 314.1
+          },
+          "open": {
+            "matchMs": 583.3,
+            "lastChangeMs": 593.3,
+            "offReference": null,
+            "cpuSeconds": 1.344
+          },
+          "openMemory": {
+            "privateWorkingSet": 246038528,
+            "privateBytes": 405536768,
+            "gpuDedicated": 80945152,
+            "threads": 365,
+            "processes": 8,
+            "byProcess": [
+              {
+                "name": "verre-089.exe",
+                "kind": "app",
+                "privateWorkingSet": 72245248,
+                "privateBytes": 81907712,
+                "gpuDedicated": 270336
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 57860096,
+                "privateBytes": 68435968,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 2007040,
+                "privateBytes": 3473408,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 36941824,
+                "privateBytes": 148422656,
+                "gpuDedicated": 80674816
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7409664,
+                "privateBytes": 12558336,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2867200,
+                "privateBytes": 7454720,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 63168512,
+                "privateBytes": 74928128,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 3538944,
+                "privateBytes": 8355840,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.8,
+              "frames": 956,
+              "firstFrameMs": 25.4,
+              "gapP50Ms": 3.33,
+              "gapP95Ms": 6.67,
+              "gapMaxMs": 46.67,
+              "cpuSeconds": 8.953
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 929,
+              "firstFrameMs": 26.3,
+              "gapP50Ms": 3.33,
+              "gapP95Ms": 10.0,
+              "gapMaxMs": 16.67,
+              "cpuSeconds": 8.172
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 305115136,
+            "privateBytes": 448389120,
+            "gpuDedicated": 66928640,
+            "threads": 373,
+            "processes": 8,
+            "byProcess": [
+              {
+                "name": "verre-089.exe",
+                "kind": "app",
+                "privateWorkingSet": 73449472,
+                "privateBytes": 82419712,
+                "gpuDedicated": 270336
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 57683968,
+                "privateBytes": 68370432,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 2007040,
+                "privateBytes": 3473408,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 38838272,
+                "privateBytes": 135278592,
+                "gpuDedicated": 66658304
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7290880,
+                "privateBytes": 12374016,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2867200,
+                "privateBytes": 7454720,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 119472128,
+                "privateBytes": 130744320,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 3506176,
+                "privateBytes": 8273920,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              17.5,
+              30.8,
+              14.4,
+              15.7,
+              16.2,
+              14.8,
+              14.7,
+              15.3,
+              14.9,
+              15.8,
+              12.8,
+              17.1,
+              14.8,
+              15.0,
+              16.8,
+              14.3,
+              13.2,
+              12.8,
+              14.5,
+              17.8,
+              13.4,
+              13.5,
+              15.1,
+              14.7,
+              14.3,
+              15.0,
+              15.1,
+              13.5,
+              15.4,
+              14.5,
+              13.5,
+              14.5,
+              14.2,
+              15.1,
+              16.1
+            ],
+            "missed": 0
+          },
+          "longIdle": {
+            "seconds": 64.1,
+            "cpuSeconds": 2.594,
+            "cpuPercentOfOneCore": 4.05,
+            "wakeupsPerSecond": 767.0
+          },
+          "longIdleMemory": {
+            "privateWorkingSet": 301928448,
+            "privateBytes": 453083136,
+            "gpuDedicated": 60788736,
+            "threads": 362,
+            "processes": 8,
+            "byProcess": [
+              {
+                "name": "verre-089.exe",
+                "kind": "app",
+                "privateWorkingSet": 73732096,
+                "privateBytes": 82722816,
+                "gpuDedicated": 270336
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 59482112,
+                "privateBytes": 70656000,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1880064,
+                "privateBytes": 3248128,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 39653376,
+                "privateBytes": 143659008,
+                "gpuDedicated": 60518400
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7389184,
+                "privateBytes": 12460032,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2895872,
+                "privateBytes": 7512064,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 113491968,
+                "privateBytes": 124653568,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 3403776,
+                "privateBytes": 8171520,
+                "gpuDedicated": 0
+              }
+            ]
+          }
+        }
+      ],
+      "failedRuns": []
+    },
+    "webview-branch": {
+      "exeBytes": 19352064,
+      "sha256": "3fa0e95e9c7f050e195a135cc8481aa7034ccae8adafae4ef69f8c364a1ca488",
+      "cold": [
+        {
+          "windowMs": 580.7,
+          "contentMs": 1041.3,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 557.2,
+          "contentMs": 1046.5,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 629.9,
+          "contentMs": 1102.9,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 602.1,
+          "contentMs": 1050.7,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 632.1,
+          "contentMs": 1088.7,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 615.2,
+          "contentMs": 1060.1,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 603.5,
+          "contentMs": 1069.0,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 599.6,
+          "contentMs": 1048.2,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 564.3,
+          "contentMs": 1026.1,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 621.7,
+          "contentMs": 1080.1,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        }
+      ],
+      "sessions": [
+        {
+          "startMemory": {
+            "privateWorkingSet": 182362112,
+            "privateBytes": 330846208,
+            "gpuDedicated": 78053376,
+            "threads": 286,
+            "processes": 7,
+            "byProcess": [
+              {
+                "name": "verre-branch.exe",
+                "kind": "app",
+                "privateWorkingSet": 42934272,
+                "privateBytes": 45879296,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 60071936,
+                "privateBytes": 70127616,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1716224,
+                "privateBytes": 2838528,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 34283520,
+                "privateBytes": 147058688,
+                "gpuDedicated": 78053376
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7778304,
+                "privateBytes": 13012992,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2936832,
+                "privateBytes": 7561216,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 32641024,
+                "privateBytes": 44367872,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 32.8,
+            "cpuSeconds": 0.25,
+            "cpuPercentOfOneCore": 0.76,
+            "wakeupsPerSecond": 90.5
+          },
+          "open": {
+            "matchMs": 799.8,
+            "lastChangeMs": 799.8,
+            "offReference": null,
+            "cpuSeconds": 1.312
+          },
+          "openMemory": {
+            "privateWorkingSet": 220553216,
+            "privateBytes": 374800384,
+            "gpuDedicated": 82010112,
+            "threads": 309,
+            "processes": 8,
+            "byProcess": [
+              {
+                "name": "verre-branch.exe",
+                "kind": "app",
+                "privateWorkingSet": 54128640,
+                "privateBytes": 58392576,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 58339328,
+                "privateBytes": 68276224,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1945600,
+                "privateBytes": 3391488,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 37068800,
+                "privateBytes": 150110208,
+                "gpuDedicated": 82010112
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7528448,
+                "privateBytes": 12726272,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2867200,
+                "privateBytes": 7458816,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 55164928,
+                "privateBytes": 66121728,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 3510272,
+                "privateBytes": 8323072,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 870,
+              "firstFrameMs": 26.9,
+              "gapP50Ms": 3.33,
+              "gapP95Ms": 10.0,
+              "gapMaxMs": 43.34,
+              "cpuSeconds": 8.094
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.8,
+              "frames": 900,
+              "firstFrameMs": 28.2,
+              "gapP50Ms": 3.33,
+              "gapP95Ms": 10.0,
+              "gapMaxMs": 16.67,
+              "cpuSeconds": 7.547
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 381083648,
+            "privateBytes": 520929280,
+            "gpuDedicated": 66682880,
+            "threads": 316,
+            "processes": 8,
+            "byProcess": [
+              {
+                "name": "verre-branch.exe",
+                "kind": "app",
+                "privateWorkingSet": 50937856,
+                "privateBytes": 54177792,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 58281984,
+                "privateBytes": 68218880,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1953792,
+                "privateBytes": 3399680,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 39047168,
+                "privateBytes": 137068544,
+                "gpuDedicated": 66682880
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7475200,
+                "privateBytes": 12587008,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2867200,
+                "privateBytes": 7458816,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 217083904,
+                "privateBytes": 229769216,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 3436544,
+                "privateBytes": 8249344,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              17.1,
+              30.3,
+              14.3,
+              14.9,
+              16.3,
+              14.2,
+              13.9,
+              13.1,
+              15.2,
+              13.0,
+              14.0,
+              15.0,
+              14.7,
+              14.9,
+              16.1,
+              12.9,
+              14.0,
+              15.6,
+              14.8,
+              15.9,
+              14.5,
+              15.0,
+              12.3,
+              18.4,
+              12.6,
+              13.6,
+              15.4,
+              14.1,
+              18.8,
+              12.1,
+              15.6,
+              13.7,
+              23.0,
+              13.7,
+              15.4
+            ],
+            "missed": 0
+          },
+          "longIdle": {
+            "seconds": 63.4,
+            "cpuSeconds": 1.734,
+            "cpuPercentOfOneCore": 2.74,
+            "wakeupsPerSecond": 523.3
+          },
+          "longIdleMemory": {
+            "privateWorkingSet": 385064960,
+            "privateBytes": 523350016,
+            "gpuDedicated": 50835456,
+            "threads": 310,
+            "processes": 8,
+            "byProcess": [
+              {
+                "name": "verre-branch.exe",
+                "kind": "app",
+                "privateWorkingSet": 51204096,
+                "privateBytes": 54001664,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 60301312,
+                "privateBytes": 70250496,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1880064,
+                "privateBytes": 3276800,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 39612416,
+                "privateBytes": 136912896,
+                "gpuDedicated": 50835456
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7647232,
+                "privateBytes": 12718080,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 3067904,
+                "privateBytes": 7696384,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 217829376,
+                "privateBytes": 230178816,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 3522560,
+                "privateBytes": 8314880,
+                "gpuDedicated": 0
+              }
+            ]
+          }
+        },
+        {
+          "startMemory": {
+            "privateWorkingSet": 182505472,
+            "privateBytes": 321810432,
+            "gpuDedicated": 71745536,
+            "threads": 284,
+            "processes": 7,
+            "byProcess": [
+              {
+                "name": "verre-branch.exe",
+                "kind": "app",
+                "privateWorkingSet": 42831872,
+                "privateBytes": 46063616,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 59588608,
+                "privateBytes": 69398528,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1699840,
+                "privateBytes": 2805760,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 33628160,
+                "privateBytes": 137523200,
+                "gpuDedicated": 71745536
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7512064,
+                "privateBytes": 12742656,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2924544,
+                "privateBytes": 7553024,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 34320384,
+                "privateBytes": 45723648,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 32.8,
+            "cpuSeconds": 0.516,
+            "cpuPercentOfOneCore": 1.57,
+            "wakeupsPerSecond": 148.5
+          },
+          "open": {
+            "matchMs": 806.6,
+            "lastChangeMs": 806.6,
+            "offReference": null,
+            "cpuSeconds": 1.297
+          },
+          "openMemory": {
+            "privateWorkingSet": 217161728,
+            "privateBytes": 364658688,
+            "gpuDedicated": 73871360,
+            "threads": 307,
+            "processes": 8,
+            "byProcess": [
+              {
+                "name": "verre-branch.exe",
+                "kind": "app",
+                "privateWorkingSet": 54378496,
+                "privateBytes": 58466304,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 58335232,
+                "privateBytes": 68005888,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1933312,
+                "privateBytes": 3358720,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 36315136,
+                "privateBytes": 141778944,
+                "gpuDedicated": 73871360
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7467008,
+                "privateBytes": 12668928,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2859008,
+                "privateBytes": 7454720,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 52334592,
+                "privateBytes": 64573440,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 3538944,
+                "privateBytes": 8351744,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 854,
+              "firstFrameMs": 30.9,
+              "gapP50Ms": 6.67,
+              "gapP95Ms": 10.0,
+              "gapMaxMs": 46.67,
+              "cpuSeconds": 8.312
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.8,
+              "frames": 873,
+              "firstFrameMs": 26.6,
+              "gapP50Ms": 6.67,
+              "gapP95Ms": 10.0,
+              "gapMaxMs": 20.0,
+              "cpuSeconds": 8.188
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 381128704,
+            "privateBytes": 514830336,
+            "gpuDedicated": 62812160,
+            "threads": 311,
+            "processes": 8,
+            "byProcess": [
+              {
+                "name": "verre-branch.exe",
+                "kind": "app",
+                "privateWorkingSet": 55033856,
+                "privateBytes": 59019264,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 58331136,
+                "privateBytes": 68055040,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1933312,
+                "privateBytes": 3366912,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 38998016,
+                "privateBytes": 131809280,
+                "gpuDedicated": 62812160
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7258112,
+                "privateBytes": 12341248,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2859008,
+                "privateBytes": 7454720,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 213200896,
+                "privateBytes": 224456704,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 3514368,
+                "privateBytes": 8327168,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              21.3,
+              35.1,
+              15.0,
+              15.1,
+              13.9,
+              15.7,
+              15.7,
+              14.3,
+              15.4,
+              13.4,
+              15.2,
+              14.2,
+              13.7,
+              15.4,
+              14.5,
+              11.4,
+              15.0,
+              13.9,
+              13.6,
+              14.1,
+              16.3,
+              12.4,
+              16.1,
+              15.2,
+              12.4,
+              13.8,
+              15.3,
+              12.3,
+              12.2,
+              18.2,
+              18.2,
+              15.7,
+              14.0,
+              12.8,
+              14.4
+            ],
+            "missed": 0
+          },
+          "longIdle": {
+            "seconds": 62.9,
+            "cpuSeconds": 1.5,
+            "cpuPercentOfOneCore": 2.38,
+            "wakeupsPerSecond": 502.1
+          },
+          "longIdleMemory": {
+            "privateWorkingSet": 379899904,
+            "privateBytes": 479920128,
+            "gpuDedicated": 31350784,
+            "threads": 302,
+            "processes": 8,
+            "byProcess": [
+              {
+                "name": "verre-branch.exe",
+                "kind": "app",
+                "privateWorkingSet": 51662848,
+                "privateBytes": 54509568,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 59895808,
+                "privateBytes": 70205440,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1847296,
+                "privateBytes": 3198976,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 38797312,
+                "privateBytes": 98156544,
+                "gpuDedicated": 31350784
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7544832,
+                "privateBytes": 12591104,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2887680,
+                "privateBytes": 7507968,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 213872640,
+                "privateBytes": 225595392,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 3391488,
+                "privateBytes": 8155136,
+                "gpuDedicated": 0
+              }
+            ]
+          }
+        },
+        {
+          "startMemory": {
+            "privateWorkingSet": 181272576,
+            "privateBytes": 316596224,
+            "gpuDedicated": 74801152,
+            "threads": 284,
+            "processes": 7,
+            "byProcess": [
+              {
+                "name": "verre-branch.exe",
+                "kind": "app",
+                "privateWorkingSet": 43130880,
+                "privateBytes": 45682688,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 58859520,
+                "privateBytes": 69365760,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1708032,
+                "privateBytes": 2830336,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 33017856,
+                "privateBytes": 132718592,
+                "gpuDedicated": 74801152
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7741440,
+                "privateBytes": 12988416,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2936832,
+                "privateBytes": 7553024,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 33878016,
+                "privateBytes": 45457408,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 32.7,
+            "cpuSeconds": 0.625,
+            "cpuPercentOfOneCore": 1.91,
+            "wakeupsPerSecond": 159.2
+          },
+          "open": {
+            "matchMs": 783.0,
+            "lastChangeMs": 789.7,
+            "offReference": null,
+            "cpuSeconds": 1.297
+          },
+          "openMemory": {
+            "privateWorkingSet": 216920064,
+            "privateBytes": 362123264,
+            "gpuDedicated": 73830400,
+            "threads": 307,
+            "processes": 8,
+            "byProcess": [
+              {
+                "name": "verre-branch.exe",
+                "kind": "app",
+                "privateWorkingSet": 54292480,
+                "privateBytes": 58482688,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 58101760,
+                "privateBytes": 69255168,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1974272,
+                "privateBytes": 3416064,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 36216832,
+                "privateBytes": 138743808,
+                "gpuDedicated": 73830400
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7438336,
+                "privateBytes": 12562432,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2875392,
+                "privateBytes": 7458816,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 52477952,
+                "privateBytes": 63836160,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 3543040,
+                "privateBytes": 8368128,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 914,
+              "firstFrameMs": 26.2,
+              "gapP50Ms": 3.33,
+              "gapP95Ms": 10.0,
+              "gapMaxMs": 43.33,
+              "cpuSeconds": 8.875
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 939,
+              "firstFrameMs": 26.9,
+              "gapP50Ms": 3.33,
+              "gapP95Ms": 10.0,
+              "gapMaxMs": 23.33,
+              "cpuSeconds": 7.672
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 383864832,
+            "privateBytes": 537690112,
+            "gpuDedicated": 78807040,
+            "threads": 314,
+            "processes": 8,
+            "byProcess": [
+              {
+                "name": "verre-branch.exe",
+                "kind": "app",
+                "privateWorkingSet": 55083008,
+                "privateBytes": 59117568,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 58224640,
+                "privateBytes": 69431296,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1982464,
+                "privateBytes": 3424256,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 38400000,
+                "privateBytes": 149123072,
+                "gpuDedicated": 78807040
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7266304,
+                "privateBytes": 12357632,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2875392,
+                "privateBytes": 7458816,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 216514560,
+                "privateBytes": 228433920,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 3518464,
+                "privateBytes": 8343552,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              16.2,
+              34.2,
+              16.2,
+              14.5,
+              14.4,
+              13.2,
+              14.9,
+              14.7,
+              14.9,
+              13.8,
+              13.5,
+              15.0,
+              12.1,
+              13.1,
+              12.6,
+              15.2,
+              13.7,
+              14.5,
+              14.9,
+              13.9,
+              13.2,
+              13.2,
+              14.3,
+              12.5,
+              16.6,
+              14.2,
+              14.6,
+              13.4,
+              14.7,
+              13.2,
+              14.3,
+              12.2,
+              13.5,
+              14.5,
+              15.7
+            ],
+            "missed": 0
+          },
+          "longIdle": {
+            "seconds": 63.2,
+            "cpuSeconds": 1.734,
+            "cpuPercentOfOneCore": 2.74,
+            "wakeupsPerSecond": 497.8
+          },
+          "longIdleMemory": {
+            "privateWorkingSet": 382943232,
+            "privateBytes": 485695488,
+            "gpuDedicated": 32690176,
+            "threads": 304,
+            "processes": 8,
+            "byProcess": [
+              {
+                "name": "verre-branch.exe",
+                "kind": "app",
+                "privateWorkingSet": 52150272,
+                "privateBytes": 54902784,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "browser",
+                "privateWorkingSet": 60579840,
+                "privateBytes": 71720960,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "crashpad-handler",
+                "privateWorkingSet": 1880064,
+                "privateBytes": 3248128,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "gpu-process",
+                "privateWorkingSet": 38453248,
+                "privateBytes": 99184640,
+                "gpuDedicated": 32690176
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 7479296,
+                "privateBytes": 12529664,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 2908160,
+                "privateBytes": 7516160,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "renderer",
+                "privateWorkingSet": 216084480,
+                "privateBytes": 228409344,
+                "gpuDedicated": 0
+              },
+              {
+                "name": "msedgewebview2.exe",
+                "kind": "utility",
+                "privateWorkingSet": 3407872,
+                "privateBytes": 8183808,
+                "gpuDedicated": 0
+              }
+            ]
+          }
+        }
+      ],
+      "failedRuns": []
+    },
+    "native": {
+      "exeBytes": 79632896,
+      "sha256": "9d5834992b4da00c8f7bac42afdbea4c6ce55e385db3f6404f0cf502fac3498e",
+      "cold": [
+        {
+          "windowMs": 332.7,
+          "contentMs": 558.5,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 297.0,
+          "contentMs": 509.6,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 322.6,
+          "contentMs": 551.9,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 299.0,
+          "contentMs": 517.4,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 307.6,
+          "contentMs": 546.1,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 347.9,
+          "contentMs": 573.0,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 300.6,
+          "contentMs": 527.2,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 327.8,
+          "contentMs": 563.2,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 299.1,
+          "contentMs": 520.7,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 317.8,
+          "contentMs": 562.8,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        }
+      ],
+      "sessions": [
+        {
+          "startMemory": {
+            "privateWorkingSet": 28352512,
+            "privateBytes": 90030080,
+            "gpuDedicated": 37195776,
+            "threads": 121,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 28352512,
+                "privateBytes": 90030080,
+                "gpuDedicated": 37195776
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 31.2,
+            "cpuSeconds": 0.078,
+            "cpuPercentOfOneCore": 0.25,
+            "wakeupsPerSecond": 87.3
+          },
+          "open": {
+            "matchMs": 126.3,
+            "lastChangeMs": 133.0,
+            "offReference": null,
+            "cpuSeconds": 0.719
+          },
+          "openMemory": {
+            "privateWorkingSet": 81367040,
+            "privateBytes": 144560128,
+            "gpuDedicated": 37285888,
+            "threads": 125,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 81367040,
+                "privateBytes": 144560128,
+                "gpuDedicated": 37285888
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 300,
+              "firstFrameMs": 13.7,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 23.33,
+              "cpuSeconds": 2.312
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.8,
+              "frames": 300,
+              "firstFrameMs": 15.1,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 23.33,
+              "cpuSeconds": 2.375
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 101916672,
+            "privateBytes": 167206912,
+            "gpuDedicated": 37294080,
+            "threads": 122,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 101916672,
+                "privateBytes": 167206912,
+                "gpuDedicated": 37294080
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              15.7,
+              14.3,
+              12.1,
+              15.7,
+              15.2,
+              15.0,
+              11.3,
+              14.8,
+              13.1,
+              13.0,
+              11.4,
+              14.6,
+              13.7,
+              13.9,
+              13.0,
+              14.8,
+              14.9,
+              14.8,
+              11.6,
+              18.3,
+              13.8,
+              14.5,
+              16.2,
+              12.6,
+              14.9,
+              14.2,
+              13.0,
+              13.1,
+              13.0,
+              14.8,
+              13.8,
+              12.0,
+              15.2,
+              14.9,
+              25.5
+            ],
+            "missed": 0
+          },
+          "longIdle": {
+            "seconds": 61.0,
+            "cpuSeconds": 1.453,
+            "cpuPercentOfOneCore": 2.38,
+            "wakeupsPerSecond": 145.8
+          },
+          "longIdleMemory": {
+            "privateWorkingSet": 102346752,
+            "privateBytes": 166469632,
+            "gpuDedicated": 37294080,
+            "threads": 119,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 102346752,
+                "privateBytes": 166469632,
+                "gpuDedicated": 37294080
+              }
+            ]
+          }
+        },
+        {
+          "startMemory": {
+            "privateWorkingSet": 28737536,
+            "privateBytes": 90521600,
+            "gpuDedicated": 37195776,
+            "threads": 121,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 28737536,
+                "privateBytes": 90521600,
+                "gpuDedicated": 37195776
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 30.9,
+            "cpuSeconds": 0.047,
+            "cpuPercentOfOneCore": 0.15,
+            "wakeupsPerSecond": 86.4
+          },
+          "open": {
+            "matchMs": 131.1,
+            "lastChangeMs": 137.7,
+            "offReference": null,
+            "cpuSeconds": 0.625
+          },
+          "openMemory": {
+            "privateWorkingSet": 80994304,
+            "privateBytes": 144072704,
+            "gpuDedicated": 37285888,
+            "threads": 124,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 80994304,
+                "privateBytes": 144072704,
+                "gpuDedicated": 37285888
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 290,
+              "firstFrameMs": 10.5,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 150.01,
+              "cpuSeconds": 2.422
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.8,
+              "frames": 296,
+              "firstFrameMs": 13.5,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 23.34,
+              "cpuSeconds": 2.234
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 102674432,
+            "privateBytes": 167436288,
+            "gpuDedicated": 37294080,
+            "threads": 122,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 102674432,
+                "privateBytes": 167436288,
+                "gpuDedicated": 37294080
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              15.2,
+              12.8,
+              10.9,
+              13.9,
+              13.1,
+              14.1,
+              12.1,
+              11.9,
+              14.4,
+              13.8,
+              12.5,
+              14.4,
+              15.0,
+              13.1,
+              12.3,
+              13.7,
+              12.9,
+              15.5,
+              13.3,
+              13.3,
+              12.0,
+              15.1,
+              11.7,
+              11.9,
+              13.3,
+              13.5,
+              14.7,
+              12.0,
+              16.3,
+              12.0,
+              15.9,
+              14.3,
+              19.0,
+              12.9,
+              16.3
+            ],
+            "missed": 0
+          },
+          "longIdle": {
+            "seconds": 60.9,
+            "cpuSeconds": 0.797,
+            "cpuPercentOfOneCore": 1.31,
+            "wakeupsPerSecond": 145.6
+          },
+          "longIdleMemory": {
+            "privateWorkingSet": 102699008,
+            "privateBytes": 167735296,
+            "gpuDedicated": 37294080,
+            "threads": 119,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 102699008,
+                "privateBytes": 167735296,
+                "gpuDedicated": 37294080
+              }
+            ]
+          }
+        },
+        {
+          "startMemory": {
+            "privateWorkingSet": 28553216,
+            "privateBytes": 90275840,
+            "gpuDedicated": 37195776,
+            "threads": 121,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 28553216,
+                "privateBytes": 90275840,
+                "gpuDedicated": 37195776
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 31.0,
+            "cpuSeconds": 0.141,
+            "cpuPercentOfOneCore": 0.45,
+            "wakeupsPerSecond": 115.3
+          },
+          "open": {
+            "matchMs": 119.5,
+            "lastChangeMs": 126.2,
+            "offReference": null,
+            "cpuSeconds": 0.641
+          },
+          "openMemory": {
+            "privateWorkingSet": 81342464,
+            "privateBytes": 144166912,
+            "gpuDedicated": 37285888,
+            "threads": 123,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 81342464,
+                "privateBytes": 144166912,
+                "gpuDedicated": 37285888
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 300,
+              "firstFrameMs": 13.5,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 23.33,
+              "cpuSeconds": 2.344
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.8,
+              "frames": 300,
+              "firstFrameMs": 13.4,
+              "gapP50Ms": 16.67,
+              "gapP95Ms": 20.0,
+              "gapMaxMs": 23.33,
+              "cpuSeconds": 2.203
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 103571456,
+            "privateBytes": 168128512,
+            "gpuDedicated": 37294080,
+            "threads": 122,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 103571456,
+                "privateBytes": 168128512,
+                "gpuDedicated": 37294080
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              14.0,
+              11.7,
+              14.5,
+              14.0,
+              11.7,
+              12.1,
+              12.8,
+              11.7,
+              12.2,
+              14.9,
+              14.6,
+              14.5,
+              12.7,
+              18.0,
+              13.7,
+              14.5,
+              13.1,
+              12.3,
+              12.5,
+              14.3,
+              14.7,
+              12.8,
+              13.9,
+              14.3,
+              11.6,
+              15.1,
+              13.7,
+              12.6,
+              15.5,
+              12.2,
+              12.6,
+              14.5,
+              13.0,
+              13.0,
+              13.6
+            ],
+            "missed": 0
+          },
+          "longIdle": {
+            "seconds": 60.9,
+            "cpuSeconds": 1.297,
+            "cpuPercentOfOneCore": 2.13,
+            "wakeupsPerSecond": 146.3
+          },
+          "longIdleMemory": {
+            "privateWorkingSet": 102674432,
+            "privateBytes": 167661568,
+            "gpuDedicated": 37294080,
+            "threads": 119,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-native-s.exe",
+                "kind": "app",
+                "privateWorkingSet": 102674432,
+                "privateBytes": 167661568,
+                "gpuDedicated": 37294080
+              }
+            ]
+          }
+        }
+      ],
+      "failedRuns": []
+    }
+  },
+  "finishedAt": "2026-12-28T10:40:30.6974004Z"
+}
