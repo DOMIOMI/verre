@@ -649,7 +649,8 @@ fn built_ins(_settings: &Settings) -> Vec<Arc<dyn Agent>> {
                 builtin_spec
             };
             let mut agent = AcpAgent::new(builtin.id, builtin.name, spec)
-                .with_runtime_scope(builtin.runtime_scope);
+                .with_runtime_scope(builtin.runtime_scope)
+                .with_background_replay();
             if let Some(command) = builtin.quota {
                 agent = agent.with_quota(command);
             }
@@ -920,6 +921,24 @@ fn rovo_uses_native_acp_and_keeps_existing_custom_commands() {
     let info = registry.get("rovo").unwrap().snapshot().unwrap();
     assert_eq!(info.name, "Rovo CLI");
     assert_eq!(info.path, Some(command));
+}
+
+#[cfg(all(test, feature = "acp"))]
+#[test]
+fn custom_acp_is_never_loaded_for_background_indexing() {
+    let mut settings = Settings::default();
+    settings
+        .custom_acp_agents
+        .push(verre_proto::rpc::CustomAcpAgent {
+            id: "custom".into(),
+            name: "Custom".into(),
+            command: "test-agent".into(),
+            args: Vec::new(),
+            env: BTreeMap::new(),
+        });
+    let registry = Registry::from_settings(&settings).unwrap();
+    assert!(!registry.get("custom").unwrap().background_replay());
+    assert!(registry.get("kiro").unwrap().background_replay());
 }
 
 #[cfg(all(test, feature = "acp"))]

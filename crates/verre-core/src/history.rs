@@ -801,7 +801,9 @@ impl Core {
                     self.publish_history(std::mem::take(&mut changes));
                 }
             }
-            if entry.mark.starts_with("unreadable:") {
+            // Custom ACP servers can retire a running session on replay/close, even
+            // when session/list and the live connection use different identifiers.
+            if !agent.background_replay() || entry.mark.starts_with("unreadable:") {
                 synced.scanned += 1;
                 continue;
             }
