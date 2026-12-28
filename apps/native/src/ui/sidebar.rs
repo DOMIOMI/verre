@@ -5,7 +5,8 @@ use std::time::Duration;
 use gpui_kit::component::{
     Sizable as _,
     button::{Button, ButtonVariants as _},
-    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
+    menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
+    popover::Popover,
     spinner::Spinner,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -260,16 +261,22 @@ impl SidebarView {
     fn filter_menu(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let model = self.model.clone();
         let store = &model.read(cx).store;
-        let active = store.filters.agent_ids.len() + store.filters.sources.len() > 0;
-        Button::new("filter")
-            .ghost()
-            .xsmall()
-            .icon(widgets::lucide("list-filter"))
-            .tooltip(store.tr("sidebar.filter"))
-            .when(active, |b| b.primary())
-            .dropdown_menu(move |menu, _, cx| filter_items(menu, model.clone(), cx))
+        let active =
+            store.filters != Default::default() || store.ui.sidebar_scope != SidebarScope::All;
+        let label = store.tr("sidebar.filter");
+        Popover::new("sidebar-filter")
+            .anchor(Anchor::TopLeft)
+            .p_0()
+            .trigger(
+                Button::new("filter")
+                    .ghost()
+                    .xsmall()
+                    .icon(widgets::lucide("list-filter"))
+                    .tooltip(label)
+                    .when(active, |b| b.text_color(theme::color(cx, "primary"))),
+            )
+            .content(move |_, _, cx| filter_panel(&model, cx))
     }
-
     fn project(&mut self, row: Row, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Row::Project {
             path,
@@ -442,6 +449,8 @@ impl SidebarView {
         let muted = theme::color(cx, "sidebarMutedForeground");
         let hover = theme::color(cx, "sidebarRowHover");
         let selected = theme::color(cx, "sidebarRowActive");
+        // The word gives way to the context label.
+        let worded = context.is_none();
         let status = thread_state::attention(thread).map(|attention| match attention {
             Attention::Running => ("status.running", "loader-circle", "infoForeground"),
             Attention::Input => (
@@ -594,9 +603,20 @@ impl SidebarView {
             } else {
                 widgets::icon(icon, 14., color).into_any_element()
             };
+            let width = if model.narrow {
+                0.
+            } else {
+                store.ui.sidebar_width - 16.
+            };
             trailing.child(widgets::with_tooltip(
                 div()
                     .id(ElementId::Name(format!("status:{id}").into()))
+                    .flex()
+                    .items_center()
+                    .gap(dp(4.))
+                    .when(worded && width >= 320., |d| {
+                        d.text_color(color).child(store.tr(label).to_owned())
+                    })
                     .child(mark),
                 store.tr(label),
             ))
@@ -880,131 +900,186 @@ fn path_for(rows: &[Row], remote: usize) -> String {
         .unwrap_or_default()
 }
 
-fn filter_items(menu: PopupMenu, model: Entity<Model>, cx: &mut Context<PopupMenu>) -> PopupMenu {
+/// The filter popup. It stays open while boxes are ticked, so it is not a menu.
+fn filter_panel(model: &Entity<Model>, cx: &App) -> AnyElement {
     let store = &model.read(cx).store;
     let filters = store.filters.clone();
     let scope = store.ui.sidebar_scope;
-    let mut menu = menu.min_w(px(224.)).max_h(px(480.)).scrollable(true);
-    let choose_scope = |menu: PopupMenu, value: SidebarScope, label: &str, model: Entity<Model>| {
-        menu.item(
-            PopupMenuItem::new(label.to_owned())
-                .checked(scope == value)
+    let accent = theme::color(cx, "accent");
+    let muted = theme::color(cx, "mutedForeground");
+    let check = theme::color(cx, "foreground");
+    let row =
+        |id: String, label: String, checked: bool, act: Box<dyn Fn(&mut verre_client::Store)>| {
+            let model = model.clone();
+            div()
+                .id(SharedString::from(id))
+                .flex()
+                .items_center()
+                .gap(dp(8.))
+                .h(dp(28.))
+                .px(dp(8.))
+                .rounded(dp(6.))
+                .cursor_pointer()
+                .hover(|s| s.bg(accent))
+                .tab_index(0)
+                .focus_visible(|s| s.bg(accent))
+                .child(
+                    div()
+                        .w(dp(14.))
+                        .flex_none()
+                        .children(checked.then(|| widgets::icon("check", 14., check))),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(label))
                 .on_click(move |_, _, cx| {
-                    let name = if value == SidebarScope::Verre {
-                        "verre"
-                    } else {
-                        "all"
-                    };
-                    model.update(cx, |model, cx| {
-                        model.act(cx, |store| {
-                            store.save_pref("sidebarScope", name.into(), true)
-                        })
-                    });
-                }),
-        )
+                    model.update(cx, |model, cx| model.act(cx, |store| act(store)));
+                })
+        };
+    let heading = |key: &str| {
+        div()
+            .px(dp(8.))
+            .pt(dp(6.))
+            .pb(dp(2.))
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(muted)
+            .child(store.tr(key).to_owned())
     };
-    menu = menu.label(store.tr("sidebar.filterScope"));
-    menu = choose_scope(
-        menu,
-        SidebarScope::All,
-        store.tr("sidebar.scopeAllFull"),
-        model.clone(),
-    );
-    menu = choose_scope(
-        menu,
-        SidebarScope::Verre,
-        store.tr("sidebar.scopeVerreFull"),
-        model.clone(),
-    );
-    let agents: Vec<(String, String)> = store
+    let separator = || {
+        div()
+            .my(dp(4.))
+            .h(px(1.))
+            .flex_none()
+            .bg(theme::color(cx, "border"))
+    };
+    let mut panel = div()
+        .id("filter-panel")
+        .flex()
+        .flex_col()
+        .w(dp(256.))
+        .max_h(dp(480.))
+        .overflow_y_scroll()
+        .p(dp(4.))
+        .text_sm()
+        .font_weight(FontWeight::NORMAL)
+        .child(heading("sidebar.filterScope"));
+    for (value, name, key) in [
+        (SidebarScope::All, "all", "sidebar.scopeAllFull"),
+        (SidebarScope::Verre, "verre", "sidebar.scopeVerreFull"),
+    ] {
+        panel = panel.child(row(
+            format!("scope:{name}"),
+            store.tr(key).to_owned(),
+            scope == value,
+            Box::new(move |store| store.save_pref("sidebarScope", name.into(), true)),
+        ));
+    }
+    let agents: Vec<_> = store
         .agents
         .iter()
-        .filter(|agent| agent.installed || filters.agent_ids.contains(&agent.id))
-        .map(|agent| (agent.id.clone(), agent.name.clone()))
+        .filter(|agent| {
+            agent.installed
+                || filters.agent_ids.contains(&agent.id)
+                || store.threads.values().any(|t| t.agent_id == agent.id)
+        })
         .collect();
     if !agents.is_empty() {
-        menu = menu.separator().label(store.tr("sidebar.filterAgents"));
-        for (id, name) in agents {
-            let model = model.clone();
+        panel = panel
+            .child(separator())
+            .child(heading("sidebar.filterAgents"));
+        for agent in agents {
             let mut next = filters.clone();
-            if !next.agent_ids.contains(&id) {
-                next.agent_ids.push(id.clone());
+            let checked = next.agent_ids.contains(&agent.id);
+            if checked {
+                next.agent_ids.retain(|a| *a != agent.id);
             } else {
-                next.agent_ids.retain(|a| *a != id);
+                next.agent_ids.push(agent.id.clone());
             }
-            menu = menu.item(
-                PopupMenuItem::new(name)
-                    .checked(filters.agent_ids.contains(&id))
-                    .on_click(move |_, _, cx| {
-                        let next = next.clone();
-                        model.update(cx, |model, cx| {
-                            model.act(cx, |store| store.set_filters(next))
-                        });
-                    }),
-            );
+            panel = panel.child(row(
+                format!("agent:{}", agent.id),
+                agent.name.clone(),
+                checked,
+                Box::new(move |store| store.set_filters(next.clone())),
+            ));
         }
     }
-    menu = menu.separator();
-    let toggles = [
-        ("sidebar.showInternal", filters.show_internal, 0),
-        ("sidebar.showArchived", filters.show_archived, 1),
-        ("sidebar.showHidden", filters.show_hidden, 2),
-    ];
-    for (key, checked, which) in toggles {
-        let model = model.clone();
+    panel = panel.child(separator());
+    let hidden = store.projects.iter().filter(|p| p.hidden).count();
+    let hidden_label = if hidden > 0 {
+        format!("{} ({hidden})", store.tr("sidebar.showHidden"))
+    } else {
+        store.tr("sidebar.showHidden").to_owned()
+    };
+    for (id, label, checked, which) in [
+        (
+            "internal",
+            store.tr("sidebar.showInternal").to_owned(),
+            filters.show_internal,
+            0,
+        ),
+        (
+            "archived",
+            store.tr("sidebar.showArchived").to_owned(),
+            filters.show_archived,
+            1,
+        ),
+        ("hidden", hidden_label, filters.show_hidden, 2),
+    ] {
         let mut next = filters.clone();
         match which {
             0 => next.show_internal = !checked,
             1 => next.show_archived = !checked,
             _ => next.show_hidden = !checked,
         }
-        menu = menu.item(PopupMenuItem::new(store.tr(key)).checked(checked).on_click(
-            move |_, _, cx| {
-                let next = next.clone();
-                model.update(cx, |model, cx| {
-                    model.act(cx, |store| store.set_filters(next))
-                });
-            },
+        panel = panel.child(row(
+            id.to_owned(),
+            label,
+            checked,
+            Box::new(move |store| store.set_filters(next.clone())),
         ));
     }
-    menu = menu.separator().label(store.tr("sidebar.filterSources"));
-    for source in THREAD_SOURCES {
+    let sources: Vec<_> = THREAD_SOURCES
+        .into_iter()
+        .map(|source| {
+            let mut next = filters.clone();
+            let checked = next.sources.contains(&source);
+            if checked {
+                next.sources.retain(|s| *s != source);
+            } else {
+                next.sources.push(source);
+            }
+            let name = source_name(source);
+            let label = store.tr(&format!("source.{name}")).to_owned();
+            div().w(relative(0.5)).child(row(
+                format!("source:{name}"),
+                label,
+                checked,
+                Box::new(move |store| store.set_filters(next.clone())),
+            ))
+        })
+        .collect();
+    panel = panel
+        .child(separator())
+        .child(heading("sidebar.filterSources"))
+        .child(div().flex().flex_wrap().children(sources));
+    if filters != Default::default() || scope != SidebarScope::All {
         let model = model.clone();
-        let mut next = filters.clone();
-        let checked = next.sources.contains(&source);
-        if checked {
-            next.sources.retain(|s| *s != source);
-        } else {
-            next.sources.push(source);
-        }
-        let key = format!("source.{}", source_name(source));
-        menu = menu.item(
-            PopupMenuItem::new(store.tr(&key))
-                .checked(checked)
+        panel = panel.child(separator()).child(
+            Button::new("clear-filters")
+                .ghost()
+                .xsmall()
+                .label(store.tr("sidebar.clearFilters"))
                 .on_click(move |_, _, cx| {
-                    let next = next.clone();
                     model.update(cx, |model, cx| {
-                        model.act(cx, |store| store.set_filters(next))
+                        model.act(cx, |store| {
+                            store.save_pref("sidebarScope", "all".into(), true);
+                            store.set_filters(Default::default());
+                        })
                     });
                 }),
         );
     }
-    if filters != Default::default() || scope != SidebarScope::All {
-        let model = model.clone();
-        menu = menu.separator().item(
-            PopupMenuItem::new(store.tr("sidebar.clearFilters")).on_click(move |_, _, cx| {
-                model.update(cx, |model, cx| {
-                    model.act(cx, |store| {
-                        store.save_pref("sidebarScope", "all".into(), true);
-                        store.set_filters(Default::default());
-                    })
-                });
-            }),
-        );
-    }
-    menu
+    panel.into_any_element()
 }
-
 fn project_items(
     menu: PopupMenu,
     model: Entity<Model>,

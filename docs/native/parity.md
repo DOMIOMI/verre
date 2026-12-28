@@ -218,15 +218,15 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] SHELL-035 done: New thread is highlighted on the new thread page.
 - [ ] SHELL-037 partial: footer has the usage button; the update pill belongs to the updater task.
 - [ ] SHELL-038 later (updater).
-- [ ] SHELL-061 partial: filter menu closes on each toggle; no hidden count.
-- [ ] SHELL-062 partial: Verre scope does not tint the filter button.
-- [ ] SHELL-068 partial: rows never show the status word.
-- [ ] SHELL-073 partial: no "Mark as viewed", open folder or continue in terminal.
-- [ ] SHELL-075 partial: the resume command is copied without opening a terminal.
-- [ ] SHELL-077 partial: "Delete…" is hidden instead of disabled with a reason.
-- [ ] SHELL-084 partial: archive-inactive toast has no Undo or Retry.
-- [ ] SHELL-085 partial: a kept project is a toast, not a dialog offering Hide.
-- [ ] SHELL-087 partial: delete can be confirmed when the preview failed; no Retry.
+- [x] SHELL-061 done: the filter popup stays open, shows the hidden count and two columns of sources.
+- [x] SHELL-062 done: the filter button is tinted with Verre scope too.
+- [x] SHELL-068 done: the status word shows on rows of 20rem or more without a context label.
+- [x] SHELL-073 done: Mark as viewed, Open folder and Continue in terminal, in the web order (fork, parent and export stay).
+- [x] SHELL-075 done: releases first, copies, opens the terminal (not run against a real agent).
+- [x] SHELL-077 done: disabled with the reason.
+- [x] SHELL-084 done: toasts offer Undo and Retry; the dialog closes at once.
+- [x] SHELL-085 done: a kept folder asks to hide it.
+- [x] SHELL-087 done: Loading until the preview arrives, Retry on failure.
 - [ ] SHELL-099 later (remote): web push.
 - [x] SHELL-114 done: the right drawer overlays a narrow window.
 - [x] SHELL-117 done: file links open the preview drawer.
@@ -270,9 +270,9 @@ Transport, auth and list loading run in-process or are ported in `verre-client`.
 - [x] STATE-058 done: the view shows why the open failed.
 - [x] STATE-062 done: two retries after a disconnected open.
 - [ ] STATE-083 partial: no error with Retry for a collapsed body.
-- [ ] STATE-138 partial: no way to acknowledge a failure from the UI.
+- [x] STATE-138 done: Mark as viewed.
 - [ ] STATE-150 later (hosts), through STATE-159.
-- [ ] STATE-170 partial: see SHELL-087.
-- [ ] STATE-172 partial: the terminal hand-off does not wait for the release.
+- [x] STATE-170 done: see SHELL-087.
+- [x] STATE-172 done: see SHELL-075.
 - [ ] STATE-178 later (voice).
 - [ ] STATE-181 later (updater), through STATE-183.

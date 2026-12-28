@@ -259,6 +259,53 @@ pub fn image_file_name(name: Option<&str>, extension: &str) -> String {
     }
 }
 
+/// The agent's own resume command for a session, ready to paste into a terminal.
+pub fn resume_command(parts: &[String], native_id: &str) -> Option<String> {
+    if parts.is_empty() || native_id.is_empty() {
+        return None;
+    }
+    let quote = |part: &str| {
+        let plain = !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
+        if plain {
+            return part.to_owned();
+        }
+        let mut quoted = String::from("\"");
+        for c in part.chars() {
+            if "\"\\$`".contains(c) {
+                quoted.push('\\');
+            }
+            quoted.push(c);
+        }
+        quoted.push('"');
+        quoted
+    };
+    Some(
+        parts
+            .iter()
+            .map(|part| quote(if part == "{id}" { native_id } else { part }))
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+#[cfg(test)]
+mod resume_tests {
+    #[test]
+    fn unsafe_ids_are_quoted() {
+        let parts = ["codex".to_owned(), "resume".to_owned(), "{id}".to_owned()];
+        let command = |id| super::resume_command(&parts, id);
+        assert_eq!(command("0199-ab").as_deref(), Some("codex resume 0199-ab"));
+        assert_eq!(
+            command("a b$c").as_deref(),
+            Some("codex resume \"a b\\$c\"")
+        );
+        assert_eq!(command(""), None);
+        assert_eq!(super::resume_command(&[], "x"), None);
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

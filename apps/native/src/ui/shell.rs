@@ -16,7 +16,7 @@ use verre_client::{
         clamp_sidebar_width, clamp_zoom,
     },
     sidebar::{is_quick_chat_folder, is_scratch_or_temp},
-    store::{RightDrawer, Route, SettingsSection, Status, ToastKind},
+    store::{RightDrawer, Route, SettingsSection, Status, ToastKind, Undo},
     thread_state,
 };
 
@@ -1051,6 +1051,7 @@ impl Shell {
             return None;
         }
         let undo_label = store.tr("common.undo");
+        let retry_label = store.tr("common.retry");
         let toasts: Vec<_> = store
             .toasts
             .iter()
@@ -1059,7 +1060,10 @@ impl Shell {
                     toast.id,
                     toast.kind,
                     toast.text.clone(),
-                    toast.undo.is_some(),
+                    toast.undo.as_ref().map(|undo| match undo {
+                        Undo::RetryArchive { .. } => retry_label,
+                        _ => undo_label,
+                    }),
                 )
             })
             .collect();
@@ -1086,12 +1090,12 @@ impl Shell {
                 .text_sm()
                 .child(widgets::icon(icon, 16., theme::color(cx, role)))
                 .child(div().flex_1().min_w_0().child(text))
-                .when(undo, |d| {
+                .when_some(undo, |d, label| {
                     d.child(
                         Button::new(("undo", id))
                             .ghost()
                             .xsmall()
-                            .label(undo_label)
+                            .label(label)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.act(cx, |store| store.undo(id))
                             })),

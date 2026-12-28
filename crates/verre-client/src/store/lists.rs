@@ -16,7 +16,7 @@ use verre_proto::{
     Project, ThreadSource, ThreadSummary,
 };
 
-use super::{Effect, Store, Timer};
+use super::{Effect, Store, Timer, ToastKind, Undo};
 use crate::{
     format::path_key,
     notify,
@@ -1073,6 +1073,43 @@ impl Store {
             .unwrap_or_default();
         map.insert(key.to_owned(), open.into());
         self.save_pref("sidebarGroupsOpen", Value::Object(map), false);
+    }
+
+    /// Archives a project's idle chats and says what happened, with Undo and Retry.
+    pub fn archive_project(&mut self, path: &str, ids: Option<Vec<String>>) {
+        let folder = path.to_owned();
+        self.archive_project_threads(path, ids, move |store, result| {
+            let result = match result {
+                Ok(result) => result,
+                Err(error) => return store.toast_error(error.message),
+            };
+            let failed: Vec<String> = result.failures.keys().cloned().collect();
+            if let Some(first) = result.failures.values().next() {
+                let count = failed.len().to_string();
+                let message = store.trv("sidebar.archiveFailed", &[("count", &count)]);
+                let text = format!("{message} {first}");
+                let retry = Undo::RetryArchive {
+                    path: folder,
+                    ids: failed,
+                };
+                store.toast_action(ToastKind::Error, text, retry);
+                if result.archived_count == 0 {
+                    return;
+                }
+            }
+            if result.archived_count == 0 {
+                let message = store.tr("sidebar.archiveProjectEmpty");
+                return store.toast_info(message);
+            }
+            let count = result.archived_count.to_string();
+            let message = store.trv("sidebar.archiveProjectDone", &[("count", &count)]);
+            if result.archived_thread_ids.is_empty() {
+                store.toast_success(message);
+            } else {
+                let undo = Undo::Archived(result.archived_thread_ids);
+                store.toast_action(ToastKind::Success, message, undo);
+            }
+        });
     }
 
     pub fn archive_project_threads(

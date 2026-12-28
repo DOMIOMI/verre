@@ -2,10 +2,16 @@
 
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
-use verre_client::store::{RightDrawer, Route};
+use tokio::sync::oneshot;
+use verre_client::{
+    format::resume_command,
+    store::{RightDrawer, Route},
+    thread_state::has_unseen_failure,
+};
+use verre_proto::rpc::OpenTarget;
 
 use super::{dialogs, export, widgets};
-use crate::model::Model;
+use crate::{model::Model, theme};
 
 // Dispatched by buttons; keys are matched against the saved shortcuts by the shell.
 gpui_kit::actions!(verre, [OpenPalette, NewThread]);
@@ -69,6 +75,46 @@ pub fn toggle_archive(model: &Entity<Model>, id: &str, cx: &mut App) {
     });
 }
 
+/// Hands the session to its agent's command line: Verre lets go of it first, so only one of them
+/// writes it, then a terminal opens in its folder with the command copied.
+fn continue_in_terminal(
+    model: Entity<Model>,
+    live: Option<String>,
+    command: String,
+    cwd: String,
+    cx: &mut App,
+) {
+    let (sender, receiver) = oneshot::channel();
+    match live {
+        Some(id) => model.update(cx, |model, cx| {
+            model.act(cx, |store| {
+                store.detach(&id, false, move |_, ok| {
+                    let _ = sender.send(ok);
+                })
+            })
+        }),
+        None => {
+            let _ = sender.send(true);
+        }
+    }
+    cx.spawn(async move |cx| {
+        if !receiver.await.unwrap_or(false) {
+            return;
+        }
+        cx.update(|cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(command));
+            model.update(cx, |model, cx| {
+                model.act(cx, |store| {
+                    store.open_external(&cwd, OpenTarget::Terminal, None, None);
+                    let message = store.tr("thread.resumeCopied");
+                    store.toast_info(message);
+                })
+            });
+        });
+    })
+    .detach();
+}
+
 /// The thread menu of the sidebar and the header.
 pub fn thread_menu(
     menu: PopupMenu,
@@ -99,6 +145,19 @@ pub fn thread_menu(
         .as_ref()
         .is_some_and(|a| !a.remote_client || a.manage_host);
     let tr = |key: &str| store.tr(key);
+    let local = store.host.is_none();
+    let (viewed, folder, terminal) = (
+        tr("thread.acknowledgeFailure"),
+        tr("open.folder"),
+        tr("thread.continueInTerminal"),
+    );
+    let unsupported = store.trv(
+        "thread.deleteUnsupported",
+        &[(
+            "agent",
+            agent.as_ref().map_or(thread.agent_id.as_str(), |a| &a.name),
+        )],
+    );
     let labels = [
         tr("thread.rename"),
         tr(if thread.pinned {
@@ -137,6 +196,18 @@ pub fn thread_menu(
         |label: &str, icon: &str| PopupMenuItem::new(label.to_owned()).icon(widgets::lucide(icon));
     let id = id.to_owned();
     let mut menu = menu.min_w(px(224.));
+    if let Some(failure) = thread
+        .unseen_failure_id
+        .clone()
+        .filter(|_| has_unseen_failure(&thread))
+    {
+        let (model, id) = (model.clone(), id.clone());
+        menu = menu.item(item(viewed, "eye").on_click(move |_, _, cx| {
+            model.update(cx, |model, cx| {
+                model.act(cx, |store| store.acknowledge_failure(&id, &failure))
+            });
+        }));
+    }
     {
         let (model, id) = (model.clone(), id.clone());
         menu = menu.item(
@@ -157,7 +228,7 @@ pub fn thread_menu(
             }),
         );
     }
-    {
+    if parent.is_none() && !thread.archived {
         let (model, id) = (model.clone(), id.clone());
         menu = menu.item(
             item(labels[2], if unread { "check" } else { "circle-dot" }).on_click(
@@ -190,36 +261,31 @@ pub fn thread_menu(
             .on_click(move |_, _, cx| toggle_archive(&model, &id, cx)),
         );
     }
-    if let Some(command) = agent
+    let resume = agent
         .as_ref()
-        .and_then(|a| a.capabilities.session_management.resume_command.clone())
-    {
-        let line = command
-            .iter()
-            .map(|part| part.replace("{id}", &thread.native_id))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let (model, cwd, live, id) = (model.clone(), thread.cwd.clone(), thread.live, id.clone());
-        menu = menu.item(
-            item(labels[4], "square-terminal").on_click(move |_, _, cx| {
-                let text = match &cwd {
-                    Some(cwd) => format!("cd \"{cwd}\" && {line}"),
-                    None => line.clone(),
-                };
-                if live {
-                    let (model_after, id) = (model.clone(), id.clone());
-                    let text = text.clone();
-                    model.update(cx, |model, cx| {
-                        model.act(cx, |store| {
-                            store.detach(&id, false, move |_, ok| {
-                                let _ = (ok, &model_after, &text);
-                            })
-                        })
-                    });
-                }
-                copy(&model, &text, cx);
-            }),
-        );
+        .filter(|_| thread.resumable)
+        .and_then(|a| a.capabilities.session_management.resume_command.as_deref())
+        .and_then(|parts| resume_command(parts, &thread.native_id));
+    let cwd = thread.cwd.clone().filter(|cwd| !cwd.trim().is_empty());
+    if let Some(cwd) = cwd.clone().filter(|_| local) {
+        let (model_a, path) = (model.clone(), cwd.clone());
+        menu = menu
+            .separator()
+            .item(item(folder, "folder-open").on_click(move |_, _, cx| {
+                model_a.update(cx, |model, cx| {
+                    model.act(cx, |store| {
+                        store.open_external(&path, OpenTarget::Folder, None, None)
+                    })
+                });
+            }));
+        if let Some(command) = resume.clone() {
+            let (model, id, live) = (model.clone(), id.clone(), thread.live);
+            menu = menu.item(item(terminal, "square-terminal").on_click(move |_, _, cx| {
+                let live = live.then(|| id.clone());
+                continue_in_terminal(model.clone(), live, command.clone(), cwd.clone(), cx)
+            }));
+        }
+        menu = menu.separator();
     }
     if agent.as_ref().is_some_and(|a| a.capabilities.fork.whole) && thread.resumable {
         let (model, id) = (model.clone(), id.clone());
@@ -233,18 +299,6 @@ pub fn thread_menu(
                     });
                 }),
         );
-    }
-    {
-        let (model, id) = (model.clone(), id.clone());
-        menu = menu.item(item(labels[6], "scroll-text").on_click(move |_, _, cx| {
-            let id = id.clone();
-            model.update(cx, |model, cx| {
-                model.act(cx, |store| {
-                    store.navigate(Route::Thread(id), false);
-                    store.open_drawer(RightDrawer::Raw);
-                })
-            });
-        }));
     }
     if let Some(parent) = parent {
         let model = model.clone();
@@ -272,9 +326,27 @@ pub fn thread_menu(
         menu =
             menu.item(item(labels[10], "copy").on_click(move |_, _, cx| copy(&model, &native, cx)));
     }
-    if let Some(cwd) = thread.cwd.clone() {
+    if let Some(command) = resume.filter(|_| !local) {
+        let model = model.clone();
+        menu = menu.item(
+            item(labels[4], "square-terminal").on_click(move |_, _, cx| copy(&model, &command, cx)),
+        );
+    }
+    if let Some(cwd) = cwd {
         let model = model.clone();
         menu = menu.item(item(labels[11], "copy").on_click(move |_, _, cx| copy(&model, &cwd, cx)));
+    }
+    {
+        let (model, id) = (model.clone(), id.clone());
+        menu = menu.item(item(labels[6], "scroll-text").on_click(move |_, _, cx| {
+            let id = id.clone();
+            model.update(cx, |model, cx| {
+                model.act(cx, |store| {
+                    store.navigate(Route::Thread(id), false);
+                    store.open_drawer(RightDrawer::Raw);
+                })
+            });
+        }));
     }
     if agent.as_ref().is_some_and(|a| a.capabilities.auto_deny)
         && (thread.live || thread.resumable)
@@ -298,7 +370,7 @@ pub fn thread_menu(
                 }),
         );
     }
-    if thread.live || thread.resumable {
+    if thread.live || (thread.resumable && !thread.archived) {
         let (model, id, live) = (model.clone(), id.clone(), thread.live);
         menu = menu.item(
             item(labels[13], if live { "unplug" } else { "plug" }).on_click(move |_, _, cx| {
@@ -315,16 +387,32 @@ pub fn thread_menu(
             }),
         );
     }
-    if manages
-        && agent
+    if manages {
+        let supported = agent
             .as_ref()
-            .is_some_and(|a| a.capabilities.session_management.delete)
-    {
-        let (model, id) = (model.clone(), id.clone());
-        menu = menu.item(
-            item(labels[14], "trash")
-                .on_click(move |_, window, cx| dialogs::delete(model.clone(), &id, window, cx)),
-        );
+            .is_some_and(|a| a.capabilities.session_management.delete);
+        menu = menu.separator();
+        menu = if supported {
+            let (model, id) = (model.clone(), id.clone());
+            menu.item(
+                item(labels[14], "trash")
+                    .on_click(move |_, window, cx| dialogs::delete(model.clone(), &id, window, cx)),
+            )
+        } else {
+            let label = labels[14].to_owned();
+            menu.item(
+                PopupMenuItem::element(move |_, cx| {
+                    div().flex().flex_col().child(label.clone()).child(
+                        div()
+                            .text_xs()
+                            .text_color(theme::color(cx, "mutedForeground"))
+                            .child(unsupported.clone()),
+                    )
+                })
+                .icon(widgets::lucide("trash"))
+                .disabled(true),
+            )
+        };
     }
     menu
 }

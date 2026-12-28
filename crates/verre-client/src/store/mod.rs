@@ -266,10 +266,13 @@ pub struct Toast {
 
 /// What a toast's button takes back.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Undo {
-    pub thread_id: String,
-    /// Archiving cleared this mark; undoing brings it back.
-    pub unread: bool,
+pub enum Undo {
+    /// Unarchives a thread; `unread` brings back the mark archiving cleared.
+    Archive { thread_id: String, unread: bool },
+    /// Unarchives what a project's archive took.
+    Archived(Vec<String>),
+    /// Archives again the threads of a project that could not be.
+    RetryArchive { path: String, ids: Vec<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1070,6 +1073,12 @@ impl Store {
 
     /// A success message offering to unarchive the thread.
     pub fn toast_undo(&mut self, text: impl Into<String>, thread_id: String, unread: bool) {
+        let undo = Undo::Archive { thread_id, unread };
+        self.toast_action(ToastKind::Success, text.into(), undo);
+    }
+
+    /// A message with a button.
+    pub fn toast_action(&mut self, kind: ToastKind, text: String, undo: Undo) {
         self.next_request += 1;
         let id = self.next_request;
         if self.toasts.len() >= 4 {
@@ -1077,9 +1086,9 @@ impl Store {
         }
         self.toasts.push(Toast {
             id,
-            kind: ToastKind::Success,
-            text: text.into(),
-            undo: Some(Undo { thread_id, unread }),
+            kind,
+            text,
+            undo: Some(undo),
         });
         self.schedule(5500, Timer::Toast(id));
         self.touch();
@@ -1095,16 +1104,26 @@ impl Store {
             return;
         };
         self.dismiss_toast(toast);
-        let id = undo.thread_id.clone();
-        self.update_thread(
-            &undo.thread_id,
-            json!({ "archived": false }),
-            move |store, ok| {
-                if ok && undo.unread {
-                    store.restore_unread(&id);
+        match undo {
+            Undo::Archive { thread_id, unread } => {
+                let id = thread_id.clone();
+                self.update_thread(
+                    &thread_id,
+                    json!({ "archived": false }),
+                    move |store, ok| {
+                        if ok && unread {
+                            store.restore_unread(&id);
+                        }
+                    },
+                );
+            }
+            Undo::Archived(ids) => self.set_threads_archived(ids, false, |store, failed, error| {
+                if let Some(error) = error.filter(|_| !failed.is_empty()) {
+                    store.toast_error(error);
                 }
-            },
-        );
+            }),
+            Undo::RetryArchive { path, ids } => self.archive_project(&path, Some(ids)),
+        }
     }
 
     pub fn dismiss_toast(&mut self, id: u64) {

@@ -487,9 +487,10 @@ impl ThreadView {
         let menu_id = self.thread_id.clone();
         let more = self.model.read(cx).store.tr("thread.more");
         right = right.child(
-            widgets::icon_button("thread-more", "ellipsis", more).dropdown_menu(
-                move |menu, _, cx| app_actions::thread_menu(menu, menu_model.clone(), &menu_id, cx),
-            ),
+            widgets::icon_button("thread-more", "ellipsis", more)
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+                    app_actions::thread_menu(menu, menu_model.clone(), &menu_id, cx)
+                }),
         );
 
         let model = self.model.read(cx);

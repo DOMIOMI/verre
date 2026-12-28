@@ -1,11 +1,12 @@
 //! Rename, delete, project and confirmation dialogs.
 
 use gpui_kit::component::{
-    WindowExt as _,
+    Disableable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     input::{Input, InputEvent, InputState},
 };
 use gpui_kit::*;
+use tokio::sync::oneshot;
 use verre_client::store::Route;
 use verre_proto::ThreadSummary;
 
@@ -194,78 +195,169 @@ pub fn rename(model: Entity<Model>, id: &str, window: &mut Window, cx: &mut App)
     });
 }
 
-/// Deleting through the agent; linked sessions it also removes are listed first.
+/// Asks before a session is deleted through its agent. Nothing can be confirmed until the list
+/// of linked sessions it takes along has arrived.
+struct DeleteDialog {
+    model: Entity<Model>,
+    thread: ThreadSummary,
+    /// Ids of the linked sessions deleted along with it.
+    children: Option<Vec<String>>,
+    error: Option<String>,
+    deleting: bool,
+}
+
+impl DeleteDialog {
+    fn preview(&mut self, cx: &mut Context<Self>) {
+        self.children = None;
+        self.error = None;
+        let id = self.thread.id.clone();
+        let receiver = self.model.update(cx, |model, cx| {
+            model.ask::<Vec<String>>(
+                cx,
+                "threads.deletePreview",
+                serde_json::json!({ "threadId": id }),
+            )
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(Ok(ids)) => this.children = Some(ids),
+                    Ok(Err(error)) => this.error = Some(error.message),
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ids) = self.children.clone() else {
+            return;
+        };
+        self.deleting = true;
+        let id = self.thread.id.clone();
+        let (sender, receiver) = oneshot::channel();
+        self.model.update(cx, |model, cx| {
+            model.act(cx, |store| {
+                store.delete_thread(&id, ids, move |store, ok| {
+                    if ok {
+                        let message = store.tr("thread.deleted");
+                        store.toast_success(message);
+                    }
+                    let _ = sender.send(ok);
+                })
+            })
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let ok = receiver.await.unwrap_or(false);
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.deleting = false;
+                if ok {
+                    window.close_dialog(cx);
+                } else {
+                    // What would be deleted may have changed.
+                    this.preview(cx);
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+}
+
+impl Render for DeleteDialog {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let store = &self.model.read(cx).store;
+        let agent = store
+            .agents
+            .iter()
+            .find(|a| a.id == self.thread.agent_id)
+            .map_or_else(|| self.thread.agent_id.clone(), |a| a.name.clone());
+        let body = store.trv("thread.deleteBody", &[("agent", &agent)]);
+        let cancel = store.tr("common.cancel");
+        let retry = store.tr("common.retry");
+        let action = store.tr(if self.children.is_some() {
+            "thread.deleteConfirm"
+        } else {
+            "common.loading"
+        });
+        let children = self.children.as_ref().filter(|c| !c.is_empty()).map(|c| {
+            let count = c.len().to_string();
+            store.trv("thread.deleteChildren", &[("count", &count)])
+        });
+        let muted = theme::color(cx, "mutedForeground");
+        let line = |text: String| div().child(text);
+        let buttons = div()
+            .flex()
+            .justify_end()
+            .gap(dp(8.))
+            .child(
+                Button::new("cancel-delete")
+                    .ghost()
+                    .label(cancel)
+                    .disabled(self.deleting)
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
+            )
+            .child(match self.error {
+                Some(_) => Button::new("retry-delete")
+                    .primary()
+                    .label(retry)
+                    .on_click(cx.listener(|this, _, _, cx| this.preview(cx))),
+                None => Button::new("confirm-delete")
+                    .danger()
+                    .label(action)
+                    .disabled(self.deleting || self.children.is_none())
+                    .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx))),
+            });
+        div()
+            .flex()
+            .flex_col()
+            .gap(dp(8.))
+            .text_sm()
+            .text_color(muted)
+            .child(line(format!("“{}”", self.thread.title)))
+            .child(line(body))
+            .children(children.map(line))
+            .children(self.error.clone().map(line))
+            .child(
+                buttons
+                    .mt(dp(8.))
+                    .text_color(theme::color(cx, "foreground")),
+            )
+    }
+}
+
 pub fn delete(model: Entity<Model>, id: &str, window: &mut Window, cx: &mut App) {
     let Some(thread) = summary(&model, id, cx) else {
         return;
     };
-    let id = id.to_owned();
-    let receiver = model.update(cx, |model, cx| {
-        model.ask::<verre_proto::rpc::ThreadsListResult>(
-            cx,
-            "threads.deletePreview",
-            serde_json::json!({ "threadId": id }),
-        )
+    let title = model.read(cx).store.tr("thread.deleteTitle");
+    let view = cx.new(|cx| {
+        let mut view = DeleteDialog {
+            model,
+            thread,
+            children: None,
+            error: None,
+            deleting: false,
+        };
+        view.preview(cx);
+        view
     });
-    let handle = window.window_handle();
-    cx.spawn(async move |cx| {
-        let children = receiver.await.ok().and_then(Result::ok).map(|r| r.threads);
-        let _ = handle.update(cx, |_, window, cx| {
-            show_delete(model, id, thread, children.unwrap_or_default(), window, cx)
-        });
-    })
-    .detach();
+    window.open_dialog(cx, move |dialog, _, cx| {
+        // It stays until the agent has answered.
+        let closable = !view.read(cx).deleting;
+        dialog
+            .title(title)
+            .w(px(448.))
+            .keyboard(closable)
+            .overlay_closable(closable)
+            .close_button(closable)
+            .child(view.clone())
+    });
 }
-
-fn show_delete(
-    model: Entity<Model>,
-    id: String,
-    thread: ThreadSummary,
-    children: Vec<ThreadSummary>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let store = &model.read(cx).store;
-    let agent = store
-        .agents
-        .iter()
-        .find(|a| a.id == thread.agent_id)
-        .map_or_else(|| thread.agent_id.clone(), |a| a.name.clone());
-    let title = store.tr("thread.delete").to_owned();
-    let mut description = store.trv(
-        "thread.deleteConfirm",
-        &[("title", &thread.title), ("agent", &agent)],
-    );
-    if !children.is_empty() {
-        description.push_str("\n\n");
-        description.push_str(&store.trv(
-            "thread.deleteChildren",
-            &[("n", &children.len().to_string())],
-        ));
-        for child in &children {
-            description.push_str("\n• ");
-            description.push_str(&child.title);
-        }
-    }
-    let (cancel, action) = (store.tr("common.cancel"), store.tr("thread.delete"));
-    let ids: Vec<String> = children.iter().map(|c| c.id.clone()).collect();
-    confirm(
-        title,
-        description,
-        cancel,
-        action,
-        true,
-        window,
-        cx,
-        move |_, cx| {
-            let (id, ids) = (id.clone(), ids.clone());
-            model.update(cx, |model, cx| {
-                model.act(cx, |store| store.delete_thread(&id, ids, |_, _| {}))
-            });
-        },
-    );
-}
-
 pub fn add_project(model: Entity<Model>, window: &mut Window, cx: &mut App) {
     if model.read(cx).store.host.is_some() {
         return;
@@ -321,53 +413,62 @@ pub fn archive_project(
         move |_, cx| {
             let path = path.clone();
             model.update(cx, |model, cx| {
-                model.act(cx, |store| {
-                    store.archive_project_threads(&path, None, |store, result| match result {
-                        Ok(result) => {
-                            let failed = result.failures.len();
-                            if let Some(first) = result.failures.values().next() {
-                                let message = store.trv(
-                                    "sidebar.archiveFailed",
-                                    &[("count", &failed.to_string())],
-                                );
-                                store.toast_error(format!("{message} {first}"));
-                            }
-                            if result.archived_count == 0 && failed == 0 {
-                                let message = store.tr("sidebar.archiveProjectEmpty");
-                                store.toast_info(message);
-                            } else if result.archived_count > 0 {
-                                let message = store.trv(
-                                    "sidebar.archiveProjectDone",
-                                    &[("count", &result.archived_count.to_string())],
-                                );
-                                store.toast_success(message);
-                            }
-                        }
-                        Err(error) => store.toast_error(error.message),
-                    })
-                })
+                model.act(cx, |store| store.archive_project(&path, None))
             });
         },
     );
 }
 
-pub fn remove_project(model: Entity<Model>, path: &str, name: &str, _: &mut Window, cx: &mut App) {
+pub fn remove_project(
+    model: Entity<Model>,
+    path: &str,
+    name: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let path = path.to_owned();
     let name = name.to_owned();
+    let (sender, receiver) = oneshot::channel();
+    let (target, shown) = (path.clone(), name.clone());
     model.update(cx, |model, cx| {
         model.act(cx, |store| {
-            store.remove_project(&path, move |store, removed| {
-                let message = if removed {
-                    store.trv("sidebar.removed", &[("name", &name)])
-                } else {
-                    store.tr("sidebar.removeKept").to_owned()
-                };
+            store.remove_project(&target, move |store, removed| {
                 if removed {
+                    let message = store.trv("sidebar.removed", &[("name", &shown)]);
                     store.toast_success(message);
-                } else {
-                    store.toast_info(message);
                 }
+                let _ = sender.send(removed);
             })
         })
     });
+    // Sessions still point at the folder, so it stays; hiding it is what is left.
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        if !matches!(receiver.await, Ok(false)) {
+            return;
+        }
+        let _ = handle.update(cx, |_, window, cx| {
+            let store = &model.read(cx).store;
+            let (title, description) = (name.clone(), store.tr("sidebar.removeKept").to_owned());
+            let (cancel, hide) = (store.tr("common.cancel"), store.tr("sidebar.hideProject"));
+            confirm(
+                title,
+                description,
+                cancel,
+                hide,
+                false,
+                window,
+                cx,
+                move |_, cx| {
+                    let path = path.clone();
+                    model.update(cx, |model, cx| {
+                        model.act(cx, |store| {
+                            store.update_project(&path, serde_json::json!({"hidden": true}))
+                        })
+                    });
+                },
+            );
+        });
+    })
+    .detach();
 }
