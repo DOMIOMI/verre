@@ -340,8 +340,22 @@ fn figure(chart: Rc<Chart>, id: SharedString, window: &mut Window, cx: &mut App)
     let (moved, pressed) = (pick.clone(), pick);
     let keys = state.clone();
     let focused = focus.clone();
+    // What a screen reader says for the selected point: its label, then each series.
+    let spoken = std::iter::once(chart.labels[selected].clone())
+        .chain(chart.series.iter().map(|series| {
+            let value = value_text(&chart, series.values[selected], &locale);
+            format!("{} {value}", series.name)
+        }))
+        .collect::<Vec<_>>()
+        .join(", ");
     let plot = div()
         .id(SharedString::from(format!("{id}:plot")))
+        .role(Role::Slider)
+        .aria_label(format!("{} · {}", chart.title, chart.axis))
+        .aria_value(spoken)
+        .aria_numeric_value(selected as f64)
+        .aria_min_numeric_value(0.)
+        .aria_max_numeric_value(last as f64)
         .track_focus(&focus)
         .w_full()
         .h(dp(geometry.height + PLOT_EXTRA))
