@@ -22,7 +22,7 @@ use super::timeline::TimelineView;
 use crate::{desktop, theme};
 
 /// How close to the top or bottom edge a drag starts scrolling.
-const EDGE: f32 = 28.;
+const EDGE: f32 = 20.;
 /// Pointer travel that turns a press into a drag.
 const SLOP: f32 = 3.;
 /// The scrollbar's strip, where a press selects nothing.
@@ -334,14 +334,14 @@ impl TimelineView {
                     .partial_cmp(&away(&b.bounds))
                     .unwrap_or(std::cmp::Ordering::Equal)
             })?;
-        let (text, len, kind) = match &run.text {
-            RunText::Markdown(state) => {
-                let source = state.read(cx).rendered_text().source().to_owned();
-                let len = source.len();
-                (source, len, Kind::Markdown)
-            }
-            RunText::Plain(layout) => (layout.text(), run.len, Kind::Plain),
+        // Borrowed where possible: this runs on every pointer move of a drag.
+        let rendered = match &run.text {
+            RunText::Markdown(state) => Some(state.read(cx).rendered_text()),
+            RunText::Plain(_) => None,
         };
+        let len = rendered
+            .as_ref()
+            .map_or(run.len, |text| text.source().len());
         let bounds = run.bounds;
         let offset = if at.y < bounds.top() {
             0
@@ -359,10 +359,15 @@ impl TimelineView {
             }
         }
         .min(len);
-        let range = match unit {
-            Unit::Char => offset..offset,
-            Unit::Word => word_at(&text, offset),
-            Unit::Paragraph => paragraph_at(kind, &text, offset),
+        let range = match (unit, &rendered, &run.text) {
+            (Unit::Char, ..) => offset..offset,
+            (Unit::Word, Some(text), _) => word_at(text.source(), offset),
+            (Unit::Word, None, RunText::Plain(layout)) => word_at(&layout.text(), offset),
+            (Unit::Paragraph, Some(text), _) => paragraph_at(Kind::Markdown, text.source(), offset),
+            (Unit::Paragraph, None, RunText::Plain(layout)) => {
+                paragraph_at(Kind::Plain, &layout.text(), offset)
+            }
+            (_, None, RunText::Markdown(_)) => offset..offset,
         };
         let caret = |offset: usize| Caret {
             key: run.key.clone(),
@@ -485,10 +490,13 @@ impl TimelineView {
         self.drag_to(cx);
     }
 
-    fn select_release(&mut self, cx: &mut Context<Self>) {
-        if self.selecting.drag.take().is_some() {
-            cx.notify();
-        }
+    /// Ends the drag; true when it selected something, so the release is not also a click.
+    fn select_release(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(drag) = self.selecting.drag.take() else {
+            return false;
+        };
+        cx.notify();
+        drag.moved && self.selected(cx).is_some()
     }
 
     /// Watches the pointer outside the timeline too while a drag is on.
@@ -503,9 +511,15 @@ impl TimelineView {
                         let _ = moved.update(cx, |this, cx| this.select_move(event, cx));
                     }
                 });
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                    if phase.bubble() && event.button == MouseButton::Left {
-                        let _ = view.update(cx, |this, cx| this.select_release(cx));
+                // Painted after the rows, so it runs before their links see the release.
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase.bubble()
+                        && event.button == MouseButton::Left
+                        && view
+                            .update(cx, |this, cx| this.select_release(cx))
+                            .unwrap_or(false)
+                    {
+                        window.prevent_default();
                     }
                 });
             },

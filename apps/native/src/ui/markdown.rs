@@ -368,7 +368,12 @@ pub fn view(parsed: &Parsed, links: &Links, cx: &App) -> TextView {
         // Nothing a document names is ever fetched.
         .image_source(|_| ImageSource::Resource(Resource::Embedded(SharedString::default())))
         .style(style)
-        .on_link_click(move |url, event, _, cx| clicks.click(url, event, cx))
+        .on_link_click(move |url, event, window, cx| {
+            // The release of a drag that selected text is not a click.
+            if !window.default_prevented() {
+                clicks.click(url, event, cx)
+            }
+        })
         .table_actions(move |data, window, cx| {
             super::table_copy::menu(data, &table_owner, window, cx)
         })
