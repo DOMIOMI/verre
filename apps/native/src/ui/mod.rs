@@ -91,10 +91,7 @@ pub fn open_main_window(
     let quitting = model.clone();
     cx.on_app_quit(move |cx| {
         quitting.update(cx, |model, cx| {
-            model.act(cx, |store| {
-                store.flush();
-                store.flush_prefs();
-            });
+            model.act(cx, |store| store.flush_for_exit());
             model.backend.shutdown();
         });
         async {}

@@ -182,7 +182,11 @@ impl Server {
             .with_state(self.state);
         *state.lan_router.lock().unwrap() =
             Some(app.clone().layer(axum::Extension(lan::LanListener)));
-        let history = tokio::spawn(core.clone().history_worker());
+        let mut stopping = self.stop.subscribe();
+        let history = tokio::spawn(core.clone().history_worker(async move {
+            // The sender goes away with a server that failed, which stops it too.
+            let _ = stopping.wait_for(|stopping| *stopping).await;
+        }));
         let sessions = tokio::spawn(core.clone().session_worker());
         let rate_limits = tokio::spawn(core.clone().rate_limits_worker());
         let push = tokio::spawn(core.clone().push_worker());
@@ -204,7 +208,6 @@ impl Server {
         let _ = remote.await;
         state.lan_router.lock().unwrap().take();
         state.auth.stop().await;
-        history.abort();
         sessions.abort();
         rate_limits.abort();
         push.abort();

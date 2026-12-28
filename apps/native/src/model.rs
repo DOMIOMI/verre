@@ -74,12 +74,6 @@ fn system_locales() -> Vec<String> {
 
 impl Model {
     pub fn new(backend: Arc<Backend>, visible: bool, cx: &mut Context<Self>) -> Self {
-        // Drafts and preferences still waiting for their debounce are written before exit.
-        cx.on_app_quit(|this, cx| {
-            this.act(cx, |store| store.flush());
-            async {}
-        })
-        .detach();
         let store = Store::new(Init {
             host: None,
             recovery: backend.recovery_snapshot(),

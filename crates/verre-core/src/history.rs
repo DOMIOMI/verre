@@ -303,10 +303,16 @@ fn refresh_watches(
 }
 
 impl Core {
-    pub(crate) async fn history_worker(self: Arc<Self>) {
+    /// Returns once stop has, after whatever its tasks were in the middle of. A task left behind
+    /// would be polled while the runtime closes, where Tokio's timers panic.
+    pub(crate) async fn history_worker(
+        self: Arc<Self>,
+        stop: impl std::future::Future<Output = ()>,
+    ) {
         let mut workers = JoinSet::new();
         workers.spawn(self.clone().live_index_worker());
         let mut changed = self.registry_changed.subscribe();
+        let mut stop = std::pin::pin!(stop);
         loop {
             let registry = self.registry();
             let mut jobs = JoinSet::new();
@@ -315,18 +321,23 @@ impl Core {
                 let registry = registry.clone();
                 jobs.spawn(async move { core.watch_agent(&registry, agent).await });
             }
-            loop {
+            let stopped = loop {
                 tokio::select! {
-                    _ = changed.changed() => break,
+                    _ = &mut stop => break true,
+                    _ = changed.changed() => break false,
                     Some(job) = jobs.join_next(), if !jobs.is_empty() => {
                         if let Err(error) = job {
                             self.home.log(&format!("History worker stopped: {error}"));
                         }
                     }
                 }
-            }
+            };
             jobs.shutdown().await;
+            if stopped {
+                break;
+            }
         }
+        workers.shutdown().await;
     }
 
     async fn watch_agent(&self, registry: &Registry, agent: Arc<dyn Agent>) {
@@ -1465,7 +1476,7 @@ mod tests {
         let registry = Registry::new([absent.clone() as Arc<dyn Agent>]).unwrap();
         let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
         let core = Core::new(home, registry);
-        tokio::spawn(core.clone().history_worker());
+        tokio::spawn(core.clone().history_worker(std::future::pending()));
         time::sleep(Duration::from_secs(3600)).await;
         assert_eq!(absent.looked(), 1, "looked at once");
 
@@ -3047,6 +3058,9 @@ mod tests {
         reads: std::sync::atomic::AtomicUsize,
         absent: bool,
         looked: std::sync::atomic::AtomicUsize,
+        /// Holds up each round of the history loop without yielding.
+        stalls: bool,
+        stalled: std::sync::atomic::AtomicUsize,
     }
 
     impl CountingAgent {
@@ -3058,6 +3072,8 @@ mod tests {
                 reads: Default::default(),
                 absent: false,
                 looked: Default::default(),
+                stalls: false,
+                stalled: Default::default(),
             })
         }
 
@@ -3124,6 +3140,11 @@ mod tests {
 
         fn runtime_running(&self) -> bool {
             self.looked.fetch_add(1, Ordering::SeqCst);
+            if self.stalls {
+                self.stalled.fetch_add(1, Ordering::SeqCst);
+                tokio::task::block_in_place(|| std::thread::sleep(Duration::from_millis(500)));
+                self.stalled.fetch_sub(1, Ordering::SeqCst);
+            }
             false
         }
 
@@ -3159,6 +3180,29 @@ mod tests {
         }
 
         async fn shutdown(&self) {}
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stopped_server_leaves_no_history_work_running() {
+        let root = tempfile::tempdir().unwrap();
+        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        // A search index that cannot open leaves every session to be indexed again.
+        fs::create_dir(home.root().join("index.db")).unwrap();
+        let mut agent = CountingAgent::new("kiro", Vec::new());
+        Arc::get_mut(&mut agent).unwrap().stalls = true;
+        let registry = Registry::new([agent.clone() as Arc<dyn Agent>]).unwrap();
+        let core = Core::new(home, registry);
+        let server = crate::server::Server::bind(core, Some(0)).await.unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let serving = tokio::spawn(server.serve(async {
+            let _ = stopped.await;
+        }));
+        while agent.stalled.load(Ordering::SeqCst) == 0 {
+            time::sleep(Duration::from_millis(10)).await;
+        }
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+        assert_eq!(agent.stalled.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]
@@ -3332,7 +3376,7 @@ mod tests {
         .watch_history("antigravity", vec![store]);
         let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
         let core = Core::new(home, registry);
-        tokio::spawn(core.clone().history_worker());
+        tokio::spawn(core.clone().history_worker(std::future::pending()));
 
         time::sleep(Duration::from_secs(2 * 3600)).await;
         assert_eq!(disk.listed(), 0, "read from disk");

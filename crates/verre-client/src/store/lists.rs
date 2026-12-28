@@ -250,6 +250,13 @@ impl Store {
         self.filters = Filters::parse(self.prefs.get("filters"));
     }
 
+    /// [`Store::flush`] before quitting, when no answer to an earlier write will arrive to send
+    /// what changed since.
+    pub fn flush_for_exit(&mut self) {
+        self.lists.prefs_sending = false;
+        self.flush();
+    }
+
     pub fn flush_prefs(&mut self) {
         self.timers.retain(|(_, timer)| *timer != Timer::Prefs);
         if !self.lists.prefs_loaded

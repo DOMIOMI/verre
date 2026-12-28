@@ -15,6 +15,7 @@ use anyhow::{Context as _, anyhow};
 use serde_json::{Value, json};
 use tokio::{
     sync::{Notify, mpsc, oneshot},
+    task::JoinSet,
     time::{Instant, sleep_until},
 };
 use verre_agent_api::AgentError;
@@ -44,6 +45,10 @@ const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(8);
 const STABLE_CONNECTION: Duration = Duration::from_secs(15);
 /// Heartbeats count down from here, out of the way of the store's request ids.
 const HEARTBEAT_IDS: u64 = u64::MAX;
+/// How long a connection being let go, or a quitting app, waits for requests to be taken.
+const SETTLE_TIMEOUT: Duration = Duration::from_millis(1500);
+/// Longer than the server gives its agents to shut down.
+const STOP_TIMEOUT: Duration = Duration::from_secs(8);
 const IMAGE_LIMIT: u64 = 20 * 1024 * 1024;
 
 /// What arrives on the UI thread.
@@ -78,7 +83,10 @@ pub struct Backend {
     shown: Mutex<Option<String>>,
     /// Asks connections waiting to retry to do it now.
     wake: Arc<Notify>,
-    recovery: mpsc::UnboundedSender<Value>,
+    /// Gone once the app is quitting, which ends the writer.
+    recovery: Mutex<Option<mpsc::UnboundedSender<Value>>>,
+    /// The tasks holding what the window still has to hand over: connections and the writer.
+    carrying: Mutex<JoinSet<()>>,
     /// The newest drafts, which may still be on their way to the file.
     drafts: Mutex<Option<Value>>,
     shutdown: Mutex<Option<(oneshot::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
@@ -114,7 +122,8 @@ impl Backend {
         let (incoming, receiver) = mpsc::unbounded_channel();
         let (recovery, mut writes) = mpsc::unbounded_channel::<Value>();
         let writer = core.clone();
-        runtime.spawn(async move {
+        let mut carrying = JoinSet::new();
+        let write = async move {
             // One writer, so a later snapshot never lands before an earlier one.
             while let Some(mut value) = writes.recv().await {
                 while let Ok(newer) = writes.try_recv() {
@@ -129,7 +138,8 @@ impl Backend {
                     eprintln!("Could not store drafts: {error}");
                 }
             }
-        });
+        };
+        carrying.spawn_on(write, runtime.handle());
         let backend = Self {
             core,
             local,
@@ -140,7 +150,8 @@ impl Backend {
             links: Mutex::default(),
             shown: Mutex::default(),
             wake: Arc::default(),
-            recovery,
+            recovery: Mutex::new(Some(recovery)),
+            carrying: Mutex::new(carrying),
             drafts: Mutex::default(),
             shutdown: Mutex::new(Some((stop, done))),
         };
@@ -162,7 +173,8 @@ impl Backend {
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.links.lock().unwrap().clear();
         *self.shown.lock().unwrap() = host.clone();
-        let device = connect_local(&self.runtime, &self.local, self.feed());
+        let (device, forward) = connect_local(&self.runtime, &self.local, self.feed());
+        self.carry(forward);
         self.links.lock().unwrap().insert(Conn::Device, device);
         if let Some(host) = host {
             self.connect_host(Conn::Host, host, MAX_BACKOFF);
@@ -190,6 +202,13 @@ impl Backend {
         }
     }
 
+    fn carry(&self, task: impl Future<Output = ()> + Send + 'static) {
+        self.carrying
+            .lock()
+            .unwrap()
+            .spawn_on(task, self.runtime.handle());
+    }
+
     fn connect_host(&self, conn: Conn, id: String, max_backoff: Duration) {
         let (requests, outgoing) = mpsc::unbounded_channel();
         let link = HostLink {
@@ -201,7 +220,7 @@ impl Backend {
             queue: Vec::new(),
             wake: self.wake.clone(),
         };
-        self.runtime.spawn(link.run(max_backoff));
+        self.carry(link.run(max_backoff));
         self.links.lock().unwrap().insert(conn, requests);
     }
 
@@ -218,7 +237,9 @@ impl Backend {
 
     pub fn write_recovery(&self, value: Value) {
         *self.drafts.lock().unwrap() = Some(value.clone());
-        let _ = self.recovery.send(value);
+        if let Some(writer) = self.recovery.lock().unwrap().as_ref() {
+            let _ = writer.send(value);
+        }
     }
 
     pub fn upload(&self, attachment: u64, source: AttachmentSource) {
@@ -288,13 +309,27 @@ impl Backend {
         });
     }
 
-    /// Stops agents and the server, waiting at most a few seconds.
+    /// Hands over what the window still had to write, then stops agents and the server, waiting at
+    /// most a few seconds for each.
     pub fn shutdown(&self) {
         let Some((stop, done)) = self.shutdown.lock().unwrap().take() else {
             return;
         };
+        // Letting go of the senders ends each task once it has passed on what was queued.
+        self.links.lock().unwrap().clear();
+        self.recovery.lock().unwrap().take();
+        let mut carrying = std::mem::take(&mut *self.carrying.lock().unwrap());
+        self.runtime.block_on(async {
+            let handed_over = async { while carrying.join_next().await.is_some() {} };
+            if tokio::time::timeout(SETTLE_TIMEOUT * 2, handed_over)
+                .await
+                .is_err()
+            {
+                eprintln!("Quit before everything was written");
+            }
+        });
         let _ = stop.send(());
-        let _ = done.recv_timeout(Duration::from_secs(3));
+        let _ = done.recv_timeout(STOP_TIMEOUT);
     }
 }
 
@@ -314,11 +349,14 @@ fn connect_local(
     runtime: &tokio::runtime::Runtime,
     local: &LocalServer,
     feed: Feed,
-) -> mpsc::UnboundedSender<Request> {
+) -> (
+    mpsc::UnboundedSender<Request>,
+    impl Future<Output = ()> + Send + 'static,
+) {
     let (requests, mut outgoing) = mpsc::unbounded_channel::<Request>();
     let _context = runtime.enter();
     let mut connection = local.connect();
-    runtime.spawn(async move {
+    let forward = async move {
         let info = match hello(&mut connection).await {
             Ok(info) => info,
             Err(error) => {
@@ -336,7 +374,9 @@ fn connect_local(
         loop {
             tokio::select! {
                 request = outgoing.recv() => {
-                    let Some(request) = request else { return };
+                    let Some(request) = request else {
+                        return settle(&mut connection, HEARTBEAT_IDS).await;
+                    };
                     if connection.requests.send(wire(request)).await.is_err() {
                         break;
                     }
@@ -357,8 +397,29 @@ fn connect_local(
             Conn::Device,
             Frame::Closed { lost: vec![] },
         ));
-    });
-    requests
+    };
+    (requests, forward)
+}
+
+/// Waits until the core has taken everything sent on `connection`, such as the last preferences:
+/// it answers a ping only after it has handled the writes before it.
+async fn settle(connection: &mut LocalConnection, id: u64) {
+    let ping = RpcRequest {
+        id,
+        method: "app.ping".into(),
+        params: json!({}),
+    };
+    let answered = async {
+        if connection.requests.send(ping).await.is_err() {
+            return;
+        }
+        while let Some(frame) = connection.frames.recv().await {
+            if matches!(&frame, LocalFrame::Response(response) if response.id == id) {
+                return;
+            }
+        }
+    };
+    let _ = tokio::time::timeout(SETTLE_TIMEOUT, answered).await;
 }
 
 fn wire(request: Request) -> RpcRequest {
@@ -486,7 +547,10 @@ impl HostLink {
         loop {
             tokio::select! {
                 request = self.outgoing.recv() => {
-                    let request = request?;
+                    let Some(request) = request else {
+                        settle(&mut connection, beats).await;
+                        return None;
+                    };
                     unanswered.insert(request.id);
                     if connection.requests.send(wire(request)).await.is_err() {
                         break;
