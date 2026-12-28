@@ -67,7 +67,7 @@ $isolated = @{
     TMP               = Join-Path $user 'Temp'
 }
 $disabled = 'codex', 'deepseek', 'antigravity', 'devin', 'kiro', 'gemini', 'opencode', 'cursor', 'copilot', 'goose',
-    'cline', 'kimi', 'qwen-code', 'droid', 'amp', 'auggie', 'vibe', 'kilo', 'grok'
+    'cline', 'kimi', 'qwen-code', 'droid', 'amp', 'auggie', 'vibe', 'kilo', 'grok', 'codebuddy', 'pi', 'trae', 'rovo'
 
 function Initialize-History {
     $script:history = Join-Path $Work 'history.json'
@@ -215,7 +215,7 @@ function Initialize-Build($Build) {
     Remove-Item $paths.Run, $paths.Seed -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force $paths.Run, $paths.Seed | Out-Null
     $agents = @{}
-    foreach ($id in $disabled) { $agents[$id] = @{ enabled = $false } }
+    foreach ($id in $disabled) { $agents[$id] = @{ enabled = $false; binaryPath = Join-Path $Work "no-binary\$id.exe" } }
     # Claude Code stays enabled so its history is listed, with a binary that does not exist: Verre
     # also searches the PATH saved in the registry, which the narrowed PATH does not cover.
     $agents['claude'] = @{ enabled = $true; binaryPath = Join-Path $Work 'no-binary\claude.exe' }
