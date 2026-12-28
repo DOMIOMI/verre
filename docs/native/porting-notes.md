@@ -53,13 +53,23 @@ Disk is tight: keep the variable above set in every cargo command, and do not bu
 add new target directories without need. Do not touch `prototypes/**/target`.
 
 **Privacy: tests must never see the user's real sessions.** `VERRE_HOME` alone is not enough:
-agent histories are read from the user's home. In the same command that starts the app, also point
-the home at an empty temporary folder:
+agent histories are read from the user's home, and Codex finds its home on Windows without
+`USERPROFILE`. In the same command that starts the app, point every agent home at an empty
+temporary folder, and disable every built-in agent in `$VERRE_HOME\config.json` (the file is
+`config.json`; a `settings.json` is silently ignored) before the first launch:
+
+```json
+{ "agents": { "codex": { "enabled": false }, "claude": { "enabled": false }, "...": "every preset" },
+  "customAcpAgents": [{ "id": "fake", "name": "Fake", "command": "<node.exe>",
+    "args": ["<repo>/crates/verre-core/tests/fixtures/render_acp.mjs", "<temp work dir>"] }] }
+```
 
 ```powershell
 $t="$env:TEMP\verre-test"; New-Item -ItemType Directory -Force "$t\verre","$t\user\AppData\Roaming","$t\user\AppData\Local" | Out-Null
 $env:VERRE_HOME="$t\verre"; $env:USERPROFILE="$t\user"; $env:HOME="$t\user"
 $env:APPDATA="$t\user\AppData\Roaming"; $env:LOCALAPPDATA="$t\user\AppData\Local"
+$env:CODEX_HOME="$t\user\.codex"; $env:CLAUDE_CONFIG_DIR="$t\user\.claude"; $env:DSH_HOME="$t\user\.dsh"
+$env:PATH="C:\Windows\System32;C:\Windows"   # no agent binary is found
 ```
 
 (Set these only for the app process; cargo needs the real profile.) Test with fake ACP agents

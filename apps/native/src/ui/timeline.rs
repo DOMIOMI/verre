@@ -34,6 +34,7 @@ use super::{
     rows,
     timeline_find::Matches,
     timeline_quote::Quoting,
+    timeline_scroll::{PREFETCH_ROWS, Scroll, Touched},
     timeline_turns::Turns,
     widgets,
 };
@@ -41,9 +42,6 @@ use crate::{
     model::{Model, now_ms},
     theme,
 };
-
-/// Rows from the top at which older history is read.
-const PREFETCH_ROWS: usize = 6;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Entry {
@@ -103,7 +101,7 @@ pub struct TimelineView {
     scroll_signal: u64,
     working_since: HashMap<String, i64>,
     near_top: Rc<Cell<bool>>,
-    prefilled: u8,
+    pub(super) scroll: Scroll,
     /// Whether the rows are a window over older history, where the end is not the latest.
     detached: bool,
     edits: Edits,
@@ -145,15 +143,21 @@ impl TimelineView {
             let entity = cx.weak_entity();
             list.set_scroll_handler(move |event, _, cx| {
                 let close = event.visible_range.start < PREFETCH_ROWS;
-                if close && !near_top.replace(true) {
-                    let entity = entity.clone();
-                    cx.defer(move |cx| {
-                        let _ = entity.update(cx, |this, cx| this.load_older(cx));
-                    });
-                } else if !close {
+                let older = close && !near_top.replace(true);
+                if !close {
                     near_top.set(false);
                 }
-                let _ = entity.update(cx, |_, cx| cx.notify());
+                // The list is still borrowed here.
+                let entity = entity.clone();
+                cx.defer(move |cx| {
+                    cx.set_global(Touched(Some(entity.clone())));
+                    let _ = entity.update(cx, |this, cx| {
+                        if older {
+                            this.near_top_reached(cx);
+                        }
+                        this.after_scroll(cx);
+                    });
+                });
             });
         }
         let clock = cx.spawn(async move |this, cx| {
@@ -182,7 +186,7 @@ impl TimelineView {
             scroll_signal: 0,
             working_since: HashMap::new(),
             near_top,
-            prefilled: 0,
+            scroll: Scroll::new(cx),
             detached: false,
             edits: Edits::default(),
             newer_failed: Rc::default(),
@@ -206,11 +210,16 @@ impl TimelineView {
         model.store.open.get(&self.thread_id)
     }
 
-    pub fn load_older(&mut self, cx: &mut Context<Self>) {
-        let id = self.thread_id.clone();
-        self.model.update(cx, |model, cx| {
-            model.act(cx, |store| store.load_older(&id, || true, false, |_, _| {}))
-        });
+    pub(super) fn rows(&self) -> usize {
+        self.keys.len()
+    }
+
+    pub(super) fn key(&self, row: usize) -> Option<&str> {
+        self.keys.get(row).map(String::as_str)
+    }
+
+    pub(super) fn detached(&self) -> bool {
+        self.detached
     }
 
     fn refresh_edits(&mut self, cx: &App) {
@@ -355,7 +364,10 @@ impl TimelineView {
             cx.notify();
             return;
         };
+        let anchor = self.anchor();
+        let had_older = self.scroll.has_older;
         let (items, has_more) = thread.timeline();
+        let loading_older = thread.loading_older;
         let status = model
             .store
             .threads
@@ -406,12 +418,8 @@ impl TimelineView {
         self.list.splice(prefix..old, keys.len() - suffix - prefix);
         let jump = thread.scroll_signal != self.scroll_signal;
         self.scroll_signal = thread.scroll_signal;
-        // A short latest page is filled up before anyone scrolls, a few pages at most.
-        let prefill = has_more
-            && thread.history.is_none()
-            && !thread.loading_older
-            && keys.len() < 12
-            && self.prefilled < 3;
+        self.scroll.has_older = has_more;
+        self.scroll.loading_older = loading_older;
         self.keys = keys;
         self.entries = entries;
         self.timeline = built;
@@ -427,16 +435,11 @@ impl TimelineView {
             }
         }
         if jump {
-            self.list.set_follow_mode(FollowMode::Tail);
-            self.list.scroll_to_end();
+            self.follow();
+        } else if let Some(anchor) = anchor {
+            self.reanchor(anchor, had_older, cx);
         }
-        if prefill {
-            self.prefilled += 1;
-            let view = cx.weak_entity();
-            cx.defer(move |cx| {
-                let _ = view.update(cx, |this, cx| this.load_older(cx));
-            });
-        }
+        self.restore(cx);
         if !has_more {
             self.near_top.set(false);
         }
@@ -510,6 +513,7 @@ impl TimelineView {
         let Some(entry) = self.entries.get(row).cloned() else {
             return div().into_any_element();
         };
+        let older = (row == 0).then(|| self.older_button(cx)).flatten();
         let element = match entry {
             Entry::Segment(at) => self.segment(row, at, window, cx),
             Entry::Outgoing => self.outgoing_row(cx),
@@ -517,8 +521,19 @@ impl TimelineView {
             Entry::Newer => self.newer_row(cx),
         };
         let last = row + 1 == self.entries.len();
+        let element = match older {
+            Some(older) => div()
+                .flex()
+                .flex_col()
+                .child(older)
+                .child(element)
+                .into_any_element(),
+            None => element,
+        };
         rows::column(self.model.read(cx), element)
-            .when(row == 0, |d| d.pt(dp(12.)))
+            .when(row == 0, |d| {
+                d.pt(dp(if self.scroll.has_older { 16. } else { 12. }))
+            })
             .when(last, |d| d.pb(dp(24.)))
             .into_any_element()
     }
@@ -1707,16 +1722,18 @@ impl Render for TimelineView {
         let rail = self.turn_rail(window, cx);
         let quote_bar = self.quote_bar(window, cx);
         let watch = self.watch_layout(cx);
-        let following = self.list.is_following_tail();
+        self.scroll.zoom = window.rem_size() / px(16.);
+        let away = !self.at_bottom();
         let empty = self.empty_state(cx);
         let latest = self.model.read(cx).store.tr("thread.jumpLatest");
-        let loading_older = self
-            .thread(self.model.read(cx))
-            .is_some_and(|t| t.loading_older);
         div()
             .relative()
             .size_full()
+            .track_focus(&self.scroll.focus)
+            .on_key_down(cx.listener(Self::scroll_key_down))
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                let view = cx.weak_entity();
+                cx.set_global(Touched(Some(view)));
                 this.press_outside_bar(event.position, cx)
             }))
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -1725,7 +1742,9 @@ impl Render for TimelineView {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, window, cx| {
-                    this.selection_released(event.position, window, cx)
+                    this.selection_released(event.position, window, cx);
+                    // The end of a scrollbar drag.
+                    this.after_scroll(cx);
                 }),
             )
             .on_mouse_up_out(
@@ -1750,48 +1769,32 @@ impl Render for TimelineView {
                     .justify_end()
                     .child(bar.clone())
             }))
-            .when(loading_older, |d| {
+            .when((away || self.detached) && !self.entries.is_empty(), |d| {
                 d.child(
                     div()
                         .absolute()
-                        .top(dp(8.))
+                        .bottom(dp(12.))
                         .left_0()
                         .right_0()
                         .flex()
                         .justify_center()
-                        .child(Spinner::new().small()),
+                        .child(
+                            Button::new("jump-latest")
+                                .outline()
+                                .small()
+                                .rounded(gpui_kit::component::button::ButtonRounded::Large)
+                                .icon(widgets::lucide("arrow-down"))
+                                .label(latest)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let id = this.thread_id.clone();
+                                    this.model.update(cx, |model, cx| {
+                                        model.act(cx, |store| store.follow_latest(&id))
+                                    });
+                                    this.follow();
+                                    cx.notify();
+                                })),
+                        ),
                 )
             })
-            .when(
-                (!following || self.detached) && !self.entries.is_empty(),
-                |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .bottom(dp(12.))
-                            .left_0()
-                            .right_0()
-                            .flex()
-                            .justify_center()
-                            .child(
-                                Button::new("jump-latest")
-                                    .outline()
-                                    .small()
-                                    .rounded(gpui_kit::component::button::ButtonRounded::Large)
-                                    .icon(widgets::lucide("arrow-down"))
-                                    .label(latest)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let id = this.thread_id.clone();
-                                        this.model.update(cx, |model, cx| {
-                                            model.act(cx, |store| store.follow_latest(&id))
-                                        });
-                                        this.list.set_follow_mode(FollowMode::Tail);
-                                        this.list.scroll_to_end();
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                },
-            )
     }
 }

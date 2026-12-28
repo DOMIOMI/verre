@@ -28,16 +28,16 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] RENDER-046 partial: calls after the last turn end of an unobserved thread never show as running.
 - [ ] RENDER-051 partial: the outgoing message shows icons instead of image previews.
 - [x] RENDER-052 done: see INPUT-074.
-- [ ] RENDER-054 partial: follow mode is GPUI's list; the web's 48px threshold is not reproduced.
-- [ ] RENDER-059 missing: PageUp/Down, Home, End, arrows and Space do not scroll the conversation.
-- [ ] RENDER-060 missing: scroll keys for the focused or last-touched timeline.
-- [ ] RENDER-061 missing: tabbing through the timeline does not release follow.
+- [x] RENDER-054 done: any upward scroll releases; scrolling down to within 48px of the end follows again, and the jump button hides inside that band.
+- [x] RENDER-059 done: PageUp/Down, Home, End, arrows, Space/Shift+Space, Ctrl+Home/End and Meta+arrows (`timeline_scroll::step`).
+- [x] RENDER-060 done: keys go to the timeline holding the focus, else (nothing focused) to the last pressed or wheeled one.
+- [x] RENDER-061 done differently: GPUI never scrolls the list to a focused control, so tabbing cannot move or fight the reading position and follow is left alone.
 - [ ] RENDER-063 missing: middle-click autoscroll.
-- [ ] RENDER-069 missing: reading position is not remembered per thread.
-- [ ] RENDER-070 missing: returning to a deep position does not reload it.
-- [ ] RENDER-073 missing: no "Load older messages" button.
-- [ ] RENDER-075 partial: a failed older page has no button to retry.
-- [ ] RENDER-078 partial: short pages are prefilled by row count, not by two viewports.
+- [x] RENDER-069 done: follow flag, top item and offset kept in memory per thread.
+- [x] RENDER-070 done: up to 3 older pages are read for the remembered item, then the remembered row is used.
+- [x] RENDER-073 done: button above the first row with its loading state.
+- [x] RENDER-075 done: a failed or empty page stops auto-loading; the button retries.
+- [x] RENDER-078 done: short latest pages are filled (3 pages at most) without leaving follow; rows above the view are estimated, as the list does not measure them.
 - [ ] RENDER-102 partial: a match opens its group; long user text is judged by length, not height.
 - [x] RENDER-098 done: a failed find says so (771cb15).
 - [ ] RENDER-118 partial: long user text is clipped by line and byte count, without the fade.

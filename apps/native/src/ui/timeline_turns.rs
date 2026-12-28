@@ -26,8 +26,8 @@ const SPACING: f32 = 8.;
 /// How far below the top edge a jumped-to prompt lands.
 const TARGET_OFFSET: f32 = 24.;
 
-/// The first and last rows in view and the viewport's size.
-pub type Seen = (Option<(usize, usize)>, Size<Pixels>);
+/// The first and last rows in view, the viewport's size and whether older history remains.
+pub type Seen = (Option<(usize, usize)>, Size<Pixels>, bool);
 
 pub struct Turns {
     pub list: Rc<Vec<ThreadTurn>>,
@@ -437,7 +437,11 @@ impl TimelineView {
         canvas(
             move |_, window, cx| {
                 let this = view.read(cx);
-                let seen = (this.visible_rows(), this.list.viewport_bounds().size);
+                let seen = (
+                    this.visible_rows(),
+                    this.list.viewport_bounds().size,
+                    this.scroll.has_older,
+                );
                 if drawn.replace(seen) != seen {
                     let newer = this.wants_newer(cx);
                     let view = view.clone();
@@ -446,10 +450,12 @@ impl TimelineView {
                             if newer {
                                 this.load_newer(cx);
                             }
+                            this.prefill(cx);
                             cx.notify();
                         })
                     });
                 }
+                view.update(cx, |this, cx| this.remember(cx));
             },
             |_, _, _, _| {},
         )

@@ -32,6 +32,7 @@ use super::{
     sidebar::SidebarView,
     thread::ThreadView,
     timeline::TimelineView,
+    timeline_scroll::{self, Touched},
     widgets::{self, dp},
 };
 use crate::{
@@ -670,6 +671,10 @@ impl Shell {
 
     /// Bare keys reach the app only after the focused view passed them on.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.scroll_last_timeline(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let press = keys::press(&event.keystroke);
         if !press.is_bare() {
             return;
@@ -773,6 +778,38 @@ impl Shell {
         }
         let timeline = view.read(cx).timeline.clone();
         timeline.read(cx).quote_bar_shown().then_some(timeline)
+    }
+
+    /// Scroll keys while nothing else has the focus go to the last touched conversation.
+    fn scroll_last_timeline(
+        &self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(step) = timeline_scroll::step(&event.keystroke) else {
+            return false;
+        };
+        let idle = window
+            .focused(cx)
+            .is_none_or(|focused| focused == self.focus);
+        if !idle
+            || window.has_active_dialog(cx)
+            || self.palette.is_some()
+            || self.popup.is_some()
+            || self.lightbox.is_some()
+        {
+            return false;
+        }
+        let Main::Thread(view) = &self.main else {
+            return false;
+        };
+        let timeline = cx
+            .try_global::<Touched>()
+            .and_then(|touched| touched.0.as_ref()?.upgrade())
+            .unwrap_or_else(|| view.read(cx).timeline.clone());
+        timeline.update(cx, |timeline, cx| timeline.scroll_step(step, cx));
+        true
     }
 
     fn step_turn(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) -> bool {

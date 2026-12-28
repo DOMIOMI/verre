@@ -1,0 +1,434 @@
+//! Following, reading positions, older pages and scroll keys of a timeline
+//! (`apps/web/src/components/chat/timelineScroll.ts` and `Timeline.tsx`).
+
+use std::{cell::Cell, collections::HashMap, rc::Rc};
+
+use gpui_kit::component::{
+    Sizable as _, WindowExt as _,
+    button::{Button, ButtonVariants as _},
+};
+use gpui_kit::*;
+use verre_client::store::Paged;
+
+use super::timeline::TimelineView;
+use super::widgets::dp;
+
+/// "At the bottom" means within this many design pixels.
+const BOTTOM_SLACK: f32 = 48.;
+/// Older pages read to find a remembered position again.
+const BACKFILL_PAGES: u8 = 3;
+/// Older pages read to fill a short latest page.
+const PREFILL_PAGES: u8 = 3;
+/// What the older button and its spacing add above the first row.
+const OLDER_HEADER: f32 = 56.;
+/// Rows from the top at which older history is read.
+pub const PREFETCH_ROWS: usize = 6;
+
+/// Where the reader was in one thread, kept in memory only.
+#[derive(Clone, PartialEq)]
+struct Position {
+    following: bool,
+    anchor: Option<String>,
+    offset: Pixels,
+    row: usize,
+}
+
+#[derive(Default)]
+struct Positions(HashMap<String, Position>);
+
+impl Global for Positions {}
+
+/// The timeline last pressed or wheeled, which takes scroll keys while nothing has the focus.
+#[derive(Default)]
+pub struct Touched(pub Option<WeakEntity<TimelineView>>);
+
+impl Global for Touched {}
+
+pub struct Scroll {
+    pub focus: FocusHandle,
+    restored: bool,
+    backfill: u8,
+    prefilled: u8,
+    /// An older page failed or was empty: only the button asks again.
+    stalled: Rc<Cell<bool>>,
+    pub has_older: bool,
+    pub loading_older: bool,
+    last_top: (usize, Pixels),
+    pub zoom: f32,
+}
+
+impl Scroll {
+    pub fn new(cx: &mut App) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            restored: false,
+            backfill: 0,
+            prefilled: 0,
+            stalled: Rc::default(),
+            has_older: false,
+            loading_older: false,
+            last_top: (0, px(0.)),
+            zoom: 1.,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    LineUp,
+    LineDown,
+    PageUp,
+    PageDown,
+    Top,
+    Bottom,
+}
+
+/// The scroll a key asks for, by the web's rules.
+pub fn step(keystroke: &Keystroke) -> Option<Step> {
+    let m = keystroke.modifiers;
+    if m.alt {
+        return None;
+    }
+    let plain = !m.control && !m.platform && !m.shift;
+    let meta = m.platform && !m.control && !m.shift;
+    let ctrl = m.control && !m.platform && !m.shift;
+    match keystroke.key.as_str() {
+        "space" if !m.control && !m.platform => Some(if m.shift {
+            Step::PageUp
+        } else {
+            Step::PageDown
+        }),
+        "pageup" if plain => Some(Step::PageUp),
+        "pagedown" if plain => Some(Step::PageDown),
+        "home" if plain || ctrl => Some(Step::Top),
+        "end" if plain || ctrl => Some(Step::Bottom),
+        "up" if plain => Some(Step::LineUp),
+        "down" if plain => Some(Step::LineDown),
+        "up" if meta => Some(Step::LineUp),
+        "down" if meta => Some(Step::LineDown),
+        _ => None,
+    }
+}
+
+/// The item a row key stands for; rows that are not items have none.
+fn item_of(key: &str) -> Option<&str> {
+    match key {
+        "outgoing" | "working" | "newer" => None,
+        key => Some(key.strip_prefix("g:").unwrap_or(key)),
+    }
+}
+
+impl TimelineView {
+    fn first_item(&self, cx: &App) -> Option<String> {
+        let (items, _) = self.thread(self.model.read(cx))?.timeline();
+        items.first().map(|item| item.id.clone())
+    }
+
+    pub(super) fn load_older(&mut self, keep_latest: bool, cx: &mut Context<Self>) {
+        let id = self.thread_id.clone();
+        let first = self.first_item(cx);
+        let (stalled, drawn) = (self.scroll.stalled.clone(), self.turns.drawn.clone());
+        self.model.update(cx, |model, cx| {
+            model.act(cx, |store| {
+                let thread = id.clone();
+                store.load_older(
+                    &id,
+                    || true,
+                    keep_latest,
+                    move |store, paged| {
+                        let unmoved = store
+                            .open
+                            .get(&thread)
+                            .and_then(|t| t.timeline().0.first().map(|item| &item.id))
+                            == first.as_ref();
+                        if paged == Paged::Failed || (paged == Paged::Loaded && unmoved) {
+                            stalled.set(true);
+                        }
+                        // A page folded into the rows already there changes none of them.
+                        drawn.take();
+                    },
+                )
+            })
+        });
+    }
+
+    /// Reads older history as the reader nears the top.
+    pub(super) fn near_top_reached(&mut self, cx: &mut Context<Self>) {
+        if !self.scroll.stalled.get() {
+            self.load_older(false, cx);
+        }
+    }
+
+    /// Whether the end of the latest row is within the slack of the viewport's bottom.
+    pub(super) fn at_bottom(&self) -> bool {
+        if self.list.is_following_tail() {
+            return true;
+        }
+        let Some(last) = self.rows().checked_sub(1) else {
+            return true;
+        };
+        self.visible_rows().is_some_and(|(_, seen)| seen == last)
+            && self.list.bounds_for_item(last).is_some_and(|bounds| {
+                bounds.bottom() - self.list.viewport_bounds().bottom()
+                    < px(BOTTOM_SLACK * self.scroll.zoom)
+            })
+    }
+
+    pub(super) fn follow(&mut self) {
+        self.scroll.restored = true;
+        self.list.set_follow_mode(FollowMode::Tail);
+        self.list.scroll_to_end();
+    }
+
+    /// Following resumes when the reader comes down to within the slack of the end.
+    pub(super) fn after_scroll(&mut self, cx: &mut Context<Self>) {
+        self.scroll.restored = true;
+        let top = self.list.logical_scroll_top();
+        let now = (top.item_ix, top.offset_in_item);
+        let down = now > self.scroll.last_top;
+        self.scroll.last_top = now;
+        if down && !self.list.is_following_tail() && !self.detached() && self.at_bottom() {
+            self.follow();
+        }
+        cx.notify();
+    }
+
+    pub fn scroll_step(&mut self, step: Step, cx: &mut Context<Self>) {
+        let viewport = self.list.viewport_bounds().size.height;
+        let line = px(40. * self.scroll.zoom);
+        let page = (viewport * 0.875).max(viewport - line);
+        // While following, the offset may name the end of the content rather than the view.
+        let max = self.list.max_offset_for_scrollbar().y;
+        let current = -self.list.scroll_px_offset_for_scrollbar().y;
+        let by = |delta: Pixels| (current.min(max) + delta).max(px(0.)) - current;
+        self.scroll.restored = true;
+        match step {
+            Step::LineUp => self.list.scroll_by(by(-line)),
+            Step::PageUp => self.list.scroll_by(by(-page)),
+            Step::Top => self.list.scroll_to(ListOffset::default()),
+            Step::LineDown if !self.list.is_following_tail() => self.list.scroll_by(by(line)),
+            Step::PageDown if !self.list.is_following_tail() => self.list.scroll_by(by(page)),
+            Step::Bottom if self.detached() => self.list.scroll_to_end(),
+            Step::Bottom => self.follow(),
+            Step::LineDown | Step::PageDown => {}
+        }
+        if matches!(step, Step::LineUp | Step::PageUp | Step::Top)
+            && self.scroll.has_older
+            && self.list.logical_scroll_top().item_ix < PREFETCH_ROWS
+        {
+            self.near_top_reached(cx);
+        }
+        self.after_scroll(cx);
+    }
+
+    /// Scroll keys while the focus is inside the timeline.
+    pub(super) fn scroll_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let typing = window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains("Input"));
+        if typing || window.has_active_dialog(cx) {
+            return;
+        }
+        if let Some(step) = step(&event.keystroke) {
+            cx.stop_propagation();
+            self.scroll_step(step, cx);
+        }
+    }
+
+    /// "Load older messages", above the first row while history remains.
+    pub(super) fn older_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.scroll.has_older {
+            return None;
+        }
+        let loading = self.scroll.loading_older;
+        let label = self.model.read(cx).store.tr(if loading {
+            "thread.loadingOlder"
+        } else {
+            "thread.loadOlder"
+        });
+        Some(
+            div()
+                .pb(dp(16.))
+                .flex()
+                .justify_center()
+                .child(
+                    Button::new("load-older")
+                        .ghost()
+                        .xsmall()
+                        .label(label)
+                        .loading(loading)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.scroll.stalled.set(false);
+                            this.scroll.restored = true;
+                            // Keeps the reader where they are rather than pinned to the end.
+                            if this.list.is_following_tail() {
+                                this.list.scroll_to(ListOffset::default());
+                            }
+                            this.load_older(false, cx);
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// A short latest page is filled up to two screens, a few pages at most, without leaving
+    /// the end.
+    pub(super) fn prefill(&mut self, cx: &mut Context<Self>) {
+        if !self.list.is_following_tail()
+            || self.detached()
+            || !self.scroll.has_older
+            || self.scroll.loading_older
+            || self.scroll.stalled.get()
+            || self.scroll.prefilled >= PREFILL_PAGES
+        {
+            return;
+        }
+        let Some((first, last)) = self.visible_rows() else {
+            return;
+        };
+        // Rows above the view are not all measured: they count as at most one more screen
+        // when they are fewer than the rows in view.
+        let short = self.list.max_offset_for_scrollbar().y
+            < self.list.viewport_bounds().size.height
+            && first <= last - first;
+        if short {
+            self.scroll.prefilled += 1;
+            self.load_older(true, cx);
+        }
+    }
+
+    /// Notes where the reader is, for when the thread is opened again.
+    pub(super) fn remember(&self, cx: &mut App) {
+        if !self.scroll.restored {
+            return;
+        }
+        let following = self.list.is_following_tail();
+        let top = self.list.logical_scroll_top();
+        let position = Position {
+            following,
+            anchor: (!following)
+                .then(|| self.key(top.item_ix).and_then(item_of))
+                .flatten()
+                .map(str::to_owned),
+            offset: top.offset_in_item,
+            row: top.item_ix,
+        };
+        let positions = &mut cx.default_global::<Positions>().0;
+        if positions.get(&self.thread_id) != Some(&position) {
+            positions.insert(self.thread_id.clone(), position);
+        }
+    }
+
+    /// Returns to the remembered place once the rows are there, reading older pages for it.
+    pub(super) fn restore(&mut self, cx: &mut Context<Self>) {
+        if self.scroll.restored || self.rows() == 0 {
+            return;
+        }
+        let position = cx
+            .try_global::<Positions>()
+            .and_then(|positions| positions.0.get(&self.thread_id).cloned());
+        let Some(position) = position.filter(|position| !position.following) else {
+            self.scroll.restored = true;
+            return;
+        };
+        if let Some(anchor) = &position.anchor
+            && let Some((row, _)) = self.row_of(anchor, cx)
+        {
+            self.list.scroll_to(ListOffset {
+                item_ix: row,
+                offset_in_item: position.offset,
+            });
+            self.scroll.restored = true;
+            return;
+        }
+        if position.anchor.is_some() && self.scroll.has_older && !self.scroll.stalled.get() {
+            if self.scroll.loading_older {
+                return;
+            }
+            if self.scroll.backfill < BACKFILL_PAGES {
+                self.scroll.backfill += 1;
+                let view = cx.weak_entity();
+                cx.defer(move |cx| {
+                    let _ = view.update(cx, |this, cx| this.load_older(false, cx));
+                });
+                return;
+            }
+        }
+        self.list.scroll_to(ListOffset {
+            item_ix: position.row.min(self.rows() - 1),
+            offset_in_item: px(0.),
+        });
+        self.scroll.restored = true;
+    }
+
+    /// The row at the top of a reader who is not following, before the rows change.
+    pub(super) fn anchor(&self) -> Option<(String, ListOffset)> {
+        if !self.scroll.restored || self.list.is_following_tail() {
+            return None;
+        }
+        let top = self.list.logical_scroll_top();
+        Some((self.key(top.item_ix)?.to_owned(), top))
+    }
+
+    /// Keeps the reader on the same message when rows were added or regrouped above it.
+    pub(super) fn reanchor(
+        &mut self,
+        (key, top): (String, ListOffset),
+        had_older: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let now = self.list.logical_scroll_top();
+        // The first row also held the older button, which it loses when rows go above it.
+        let moved_from_first = had_older && top.item_ix == 0 && now.item_ix > 0;
+        if self.key(now.item_ix) == Some(key.as_str()) && !moved_from_first {
+            return;
+        }
+        let Some((row, _)) = item_of(&key).and_then(|id| self.row_of(id, cx)) else {
+            return;
+        };
+        let mut offset = top.offset_in_item;
+        if had_older && top.item_ix == 0 && row > 0 {
+            offset = (offset - px(OLDER_HEADER * self.scroll.zoom)).max(px(0.));
+        }
+        self.list.scroll_to(ListOffset {
+            item_ix: row,
+            offset_in_item: offset,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: the kit exports its own `test` attribute.
+    use super::{Step, step};
+    use gpui_kit::Keystroke;
+
+    fn press(source: &'static str) -> Option<Step> {
+        step(&Keystroke::parse(source).unwrap())
+    }
+
+    #[test]
+    fn scroll_keys_follow_the_web() {
+        assert_eq!(press("space"), Some(Step::PageDown));
+        assert_eq!(press("shift-space"), Some(Step::PageUp));
+        assert_eq!(press("ctrl-home"), Some(Step::Top));
+        assert_eq!(press("end"), Some(Step::Bottom));
+        assert_eq!(press("up"), Some(Step::LineUp));
+        for other in [
+            "alt-up",
+            "shift-up",
+            "ctrl-up",
+            "ctrl-space",
+            "shift-home",
+            "a",
+        ] {
+            assert_eq!(press(other), None, "{other}");
+        }
+    }
+}
