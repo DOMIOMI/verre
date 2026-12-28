@@ -52,14 +52,25 @@ cargo test -p verre-client -p verre-native
 Disk is tight: keep the variable above set in every cargo command, and do not build release or
 add new target directories without need. Do not touch `prototypes/**/target`.
 
-Screenshots: run `target\debug\verre-native.exe` with `VERRE_HOME` set to a temporary folder
-(never `~/.verre`), `GPUI_KIT_DRIVER=stdin`, `GPUI_KIT_DRIVER_SIZE=1280x820`, and pipe one command
-per line: `wait 3000`, `key ctrl-,`, `click 360 137`, `scroll 800 500 0 -700`, `type text`,
-`screenshot <abs.png>`, `quit`. Click coordinates are logical; screenshots may be 1.5x. The
-helper `%TEMP%\verre-native-run\drive.ps1 -Commands "...","..."` does this with `{shots}` expanded.
-Look at the screenshots. Never send a prompt to a real agent; do not sign in, pair devices or
-change files of any agent. A running release app (`D:\Software\Verre`) must not be touched.
+**Privacy: tests must never see the user's real sessions.** `VERRE_HOME` alone is not enough:
+agent histories are read from the user's home. In the same command that starts the app, also point
+the home at an empty temporary folder:
 
+```powershell
+$t="$env:TEMP\verre-test"; New-Item -ItemType Directory -Force "$t\verre","$t\user\AppData\Roaming","$t\user\AppData\Local" | Out-Null
+$env:VERRE_HOME="$t\verre"; $env:USERPROFILE="$t\user"; $env:HOME="$t\user"
+$env:APPDATA="$t\user\AppData\Roaming"; $env:LOCALAPPDATA="$t\user\AppData\Local"
+```
+
+(Set these only for the app process; cargo needs the real profile.) Test with fake ACP agents
+from `crates/verre-core/tests/fixtures` added as custom agents.
+
+Screenshots: run `target\debug\verre-native.exe` with that environment, `GPUI_KIT_DRIVER=stdin`,
+`GPUI_KIT_DRIVER_SIZE=1280x820`, and pipe one command per line: `wait 3000`, `key ctrl-,`,
+`click 360 137`, `scroll 800 500 0 -700`, `type text`, `screenshot <abs.png>`, `quit`. Click
+coordinates are logical; screenshots may be 1.5x. Look at the screenshots. Never send a prompt to a
+real agent; do not sign in, pair devices or change files of any agent. A running release app
+(`D:\Software\Verre`) must not be touched. Delete the temporary folder afterwards.
 ## Git
 
 Only the `native` branch in this worktree. Small commits, no AI attribution:
