@@ -28,10 +28,11 @@ fn main() {
         Ok(backend) => backend,
         Err(error) => return ui::startup_error(format!("{error:#}")),
     };
-    gpui_kit::application()
-        .with_assets(assets::Assets)
-        .run(move |cx| {
-            gpui_kit::init(cx);
-            ui::open_main_window(backend, autostart, launches, cx);
-        });
+    let app = gpui_kit::application().with_assets(assets::Assets);
+    // A click on the Dock icon brings a window hidden to the tray back.
+    app.on_reopen(desktop::restore);
+    app.run(move |cx| {
+        gpui_kit::init(cx);
+        ui::open_main_window(backend, autostart, launches, cx);
+    });
 }

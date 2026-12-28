@@ -149,8 +149,8 @@ mod platform {
         UI::{
             HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
             WindowsAndMessaging::{
-                GetClientRect, GetWindowRect, IsIconic, IsZoomed, MONITORINFOF_PRIMARY,
-                SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+                GetClientRect, GetWindowRect, IsIconic, IsWindowVisible, IsZoomed,
+                MONITORINFOF_PRIMARY, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
             },
         },
     };
@@ -253,7 +253,9 @@ mod platform {
         _: &App,
     ) -> Option<WindowPlacement> {
         let hwnd = hwnd(window)?;
-        if window.is_fullscreen() || unsafe { IsIconic(hwnd) } != 0 {
+        // A window hidden to the tray, or not yet shown, has not been moved by anyone, and one
+        // waiting to open maximized is not maximized yet.
+        if window.is_fullscreen() || unsafe { IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0 } {
             return None;
         }
         if unsafe { IsZoomed(hwnd) } != 0 {

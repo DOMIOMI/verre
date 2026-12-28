@@ -23,7 +23,9 @@ use std::sync::Arc;
 use gpui_kit::*;
 use verre_client::{i18n, prefs};
 
-use crate::{backend::Backend, model::Model, placement, theme};
+use crate::{backend::Backend, desktop, model::Model, placement, theme};
+
+pub use shell::ask_quit;
 
 const APP_ID: &str = "io.github.eveningstudy.verre";
 
@@ -80,6 +82,7 @@ pub fn open_main_window(
         }
     })
     .detach();
+    desktop::install(model.clone(), cx);
     let restore = placement::restore(&backend.core, cx);
     let options = window_options(&restore, !autostart);
     let opened = gpui_kit::open_window(options, cx, move |window, cx| {
@@ -96,10 +99,11 @@ pub fn open_main_window(
                 return;
             }
         };
+        desktop::attach(window, cx);
         // A later launch brings the window forward, unless it was the login entry.
         while let Some(args) = launches.recv().await {
             if !args.iter().any(|arg| arg == crate::autostart::LOGIN_ARG) {
-                let _ = window.update(cx, |_, window, _| window.activate_window());
+                cx.update(desktop::restore);
             }
         }
     })

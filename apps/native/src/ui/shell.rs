@@ -31,6 +31,7 @@ use super::{
     widgets::{self, dp},
 };
 use crate::{
+    desktop,
     model::{Model, ModelEvent},
     placement, theme,
 };
@@ -84,10 +85,14 @@ fn dark(appearance: WindowAppearance) -> bool {
     )
 }
 
-/// Saves where the window is, then closes it unless background work needs a confirmation.
-pub fn may_close(model: &Entity<Model>, window: &mut Window, cx: &mut App) -> bool {
+/// Saves where the window is, then hides it to the tray, or closes it unless background work
+/// needs a confirmation.
+fn may_close(model: &Entity<Model>, window: &mut Window, cx: &mut App) -> bool {
     let core = model.read(cx).backend.core.clone();
     placement::save(&core, window, cx);
+    if desktop::close_to_tray(model, window, cx) {
+        return false;
+    }
     if !core.has_active_work() {
         return true;
     }
@@ -95,10 +100,17 @@ pub fn may_close(model: &Entity<Model>, window: &mut Window, cx: &mut App) -> bo
     false
 }
 
-fn ask_quit(model: &Entity<Model>, window: &mut Window, cx: &mut App) {
-    if window.has_active_dialog(cx) {
+/// Set while the quit confirmation is up, so asking again does not stack another.
+struct AskingQuit;
+
+impl Global for AskingQuit {}
+
+/// Asks before quitting stops background work.
+pub fn ask_quit(model: &Entity<Model>, window: &mut Window, cx: &mut App) {
+    if cx.has_global::<AskingQuit>() {
         return;
     }
+    cx.set_global(AskingQuit);
     let store = &model.read(cx).store;
     let (title, body, cancel, quit) = (
         store.tr("thread.detachBackgroundTitle").to_owned(),
@@ -106,9 +118,21 @@ fn ask_quit(model: &Entity<Model>, window: &mut Window, cx: &mut App) {
         store.tr("common.cancel"),
         store.tr("native.quit"),
     );
-    dialogs::confirm(title, body, cancel, quit, true, window, cx, |_, cx| {
-        cx.quit()
-    });
+    dialogs::confirm_closing(
+        title,
+        body,
+        cancel,
+        quit,
+        true,
+        window,
+        cx,
+        |_, cx| cx.quit(),
+        |cx| {
+            if cx.has_global::<AskingQuit>() {
+                cx.remove_global::<AskingQuit>();
+            }
+        },
+    );
 }
 
 impl Shell {
