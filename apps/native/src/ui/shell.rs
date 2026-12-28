@@ -111,6 +111,21 @@ fn dark(appearance: WindowAppearance) -> bool {
     )
 }
 
+/// Wayland reports no return from minimized, so a window that keeps the focus counts as shown. The
+/// wait skips the focus a new window may get before a hidden start minimizes it.
+fn shown_if_still_active(window: &Window, cx: &mut Context<Shell>) {
+    cx.spawn_in(window, async |this, cx| {
+        cx.background_executor().timer(Duration::from_secs(1)).await;
+        let _ = this.update_in(cx, |this, window, cx| {
+            if window.is_window_active() {
+                desktop::set_on_screen(true);
+                this.act(cx, |store| store.set_visible(true));
+            }
+        });
+    })
+    .detach();
+}
+
 /// Saves where the window is, then hides it to the tray, or closes it unless background work
 /// needs a confirmation.
 fn may_close(model: &Entity<Model>, window: &mut Window, cx: &mut App) -> bool {
@@ -190,6 +205,9 @@ impl Shell {
                 if window.is_window_active() {
                     this.model.read(cx).backend.wake();
                     this.act(cx, |store| store.seen());
+                    if cfg!(target_os = "linux") {
+                        shown_if_still_active(window, cx);
+                    }
                 } else {
                     if let Some(voice) = this.voice(cx) {
                         voice.update(cx, |voice, cx| voice.blur(window, cx));

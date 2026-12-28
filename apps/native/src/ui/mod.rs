@@ -130,6 +130,10 @@ pub fn open_main_window(
                 return;
             }
         };
+        // GPUI maps every window on Linux, so a start that should be hidden minimizes instead.
+        if hidden && cfg!(target_os = "linux") {
+            let _ = window.update(cx, |_, window, _| window.minimize_window());
+        }
         desktop::attach(window, cx);
         // A later launch brings the window forward, unless it was the login entry.
         while let Some(args) = launches.recv().await {
