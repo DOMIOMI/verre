@@ -232,6 +232,7 @@ impl NewThreadView {
             "composer.noAgentsFound"
         });
         let can_prepare = store.can_prepare_options();
+        let refreshing = store.agents_loading;
         let label = current
             .as_ref()
             .map_or_else(|| store.tr("composer.agent").to_owned(), |a| a.name.clone());
@@ -304,6 +305,7 @@ impl NewThreadView {
                 menu = menu.item(
                     PopupMenuItem::new(refresh)
                         .icon(widgets::lucide("refresh-cw"))
+                        .disabled(refreshing)
                         .on_click(move |_, _, cx| {
                             refresh_model.update(cx, |model, cx| {
                                 model.act(cx, |store| store.fetch_agents(true))
@@ -538,6 +540,7 @@ impl Render for NewThreadView {
         let key = compose_key(cwd.as_deref());
         let outgoing = store.shown_outgoing(&key).cloned();
         let loading = store.new_thread.loading;
+        let agents_loading = store.agents_loading;
         let needs_session = store.new_thread.needs_session;
         let error = store.new_thread.error.clone();
         let failed_label = store.tr("composer.optionsFailed");
@@ -599,7 +602,9 @@ impl Render for NewThreadView {
             .child(agent_picker)
             .child(project_picker)
             .children(worktree_picker)
-            .when(loading, |d| d.child(Spinner::new().xsmall()))
+            .when(loading || agents_loading, |d| {
+                d.child(Spinner::new().xsmall())
+            })
             .when_some(error, |d, error| {
                 let model = self.model.clone();
                 d.child(widgets::with_tooltip(

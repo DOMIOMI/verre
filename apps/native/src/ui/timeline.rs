@@ -1171,8 +1171,32 @@ impl TimelineView {
         if timeline::omitted(call).is_some() {
             let id = self.thread_id.clone();
             let item_id = item.id.clone();
-            let loading = self.model.read(cx).store.loading_tool_body(&id, &item_id);
-            if !loading {
+            let store = &self.model.read(cx).store;
+            if let Some(error) = store.tool_body_error(&id, &item_id) {
+                let (error, retry) = (error.to_owned(), store.tr("common.retry"));
+                let model = self.model.clone();
+                return body
+                    .child(
+                        div()
+                            .text_color(theme::color(cx, "errorForeground"))
+                            .child(error),
+                    )
+                    .child(
+                        div().child(
+                            Button::new(SharedString::from(format!("retry-body:{item_id}")))
+                                .outline()
+                                .xsmall()
+                                .label(retry)
+                                .on_click(move |_, _, cx| {
+                                    model.update(cx, |model, cx| {
+                                        model.act(cx, |store| store.retry_tool_body(&id, &item_id))
+                                    });
+                                }),
+                        ),
+                    )
+                    .into_any_element();
+            }
+            if !store.loading_tool_body(&id, &item_id) {
                 let model = self.model.clone();
                 let load_item = item_id.clone();
                 let load_thread = id.clone();

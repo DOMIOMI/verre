@@ -661,6 +661,8 @@ impl RequestDock {
                     })
                     .cursor_pointer()
                     .hover(|s| s.bg(theme::color(cx, "accent")))
+                    .tab_index(0)
+                    .focus_visible(|s| s.bg(theme::color(cx, "accent")))
                     .child(div().pt(dp(3.)).child(widgets::icon(
                         match (question.multi_select, selected) {
                             (false, true) => "circle-dot",

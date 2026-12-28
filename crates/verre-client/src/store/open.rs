@@ -32,6 +32,7 @@ pub(super) struct Opening {
     /// Non-forced opens waiting for the initial lists.
     waiting: Vec<(String, u64)>,
     tool_bodies: HashSet<(String, String)>,
+    failed_bodies: std::collections::HashMap<(String, String), String>,
     /// The thread reopened at launch until it has loaded once.
     pub(super) resumed: Option<String>,
 }
@@ -591,9 +592,26 @@ impl Store {
             .contains(&(thread_id.to_owned(), item_id.to_owned()))
     }
 
+    /// Why the last read of a collapsed call failed; it is not asked again until retried.
+    pub fn tool_body_error(&self, thread_id: &str, item_id: &str) -> Option<&str> {
+        self.opening
+            .failed_bodies
+            .get(&(thread_id.to_owned(), item_id.to_owned()))
+            .map(String::as_str)
+    }
+
+    pub fn retry_tool_body(&mut self, thread_id: &str, item_id: &str) {
+        let key = (thread_id.to_owned(), item_id.to_owned());
+        self.opening.failed_bodies.remove(&key);
+        self.load_tool_body(thread_id, item_id);
+        self.touch();
+    }
+
     pub fn load_tool_body(&mut self, thread_id: &str, item_id: &str) {
         let key = (thread_id.to_owned(), item_id.to_owned());
-        if !self.opening.tool_bodies.insert(key.clone()) {
+        if self.opening.failed_bodies.contains_key(&key)
+            || !self.opening.tool_bodies.insert(key.clone())
+        {
             return;
         }
         let params = json!({"threadId": thread_id, "itemId": item_id});
@@ -617,7 +635,10 @@ impl Store {
                         }
                     });
                 }
-                Err(error) => store.toast_error(error.message),
+                Err(error) => {
+                    store.opening.failed_bodies.insert(key, error.message);
+                    store.touch();
+                }
             }
         });
     }

@@ -186,10 +186,13 @@ impl Composer {
                     }
                 }),
                 cx.subscribe_in(&model, window, |this, _, event, window, cx| {
-                    if let ModelEvent::FocusComposer(key) = event
-                        && *key == this.spec.key
-                    {
-                        this.focus(window, cx);
+                    match event {
+                        ModelEvent::FocusComposer(key) if *key == this.spec.key => {
+                            this.focus(window, cx)
+                        }
+                        // Files dropped anywhere in the window belong to the box on screen.
+                        ModelEvent::Drop(paths) => this.add_paths(paths.clone(), cx),
+                        _ => {}
                     }
                 }),
             ];
@@ -631,91 +634,30 @@ impl Composer {
 
     /// Adds in-memory images, enforcing the per-image and per-message limits.
     fn add_images(&mut self, images: Vec<(String, u64, AttachmentSource)>, cx: &mut Context<Self>) {
-        if images.is_empty() || self.spec.read_only {
+        if self.spec.read_only {
             return;
         }
-        if !self.takes_images(cx) {
-            let name = self.spec.agent_name.clone();
-            self.model.update(cx, |model, cx| {
-                model.act(cx, |store| {
-                    let message = store.trv("composer.noImages", &[("agent", &name)]);
-                    store.toast_error(message);
-                })
-            });
-            return;
-        }
-        let key = self.spec.key.clone();
-        self.model.update(cx, |model, cx| {
-            model.act(cx, |store| {
-                let mut total: u64 = store
-                    .drafts
-                    .get(&key)
-                    .map_or(0, |d| d.attachments.iter().map(|a| a.size).sum());
-                let mut kept = Vec::new();
-                let mut over = false;
-                for (mime, size, source) in images {
-                    if size > IMAGE_LIMIT || total + size > MESSAGE_LIMIT {
-                        over = true;
-                        continue;
-                    }
-                    total += size;
-                    kept.push((mime, size, source));
-                }
-                if over {
-                    let message = store.tr("composer.imageTooLarge");
-                    store.toast_error(message);
-                }
-                if !kept.is_empty() {
-                    store.attach_images(&key, kept);
-                }
-            })
-        });
+        let target = self.target(cx);
+        attach_images(&self.model, &target, images, cx);
     }
-
     /// Image files are uploaded; anything else is mentioned by path.
     pub fn add_paths(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
         if self.spec.read_only {
             return;
         }
-        let takes = self.takes_images(cx);
-        let mut images = Vec::new();
-        let mut mentions = Vec::new();
-        for path in paths {
-            let mime = mime_of(&path);
-            match mime.filter(|_| takes) {
-                Some(mime) => {
-                    let size = std::fs::metadata(&path).map_or(0, |m| m.len());
-                    images.push((mime.to_owned(), size, AttachmentSource::Path(path)));
-                }
-                None => mentions.push(path.to_string_lossy().into_owned()),
-            }
-        }
-        self.add_images(images, cx);
-        if mentions.is_empty() {
-            return;
-        }
-        let cwd = self.spec.cwd.clone().unwrap_or_default();
-        let key = self.spec.key.clone();
-        self.model.update(cx, |model, cx| {
-            model.act(cx, |store| {
-                store.update_draft(&key, |draft| {
-                    for path in mentions {
-                        let path = relative_to_cwd(&path, &cwd);
-                        if !draft.text.is_empty() && !draft.text.ends_with(char::is_whitespace) {
-                            draft.text.push(' ');
-                        }
-                        draft.text.push('@');
-                        draft.text.push_str(&path);
-                        draft.text.push(' ');
-                        if !draft.mentioned.contains(&path) {
-                            draft.mentioned.push(path);
-                        }
-                    }
-                })
-            })
-        });
+        let target = self.target(cx);
+        attach_paths(&self.model, &target, paths, cx);
     }
 
+    /// The draft files go to, which outlives the box when the user moves on while picking.
+    fn target(&self, cx: &App) -> Target {
+        Target {
+            key: self.spec.key.clone(),
+            cwd: self.spec.cwd.clone().unwrap_or_default(),
+            agent_name: self.spec.agent_name.clone(),
+            takes_images: self.takes_images(cx),
+        }
+    }
     /// Takes images and files from the clipboard; false lets the text paste happen.
     fn paste(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
         let mut images = Vec::new();
@@ -761,14 +703,15 @@ impl Composer {
             multiple: true,
             prompt: None,
         });
-        cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = receiver.await {
-                let _ = this.update(cx, |this, cx| this.add_paths(paths, cx));
-            }
-        })
-        .detach();
+        let (model, target) = (self.model.clone(), self.target(cx));
+        window
+            .spawn(cx, async move |cx| {
+                if let Ok(Ok(Some(paths))) = receiver.await {
+                    let _ = cx.update(|_, cx| attach_paths(&model, &target, paths, cx));
+                }
+            })
+            .detach();
     }
-
     fn preview(&mut self, id: u64, mime: &str, cx: &mut Context<Self>) -> Option<Arc<Image>> {
         if let Some(image) = self.previews.get(&id) {
             return Some(image.clone());
@@ -1041,19 +984,35 @@ impl Composer {
         let command = store.tr("composer.slashCommand");
         let has_cwd = self.spec.cwd.is_some();
         let has_commands = !self.spec.commands.is_empty();
+        let no_images = (!self.takes_images(cx)).then(|| {
+            let name = &self.spec.agent_name;
+            self.model
+                .read(cx)
+                .store
+                .trv("composer.noImages", &[("agent", name)])
+        });
         let entity = cx.entity();
         widgets::icon_button("composer-add", "plus", attach)
             .xsmall()
             .disabled(self.spec.read_only)
             .dropdown_menu(move |menu, _, _| {
                 let attach_entity = entity.clone();
-                let mut menu = menu.item(
-                    PopupMenuItem::new(attach)
-                        .icon(widgets::lucide("image-plus"))
-                        .on_click(move |_, window, cx| {
-                            attach_entity.update(cx, |this, cx| this.pick_files(window, cx))
-                        }),
-                );
+                let item = match no_images.clone() {
+                    None => PopupMenuItem::new(attach),
+                    Some(hint) => PopupMenuItem::element(move |_, cx| {
+                        div().flex().flex_col().child(attach).child(
+                            div()
+                                .text_xs()
+                                .text_color(theme::color(cx, "mutedForeground"))
+                                .child(hint.clone()),
+                        )
+                    }),
+                };
+                let mut menu = menu.item(item.icon(widgets::lucide("image-plus")).on_click(
+                    move |_, window, cx| {
+                        attach_entity.update(cx, |this, cx| this.pick_files(window, cx))
+                    },
+                ));
                 for (show, label, icon, prefix) in [
                     (has_cwd, mention, "at-sign", "@"),
                     (has_commands, command, "slash", "/"),
@@ -1233,7 +1192,20 @@ impl Composer {
                 DraftNotice::NotKept => "composer.draftNotKept",
                 DraftNotice::ImagesLost => "composer.draftImagesLost",
             });
-            warnings.push(line("draft-notice", text.to_owned()).into_any_element());
+            let (model, id, close) = (self.model.clone(), key.clone(), store.tr("common.close"));
+            warnings.push(
+                line("draft-notice", text.to_owned())
+                    .child(
+                        widgets::icon_button("dismiss-draft-notice", "x", close)
+                            .xsmall()
+                            .on_click(move |_, _, cx| {
+                                model.update(cx, |model, cx| {
+                                    model.act(cx, |store| store.dismiss_draft_notice(&id))
+                                });
+                            }),
+                    )
+                    .into_any_element(),
+            );
         }
         let draft = store.drafts.get(&key);
         if let Some(draft) = draft {
@@ -1471,6 +1443,96 @@ impl Composer {
                 .into_any_element(),
         )
     }
+}
+
+/// Where attached files go.
+struct Target {
+    key: String,
+    cwd: String,
+    agent_name: String,
+    takes_images: bool,
+}
+
+fn attach_images(
+    model: &Entity<Model>,
+    target: &Target,
+    images: Vec<(String, u64, AttachmentSource)>,
+    cx: &mut App,
+) {
+    if images.is_empty() {
+        return;
+    }
+    model.update(cx, |model, cx| {
+        model.act(cx, |store| {
+            if !target.takes_images {
+                let message = store.trv("composer.noImages", &[("agent", &target.agent_name)]);
+                store.toast_error(message);
+                return;
+            }
+            let mut total: u64 = store
+                .drafts
+                .get(&target.key)
+                .map_or(0, |d| d.attachments.iter().map(|a| a.size).sum());
+            let mut kept = Vec::new();
+            let mut over = false;
+            for (mime, size, source) in images {
+                if size > IMAGE_LIMIT || total + size > MESSAGE_LIMIT {
+                    over = true;
+                    continue;
+                }
+                total += size;
+                kept.push((mime, size, source));
+            }
+            if over {
+                let message = store.tr("composer.imageTooLarge");
+                store.toast_error(message);
+            }
+            if !kept.is_empty() {
+                store.attach_images(&target.key, kept);
+            }
+        })
+    });
+}
+
+fn attach_paths(
+    model: &Entity<Model>,
+    target: &Target,
+    paths: Vec<std::path::PathBuf>,
+    cx: &mut App,
+) {
+    let mut images = Vec::new();
+    let mut mentions = Vec::new();
+    for path in paths {
+        match mime_of(&path).filter(|_| target.takes_images) {
+            Some(mime) => {
+                let size = std::fs::metadata(&path).map_or(0, |m| m.len());
+                images.push((mime.to_owned(), size, AttachmentSource::Path(path)));
+            }
+            None => mentions.push(path.to_string_lossy().into_owned()),
+        }
+    }
+    attach_images(model, target, images, cx);
+    if mentions.is_empty() {
+        return;
+    }
+    model.update(cx, |model, cx| {
+        model.act(cx, |store| {
+            store.update_draft(&target.key, |draft| {
+                for path in mentions {
+                    let path = relative_to_cwd(&path, &target.cwd);
+                    if !draft.text.is_empty() && !draft.text.ends_with(char::is_whitespace) {
+                        draft.text.push(' ');
+                    }
+                    draft.text.push('@');
+                    draft.text.push_str(&path);
+                    draft.text.push(' ');
+                    if !draft.mentioned.contains(&path) {
+                        draft.mentioned.push(path);
+                    }
+                }
+            })
+        })
+    });
 }
 
 fn remember_option(
@@ -1861,7 +1923,15 @@ impl Render for Composer {
             .flex_col()
             .rounded(dp(18.))
             .border_1()
-            .border_color(theme::color(cx, "border"))
+            // Lit while something is dragged over the window.
+            .border_color(theme::color(
+                cx,
+                if cx.has_active_drag() {
+                    "ring"
+                } else {
+                    "border"
+                },
+            ))
             .bg(theme::color(cx, "card"))
             .shadow_xs()
             .children(self.thumbnails(cx))
@@ -1888,7 +1958,6 @@ impl Render for Composer {
                     .child(actions),
             );
 
-        let drop_border = theme::color(cx, "ring");
         div()
             .key_context("Composer")
             .relative()
@@ -1952,8 +2021,11 @@ impl Render for Composer {
                 if this.menu.as_ref().is_some_and(|m| !m.rows.is_empty()) {
                     let selected = this.menu.as_ref().map_or(0, |m| m.selected);
                     this.accept(selected, window, cx);
-                    cx.stop_propagation();
+                } else {
+                    // As in a browser, Tab leaves the box instead of indenting.
+                    window.focus_next(cx);
                 }
+                cx.stop_propagation();
             }))
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 if this.typing(window, cx) && this.menu.take().is_some() {
@@ -1961,10 +2033,6 @@ impl Render for Composer {
                     cx.notify();
                 }
             }))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                this.add_paths(paths.paths().to_vec(), cx)
-            }))
-            .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(drop_border))
             .children(self.queue(cx))
             .children(self.warnings(cx))
             .child(box_view)

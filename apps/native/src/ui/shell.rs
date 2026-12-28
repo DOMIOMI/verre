@@ -167,7 +167,7 @@ impl Shell {
                 |this, _, event: &ModelEvent, window, cx| match event {
                     ModelEvent::FocusComposer(_) => this.focus_composer(window, cx),
                     ModelEvent::ThemeChanged => this.apply_theme(window, cx),
-                    ModelEvent::FocusSide(_) => {}
+                    ModelEvent::FocusSide(_) | ModelEvent::Drop(_) => {}
                     ModelEvent::Lightbox(picture) => {
                         this.open_lightbox(picture.clone(), window, cx)
                     }
@@ -182,6 +182,8 @@ impl Shell {
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.act(cx, |store| store.seen());
+                } else {
+                    this.act(cx, |store| store.flush());
                 }
             }),
             cx.observe_window_visibility(window, |this, visibility, _, cx| {
@@ -1220,6 +1222,11 @@ impl Render for Shell {
                     }
                 }),
             )
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                let paths = paths.paths().to_vec();
+                this.model
+                    .update(cx, |_, cx| cx.emit(ModelEvent::Drop(paths)));
+            }))
             .on_mouse_move(cx.listener(Self::resize))
             .on_mouse_up(
                 MouseButton::Left,
@@ -1229,7 +1236,7 @@ impl Render for Shell {
             .child(div().flex_1().min_w_0().h_full().child(main))
             .children(drawer)
             .children(overlays)
-            .children(chrome::caption_buttons(window, cx))
+            .children(chrome::caption_buttons(self.model.read(cx), window, cx))
             .children(banner.map(|banner| deferred(banner).with_priority(2)))
             .children(toasts.map(|toasts| deferred(toasts).with_priority(3)))
             .children(grain.map(|grain| deferred(grain).with_priority(4)))

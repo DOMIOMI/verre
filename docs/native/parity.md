@@ -48,7 +48,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] RENDER-128 partial: reasoning rows show no timestamp.
 - [ ] RENDER-130 partial: work rows cannot be reached or toggled by keyboard.
 - [ ] RENDER-133 partial: no full-title tooltip on tool rows.
-- [ ] RENDER-138 partial: a tool body that fails to load is requested again without end.
+- [x] RENDER-138 done: see STATE-083.
 - [x] RENDER-139 done: tool images open the lightbox.
 - [ ] RENDER-142 partial: nested steps do not follow the newest one.
 - [ ] RENDER-143 partial: the open child's capsule is not highlighted.
@@ -141,18 +141,18 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] INPUT-029 done: ranking ported with a test.
 - [x] INPUT-032 done: one heading per kind.
 - [x] INPUT-033 done: the highlighted row scrolls into view.
-- [ ] INPUT-040 partial: "Mention in message" from Changes does not focus the box.
+- [x] INPUT-040 done: the box takes focus.
 - [x] INPUT-048 done: BMP pastes become PNG (3444066).
-- [ ] INPUT-050 partial: the Add menu has no hint for agents without image input.
+- [x] INPUT-050 done: the Add menu says the agent takes no images.
 - [x] INPUT-052 done: see 048 (3444066).
-- [ ] INPUT-055 partial: files can be dropped on the composer only.
-- [ ] INPUT-061 partial: files picked after switching threads are lost.
+- [x] INPUT-055 done: files dropped anywhere go to the box on screen (not exercised: the driver cannot drag).
+- [x] INPUT-061 done: a late pick writes to the draft it started from.
 - [x] INPUT-063 done: thumbnails (user message, tool, composer attachment, drawer preview) open the lightbox.
 - [ ] INPUT-074 partial: see RENDER-052.
 - [x] INPUT-082 done: see RENDER-006.
-- [ ] INPUT-095 partial: draft warnings cannot be dismissed.
-- [ ] INPUT-106 partial: drafts are not flushed when the window loses focus.
-- [ ] INPUT-107 partial: closing the Add menu may not return focus to the box.
+- [x] INPUT-095 done: draft warnings can be closed.
+- [x] INPUT-106 done: drafts are written when the window loses focus and on quit.
+- [x] INPUT-107 done: focus returns to the box.
 - [x] INPUT-109 done: settings turn into icons from the last backwards.
 - [x] INPUT-110 done: safe settings move into More options.
 - [x] INPUT-111 done: model label truncates, then becomes an icon, then the row wraps.
@@ -173,7 +173,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] INPUT-134 done: tooltip.
 - [x] INPUT-135 done: reset and age wording, ticking every 30 s.
 - [x] INPUT-136 done: sidebar gauge popup.
-- [ ] INPUT-139 partial: no spinner while agents refresh.
+- [x] INPUT-139 done: spinner and disabled refresh while agents load.
 - [x] INPUT-143 done: Options button, or the after-first-message note.
 - [x] INPUT-148 done: last agent and project are remembered (771cb15).
 - [x] INPUT-149 done.
@@ -230,18 +230,18 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] SHELL-099 later (remote): web push.
 - [x] SHELL-114 done: the right drawer overlays a narrow window.
 - [x] SHELL-117 done: file links open the preview drawer.
-- [ ] SHELL-119 partial: linked list rows show no failed or cancelled launch outcome.
-- [ ] SHELL-120 partial: same.
-- [ ] SHELL-122 partial: no expand/collapse all or refresh spinner.
-- [ ] SHELL-126 partial: no full path tooltip on changed files.
-- [ ] SHELL-127 partial: changed files have no open-in-editor action.
-- [ ] SHELL-129 partial: preview header has no reveal or size-driven folding.
+- [x] SHELL-119 done: launch outcome.
+- [x] SHELL-120 done: same order as the web.
+- [ ] SHELL-122 partial: expand and collapse all added; the refresh button has no spinner (the store keeps no in-flight state for git status).
+- [x] SHELL-126 done: full path tooltip.
+- [x] SHELL-127 done: open in editor on each row.
+- [ ] SHELL-129 partial: reveal added; buttons do not fold into More actions in a narrow drawer.
 - [ ] SHELL-132 partial: source view has no line numbers, target line or wrap setting.
 - [x] SHELL-134 done differently: native rasterises SVG as a picture via GPUI's own renderer rather than interpreting it as DOM/HTML, so there is nothing to sanitise the way DOMPurify guards the web's blob-URL `<img>`.
 - [x] SHELL-135 done: preview images (raster and SVG) open the lightbox.
 - [ ] SHELL-136 partial: PDFs open externally.
-- [ ] SHELL-142 partial: raw rows have no copy button and are not selectable.
-- [ ] SHELL-143 partial: no "older entries were dropped" note.
+- [x] SHELL-142 done: copy button per row, text selectable.
+- [x] SHELL-143 done: the note is shown.
 - [ ] SHELL-144 later (hosts).
 - [ ] SHELL-145 later (hosts).
 - [ ] SHELL-146 later (hosts).
@@ -257,9 +257,9 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] SHELL-156 done: folder browser dialog.
 - [x] SHELL-157 done: a typed path is opened before it is chosen.
 - [x] SHELL-158 done: System... opens the OS dialog (it starts where the OS chooses: GPUI takes no start folder).
-- [ ] SHELL-169 partial: caption buttons have no tooltips.
-- [ ] SHELL-B01 partial: keyboard focus rings only where the kit draws them.
-- [ ] SHELL-B02 partial: custom rows are not in the tab order.
+- [x] SHELL-169 done: tooltips.
+- [ ] SHELL-B01 partial: rings on sidebar, popup, chip and request rows; timeline rows are RENDER-130.
+- [x] SHELL-B02 done: sidebar rows, popup rows and request choices are tab stops; Tab leaves the message box.
 - [ ] SHELL-B03 partial: accessibility tree is what the kit provides.
 
 ## State and protocol
@@ -269,7 +269,7 @@ Transport, auth and list loading run in-process or are ported in `verre-client`.
 - [ ] STATE-027 later (hosts), through STATE-034.
 - [x] STATE-058 done: the view shows why the open failed.
 - [x] STATE-062 done: two retries after a disconnected open.
-- [ ] STATE-083 partial: no error with Retry for a collapsed body.
+- [x] STATE-083 done: the error stays in the row with Retry (also ends the endless re-read of RENDER-138).
 - [x] STATE-138 done: Mark as viewed.
 - [ ] STATE-150 later (hosts), through STATE-159.
 - [x] STATE-170 done: see SHELL-087.

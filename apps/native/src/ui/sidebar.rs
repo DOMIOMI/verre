@@ -315,6 +315,8 @@ impl SidebarView {
         let toggle_path = path.clone();
         let header = div()
             .id(ElementId::Name(format!("project:{path}").into()))
+            .tab_index(0)
+            .focus_visible(|s| s.bg(theme::color(cx, "sidebarRowHover")))
             .group(group.clone())
             .h(dp(32.))
             .w_full()
@@ -493,6 +495,8 @@ impl SidebarView {
             .id(ElementId::Name(
                 format!("thread:{id}:{}", parent.as_deref().unwrap_or("")).into(),
             ))
+            .tab_index(0)
+            .focus_visible(|s| s.bg(theme::color(cx, "sidebarRowHover")))
             .group(group.clone())
             .relative()
             .h(dp(36.))
@@ -720,6 +724,8 @@ impl SidebarView {
         let load = hidden == 0 && remote > 0;
         div()
             .id(ElementId::Name(format!("more:{path}").into()))
+            .tab_index(0)
+            .focus_visible(|s| s.bg(theme::color(cx, "sidebarRowHover")))
             .h(dp(29.))
             .flex()
             .items_center()
@@ -768,6 +774,8 @@ impl SidebarView {
             .child(
                 div()
                     .id(ElementId::Name(format!("group:{key}").into()))
+                    .tab_index(0)
+                    .focus_visible(|s| s.bg(theme::color(cx, "sidebarRowHover")))
                     .h(dp(29.))
                     .w_full()
                     .flex()
@@ -1274,6 +1282,8 @@ impl Render for SidebarView {
             .child(
                 div()
                     .id("sidebar-search")
+                    .tab_index(0)
+                    .focus_visible(|s| s.bg(theme::color(cx, "sidebarRowHover")))
                     .h(dp(32.))
                     .flex_1()
                     .flex()

@@ -1,6 +1,7 @@
 //! What a window without a system title bar needs: draggable headers, caption buttons and the
 //! room that keeps controls clear of them.
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::keyboard::Command;
@@ -87,7 +88,7 @@ pub fn expand_button(model: &Entity<Model>, cx: &App) -> Option<Div> {
     )
 }
 
-fn caption(area: WindowControlArea, icon: &str, cx: &App) -> Stateful<Div> {
+fn caption(area: WindowControlArea, icon: &str, label: &'static str, cx: &App) -> Stateful<Div> {
     let close = area == WindowControlArea::Close;
     let foreground = theme::color(cx, "foreground");
     let hover = if close {
@@ -116,19 +117,21 @@ fn caption(area: WindowControlArea, icon: &str, cx: &App) -> Stateful<Div> {
         .justify_center()
         .hover(move |style| style.bg(hover))
         .active(move |style| style.bg(active))
+        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
         .child(glyph)
 }
 
 /// Minimize, maximize and close, drawn over the top right corner. Windows hit-tests them itself,
 /// so snap layouts and the close confirmation behave as on any window.
-pub fn caption_buttons(window: &Window, cx: &App) -> Option<Div> {
+pub fn caption_buttons(model: &Model, window: &Window, cx: &App) -> Option<Div> {
     if !custom_caption() || window.is_fullscreen() {
         return None;
     }
-    let maximize = if window.is_maximized() {
-        "window-restore"
+    let store = &model.store;
+    let (maximize, maximize_label) = if window.is_maximized() {
+        ("window-restore", store.tr("window.restore"))
     } else {
-        "window-maximize"
+        ("window-maximize", store.tr("window.maximize"))
     };
     Some(
         div()
@@ -145,8 +148,23 @@ pub fn caption_buttons(window: &Window, cx: &App) -> Option<Div> {
                     .mr(widgets::dp(2.))
                     .bg(theme::color(cx, "border").opacity(0.8)),
             )
-            .child(caption(WindowControlArea::Min, "window-minimize", cx))
-            .child(caption(WindowControlArea::Max, maximize, cx))
-            .child(caption(WindowControlArea::Close, "window-close", cx)),
+            .child(caption(
+                WindowControlArea::Min,
+                "window-minimize",
+                store.tr("window.minimize"),
+                cx,
+            ))
+            .child(caption(
+                WindowControlArea::Max,
+                maximize,
+                maximize_label,
+                cx,
+            ))
+            .child(caption(
+                WindowControlArea::Close,
+                "window-close",
+                store.tr("window.close"),
+                cx,
+            )),
     )
 }
