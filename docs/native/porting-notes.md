@@ -64,6 +64,15 @@ heading, one line per list item, table row and code line, tabs between table cel
 markers, math as its source. On Windows the clipboard holds CRLF text and HTML.
 
 "Every loaded message" bounds Select All: older history that has not been read is not in it.
+## Math, diagrams and charts
+
+- `verre_client::math` finds formulas by the web's rules; `markdown::display` wraps each one so
+  the parser's math node holds the source as typed, which is what a selection copies.
+- `rich.rs` turns TeX and Mermaid into SVG; diagram SVG goes through `sanitize` before it is
+  rasterized or saved. `ui/rich.rs` holds the Markdown plugins and caches, `ui/chart.rs` the
+  `visualize` charts.
+- Release builds abort on a panic, so one inside RaTeX or merman takes the app with it.
+
 ## Verifying
 
 ```powershell

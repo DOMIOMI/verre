@@ -454,16 +454,17 @@ impl Blocks {
                 let mut row = div()
                     .id(("formula", id))
                     .w_full()
+                    .flex()
                     .py(dp(4.))
                     .overflow_x_scroll()
+                    // Auto margins centre it, and leave a wider one to start at the left.
                     .child(
-                        div().flex().justify_center().min_w_full().child(
-                            div()
-                                .flex_none()
-                                .w(px(set.width))
-                                .h(px(set.height))
-                                .child(img(ImageSource::Render(set.image)).size_full()),
-                        ),
+                        div()
+                            .flex_none()
+                            .mx_auto()
+                            .w(px(set.width))
+                            .h(px(set.height))
+                            .child(img(ImageSource::Render(set.image)).size_full()),
                     );
                 // The wheel over a formula still scrolls the conversation.
                 row.style().restrict_scroll_to_axis = Some(true);

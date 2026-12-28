@@ -89,29 +89,29 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] RENDER-203 done: Markdown, CSV and rich table menu under each table, check for 1.2s.
 - [x] RENDER-204 done: serializers in `verre_client::markdown::Table`, unit-tested.
 - [x] RENDER-205 done: Windows writes CF_HTML plus Markdown text; elsewhere the HTML source goes as text (the web's fallback). The Windows write was not exercised, to leave the clipboard alone.
-- [ ] RENDER-206 later (math).
-- [ ] RENDER-207 later (math).
-- [ ] RENDER-208 later (math).
-- [ ] RENDER-209 later (math).
-- [ ] RENDER-210 later (math).
-- [ ] RENDER-211 later (math).
-- [ ] RENDER-212 later (math).
-- [ ] RENDER-213 later (Mermaid).
-- [ ] RENDER-214 later (Mermaid).
-- [ ] RENDER-215 later (Mermaid).
-- [ ] RENDER-216 later (Mermaid).
-- [ ] RENDER-217 later (Mermaid).
-- [ ] RENDER-218 later (Mermaid).
-- [ ] RENDER-219 later (charts).
-- [ ] RENDER-220 later (charts).
-- [ ] RENDER-221 later (charts).
-- [ ] RENDER-222 later (charts).
-- [ ] RENDER-223 later (charts).
-- [ ] RENDER-224 later (charts).
-- [ ] RENDER-225 later (charts).
-- [ ] RENDER-226 later (charts).
-- [ ] RENDER-227 later (charts).
-- [ ] RENDER-228 later (charts).
+- [x] RENDER-206 done differently: inline `$$…$$` and `\[…\]` inside a paragraph are set in display style within the line, not on a line of their own.
+- [x] RENDER-207 done: the web's `$` rules in `verre_client::math`, unit-tested; every other `$` is escaped before parsing.
+- [x] RENDER-208 done: the parser's math constructs keep `_` and `*` literal.
+- [x] RENDER-209 done: a closed `math` fence is display math.
+- [x] RENDER-210 done differently: RaTeX with embedded KaTeX fonts; a display error also shows the parser's message under the source.
+- [x] RENDER-211 done: wide display math scrolls in its own box.
+- [x] RENDER-212 done: a selection copies the source as typed, drawn math is tinted, right-click offers Copy LaTeX.
+- [x] RENDER-213 done: closed `mermaid` fences of finished messages, laid out off the UI thread by merman.
+- [ ] RENDER-214 partial: the source view is not syntax highlighted.
+- [x] RENDER-215 done: merman's message above the source.
+- [x] RENDER-216 done: links, pictures, scripts and outside references are removed from the SVG (`apps/native/src/rich.rs`, unit-tested).
+- [x] RENDER-217 done differently: theme colours and scaling match; layout and shapes are Mermaid's, not pele's.
+- [x] RENDER-218 done: the lightbox gets a standalone `diagram.svg`; copying it gives a PNG.
+- [x] RENDER-219 done: `visualize` marker lines of agent messages.
+- [x] RENDER-220 done: `verre_client::chart::relative_html`, unit-tested.
+- [x] RENDER-221 done differently: read when the row is first drawn (the list's overdraw stands for the 300px); Retry not exercised.
+- [x] RENDER-222 done.
+- [x] RENDER-223 done: a text scan finds the blocks, nothing in the file runs; unit-tested.
+- [x] RENDER-224 done: unit-tested.
+- [x] RENDER-225 done differently: number formats cover the common locales by a small table, not ICU.
+- [x] RENDER-226 done.
+- [x] RENDER-227 done.
+- [ ] RENDER-228 partial: pointer and keys work (keys not exercised on screen); no slider role or value text for screen readers.
 - [x] RENDER-229 done: `$ command`, "exit N", 18rem output box and a pulsing cursor while running (not exercised on screen: ACP has no terminal blocks).
 - [x] RENDER-230 done: path relative to the folder with the full one as tooltip, open button on hover, "new file", +N −M; the changes drawer draws the bare form.
 - [x] RENDER-231 done: +/− gutter, backgrounds, per-line syntax colours by extension, wrap setting, 24rem scroll. Past 1000 lines a copy button gives the whole text.
@@ -120,7 +120,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] RENDER-236 done: opens the editor, or copies the path without a folder or on a remote client.
 - [x] RENDER-237 done: lightbox layer over the whole window, with backdrop and toolbar.
 - [x] RENDER-238 done: fit/actual-size toggle.
-- [x] RENDER-239 done: copy image to the clipboard (not screenshotted; code path mirrors export::copy_markdown).
+- [x] RENDER-239 done: copy image to the clipboard (an SVG as PNG, not exercised) (not screenshotted; code path mirrors export::copy_markdown).
 - [x] RENDER-240 done: download, via the OS save dialog (not exercised by the driver: the dialog blocks headlessly).
 - [x] RENDER-241 done: nothing to release; the view closes on Escape, backdrop click or the close button.
 - [x] RENDER-245 done: running labels shine (2.2s, 30 steps); off when Windows animations are off; macOS and Linux do not read that setting.
