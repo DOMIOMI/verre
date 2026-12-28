@@ -76,6 +76,7 @@ fn spec(model: &Model, thread_id: &str) -> Spec {
         options: open.map(|o| o.options.clone()).unwrap_or_default(),
         commands,
         // A send that needs a sign-in fails and brings up the card instead.
+        defaults: Default::default(),
         blocked: None,
         read_only,
     }

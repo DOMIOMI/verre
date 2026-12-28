@@ -75,6 +75,7 @@ gpui_kit::assets::icon_assets!(
         FolderMinus,
         FolderPlus,
         FolderX,
+        Gauge,
         GitBranch,
         GitFork,
         Image,

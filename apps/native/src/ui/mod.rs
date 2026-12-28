@@ -13,6 +13,7 @@ mod lightbox;
 mod markdown;
 mod new_thread;
 mod palette;
+mod picker;
 mod popup;
 mod requests;
 mod rows;
@@ -26,6 +27,7 @@ mod timeline_find;
 mod timeline_jump;
 mod timeline_quote;
 mod timeline_turns;
+mod usage;
 mod widgets;
 
 use std::sync::Arc;

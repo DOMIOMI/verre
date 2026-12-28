@@ -39,7 +39,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] RENDER-075 partial: a failed older page has no button to retry.
 - [ ] RENDER-078 partial: short pages are prefilled by row count, not by two viewports.
 - [ ] RENDER-102 partial: a match opens its group; long user text is judged by length, not height.
-- [ ] RENDER-098 partial: a failed find reads "No results" (web bug, `threadFind.tsx:251`).
+- [x] RENDER-098 done: a failed find says so (771cb15).
 - [ ] RENDER-118 partial: long user text is clipped by line and byte count, without the fade.
 - [x] RENDER-119 done: message images open the lightbox.
 - [x] RENDER-121 done: rewind and edit actions on user messages.
@@ -142,9 +142,9 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] INPUT-032 partial: one heading instead of one per kind.
 - [ ] INPUT-033 partial: the highlighted row is not scrolled into view.
 - [ ] INPUT-040 partial: "Mention in message" from Changes does not focus the box.
-- [ ] INPUT-048 partial: a pasted BMP (Windows screenshots) is rejected as not an image.
+- [x] INPUT-048 done: BMP pastes become PNG (3444066).
 - [ ] INPUT-050 partial: the Add menu has no hint for agents without image input.
-- [ ] INPUT-052 partial: same as 048.
+- [x] INPUT-052 done: see 048 (3444066).
 - [ ] INPUT-055 partial: files can be dropped on the composer only.
 - [ ] INPUT-061 partial: files picked after switching threads are lost.
 - [x] INPUT-063 done: thumbnails (user message, tool, composer attachment, drawer preview) open the lightbox.
@@ -153,29 +153,29 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] INPUT-095 partial: draft warnings cannot be dismissed.
 - [ ] INPUT-106 partial: drafts are not flushed when the window loses focus.
 - [ ] INPUT-107 partial: closing the Add menu may not return focus to the box.
-- [ ] INPUT-109 missing: settings do not collapse to icons in a narrow row.
-- [ ] INPUT-110 missing: safe settings do not move into More options.
-- [ ] INPUT-111 missing: model label truncation steps.
-- [ ] INPUT-112 missing: refit on size changes.
-- [ ] INPUT-113 partial: More options is a flat menu, not one picker per row.
-- [ ] INPUT-115 partial: context chip has no ring.
-- [ ] INPUT-116 partial: no second row; limits missing and context sits beside Send.
-- [ ] INPUT-118 partial: non-default safe modes are not emphasised.
-- [ ] INPUT-122 partial: menu rows have no descriptions or full-label tooltip.
-- [ ] INPUT-123 missing: "Reset to default" on a danger value.
-- [ ] INPUT-124 partial: long menus do not open at the current choice.
-- [ ] INPUT-125 missing: searchable picker above 12 choices.
-- [ ] INPUT-126 missing: its keyboard behaviour.
-- [ ] INPUT-130 missing: rate limit source rules in the UI.
-- [ ] INPUT-131 missing: composer limit chip.
-- [ ] INPUT-132 missing: short labels in the UI.
-- [ ] INPUT-133 missing: used or left, warning tones.
-- [ ] INPUT-134 missing: limit tooltip.
-- [ ] INPUT-135 missing: reset and age wording.
-- [ ] INPUT-136 missing: sidebar usage overview.
+- [x] INPUT-109 done: settings turn into icons from the last backwards.
+- [x] INPUT-110 done: safe settings move into More options.
+- [x] INPUT-111 done: model label truncates, then becomes an icon, then the row wraps.
+- [x] INPUT-112 done: the row is measured on every layout.
+- [x] INPUT-113 done: More options has one picker per row.
+- [x] INPUT-115 done: ring chip.
+- [x] INPUT-116 done: row under the box; on the new thread page the chips share the project row.
+- [x] INPUT-118 done: changed safe modes are emphasised.
+- [x] INPUT-122 done: descriptions and two-line labels; the tooltip is by length (over 48 characters), as clipping cannot be asked.
+- [x] INPUT-123 done: reset row.
+- [x] INPUT-124 done: lists open centred on the current choice.
+- [x] INPUT-125 done: searchable list above 12 choices.
+- [x] INPUT-126 done: arrows wrap, Enter picks, typing returns to the top.
+- [x] INPUT-130 done: source rules.
+- [x] INPUT-131 done: limit chip.
+- [x] INPUT-132 done: short labels.
+- [x] INPUT-133 done: used or left, warning tones.
+- [x] INPUT-134 done: tooltip.
+- [x] INPUT-135 done: reset and age wording, ticking every 30 s.
+- [x] INPUT-136 done: sidebar gauge popup.
 - [ ] INPUT-139 partial: no spinner while agents refresh.
-- [ ] INPUT-143 partial: no "Options…" button or "after the first message" note as in the web.
-- [ ] INPUT-148 partial: the last agent and project are not remembered.
+- [x] INPUT-143 done: Options button, or the after-first-message note.
+- [x] INPUT-148 done: last agent and project are remembered (771cb15).
 - [x] INPUT-149 done.
 - [x] INPUT-150 done: sign-in card on the new thread page.
 - [ ] INPUT-153 partial: pinned projects have no pin mark.
@@ -202,7 +202,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] INPUT-192 done: rewind files.
 - [ ] INPUT-197 later (voice).
 - [ ] INPUT-P01 missing: mention target cache.
-- [ ] INPUT-P15 missing: composer fit.
+- [x] INPUT-P15 done: probe buttons are laid out off screen; state changes only when the result differs.
 - [ ] INPUT-B02 missing: spellcheck.
 
 ## Shell
@@ -215,8 +215,8 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] SHELL-024 missing: no narrow layout (zoom above about 1.17 reaches it in the web app).
 - [ ] SHELL-028 partial: mouse back and forward work while a dialog is open.
 - [ ] SHELL-034 partial: macOS title row keeps the mark and name.
-- [ ] SHELL-035 partial: "New thread" is not marked current.
-- [ ] SHELL-037 partial: footer has no usage button or update pill.
+- [x] SHELL-035 done: New thread is highlighted on the new thread page.
+- [ ] SHELL-037 partial: footer has the usage button; the update pill belongs to the updater task.
 - [ ] SHELL-038 later (updater).
 - [ ] SHELL-061 partial: filter menu closes on each toggle; no hidden count.
 - [ ] SHELL-062 partial: Verre scope does not tint the filter button.

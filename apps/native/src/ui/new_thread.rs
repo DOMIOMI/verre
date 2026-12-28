@@ -21,7 +21,7 @@ use super::{
     composer::{Composer, ComposerEvent, Spec},
     dialogs, rows,
     sign_in::{self, SignIn},
-    widgets,
+    usage, widgets,
 };
 use crate::{model::Model, theme};
 
@@ -52,6 +52,7 @@ fn spec(model: &Model) -> Spec {
         agent_id,
         options: store.new_thread_options(),
         commands: store.new_thread.commands.clone(),
+        defaults: store.new_option_defaults().clone(),
         blocked: store.new_thread_blocked(),
         read_only: agent.is_none(),
     }
@@ -210,6 +211,8 @@ impl NewThreadView {
                     a.name,
                     a.version.as_deref().map(short_version).unwrap_or_default()
                 );
+                // A long failure reads as one line.
+                let detail = detail.split_whitespace().collect::<Vec<_>>().join(" ");
                 (a.id.clone(), name, detail, a.installed && a.error.is_none())
             })
             .collect();
@@ -512,10 +515,11 @@ impl Render for NewThreadView {
         let needs_session = store.new_thread.needs_session;
         let error = store.new_thread.error.clone();
         let failed_label = store.tr("composer.optionsFailed");
-        let retry = store.tr("common.retry");
         let missing_model = store.missing_model();
         let use_default = store.tr("composer.useDefaultModel");
         let more_later = store.tr("composer.optionsAfterSend");
+        let load_options = store.tr("composer.loadOptions");
+        let can_load = store.can_load_options();
         let title = store.tr("new.title");
         let muted = theme::color(cx, "mutedForeground");
         let agent_name = store
@@ -577,23 +581,34 @@ impl Render for NewThreadView {
                         .id("options-error")
                         .text_xs()
                         .text_color(theme::color(cx, "errorForeground"))
-                        .child(failed_label),
-                    error,
-                ))
-                .child(
-                    Button::new("retry-options")
-                        .ghost()
-                        .xsmall()
-                        .label(retry)
+                        .cursor_pointer()
+                        .tab_index(0)
+                        .child(failed_label)
                         .on_click(move |_, _, cx| {
                             model.update(cx, |model, cx| {
                                 model.act(cx, |store| store.retry_options())
                             });
                         }),
-                )
+                    error,
+                ))
             })
-            .when(needs_session, |d| {
-                d.child(div().text_xs().text_color(muted).child(more_later))
+            .when(needs_session && !loading, |d| match can_load {
+                false => d.child(div().text_xs().text_color(muted).child(more_later)),
+                true => {
+                    let model = self.model.clone();
+                    d.child(
+                        Button::new("load-options")
+                            .ghost()
+                            .small()
+                            .icon(widgets::lucide("sliders-horizontal"))
+                            .label(load_options)
+                            .on_click(move |_, _, cx| {
+                                model.update(cx, |model, cx| {
+                                    model.act(cx, |store| store.prepare_options())
+                                });
+                            }),
+                    )
+                }
             })
             .when_some(missing_model, |d, message| {
                 let model = self.model.clone();
@@ -615,6 +630,10 @@ impl Render for NewThreadView {
                         }),
                 )
             });
+        let chips = store
+            .new_thread_agent()
+            .and_then(|agent| usage::chips(model, None, &agent.id, cx));
+        let status = status.when_some(chips, |d, chips| d.child(div().ml_auto().child(chips)));
         let mut body = div()
             .flex_1()
             .min_h_0()

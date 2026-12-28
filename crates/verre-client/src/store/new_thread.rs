@@ -336,6 +336,11 @@ impl Store {
     }
 
     /// The settings as the page shows them.
+    /// What the agent itself has selected, before the user's choices.
+    pub fn new_option_defaults(&self) -> &BTreeMap<String, String> {
+        &self.new_thread.defaults
+    }
+
     pub fn new_thread_options(&self) -> Vec<ConfigOption> {
         self.new_thread
             .base
@@ -424,6 +429,15 @@ impl Store {
         !page.loading
             && !page.needs_session
             && !self.missing_folder()
+            && self
+                .new_thread_agent()
+                .is_some_and(|a| a.auth.state != AuthState::Required && self.can_prepare(a))
+    }
+
+    /// The options only show in a session, and this agent's can be removed afterwards.
+    pub fn can_load_options(&self) -> bool {
+        self.new_thread.needs_session
+            && !self.new_thread.loading
             && self
                 .new_thread_agent()
                 .is_some_and(|a| a.auth.state != AuthState::Required && self.can_prepare(a))

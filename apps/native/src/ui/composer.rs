@@ -1,23 +1,31 @@
 //! The message box: draft, attachments, `/` and `@` menus, session settings, send and stop.
 
-use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
 
 use gpui_kit::base::input::{Enter, Escape, IndentInline, MoveDown, MoveUp};
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     input::{InputEvent, Textarea, TextareaState},
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+    menu::{DropdownMenu as _, PopupMenuItem},
+    popover::Popover,
     spinner::Spinner,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
     composer::{
-        Choice, choices, command_query, enter_sends, leaving_command, matching_commands,
-        mention_query, option_text, partition, unlisted_command,
+        Choice, Fit, FitRow, FitSlot, choices, command_query, enter_sends, fit_slots,
+        leaving_command, matching_commands, mention_query, option_text, partition,
+        unlisted_command,
     },
-    format::{basename, relative_to_cwd, tokens},
+    format::{basename, relative_to_cwd},
     store::{AttachmentSource, DraftNotice, SendKind, Stage},
 };
 use verre_proto::{
@@ -25,7 +33,11 @@ use verre_proto::{
 };
 
 use super::widgets::dp;
-use super::{lightbox, rows, widgets};
+use super::{
+    lightbox,
+    picker::{self, Picker},
+    rows, usage, widgets,
+};
 use crate::{
     model::{Model, ModelEvent},
     theme,
@@ -57,6 +69,8 @@ pub struct Spec {
     pub agent_name: String,
     pub options: Vec<ConfigOption>,
     pub commands: Vec<SlashCommand>,
+    /// The agent's own values, where the box knows them (a thread not started yet).
+    pub defaults: BTreeMap<String, String>,
     /// Why sending is not possible right now.
     pub blocked: Option<String>,
     pub read_only: bool,
@@ -102,6 +116,13 @@ pub struct Composer {
     search: Option<Task<()>>,
     files: (String, String, Vec<String>),
     previews: HashMap<u64, Arc<Image>>,
+    /// The open setting list, by option id.
+    picker: Option<(String, Entity<Picker>)>,
+    more_open: bool,
+    /// The setting last chosen inside More options.
+    more_picked: Option<String>,
+    fit: Fit,
+    _ticker: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -146,6 +167,21 @@ impl Composer {
             search: None,
             files: Default::default(),
             previews: HashMap::new(),
+            picker: None,
+            more_open: false,
+            more_picked: None,
+            fit: Fit::default(),
+            // Reset times and snapshot ages in the limit chips move on their own.
+            _ticker: cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_secs(30))
+                        .await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            }),
             _subscriptions: subscriptions,
         };
         this.sync(window, cx);
@@ -164,6 +200,8 @@ impl Composer {
         });
         if key_changed {
             self.menu = None;
+            self.picker = None;
+            self.more_open = false;
             self.synced = "\u{0}".into();
             self.sync(window, cx);
         }
@@ -402,6 +440,11 @@ impl Composer {
         menu.selected = (menu.selected as isize + delta).rem_euclid(len) as usize;
         cx.notify();
         true
+    }
+
+    /// Whether the keyboard is in the message box itself.
+    fn typing(&self, window: &Window, cx: &App) -> bool {
+        self.input.focus_handle(cx).is_focused(window)
     }
 
     fn sending(&self, cx: &App) -> bool {
@@ -688,63 +731,210 @@ impl Composer {
         }
     }
 
-    fn option_button(&mut self, option: &ConfigOption, cx: &mut Context<Self>) -> impl IntoElement {
-        let locale = self.model.read(cx).store.language();
-        let list = choices(option, locale);
-        let current = list.iter().find(|c| c.value == option.current_value);
-        let name = option_text(locale, &option.name);
-        let label = current.map_or_else(|| name.clone(), |c| c.label.clone());
-        let danger = current.is_some_and(|c| c.danger);
-        let tooltip = match current {
-            Some(choice) => match &choice.description {
-                Some(description) => format!("{name}: {} — {description}", choice.label),
-                None => format!("{name}: {}", choice.label),
-            },
-            None => name.clone(),
+    fn toggle_picker(&mut self, id: &str, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !open {
+            if self.picker.as_ref().is_some_and(|(open, _)| open == id) {
+                self.picker = None;
+                cx.notify();
+            }
+            return;
+        }
+        let Some(option) = self.spec.options.iter().find(|o| o.id == id).cloned() else {
+            return;
         };
-        let icon = match option.category {
-            ConfigCategory::Model => None,
-            ConfigCategory::ThoughtLevel => Some("brain"),
-            ConfigCategory::Mode => Some("shield"),
-            ConfigCategory::Other => Some("sliders-horizontal"),
+        let store = &self.model.read(cx).store;
+        let locale = store.language();
+        let labels = picker::Labels {
+            title: option_text(locale, &option.name),
+            empty: store.tr("palette.empty").to_owned(),
+            reset: store.tr("composer.resetDefault").to_owned(),
         };
-        let icon = if danger { Some("shield-off") } else { icon };
-        let entity = cx.entity();
-        let id = option.id.clone();
-        let value = option.current_value.clone();
-        let button = Button::new(SharedString::from(format!("option:{}", option.id)))
-            .ghost()
-            .xsmall()
-            .label(label)
-            .when_some(icon, |b, icon| b.icon(widgets::lucide(icon)))
-            .when(danger, |b| {
-                b.text_color(theme::color(cx, "warningForeground"))
-            })
-            .tooltip(tooltip)
-            .dropdown_caret(true);
-        button.dropdown_menu(move |menu, _, cx| option_menu(menu, &entity, &id, &value, &list, cx))
+        let list = choices(&option, locale);
+        let default = self.spec.defaults.get(id).cloned();
+        let entity = cx.entity().downgrade();
+        let option_id = option.id.clone();
+        let pick: picker::Pick = Rc::new(move |value, _, cx| {
+            let _ = entity.update(cx, |this, cx| {
+                this.picker = None;
+                if this.more_open {
+                    this.more_picked = Some(option_id.clone());
+                }
+                this.set_option(option_id.clone(), value.to_owned(), cx);
+                cx.notify();
+            });
+        });
+        let current = option.current_value.clone();
+        let picker = cx.new(|cx| Picker::new(labels, list, current, default, pick, window, cx));
+        let focus = picker.read(cx).focus.clone();
+        self.picker = Some((option.id, picker));
+        window.defer(cx, move |window, cx| focus.focus(window, cx));
+        cx.notify();
     }
 
-    fn more_button(&mut self, rest: Vec<ConfigOption>, cx: &mut Context<Self>) -> impl IntoElement {
+    fn pickers(&self, cx: &mut Context<Self>) -> Pickers {
+        Pickers {
+            composer: cx.weak_entity(),
+            locale: self.model.read(cx).store.language(),
+            defaults: self.spec.defaults.clone(),
+            disabled: self.spec.read_only,
+            open: self.picker.clone(),
+        }
+    }
+
+    fn more_button(&mut self, rest: Vec<ConfigOption>, cx: &mut Context<Self>) -> AnyElement {
         let store = &self.model.read(cx).store;
         let locale = store.language();
         let label = store.tr("composer.moreOptions");
-        let entity = cx.entity();
-        widgets::icon_button("more-options", "sliders-horizontal", label)
-            .xsmall()
-            .dropdown_menu(move |menu, window, cx| {
-                let mut menu = menu.min_w(px(240.)).scrollable(true).max_h(px(420.));
-                for (index, option) in rest.iter().enumerate() {
-                    if index > 0 {
-                        menu = menu.separator();
+        let pickers = self.pickers(cx);
+        let weak = cx.weak_entity();
+        let disabled = self.spec.read_only;
+        Popover::new("more-options")
+            .anchor(Anchor::BottomLeft)
+            .p(dp(6.))
+            .trigger(
+                widgets::icon_button("more-options-trigger", "sliders-horizontal", label)
+                    .xsmall()
+                    .disabled(disabled),
+            )
+            .open(self.more_open)
+            .on_open_change(move |open, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.more_open = *open;
+                    this.more_picked = None;
+                    if !open {
+                        this.picker = None;
                     }
-                    menu = menu.label(option_text(locale, &option.name));
-                    let list = choices(option, locale);
-                    let _ = window;
-                    menu = option_menu(menu, &entity, &option.id, &option.current_value, &list, cx);
-                }
-                menu
+                    cx.notify();
+                });
             })
+            .content(move |_, _, cx| {
+                let muted = theme::color(cx, "mutedForeground");
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(dp(2.))
+                    .w(dp(320.))
+                    .children(rest.iter().map(|option| {
+                        let name = option_text(locale, &option.name);
+                        let about = option
+                            .description
+                            .as_deref()
+                            .map_or_else(|| name.clone(), |d| option_text(locale, d));
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_x(dp(12.))
+                            .pl(dp(8.))
+                            .child(widgets::with_tooltip(
+                                div()
+                                    .id(SharedString::from(format!("more:{}", option.id)))
+                                    .min_w_0()
+                                    .text_sm()
+                                    .text_color(muted)
+                                    .child(name),
+                                about,
+                            ))
+                            .child(option_picker(&pickers, option, Shape::Full, cx))
+                    }))
+            })
+            .into_any_element()
+    }
+    /// Measures the settings at their natural width and decides which ones shrink.
+    fn fit_probe(
+        &self,
+        primary: Vec<ConfigOption>,
+        has_extra: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let entity = cx.entity();
+        canvas(
+            move |bounds, window, cx| {
+                let composer = entity.read(cx);
+                let locale = composer.model.read(cx).store.language();
+                let defaults = composer.spec.defaults.clone();
+                let width = |button: Button, window: &mut Window, cx: &mut App| {
+                    let space = size(AvailableSpace::MinContent, AvailableSpace::MinContent);
+                    f32::from(
+                        button
+                            .into_any_element()
+                            .layout_as_root(space, window, cx)
+                            .width,
+                    )
+                };
+                let scale = f32::from(window.rem_size()) / 16.0;
+                let mut slots = Vec::with_capacity(primary.len());
+                for option in &primary {
+                    let button = option_trigger(
+                        SharedString::from(format!("probe:{}", option.id)),
+                        option,
+                        locale,
+                        defaults.get(&option.id).map(String::as_str),
+                        Shape::Full,
+                        cx,
+                    );
+                    let max = match option.category {
+                        ConfigCategory::Model => 208.,
+                        ConfigCategory::ThoughtLevel => 120.,
+                        _ => 160.,
+                    };
+                    slots.push(FitSlot {
+                        width: width(button, window, cx).min(max * scale),
+                        model: option.category == ConfigCategory::Model,
+                        danger: current_choice(option, locale).is_some_and(|c| c.danger),
+                    });
+                }
+                let icon = primary
+                    .iter()
+                    .find(|o| o.category != ConfigCategory::Model)
+                    .or(primary.first())
+                    .map_or(0.0, |option| {
+                        let button =
+                            option_trigger("probe-icon", option, locale, None, Shape::Icon, cx);
+                        width(button, window, cx)
+                    });
+                let more = Button::new("probe-more")
+                    .ghost()
+                    .xsmall()
+                    .icon(widgets::lucide("sliders-horizontal"));
+                let row = FitRow {
+                    model_min: 88. * scale,
+                    icon,
+                    more: width(more, window, cx),
+                    gap: 2. * scale,
+                    available: f32::from(bounds.size.width),
+                    has_extra,
+                };
+                let next = fit_slots(&slots, row);
+                if next != entity.read(cx).fit {
+                    let entity = entity.clone();
+                    cx.defer(move |cx| {
+                        entity.update(cx, |this, cx| {
+                            this.fit = next;
+                            cx.notify();
+                        })
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    /// Context and limits of an existing thread, under the box.
+    fn second_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let thread = self.spec.thread.as_deref()?;
+        let chips = usage::chips(self.model.read(cx), Some(thread), &self.spec.agent_id, cx)?;
+        Some(
+            div()
+                .flex()
+                .justify_end()
+                .px(dp(4.))
+                .child(chips)
+                .into_any_element(),
+        )
     }
 
     fn add_menu(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -817,53 +1007,6 @@ impl Composer {
         });
         self.changed(window, cx);
         self.update_menu(cx);
-    }
-
-    fn usage_chip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let model = self.model.read(cx);
-        let store = &model.store;
-        if !store.ui.composer_show_context {
-            return None;
-        }
-        let thread = store.open.get(self.spec.thread.as_deref()?)?;
-        let usage = thread.usage.last_turn.as_ref()?;
-        let (percent, counts) = match (usage.context_used, usage.context_window) {
-            (Some(used), Some(window)) if window > 0 => (
-                ((used as f64 / window as f64) * 100.0).round().min(100.0) as u64,
-                Some((used, window)),
-            ),
-            _ => (u64::from(usage.context_percent?), None),
-        };
-        let role = if percent >= 90 {
-            "errorForeground"
-        } else if percent >= 80 {
-            "warningForeground"
-        } else {
-            "mutedForeground"
-        };
-        let summary = store.trv("composer.contextUsed", &[("n", &percent.to_string())]);
-        let label = format!("{} {percent}%", store.tr("composer.contextShort"));
-        let tooltip = counts.map_or_else(
-            || summary.clone(),
-            |(used, window)| {
-                let detail = store.trv(
-                    "composer.contextTokens",
-                    &[("used", &tokens(used)), ("window", &tokens(window))],
-                );
-                format!("{summary}\n{detail}")
-            },
-        );
-        Some(
-            widgets::with_tooltip(
-                div()
-                    .id("context")
-                    .text_xs()
-                    .text_color(theme::color(cx, role))
-                    .child(label),
-                tooltip,
-            )
-            .into_any_element(),
-        )
     }
 
     fn queue(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1260,39 +1403,161 @@ fn remember_option(
     store.save_pref("agentOptions", agent_options, true);
 }
 
-fn option_menu(
-    menu: PopupMenu,
-    entity: &Entity<Composer>,
-    id: &str,
-    current: &str,
-    list: &[Choice],
-    _: &mut Context<PopupMenu>,
-) -> PopupMenu {
-    let mut menu = menu;
-    if list.len() > 12 {
-        menu = menu.scrollable(true).max_h(px(420.));
-    }
-    let mut section = "";
-    for choice in list {
-        if choice.section != section {
-            section = &choice.section;
-            menu = menu.separator().label(choice.section.clone());
-        }
-        let entity = entity.clone();
-        let id = id.to_owned();
-        let value = choice.value.clone();
-        let mut item = PopupMenuItem::new(choice.label.clone()).checked(choice.value == current);
-        if choice.danger {
-            item = item.icon(widgets::lucide("shield-off"));
-        }
-        menu = menu.item(item.on_click(move |_, _, cx| {
-            let (id, value) = (id.clone(), value.clone());
-            entity.update(cx, |this, cx| this.set_option(id, value, cx));
-        }));
-    }
-    menu
+/// How much room a setting's trigger may take.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Shape {
+    /// In the composer row, truncating its label.
+    Row,
+    /// Too narrow for a label.
+    Icon,
+    /// In More options, where the value may take the whole row.
+    Full,
 }
 
+fn current_choice(option: &ConfigOption, locale: &str) -> Option<Choice> {
+    choices(option, locale)
+        .into_iter()
+        .find(|c| c.value == option.current_value)
+}
+
+/// The button that names a setting's value. `default` marks a safe mode changed from it.
+fn option_trigger(
+    id: impl Into<ElementId>,
+    option: &ConfigOption,
+    locale: &str,
+    default: Option<&str>,
+    shape: Shape,
+    cx: &App,
+) -> Button {
+    let current = current_choice(option, locale);
+    let name = option_text(locale, &option.name);
+    let label = current
+        .as_ref()
+        .map_or_else(|| name.clone(), |c| c.label.clone());
+    let danger = current.as_ref().is_some_and(|c| c.danger);
+    let emphasized = !danger
+        && option.category == ConfigCategory::Mode
+        && default.is_some_and(|d| d != option.current_value);
+    let description = current
+        .as_ref()
+        .and_then(|c| c.description.clone())
+        .or_else(|| {
+            option
+                .description
+                .as_deref()
+                .map(|d| option_text(locale, d))
+        });
+    let tooltip = match description {
+        Some(description) => format!("{name}: {label} — {description}"),
+        None => format!("{name}: {label}"),
+    };
+    let icon = if danger {
+        Some("shield-off")
+    } else if option.category == ConfigCategory::Model && shape != Shape::Icon {
+        None
+    } else {
+        Some(match option.category {
+            ConfigCategory::Model => "cpu",
+            ConfigCategory::ThoughtLevel => "brain",
+            ConfigCategory::Mode => "shield",
+            ConfigCategory::Other => "sliders-horizontal",
+        })
+    };
+    let muted = theme::color(cx, "mutedForeground");
+    let foreground = theme::color(cx, "foreground");
+    let tint = if danger {
+        theme::color(cx, "warningForeground")
+    } else if emphasized {
+        foreground
+    } else {
+        muted
+    };
+    let text = if danger || emphasized {
+        foreground
+    } else {
+        foreground.opacity(0.8)
+    };
+    let max = match (shape, option.category) {
+        (Shape::Full, _) => 240.,
+        (_, ConfigCategory::Model) => 208.,
+        (_, ConfigCategory::ThoughtLevel) => 120.,
+        _ => 160.,
+    };
+    let content = div()
+        .flex()
+        .items_center()
+        .gap(dp(6.))
+        .min_w_0()
+        .max_w(dp(max - 16.))
+        .text_color(text)
+        .children(icon.map(|icon| widgets::icon(icon, 14., tint)))
+        .when(shape != Shape::Icon, |d| {
+            d.child(div().min_w_0().truncate().child(label))
+        })
+        .child(widgets::icon("chevron-down", 12., muted));
+    let button = Button::new(id.into())
+        .ghost()
+        .xsmall()
+        .child(content)
+        .tooltip(tooltip);
+    // Only the model gives up width; the others turn into icons instead.
+    if shape == Shape::Row && option.category == ConfigCategory::Model {
+        button.flex_shrink(1.).min_w(dp(88.))
+    } else {
+        button.flex_none()
+    }
+}
+
+/// What a setting's button needs from the box it sits in. The box cannot be read while it
+/// renders, so this is taken from it first.
+#[derive(Clone)]
+struct Pickers {
+    composer: WeakEntity<Composer>,
+    locale: &'static str,
+    defaults: BTreeMap<String, String>,
+    disabled: bool,
+    open: Option<(String, Entity<Picker>)>,
+}
+
+/// A setting's button with its list.
+fn option_picker(from: &Pickers, option: &ConfigOption, shape: Shape, cx: &App) -> AnyElement {
+    let default = from.defaults.get(&option.id).map(String::as_str);
+    let button = option_trigger(
+        SharedString::from(format!("option:{}", option.id)),
+        option,
+        from.locale,
+        default,
+        shape,
+        cx,
+    )
+    .disabled(from.disabled);
+    let open = from
+        .open
+        .as_ref()
+        .filter(|(id, _)| *id == option.id)
+        .map(|(_, picker)| picker.clone());
+    let entity = from.composer.clone();
+    let id = option.id.clone();
+    let shrinks = shape == Shape::Row && option.category == ConfigCategory::Model;
+    Popover::new(SharedString::from(format!("picker:{}", option.id)))
+        .anchor(Anchor::BottomLeft)
+        .p_0()
+        .trigger(button)
+        .when(shrinks, |p| {
+            p.trigger_style(StyleRefinement::default().min_w_0().flex_shrink(1.))
+                .min_w_0()
+                .flex_shrink(1.)
+        })
+        .open(open.is_some())
+        .on_open_change(move |open, window, cx| {
+            let _ = entity.update(cx, |this, cx| this.toggle_picker(&id, *open, window, cx));
+        })
+        .when_some(open, |p, picker| {
+            let focus = picker.read(cx).focus.clone();
+            p.track_focus(&focus).content(move |_, _, _| picker.clone())
+        })
+        .into_any_element()
+}
 fn queued_line(content: &[ContentBlock]) -> String {
     let parts: Vec<String> = content
         .iter()
@@ -1335,7 +1600,7 @@ fn placeholder(model: &Model, spec: &Spec) -> String {
 }
 
 impl Render for Composer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (primary, rest) = partition(&self.spec.options);
         let primary: Vec<ConfigOption> = primary.into_iter().cloned().collect();
         let rest: Vec<ConfigOption> = rest.into_iter().cloned().collect();
@@ -1378,16 +1643,64 @@ impl Render for Composer {
             .is_some_and(|d| !d.text.trim().is_empty() || !d.attachments.is_empty());
         let can_send = self.can_send(cx);
 
-        let mut toolbar = div().flex().items_center().gap(dp(2.)).flex_wrap();
-        toolbar = toolbar.child(self.add_menu(cx));
-        for option in &primary {
-            toolbar = toolbar.child(self.option_button(option, cx));
+        let entity = cx.entity();
+        let pickers = self.pickers(cx);
+        let fit = self.fit.clone();
+        let has_extra = !rest.is_empty();
+        let overflow: Vec<ConfigOption> = primary
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| fit.hidden.contains(index))
+            .map(|(_, option)| option.clone())
+            .chain(rest)
+            .collect();
+        // A setting that leaves the open menu, such as a mode switched to skip approvals, takes
+        // the focus with it; the message box takes it over.
+        if self.more_open
+            && (overflow.is_empty()
+                || self
+                    .more_picked
+                    .as_ref()
+                    .is_some_and(|id| !overflow.iter().any(|o| o.id == *id)))
+        {
+            self.more_open = false;
+            self.picker = None;
+            let input = self.input.clone();
+            window.defer(cx, move |window, cx| {
+                input.update(cx, |input, cx| input.focus(window, cx));
+            });
         }
-        if !rest.is_empty() {
-            toolbar = toolbar.child(self.more_button(rest, cx));
+        let mut slots = div()
+            .relative()
+            .flex()
+            .items_center()
+            .gap(dp(2.))
+            .flex_1()
+            .min_w_0()
+            .when(fit.wrap, |d| d.flex_wrap())
+            .child(self.fit_probe(primary.clone(), has_extra, cx));
+        for (index, option) in primary.iter().enumerate() {
+            if fit.hidden.contains(&index) {
+                continue;
+            }
+            let shape = if fit.icon_only.contains(&index) {
+                Shape::Icon
+            } else {
+                Shape::Row
+            };
+            slots = slots.child(option_picker(&pickers, option, shape, cx));
         }
-        let mut actions = div().flex().items_center().gap(dp(6.));
-        actions = actions.children(self.usage_chip(cx));
+        if !overflow.is_empty() {
+            slots = slots.child(self.more_button(overflow, cx));
+        }
+        let toolbar = div()
+            .flex()
+            .items_center()
+            .gap(dp(2.))
+            .min_w_0()
+            .child(self.add_menu(cx))
+            .child(slots);
+        let mut actions = div().flex().flex_none().items_center().gap(dp(6.));
         if sending && cancellable {
             actions = actions.child(
                 widgets::icon_button("take-back", "square", take_back).on_click(cx.listener(
@@ -1424,7 +1737,6 @@ impl Render for Composer {
             );
         }
 
-        let entity = cx.entity();
         let paste_entity = entity.clone();
         let box_view = div()
             .flex()
@@ -1466,6 +1778,10 @@ impl Render for Composer {
             .flex_col()
             .gap(dp(6.))
             .capture_action(cx.listener(|this, action: &Enter, window, cx| {
+                // Popups opened from the box are its descendants; their keys are theirs.
+                if !this.typing(window, cx) {
+                    return;
+                }
                 if this.menu.as_ref().is_some_and(|m| !m.rows.is_empty()) {
                     let selected = this.menu.as_ref().map_or(0, |m| m.selected);
                     this.accept(selected, window, cx);
@@ -1484,25 +1800,28 @@ impl Render for Composer {
                     cx.stop_propagation();
                 }
             }))
-            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
-                if this.move_selection(-1, cx) {
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+                if this.typing(window, cx) && this.move_selection(-1, cx) {
                     cx.stop_propagation();
                 }
             }))
-            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
-                if this.move_selection(1, cx) {
+            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
+                if this.typing(window, cx) && this.move_selection(1, cx) {
                     cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
+                if !this.typing(window, cx) {
+                    return;
+                }
                 if this.menu.as_ref().is_some_and(|m| !m.rows.is_empty()) {
                     let selected = this.menu.as_ref().map_or(0, |m| m.selected);
                     this.accept(selected, window, cx);
                     cx.stop_propagation();
                 }
             }))
-            .capture_action(cx.listener(|this, _: &Escape, _, cx| {
-                if this.menu.take().is_some() {
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                if this.typing(window, cx) && this.menu.take().is_some() {
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -1514,6 +1833,7 @@ impl Render for Composer {
             .children(self.queue(cx))
             .children(self.warnings(cx))
             .child(box_view)
+            .children(self.second_row(cx))
             .children(self.menu_view(cx))
     }
 }

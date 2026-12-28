@@ -21,7 +21,7 @@ use verre_client::{
 use verre_proto::ThreadSummary;
 
 use super::widgets::dp;
-use super::{actions as app_actions, dialogs, keys, widgets};
+use super::{actions as app_actions, dialogs, keys, usage, widgets};
 use crate::{
     model::{Model, now_ms},
     theme,
@@ -37,6 +37,7 @@ pub struct SidebarView {
     revision: u64,
     _observe: Subscription,
     _tick: Task<()>,
+    footer: Option<(bool, bool, bool, verre_client::store::Status)>,
 }
 
 /// A localised label for how long ago something happened.
@@ -81,13 +82,26 @@ impl SidebarView {
             revision: u64::MAX,
             _observe: observe,
             _tick: tick,
+            footer: None,
         };
         this.refresh(cx);
         this
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let revision = self.model.read(cx).store.lists_revision;
+        let store = &self.model.read(cx).store;
+        let revision = store.lists_revision;
+        // What the rows' revision does not cover: the footer and the current page.
+        let footer = (
+            store.agents.iter().any(|a| !a.rate_limits.is_empty()),
+            matches!(store.route, Route::New { .. }),
+            matches!(store.route, Route::Settings(_)),
+            store.connection,
+        );
+        if self.footer != Some(footer) {
+            self.footer = Some(footer);
+            cx.notify();
+        }
         if revision == self.revision {
             return;
         }
@@ -1132,6 +1146,8 @@ impl Render for SidebarView {
         let scoped = store.ui.sidebar_scope == SidebarScope::Verre;
         let scope_label = store.tr("sidebar.scopeVerreFull");
         let settings_open = matches!(store.route, Route::Settings(_));
+        let composing = matches!(store.route, Route::New { .. });
+        let usage_button = usage::overview_button(&self.model, cx);
         let _ = window;
 
         let header = div()
@@ -1191,8 +1207,9 @@ impl Render for SidebarView {
             )
             .child({
                 let model = self.model.clone();
-                widgets::icon_button("new-thread", "square-pen", new_thread).on_click(
-                    move |_, _, cx| {
+                widgets::icon_button("new-thread", "square-pen", new_thread)
+                    .when(composing, |b| b.bg(theme::color(cx, "sidebarRowActive")))
+                    .on_click(move |_, _, cx| {
                         model.update(cx, |model, cx| {
                             model.act(cx, |store| {
                                 store.navigate(
@@ -1204,15 +1221,14 @@ impl Render for SidebarView {
                                 )
                             })
                         });
-                    },
-                )
+                    })
             });
 
         let footer = div()
             .flex_none()
             .flex()
             .items_center()
-            .justify_between()
+            .gap(dp(2.))
             .px(dp(8.))
             .pt(dp(4.))
             .pb(dp(8.))
@@ -1230,6 +1246,8 @@ impl Render for SidebarView {
                         });
                     })
             })
+            .children(usage_button)
+            .child(div().flex_1())
             .when(connection != verre_client::store::Status::Open, |d| {
                 d.child(widgets::with_tooltip(
                     div()

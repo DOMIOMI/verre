@@ -1,7 +1,10 @@
 //! Composer rules: option labels and danger detection (`optionChoices.ts`), slash commands
 //! (`slashCommand.ts`, `Composer.tsx`), mention triggers and the send key.
 
-use std::{collections::HashMap, sync::OnceLock};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::OnceLock,
+};
 
 use verre_proto::{ConfigCategory, ConfigChoice, ConfigOption, SlashCommand};
 
@@ -297,6 +300,117 @@ pub fn partition(options: &[ConfigOption]) -> (Vec<&ConfigOption>, Vec<&ConfigOp
     (shown, rest)
 }
 
+// --- settings row --------------------------------------------------------------------------------
+
+/// More choices than this get a searchable list.
+pub const SEARCHABLE_AFTER: usize = 12;
+
+/// Every space-separated term has to appear in the label, name, value or group.
+pub fn choice_matches(choice: &Choice, name: &str, query: &str) -> bool {
+    let haystack = format!(
+        "{} {name} {} {}",
+        choice.label, choice.value, choice.section
+    )
+    .to_lowercase();
+    query
+        .to_lowercase()
+        .split_whitespace()
+        .all(|term| haystack.contains(term))
+}
+
+/// What "Reset to default" picks on a dangerous value: the default, else the first safe choice.
+pub fn reset_value<'a>(
+    choices: &'a [Choice],
+    current: &str,
+    default: Option<&'a str>,
+) -> Option<&'a str> {
+    choices.iter().find(|c| c.value == current && c.danger)?;
+    let safe = default.or_else(|| choices.iter().find(|c| !c.danger).map(|c| c.value.as_str()))?;
+    (safe != current && choices.iter().any(|c| c.value == safe)).then_some(safe)
+}
+
+/// A primary setting as the fit sees it.
+#[derive(Debug, Clone, Copy)]
+pub struct FitSlot {
+    /// Natural width.
+    pub width: f32,
+    pub model: bool,
+    /// An active danger mode never moves into the overflow menu.
+    pub danger: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct FitRow {
+    /// Narrowest width a labelled model picker reaches by truncating its label.
+    pub model_min: f32,
+    pub icon: f32,
+    pub more: f32,
+    pub gap: f32,
+    pub available: f32,
+    /// The overflow menu holds other settings, so its button shows anyway.
+    pub has_extra: bool,
+}
+
+/// How the settings shrink, by slot index.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Fit {
+    pub hidden: BTreeSet<usize>,
+    pub icon_only: BTreeSet<usize>,
+    pub wrap: bool,
+}
+
+/// Keeps the composer controls on one line (`composerFit.ts`): settings other than the model
+/// become icons from the last backwards, then the safe ones move into the overflow menu. The
+/// model label truncates after that and becomes an icon last; then the row wraps.
+pub fn fit_slots(slots: &[FitSlot], row: FitRow) -> Fit {
+    let mut fit = Fit::default();
+    let width = |fit: &Fit, truncated: bool| {
+        let mut total = 0.0;
+        let mut shown = 0;
+        for (index, slot) in slots.iter().enumerate() {
+            if fit.hidden.contains(&index) {
+                continue;
+            }
+            shown += 1;
+            total += if fit.icon_only.contains(&index) {
+                row.icon
+            } else if truncated && slot.model {
+                slot.width.min(row.model_min)
+            } else {
+                slot.width
+            };
+        }
+        if row.has_extra || !fit.hidden.is_empty() {
+            total += row.more;
+            shown += 1;
+        }
+        total + row.gap * (shown as f32 - 1.0).max(0.0)
+    };
+    let fits = |fit: &Fit, truncated: bool| width(fit, truncated) <= row.available + 0.5;
+    let backwards = || (0..slots.len()).rev();
+    for index in backwards().filter(|&i| !slots[i].model) {
+        if fits(&fit, false) {
+            break;
+        }
+        fit.icon_only.insert(index);
+    }
+    for index in backwards().filter(|&i| !slots[i].model && !slots[i].danger) {
+        if fits(&fit, false) {
+            break;
+        }
+        fit.hidden.insert(index);
+        fit.icon_only.remove(&index);
+    }
+    for index in backwards().filter(|&i| slots[i].model) {
+        if fits(&fit, true) {
+            break;
+        }
+        fit.icon_only.insert(index);
+    }
+    fit.wrap = !fits(&fit, true);
+    fit
+}
+
 // --- commands ------------------------------------------------------------------------------------
 
 fn leading_command(draft: &str) -> Option<&str> {
@@ -470,5 +584,87 @@ mod tests {
         assert!(is_danger(&option, &option.choices[0]));
         let (shown, rest) = partition(std::slice::from_ref(&option));
         assert_eq!((shown.len(), rest.len()), (1, 0));
+    }
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::*;
+
+    fn slots(danger: [bool; 3]) -> [FitSlot; 3] {
+        let slot = |width, model, danger| FitSlot {
+            width,
+            model,
+            danger,
+        };
+        [
+            slot(200.0, true, danger[0]),
+            slot(90.0, false, danger[1]),
+            slot(100.0, false, danger[2]),
+        ]
+    }
+
+    fn row(available: f32) -> FitRow {
+        FitRow {
+            model_min: 88.0,
+            icon: 30.0,
+            more: 30.0,
+            gap: 2.0,
+            available,
+            has_extra: false,
+        }
+    }
+
+    fn set(indexes: &[usize]) -> BTreeSet<usize> {
+        indexes.iter().copied().collect()
+    }
+
+    #[test]
+    fn settings_become_icons_then_move_then_the_model_shrinks() {
+        let safe = slots([false; 3]);
+        assert_eq!(fit_slots(&safe, row(400.0)), Fit::default());
+        assert_eq!(fit_slots(&safe, row(330.0)).icon_only, set(&[2]));
+        assert_eq!(fit_slots(&safe, row(270.0)).icon_only, set(&[1, 2]));
+        let moved = fit_slots(&safe, row(263.0));
+        // Moving one icon into the overflow button saves nothing, so the next one follows.
+        assert_eq!((moved.hidden, moved.icon_only), (set(&[1, 2]), set(&[])));
+        let narrow = fit_slots(&safe, row(130.0));
+        assert_eq!((narrow.hidden, narrow.wrap), (set(&[1, 2]), false));
+        assert!(narrow.icon_only.is_empty());
+        let tiny = fit_slots(&safe, row(65.0));
+        assert_eq!((tiny.icon_only, tiny.wrap), (set(&[0]), false));
+        assert!(fit_slots(&safe, row(40.0)).wrap);
+    }
+
+    #[test]
+    fn an_active_danger_setting_is_never_hidden() {
+        let fit = fit_slots(&slots([false, false, true]), row(150.0));
+        assert_eq!(fit.hidden, set(&[1]));
+        assert!(fit.icon_only.contains(&2));
+    }
+
+    #[test]
+    fn search_terms_and_the_reset_choice() {
+        let choice = |value: &str, danger| Choice {
+            value: value.into(),
+            label: format!("Model {value}"),
+            description: None,
+            section: "Anthropic".into(),
+            danger,
+        };
+        assert!(choice_matches(
+            &choice("opus", false),
+            "claude-opus",
+            "anth OPUS"
+        ));
+        assert!(!choice_matches(
+            &choice("opus", false),
+            "claude-opus",
+            "anth haiku"
+        ));
+        let list = [choice("ask", false), choice("yolo", true)];
+        assert_eq!(reset_value(&list, "yolo", None), Some("ask"));
+        assert_eq!(reset_value(&list, "yolo", Some("yolo")), None);
+        assert_eq!(reset_value(&list, "ask", None), None);
     }
 }
