@@ -3,6 +3,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
+    sync::Arc,
 };
 
 use gpui_kit::component::{
@@ -27,7 +28,7 @@ use verre_proto::{
 
 use super::widgets::dp;
 use super::{
-    actions as app_actions, chrome,
+    actions as app_actions, chrome, lightbox,
     markdown::{Links, MarkdownCache, Source},
     rows,
     timeline::TimelineView,
@@ -119,6 +120,29 @@ struct Preview {
     path: String,
     result: Loaded<WorkspaceFileResult>,
     source: bool,
+    /// The file as a picture, decoded once: an image, or an SVG's rendered view.
+    picture: Option<Arc<Image>>,
+}
+
+impl Preview {
+    fn decode_picture(&self) -> Option<Arc<Image>> {
+        let Loaded::Ready(result) = &self.result else {
+            return None;
+        };
+        match &result.content {
+            FilePreviewContent::Image { mime_type, base64 } => {
+                rows::decode_image(mime_type, base64)
+            }
+            FilePreviewContent::Text {
+                text,
+                truncated: false,
+                ..
+            } if self.path.to_ascii_lowercase().ends_with(".svg") => Some(Arc::new(
+                Image::from_bytes(ImageFormat::Svg, text.clone().into_bytes()),
+            )),
+            _ => None,
+        }
+    }
 }
 
 pub struct Drawer {
@@ -340,6 +364,7 @@ impl Drawer {
             path: path.clone(),
             result: Loaded::Loading,
             source,
+            picture: None,
         });
         let receiver = self.model.update(cx, |model, cx| {
             model.ask::<WorkspaceFileResult>(
@@ -1311,15 +1336,40 @@ impl Drawer {
             .into_any_element()
     }
 
+    /// A previewed picture, opening over the window under its file name.
+    fn preview_picture(&self, picture: Arc<Image>, name: &str) -> AnyElement {
+        let (model, name, shown) = (self.model.clone(), name.to_owned(), picture.clone());
+        div()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .id("preview-picture")
+                    .max_w_full()
+                    .cursor_pointer()
+                    .child(img(picture).max_w_full().max_h(dp(560.)).rounded(dp(8.)))
+                    .on_click(move |_, _, cx| {
+                        lightbox::show(&model, shown.clone(), Some(name.clone()), cx)
+                    }),
+            )
+            .into_any_element()
+    }
+
     fn preview_view(
         &mut self,
         line: Option<u32>,
         controls: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if let Some(preview) = &mut self.preview
+            && preview.picture.is_none()
+        {
+            preview.picture = preview.decode_picture();
+        }
         let Some(preview) = &self.preview else {
             return div().into_any_element();
         };
+        let picture = preview.picture.clone();
         let store = &self.model.read(cx).store;
         let open = store.tr("open.editor");
         let copy = store.tr("open.copyPath");
@@ -1332,7 +1382,8 @@ impl Drawer {
         let (cwd, path, source) = (preview.cwd.clone(), preview.path.clone(), preview.source);
         let mut size = None;
         let mut resolved = None;
-        let mut markdownish = false;
+        // Markdown and SVG have a rendered view beside their source.
+        let mut rendered_view = false;
         let body = match &preview.result {
             Loaded::Loading => div().p(dp(16.)).child(Spinner::new()).into_any_element(),
             Loaded::Failed(error) => {
@@ -1369,7 +1420,8 @@ impl Drawer {
                     } => {
                         let is_markdown =
                             language.as_deref() == Some("markdown") || path.ends_with(".md");
-                        markdownish = is_markdown;
+                        let is_svg = !truncated && picture.is_some();
+                        rendered_view = is_markdown || is_svg;
                         let mut column = div().flex().flex_col().p(dp(12.));
                         if truncated {
                             column = column
@@ -1383,7 +1435,10 @@ impl Drawer {
                             agent: false,
                             files: Files::Absolute,
                         };
-                        if is_markdown && !source && line.is_none() {
+                        if let Some(picture) = picture.clone().filter(|_| !source && line.is_none())
+                        {
+                            column = column.child(self.preview_picture(picture, &name));
+                        } else if is_markdown && !source && line.is_none() {
                             let parsed =
                                 self.markdown
                                     .parsed(&format!("preview:{path}"), &text, kind, cx);
@@ -1402,9 +1457,13 @@ impl Drawer {
                         }
                         column.into_any_element()
                     }
-                    FilePreviewContent::Image { mime_type, base64 } => div()
+                    FilePreviewContent::Image { .. } => div()
                         .p(dp(12.))
-                        .child(rows::inline_image(&path, &mime_type, &base64))
+                        .children(
+                            picture
+                                .clone()
+                                .map(|picture| self.preview_picture(picture, &name)),
+                        )
                         .into_any_element(),
                     FilePreviewContent::Unsupported { reason } => div()
                         .p(dp(16.))
@@ -1456,7 +1515,7 @@ impl Drawer {
             }
         };
         let mut actions = Vec::new();
-        if markdownish {
+        if rendered_view {
             actions.push(
                 widgets::icon_button(
                     "toggle-source",

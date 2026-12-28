@@ -24,6 +24,7 @@ use super::{
     actions as app, chrome, dialogs,
     drawer::Drawer,
     keys,
+    lightbox::{Lightbox, Picture},
     new_thread::NewThreadView,
     palette::{PaletteClosed, PaletteView},
     popup::Popup,
@@ -65,6 +66,13 @@ struct Resize {
     collapse: bool,
 }
 
+struct OpenLightbox {
+    view: Entity<Lightbox>,
+    /// What had the keyboard before, to give it back.
+    previous: Option<FocusHandle>,
+    _dismiss: Subscription,
+}
+
 pub struct Shell {
     model: Entity<Model>,
     focus: FocusHandle,
@@ -80,6 +88,7 @@ pub struct Shell {
     palette: Option<(Entity<PaletteView>, Subscription)>,
     save_placement: Option<Task<()>>,
     popup: Option<Popup>,
+    lightbox: Option<OpenLightbox>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -153,6 +162,9 @@ impl Shell {
                     ModelEvent::FocusComposer(_) => this.focus_composer(window, cx),
                     ModelEvent::ThemeChanged => this.apply_theme(window, cx),
                     ModelEvent::FocusSide(_) => {}
+                    ModelEvent::Lightbox(picture) => {
+                        this.open_lightbox(picture.clone(), window, cx)
+                    }
                     ModelEvent::Menu(at, build) => {
                         let popup =
                             Popup::open(*at, build.clone(), window, cx, |this| this.popup = None);
@@ -227,6 +239,7 @@ impl Shell {
             palette: None,
             save_placement: None,
             popup: None,
+            lightbox: None,
             _subscriptions: subscriptions,
         };
         this.sync(window, cx);
@@ -459,7 +472,7 @@ impl Shell {
         if press.is_bare() {
             return false;
         }
-        let quiet = !window.has_active_dialog(cx);
+        let quiet = !window.has_active_dialog(cx) && self.lightbox.is_none();
         if press.primary && !press.alt && !press.ctrl {
             match press.key.as_str() {
                 "=" | "+" => self.zoom(Some(0.1), cx),
@@ -482,6 +495,31 @@ impl Shell {
             return true;
         }
         self.command(press, quiet, window, cx)
+    }
+
+    fn open_lightbox(&mut self, picture: Picture, window: &mut Window, cx: &mut Context<Self>) {
+        // A second picture replaces the first, and closing still returns to where it began.
+        let previous = match &self.lightbox {
+            Some(open) => open.previous.clone(),
+            None => window.focused(cx),
+        };
+        let model = self.model.clone();
+        let view = cx.new(|cx| Lightbox::new(model, picture, cx));
+        view.focus_handle(cx).focus(window, cx);
+        let dismiss = cx.subscribe_in(&view, window, |this, _, _: &DismissEvent, window, cx| {
+            if let Some(closed) = this.lightbox.take()
+                && let Some(previous) = closed.previous
+            {
+                previous.focus(window, cx);
+            }
+            cx.notify();
+        });
+        self.lightbox = Some(OpenLightbox {
+            view,
+            previous,
+            _dismiss: dismiss,
+        });
+        cx.notify();
     }
 
     fn bound(&self, press: &Press, cx: &App) -> Option<Command> {
@@ -1042,5 +1080,10 @@ impl Render for Shell {
             .children(toasts.map(|toasts| deferred(toasts).with_priority(3)))
             .children(grain.map(|grain| deferred(grain).with_priority(4)))
             .children(self.popup.as_ref().map(Popup::element))
+            .children(
+                self.lightbox
+                    .as_ref()
+                    .map(|open| deferred(open.view.clone()).with_priority(6)),
+            )
     }
 }

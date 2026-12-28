@@ -14,8 +14,8 @@ use verre_client::{
 };
 use verre_proto::ContentBlock;
 
-use super::widgets;
 use super::widgets::dp;
+use super::{lightbox, widgets};
 use crate::{model::Model, theme};
 
 /// The widest the chat column gets, in design pixels; `None` for the whole width.
@@ -321,18 +321,60 @@ pub fn decode_image(mime: &str, data: &str) -> Option<Arc<Image>> {
     Some(Arc::new(Image::from_bytes(image_format(&mime)?, bytes)))
 }
 
-pub fn inline_image(key: &str, mime: &str, data: &str) -> AnyElement {
+/// A picture that opens over the window when clicked.
+fn expandable(id: String, image: Arc<Image>, thumbnail: Img, model: &Entity<Model>) -> AnyElement {
+    let model = model.clone();
+    div()
+        .id(ElementId::Name(id.into()))
+        .cursor_pointer()
+        .child(thumbnail)
+        .on_click(move |_, _, cx| lightbox::show(&model, image.clone(), None, cx))
+        .into_any_element()
+}
+
+pub fn inline_image(key: &str, mime: &str, data: &str, model: &Entity<Model>) -> AnyElement {
     match decode_image(mime, data) {
         Some(image) => div()
-            .id(ElementId::Name(format!("image:{key}").into()))
-            .child(img(image).max_h(dp(256.)).max_w_full().rounded(dp(8.)))
+            .flex()
+            .child(expandable(
+                format!("image:{key}"),
+                image.clone(),
+                img(image).max_h(dp(256.)).max_w_full().rounded(dp(8.)),
+                model,
+            ))
             .into_any_element(),
         None => div().into_any_element(),
     }
 }
 
+/// An image the message only links to: nothing is fetched for it, its address opens instead.
+fn linked_image(id: String, url: String, cx: &App) -> AnyElement {
+    let open = url.clone();
+    div()
+        .id(ElementId::Name(id.into()))
+        .max_w(dp(320.))
+        .flex()
+        .items_center()
+        .gap(dp(4.))
+        .rounded(dp(8.))
+        .border_1()
+        .border_color(theme::color(cx, "border"))
+        .px(dp(8.))
+        .py(dp(4.))
+        .text_xs()
+        .cursor_pointer()
+        .child(widgets::icon(
+            "image",
+            12.,
+            theme::color(cx, "mutedForeground"),
+        ))
+        .child(div().min_w_0().truncate().child(url))
+        .on_click(move |_, _, cx| cx.open_url(&open))
+        .into_any_element()
+}
+
 /// The images of a user message, decoded from inline data or linked by URL.
-pub fn images(content: &[ContentBlock], key: &str) -> Option<Div> {
+pub fn images(content: &[ContentBlock], key: &str, model: &Entity<Model>, cx: &App) -> Option<Div> {
     let images: Vec<AnyElement> = content
         .iter()
         .enumerate()
@@ -345,31 +387,26 @@ pub fn images(content: &[ContentBlock], key: &str) -> Option<Div> {
             else {
                 return None;
             };
-            let source: ImageSource = match data.as_deref().filter(|d| !d.is_empty()) {
-                Some(data) => decode_image(mime_type, data)?.into(),
+            let id = format!("{key}:{index}");
+            let image = match data.as_deref().filter(|d| !d.is_empty()) {
+                Some(data) => decode_image(mime_type, data)?,
                 None => {
                     let uri = uri.as_deref()?;
                     if uri.starts_with("data:") {
-                        decode_image(mime_type, uri)?.into()
+                        decode_image(mime_type, uri)?
                     } else if uri.starts_with("http://") || uri.starts_with("https://") {
-                        SharedUri::from(uri.to_owned()).into()
+                        return Some(linked_image(id, uri.to_owned(), cx));
                     } else {
                         return None;
                     }
                 }
             };
-            Some(
-                div()
-                    .id(ElementId::Name(format!("{key}:{index}").into()))
-                    .child(
-                        img(source)
-                            .max_w(dp(160.))
-                            .max_h(dp(224.))
-                            .rounded(dp(10.))
-                            .object_fit(ObjectFit::Cover),
-                    )
-                    .into_any_element(),
-            )
+            let thumbnail = img(image.clone())
+                .max_w(dp(160.))
+                .max_h(dp(224.))
+                .rounded(dp(10.))
+                .object_fit(ObjectFit::Cover);
+            Some(expandable(id, image, thumbnail, model))
         })
         .collect();
     (!images.is_empty()).then(|| div().flex().flex_wrap().gap(dp(8.)).children(images))

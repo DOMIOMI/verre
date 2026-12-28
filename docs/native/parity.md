@@ -41,7 +41,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] RENDER-102 partial: a match opens its group; long user text is judged by length, not height.
 - [ ] RENDER-098 partial: a failed find reads "No results" (web bug, `threadFind.tsx:251`).
 - [ ] RENDER-118 partial: long user text is clipped by line and byte count, without the fade.
-- [ ] RENDER-119 partial: message images do not open a lightbox.
+- [x] RENDER-119 done: message images open the lightbox.
 - [x] RENDER-121 done: rewind and edit actions on user messages.
 - [ ] RENDER-124 missing: no blinking caret after streaming text.
 - [ ] RENDER-127 partial: expanded reasoning does not follow the stream.
@@ -49,7 +49,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] RENDER-130 partial: work rows cannot be reached or toggled by keyboard.
 - [ ] RENDER-133 partial: no full-title tooltip on tool rows.
 - [ ] RENDER-138 partial: a tool body that fails to load is requested again without end.
-- [ ] RENDER-139 partial: tool images do not open a lightbox.
+- [x] RENDER-139 done: tool images open the lightbox.
 - [ ] RENDER-142 partial: nested steps do not follow the newest one.
 - [ ] RENDER-143 partial: the open child's capsule is not highlighted.
 - [ ] RENDER-144 partial: a failed call has no exit code tooltip.
@@ -118,11 +118,11 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] RENDER-234 partial: JSON is not highlighted.
 - [x] RENDER-235 done: tool text is plain monospace.
 - [ ] RENDER-236 missing: open-file button.
-- [ ] RENDER-237 missing: image lightbox.
-- [ ] RENDER-238 missing: fit and actual size.
-- [ ] RENDER-239 missing: copy image.
-- [ ] RENDER-240 missing: download image.
-- [ ] RENDER-241 missing: nothing to release without a lightbox.
+- [x] RENDER-237 done: lightbox layer over the whole window, with backdrop and toolbar.
+- [x] RENDER-238 done: fit/actual-size toggle.
+- [x] RENDER-239 done: copy image to the clipboard (not screenshotted; code path mirrors export::copy_markdown).
+- [x] RENDER-240 done: download, via the OS save dialog (not exercised by the driver: the dialog blocks headlessly).
+- [x] RENDER-241 done: nothing to release; the view closes on Escape, backdrop click or the close button.
 - [ ] RENDER-245 missing: running labels do not shine.
 - [ ] RENDER-P25 partial: inline diff stats are recounted on each render.
 - [ ] RENDER-B01 later (selection across messages).
@@ -147,7 +147,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] INPUT-052 partial: same as 048.
 - [ ] INPUT-055 partial: files can be dropped on the composer only.
 - [ ] INPUT-061 partial: files picked after switching threads are lost.
-- [ ] INPUT-063 missing: thumbnails do not open a lightbox.
+- [x] INPUT-063 done: thumbnails (user message, tool, composer attachment, drawer preview) open the lightbox.
 - [ ] INPUT-074 partial: see RENDER-052.
 - [x] INPUT-082 done: see RENDER-006.
 - [ ] INPUT-095 partial: draft warnings cannot be dismissed.
@@ -210,7 +210,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] SHELL-002 later (remote): auth states and pairing page.
 - [ ] SHELL-012 later (hosts): refused host screen.
 - [x] SHELL-018 done: see RENDER-003 to 006.
-- [ ] SHELL-019 partial: no lightbox layer.
+- [x] SHELL-019 done: a shell-level lightbox layer (apps/native/src/ui/lightbox.rs), deferred above the popup.
 - [ ] SHELL-020 later (hosts): window title.
 - [ ] SHELL-024 missing: no narrow layout (zoom above about 1.17 reaches it in the web app).
 - [ ] SHELL-028 partial: mouse back and forward work while a dialog is open.
@@ -237,8 +237,8 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] SHELL-127 partial: changed files have no open-in-editor action.
 - [ ] SHELL-129 partial: preview header has no reveal or size-driven folding.
 - [ ] SHELL-132 partial: source view has no line numbers, target line or wrap setting.
-- [ ] SHELL-134 partial: SVG is not sanitised or opened in a lightbox.
-- [ ] SHELL-135 partial: preview images do not open a lightbox.
+- [x] SHELL-134 done differently: native rasterises SVG as a picture via GPUI's own renderer rather than interpreting it as DOM/HTML, so there is nothing to sanitise the way DOMPurify guards the web's blob-URL `<img>`.
+- [x] SHELL-135 done: preview images (raster and SVG) open the lightbox.
 - [ ] SHELL-136 partial: PDFs open externally.
 - [ ] SHELL-142 partial: raw rows have no copy button and are not selectable.
 - [ ] SHELL-143 partial: no "older entries were dropped" note.

@@ -77,6 +77,7 @@ gpui_kit::assets::icon_assets!(
         FolderX,
         GitBranch,
         GitFork,
+        Image,
         ImagePlus,
         Keyboard,
         KeyRound,
@@ -115,6 +116,8 @@ gpui_kit::assets::icon_assets!(
         Workflow,
         Wrench,
         X,
+        ZoomIn,
+        ZoomOut,
     ]
 );
 

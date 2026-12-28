@@ -25,7 +25,7 @@ use verre_proto::{
 };
 
 use super::widgets::dp;
-use super::{rows, widgets};
+use super::{lightbox, rows, widgets};
 use crate::{
     model::{Model, ModelEvent},
     theme,
@@ -1143,11 +1143,20 @@ impl Composer {
                     .rounded(dp(8.))
                     .bg(muted)
                     .when_some(image, |d, image| {
+                        let (model, shown) = (self.model.clone(), image.clone());
                         d.child(
-                            img(image)
-                                .size(dp(56.))
-                                .rounded(dp(8.))
-                                .object_fit(ObjectFit::Cover),
+                            div()
+                                .id(("expand-image", id))
+                                .cursor_pointer()
+                                .child(
+                                    img(image)
+                                        .size(dp(56.))
+                                        .rounded(dp(8.))
+                                        .object_fit(ObjectFit::Cover),
+                                )
+                                .on_click(move |_, _, cx| {
+                                    lightbox::show(&model, shown.clone(), None, cx)
+                                }),
                         )
                     })
                     .when(uploading, |d| {

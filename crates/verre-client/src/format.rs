@@ -236,9 +236,47 @@ pub fn same_path(a: &str, b: &str) -> bool {
     !left.is_empty() && left == path_key(b)
 }
 
+/// Text for a label that stays on one line, as `white-space: nowrap` shows it: newlines and runs
+/// of spaces become one space.
+pub fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What a saved picture is called: its own name, given its format's extension when the name has
+/// no image one.
+pub fn image_file_name(name: Option<&str>, extension: &str) -> String {
+    const IMAGE: [&str; 9] = [
+        "png", "jpg", "jpeg", "webp", "gif", "avif", "bmp", "ico", "svg",
+    ];
+    let name = name.filter(|name| !name.is_empty()).unwrap_or("image");
+    let named = name
+        .rsplit_once('.')
+        .is_some_and(|(_, found)| IMAGE.iter().any(|known| found.eq_ignore_ascii_case(known)));
+    if named {
+        name.to_owned()
+    } else {
+        format!("{name}.{extension}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_line_labels_collapse_newlines_and_spaces() {
+        assert_eq!(
+            one_line("  git commit -m '\n  a\tb'\n"),
+            "git commit -m ' a b'"
+        );
+    }
+
+    #[test]
+    fn saved_pictures_keep_an_image_name_and_gain_one_otherwise() {
+        assert_eq!(image_file_name(Some("shot.PNG"), "jpg"), "shot.PNG");
+        assert_eq!(image_file_name(Some("diagram.v2"), "png"), "diagram.v2.png");
+        assert_eq!(image_file_name(None, "webp"), "image.webp");
+    }
 
     #[test]
     fn long_path_prefixes_are_not_shown() {

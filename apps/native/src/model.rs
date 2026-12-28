@@ -31,6 +31,8 @@ pub enum ModelEvent {
     Menu(gpui_kit::Point<gpui_kit::Pixels>, MenuBuilder),
     /// Put the caret at the end of this thread's side question box.
     FocusSide(String),
+    /// Show a picture over the whole window.
+    Lightbox(crate::ui::Picture),
     /// Preferences that shape the look changed.
     ThemeChanged,
 }

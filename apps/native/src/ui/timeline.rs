@@ -16,7 +16,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
-    format::{duration, tokens},
+    format::{duration, one_line, tokens},
     markdown::Files,
     store::{OpenThread, Paged, Stage},
     thread_state::is_catalog_stub,
@@ -730,7 +730,7 @@ impl TimelineView {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        let images = rows::images(content, &format!("img:{id}"));
+        let images = rows::images(content, &format!("img:{id}"), &self.model, cx);
         let files: Vec<String> = content
             .iter()
             .filter_map(|block| match block {
@@ -1011,8 +1011,9 @@ impl TimelineView {
                 .gap(dp(8.))
                 .min_w_0()
                 .when(failed, |d| d.text_color(error))
-                .child(div().min_w_0().truncate().child(title))
+                .child(div().min_w_0().truncate().child(one_line(&title)))
                 .when_some(activity, |d, activity| {
+                    let activity = one_line(&activity);
                     d.child(div().min_w_0().truncate().opacity(0.6).child(activity))
                 }),
             expandable.then_some(open),
@@ -1125,7 +1126,7 @@ impl TimelineView {
                                     .text_color(theme::color(cx, "mutedForeground"))
                                     .child(store.trv("item.delegatedTo", &[("agent", &agent)])),
                             )
-                            .child(div().flex_1().min_w_0().truncate().child(title))
+                            .child(div().flex_1().min_w_0().truncate().child(one_line(&title)))
                             .children(outcome)
                             .child(
                                 div()
@@ -1215,7 +1216,7 @@ impl TimelineView {
                         command, output, ..
                     } => rows::terminal_block(&key, command.as_deref(), output, cx),
                     ToolContent::Image { mime_type, data } => {
-                        rows::inline_image(&key, mime_type, data)
+                        rows::inline_image(&key, mime_type, data, &self.model)
                     }
                     ToolContent::Omitted { .. } => div().into_any_element(),
                 });
@@ -1352,7 +1353,7 @@ impl TimelineView {
                 .text_sm()
                 .text_color(color)
                 .child(rows::icon_box(widgets::icon(icon, 16., color)))
-                .child(div().min_w_0().truncate().child(full.clone())),
+                .child(div().min_w_0().truncate().child(one_line(&full))),
             full,
         )
         .into_any_element()
@@ -1410,7 +1411,7 @@ impl TimelineView {
             .text_sm()
             .text_color(muted)
             .child(rows::icon_box(widgets::icon("shield", 16., muted)))
-            .child(div().min_w_0().truncate().child(title))
+            .child(div().min_w_0().truncate().child(one_line(&title)))
             .child(
                 div()
                     .flex_none()

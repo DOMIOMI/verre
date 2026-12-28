@@ -9,6 +9,7 @@ mod export;
 mod find;
 mod history;
 mod keys;
+mod lightbox;
 mod markdown;
 mod new_thread;
 mod palette;
@@ -34,6 +35,7 @@ use verre_client::{i18n, prefs};
 
 use crate::{backend::Backend, desktop, instance, model::Model, placement, theme};
 
+pub use lightbox::Picture;
 pub use shell::ask_quit;
 
 /// The window's frame: no system title bar on Windows and macOS, the system one on Linux.
