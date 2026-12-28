@@ -4,6 +4,8 @@
 pub mod chime;
 pub mod clipboard;
 pub mod microphone;
+#[cfg(windows)]
+mod repaint;
 mod taskbar;
 mod tray;
 mod window;
@@ -82,6 +84,8 @@ pub fn attach(handle: AnyWindowHandle, cx: &mut AsyncApp) {
     // Outside any update: registering with the shell pumps messages.
     if let Some(native) = native {
         taskbar::attach(native);
+        #[cfg(windows)]
+        repaint::attach(native);
     }
     let (open, quit) = titled(labels);
     let tray = match tray::Tray::new(&open, &quit, commands) {
