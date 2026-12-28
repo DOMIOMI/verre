@@ -3,6 +3,8 @@ name = "verre-native"
 description = "Verre native desktop app"
 version.workspace = true
 edition = "2024"
+# merman needs it; the rest of the workspace stays on the workspace's version.
+rust-version = "1.95"
 license.workspace = true
 publish = false
 
