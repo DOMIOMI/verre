@@ -868,36 +868,32 @@ impl VoiceControl {
 impl Render for VoiceControl {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let row = div().flex().flex_none().items_center().gap(dp(6.));
-        let nothing = || div().hidden();
-        match self.phase {
-            Phase::Recording => return row.child(self.pill(cx)),
-            Phase::Transcribing => return row.child(self.transcribing(window, cx)),
-            Phase::Starting => {}
+        let shown = match self.phase {
+            Phase::Recording => self.pill(cx),
+            Phase::Transcribing => self.transcribing(window, cx),
+            Phase::Starting => self.microphone_button(cx),
             Phase::Idle => {
                 let store = &self.model.read(cx).store;
-                let ready = store.voice.as_ref().is_some_and(|voice| voice.ready);
-                if ready {
+                if store.voice.as_ref().is_some_and(|voice| voice.ready) {
                     self.setup_open = false;
+                    self.microphone_button(cx)
                 } else {
                     let remote = store.app.as_ref().is_some_and(|app| app.remote_client);
                     let supported = store.voice.as_ref().is_none_or(|voice| voice.supported);
                     // Voice is set up on the computer running Verre.
                     if !installing(store) && (remote || !supported) {
-                        return nothing();
+                        return div().hidden();
                     }
-                    return row.child(self.setup(cx));
+                    self.setup(cx)
                 }
             }
-        }
+        };
+        // The release counts wherever the pointer is, and whatever replaced the button, by then.
         let holding = self.gesture.held_by() == Some(Source::Pointer);
-        let weak = cx.weak_entity();
-        row.child(self.microphone_button(cx)).when(holding, |row| {
-            // The release counts wherever the pointer is by then.
-            row.child(release_watch(weak))
-        })
+        row.child(shown)
+            .when(holding, |row| row.child(release_watch(cx.weak_entity())))
     }
 }
-
 fn release_watch(view: WeakEntity<VoiceControl>) -> impl IntoElement {
     canvas(
         |_, _, _| (),
