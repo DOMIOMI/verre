@@ -1,0 +1,1058 @@
+{
+  "schema": 1,
+  "kind": "gui",
+  "machine": {
+    "os": "Microsoft Windows 10.0.26300",
+    "cpu": "AMD Ryzen 9 9955HX 16-Core Processor",
+    "cores": 16,
+    "logicalProcessors": 32,
+    "ramBytes": 33485856768
+  },
+  "gpu": [
+    "NVIDIA GeForce RTX 5070 Ti Laptop GPU driver 32.0.16.1742, 2560x1600@300"
+  ],
+  "webview2": "159.0.4402.78",
+  "history": {
+    "rows": 4501,
+    "turns": 500,
+    "bytes": 4420176
+  },
+  "settings": {
+    "coldRuns": 8,
+    "runs": 3,
+    "idleSeconds": 30,
+    "longIdleSeconds": 90,
+    "wheelNotches": 300,
+    "wheelIntervalMs": 16
+  },
+  "startedAt": "2026-12-28T14:30:51.2366265Z",
+  "builds": {
+    "hw": {
+      "exeBytes": 75857920,
+      "sha256": "b7f8faf38135d3fa1f470332078765a3ddd2c793d49cff7bb6142717fddacefe",
+      "cold": [
+        {
+          "windowMs": 248.8,
+          "contentMs": 487.5,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 249.2,
+          "contentMs": 489.8,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 249.8,
+          "contentMs": 518.3,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 263.1,
+          "contentMs": 490.0,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 240.5,
+          "contentMs": 466.8,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 273.4,
+          "contentMs": 529.1,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 253.5,
+          "contentMs": 505.5,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 257.3,
+          "contentMs": 489.8,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        }
+      ],
+      "sessions": [
+        {
+          "startMemory": {
+            "privateWorkingSet": 28864512,
+            "privateBytes": 91410432,
+            "gpuDedicated": 37195776,
+            "threads": 124,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-hw.exe",
+                "kind": "app",
+                "privateWorkingSet": 28864512,
+                "privateBytes": 91410432,
+                "gpuDedicated": 37195776
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 30.8,
+            "cpuSeconds": 0.016,
+            "cpuPercentOfOneCore": 0.05,
+            "wakeupsPerSecond": 87.8
+          },
+          "open": {
+            "matchMs": 158.7,
+            "lastChangeMs": 168.7,
+            "offReference": null,
+            "cpuSeconds": 1.047
+          },
+          "openMemory": {
+            "privateWorkingSet": 83165184,
+            "privateBytes": 146644992,
+            "gpuDedicated": 37285888,
+            "threads": 125,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-hw.exe",
+                "kind": "app",
+                "privateWorkingSet": 83165184,
+                "privateBytes": 146644992,
+                "gpuDedicated": 37285888
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 1118,
+              "firstFrameMs": 29.1,
+              "gapP50Ms": 3.33,
+              "gapP95Ms": 6.67,
+              "gapMaxMs": 73.34,
+              "cpuSeconds": 3.891
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 1145,
+              "firstFrameMs": 3.0,
+              "gapP50Ms": 3.33,
+              "gapP95Ms": 6.67,
+              "gapMaxMs": 40.0,
+              "cpuSeconds": 4.234
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 102928384,
+            "privateBytes": 168374272,
+            "gpuDedicated": 37289984,
+            "threads": 124,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-hw.exe",
+                "kind": "app",
+                "privateWorkingSet": 102928384,
+                "privateBytes": 168374272,
+                "gpuDedicated": 37289984
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              13.0,
+              12.4,
+              14.6,
+              11.7,
+              11.4,
+              14.0,
+              13.9,
+              14.8,
+              14.0,
+              13.6,
+              13.2,
+              13.5,
+              16.8,
+              15.0,
+              13.7,
+              12.4,
+              12.0,
+              14.4,
+              12.3,
+              17.3,
+              11.9,
+              11.6,
+              14.7,
+              11.2,
+              15.2,
+              12.9,
+              15.0,
+              14.4,
+              13.7,
+              14.0,
+              15.5,
+              14.0,
+              13.7,
+              12.6,
+              15.4
+            ],
+            "missed": 0
+          },
+          "longIdle": {
+            "seconds": 60.9,
+            "cpuSeconds": 0.797,
+            "cpuPercentOfOneCore": 1.31,
+            "wakeupsPerSecond": 151.4
+          },
+          "longIdleMemory": {
+            "privateWorkingSet": 102359040,
+            "privateBytes": 168271872,
+            "gpuDedicated": 37289984,
+            "threads": 121,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-hw.exe",
+                "kind": "app",
+                "privateWorkingSet": 102359040,
+                "privateBytes": 168271872,
+                "gpuDedicated": 37289984
+              }
+            ]
+          }
+        },
+        {
+          "startMemory": {
+            "privateWorkingSet": 28487680,
+            "privateBytes": 90165248,
+            "gpuDedicated": 37195776,
+            "threads": 122,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-hw.exe",
+                "kind": "app",
+                "privateWorkingSet": 28487680,
+                "privateBytes": 90165248,
+                "gpuDedicated": 37195776
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 31.0,
+            "cpuSeconds": 0.078,
+            "cpuPercentOfOneCore": 0.25,
+            "wakeupsPerSecond": 121.1
+          },
+          "open": {
+            "matchMs": 125.3,
+            "lastChangeMs": 132.0,
+            "offReference": null,
+            "cpuSeconds": 0.547
+          },
+          "openMemory": {
+            "privateWorkingSet": 81653760,
+            "privateBytes": 144338944,
+            "gpuDedicated": 37285888,
+            "threads": 125,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-hw.exe",
+                "kind": "app",
+                "privateWorkingSet": 81653760,
+                "privateBytes": 144338944,
+                "gpuDedicated": 37285888
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 1146,
+              "firstFrameMs": 29.6,
+              "gapP50Ms": 3.33,
+              "gapP95Ms": 6.67,
+              "gapMaxMs": 13.33,
+              "cpuSeconds": 3.812
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 1171,
+              "firstFrameMs": 23.5,
+              "gapP50Ms": 3.33,
+              "gapP95Ms": 6.67,
+              "gapMaxMs": 10.0,
+              "cpuSeconds": 4.0
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 103301120,
+            "privateBytes": 164425728,
+            "gpuDedicated": 37289984,
+            "threads": 124,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-hw.exe",
+                "kind": "app",
+                "privateWorkingSet": 103301120,
+                "privateBytes": 164425728,
+                "gpuDedicated": 37289984
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              14.1,
+              14.9,
+              15.3,
+              15.8,
+              15.8,
+              14.7,
+              13.7,
+              14.5,
+              15.0,
+              14.5,
+              13.4,
+              14.6,
+              12.1,
+              14.9,
+              14.1,
+              16.1,
+              13.2,
+              14.2,
+              13.8,
+              13.1,
+              14.5,
+              14.2,
+              13.1,
+              15.4,
+              13.5,
+              14.9,
+              13.6,
+              15.9,
+              14.5,
+              15.4,
+              15.5,
+              143.1,
+              15.1,
+              15.1,
+              13.0
+            ],
+            "missed": 0
+          },
+          "longIdle": {
+            "seconds": 60.9,
+            "cpuSeconds": 1.172,
+            "cpuPercentOfOneCore": 1.92,
+            "wakeupsPerSecond": 151.9
+          },
+          "longIdleMemory": {
+            "privateWorkingSet": 102858752,
+            "privateBytes": 166346752,
+            "gpuDedicated": 37289984,
+            "threads": 121,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-hw.exe",
+                "kind": "app",
+                "privateWorkingSet": 102858752,
+                "privateBytes": 166346752,
+                "gpuDedicated": 37289984
+              }
+            ]
+          }
+        },
+        {
+          "startMemory": {
+            "privateWorkingSet": 28770304,
+            "privateBytes": 91299840,
+            "gpuDedicated": 37195776,
+            "threads": 122,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-hw.exe",
+                "kind": "app",
+                "privateWorkingSet": 28770304,
+                "privateBytes": 91299840,
+                "gpuDedicated": 37195776
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 30.9,
+            "cpuSeconds": 0.125,
+            "cpuPercentOfOneCore": 0.41,
+            "wakeupsPerSecond": 157.8
+          },
+          "open": {
+            "matchMs": 120.2,
+            "lastChangeMs": 126.8,
+            "offReference": null,
+            "cpuSeconds": 0.688
+          },
+          "openMemory": {
+            "privateWorkingSet": 82186240,
+            "privateBytes": 146018304,
+            "gpuDedicated": 37285888,
+            "threads": 126,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-hw.exe",
+                "kind": "app",
+                "privateWorkingSet": 82186240,
+                "privateBytes": 146018304,
+                "gpuDedicated": 37285888
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.8,
+              "frames": 1140,
+              "firstFrameMs": 29.3,
+              "gapP50Ms": 3.33,
+              "gapP95Ms": 6.67,
+              "gapMaxMs": 10.0,
+              "cpuSeconds": 3.969
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 1166,
+              "firstFrameMs": 21.7,
+              "gapP50Ms": 3.33,
+              "gapP95Ms": 6.67,
+              "gapMaxMs": 10.0,
+              "cpuSeconds": 3.984
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 103100416,
+            "privateBytes": 168861696,
+            "gpuDedicated": 37289984,
+            "threads": 124,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-hw.exe",
+                "kind": "app",
+                "privateWorkingSet": 103100416,
+                "privateBytes": 168861696,
+                "gpuDedicated": 37289984
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              14.2,
+              14.3,
+              15.3,
+              14.6,
+              12.6,
+              14.3,
+              14.4,
+              14.3,
+              13.5,
+              12.8,
+              15.3,
+              15.2,
+              14.8,
+              14.4,
+              16.1,
+              14.4,
+              13.6,
+              14.3,
+              14.8,
+              15.2,
+              14.4,
+              13.2,
+              15.1,
+              14.5,
+              13.6,
+              14.7,
+              13.8,
+              13.0,
+              14.4,
+              14.9,
+              14.2,
+              12.8,
+              15.2,
+              14.7,
+              13.2
+            ],
+            "missed": 0
+          },
+          "longIdle": {
+            "seconds": 60.9,
+            "cpuSeconds": 1.078,
+            "cpuPercentOfOneCore": 1.77,
+            "wakeupsPerSecond": 153.2
+          },
+          "longIdleMemory": {
+            "privateWorkingSet": 102313984,
+            "privateBytes": 168079360,
+            "gpuDedicated": 37289984,
+            "threads": 121,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-hw.exe",
+                "kind": "app",
+                "privateWorkingSet": 102313984,
+                "privateBytes": 168079360,
+                "gpuDedicated": 37289984
+              }
+            ]
+          }
+        }
+      ],
+      "failedRuns": [
+        "#1 attempt 1: Scrolling down drew only 143 frames"
+      ]
+    },
+    "warp": {
+      "exeBytes": 75857920,
+      "sha256": "b7f8faf38135d3fa1f470332078765a3ddd2c793d49cff7bb6142717fddacefe",
+      "cold": [
+        {
+          "windowMs": 118.5,
+          "contentMs": 371.1,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 131.5,
+          "contentMs": 355.9,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 125.7,
+          "contentMs": 352.9,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 127.2,
+          "contentMs": 359.0,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 137.1,
+          "contentMs": 376.4,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 119.4,
+          "contentMs": 346.7,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 125.4,
+          "contentMs": 347.6,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        },
+        {
+          "windowMs": 119.3,
+          "contentMs": 337.5,
+          "offReference": null,
+          "clientWidth": 1280,
+          "clientHeight": 820,
+          "dpi": 96
+        }
+      ],
+      "sessions": [
+        {
+          "startMemory": {
+            "privateWorkingSet": 38641664,
+            "privateBytes": 52088832,
+            "gpuDedicated": 0,
+            "threads": 46,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-warp.exe",
+                "kind": "app",
+                "privateWorkingSet": 38641664,
+                "privateBytes": 52088832,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 30.9,
+            "cpuSeconds": 0.016,
+            "cpuPercentOfOneCore": 0.05,
+            "wakeupsPerSecond": 18.2
+          },
+          "open": {
+            "matchMs": 160.2,
+            "lastChangeMs": 170.2,
+            "offReference": null,
+            "cpuSeconds": 1.953
+          },
+          "openMemory": {
+            "privateWorkingSet": 118931456,
+            "privateBytes": 140455936,
+            "gpuDedicated": 0,
+            "threads": 48,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-warp.exe",
+                "kind": "app",
+                "privateWorkingSet": 118931456,
+                "privateBytes": 140455936,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 725,
+              "firstFrameMs": 37.3,
+              "gapP50Ms": 6.67,
+              "gapP95Ms": 10.0,
+              "gapMaxMs": 73.36,
+              "cpuSeconds": 19.688
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 775,
+              "firstFrameMs": 27.8,
+              "gapP50Ms": 6.67,
+              "gapP95Ms": 10.0,
+              "gapMaxMs": 13.34,
+              "cpuSeconds": 17.766
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 152731648,
+            "privateBytes": 178036736,
+            "gpuDedicated": 0,
+            "threads": 48,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-warp.exe",
+                "kind": "app",
+                "privateWorkingSet": 152731648,
+                "privateBytes": 178036736,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              16.9,
+              17.2,
+              14.8,
+              15.8,
+              16.7,
+              16.3,
+              15.4,
+              18.2,
+              18.4,
+              15.6,
+              16.4,
+              16.2,
+              15.6,
+              15.8,
+              18.5,
+              15.9,
+              17.1,
+              15.8,
+              16.6,
+              13.4,
+              15.9,
+              16.1,
+              16.8,
+              17.1,
+              15.6,
+              16.6,
+              15.4,
+              19.3,
+              16.7,
+              20.0,
+              17.1,
+              16.3,
+              18.0,
+              16.2,
+              16.9
+            ],
+            "missed": 0
+          },
+          "longIdle": {
+            "seconds": 60.9,
+            "cpuSeconds": 2.359,
+            "cpuPercentOfOneCore": 3.87,
+            "wakeupsPerSecond": 202.0
+          },
+          "longIdleMemory": {
+            "privateWorkingSet": 151928832,
+            "privateBytes": 175194112,
+            "gpuDedicated": 0,
+            "threads": 34,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-warp.exe",
+                "kind": "app",
+                "privateWorkingSet": 151928832,
+                "privateBytes": 175194112,
+                "gpuDedicated": 0
+              }
+            ]
+          }
+        },
+        {
+          "startMemory": {
+            "privateWorkingSet": 38739968,
+            "privateBytes": 53067776,
+            "gpuDedicated": 0,
+            "threads": 46,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-warp.exe",
+                "kind": "app",
+                "privateWorkingSet": 38739968,
+                "privateBytes": 53067776,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 30.8,
+            "cpuSeconds": 0.078,
+            "cpuPercentOfOneCore": 0.25,
+            "wakeupsPerSecond": 52.2
+          },
+          "open": {
+            "matchMs": 167.6,
+            "lastChangeMs": 180.9,
+            "offReference": null,
+            "cpuSeconds": 3.094
+          },
+          "openMemory": {
+            "privateWorkingSet": 118956032,
+            "privateBytes": 139517952,
+            "gpuDedicated": 0,
+            "threads": 48,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-warp.exe",
+                "kind": "app",
+                "privateWorkingSet": 118956032,
+                "privateBytes": 139517952,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.8,
+              "frames": 791,
+              "firstFrameMs": 38.5,
+              "gapP50Ms": 6.67,
+              "gapP95Ms": 10.0,
+              "gapMaxMs": 13.34,
+              "cpuSeconds": 18.5
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 841,
+              "firstFrameMs": 27.4,
+              "gapP50Ms": 6.67,
+              "gapP95Ms": 10.0,
+              "gapMaxMs": 13.33,
+              "cpuSeconds": 20.281
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 150437888,
+            "privateBytes": 175316992,
+            "gpuDedicated": 0,
+            "threads": 50,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-warp.exe",
+                "kind": "app",
+                "privateWorkingSet": 150437888,
+                "privateBytes": 175316992,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              17.9,
+              15.8,
+              17.7,
+              15.1,
+              20.6,
+              16.9,
+              17.1,
+              16.9,
+              15.7,
+              16.8,
+              16.8,
+              16.7,
+              16.2,
+              14.7,
+              17.0,
+              17.7,
+              17.5,
+              17.2,
+              17.1,
+              16.3,
+              15.1,
+              18.1,
+              16.8,
+              16.9,
+              17.4,
+              17.5,
+              20.2,
+              17.4,
+              18.0,
+              18.5,
+              16.6,
+              16.6,
+              18.5,
+              16.7,
+              15.9
+            ],
+            "missed": 0
+          },
+          "longIdle": {
+            "seconds": 62.4,
+            "cpuSeconds": 2.953,
+            "cpuPercentOfOneCore": 4.73,
+            "wakeupsPerSecond": 207.7
+          },
+          "longIdleMemory": {
+            "privateWorkingSet": 149856256,
+            "privateBytes": 173092864,
+            "gpuDedicated": 0,
+            "threads": 34,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-warp.exe",
+                "kind": "app",
+                "privateWorkingSet": 149856256,
+                "privateBytes": 173092864,
+                "gpuDedicated": 0
+              }
+            ]
+          }
+        },
+        {
+          "startMemory": {
+            "privateWorkingSet": 39440384,
+            "privateBytes": 52113408,
+            "gpuDedicated": 0,
+            "threads": 45,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-warp.exe",
+                "kind": "app",
+                "privateWorkingSet": 39440384,
+                "privateBytes": 52113408,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "startIdle": {
+            "seconds": 30.8,
+            "cpuSeconds": 0.031,
+            "cpuPercentOfOneCore": 0.1,
+            "wakeupsPerSecond": 55.0
+          },
+          "open": {
+            "matchMs": 163.1,
+            "lastChangeMs": 173.1,
+            "offReference": null,
+            "cpuSeconds": 2.266
+          },
+          "openMemory": {
+            "privateWorkingSet": 118755328,
+            "privateBytes": 141664256,
+            "gpuDedicated": 0,
+            "threads": 47,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-warp.exe",
+                "kind": "app",
+                "privateWorkingSet": 118755328,
+                "privateBytes": 141664256,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "scroll": {
+            "up": {
+              "inputs": 300,
+              "seconds": 4.801,
+              "frames": 814,
+              "firstFrameMs": 34.1,
+              "gapP50Ms": 6.67,
+              "gapP95Ms": 10.0,
+              "gapMaxMs": 13.34,
+              "cpuSeconds": 19.266
+            },
+            "down": {
+              "inputs": 300,
+              "seconds": 4.8,
+              "frames": 855,
+              "firstFrameMs": 28.8,
+              "gapP50Ms": 6.67,
+              "gapP95Ms": 10.0,
+              "gapMaxMs": 13.33,
+              "cpuSeconds": 17.641
+            }
+          },
+          "scrolledMemory": {
+            "privateWorkingSet": 150638592,
+            "privateBytes": 173867008,
+            "gpuDedicated": 0,
+            "threads": 48,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-warp.exe",
+                "kind": "app",
+                "privateWorkingSet": 150638592,
+                "privateBytes": 173867008,
+                "gpuDedicated": 0
+              }
+            ]
+          },
+          "typing": {
+            "latenciesMs": [
+              17.9,
+              17.0,
+              16.7,
+              16.9,
+              15.9,
+              17.0,
+              15.8,
+              15.9,
+              17.1,
+              16.3,
+              18.1,
+              19.2,
+              16.8,
+              14.4,
+              16.0,
+              16.4,
+              16.1,
+              16.2,
+              16.7,
+              17.7,
+              17.8,
+              16.7,
+              15.4,
+              16.6,
+              16.3,
+              16.2,
+              17.9,
+              16.8,
+              16.6,
+              16.7,
+              16.2,
+              17.3,
+              16.3,
+              17.4,
+              16.1
+            ],
+            "missed": 0
+          },
+          "longIdle": {
+            "seconds": 61.0,
+            "cpuSeconds": 2.078,
+            "cpuPercentOfOneCore": 3.41,
+            "wakeupsPerSecond": 307.5
+          },
+          "longIdleMemory": {
+            "privateWorkingSet": 148402176,
+            "privateBytes": 172969984,
+            "gpuDedicated": 0,
+            "threads": 38,
+            "processes": 1,
+            "byProcess": [
+              {
+                "name": "verre-warp.exe",
+                "kind": "app",
+                "privateWorkingSet": 148402176,
+                "privateBytes": 172969984,
+                "gpuDedicated": 0
+              }
+            ]
+          }
+        }
+      ],
+      "failedRuns": [
+        "#1 attempt 1: Scrolling up drew only 142 frames"
+      ]
+    }
+  },
+  "finishedAt": "2026-12-28T14:56:06.0690076Z"
+}

@@ -121,6 +121,54 @@ The later run, with every sample, is
 Its native build held the same memory as before (27 / 78 / 98 MB at start, open and after
 scrolling), used 0.15 % of a core idle with 89 wakeups a second, and has one thread more (122). Its
 exe was 72.3 MB; the difference from 75.9 MB was not looked into.
+## Without a usable GPU
+
+A virtual machine, a disabled or broken driver and most remote desktop sessions leave Windows with
+WARP, its CPU rasterizer. The native app needs no code of its own for this. `gpui-fast-d3d11` takes
+the first DXGI adapter that gives a Direct3D 10.1 device, and the Microsoft Basic Render Driver
+(WARP) is such an adapter, listed last. On a software adapter gpui-fast also redraws only what
+changed and skips hidden rectangles.
+
+Measured on the machine above with the app forced onto WARP. A temporary patch of the renderer
+crate, not committed, skipped hardware adapters when the exe name ended in `-warp`, so both columns
+ran one binary. `d3d10warp.dll` was loaded and dedicated GPU memory was zero. The third column also
+restricts the benchmark and the app to 4 logical processors (affinity `0x55`), as a smaller
+machine would.
+
+| | hardware | WARP | WARP, 4 logical CPUs |
+|---|---|---|---|
+| window shown / content visible, ms (8 runs) | 252 / 490 | 126 / 354 | not measured |
+| open the long conversation, ms | 125 | 163 | 161 |
+| CPU to open it, s | 0.69 | 2.27 | 1.44 |
+| private working set at start / open / scrolled, MB | 27 / 78 / 98 | 37 / 113 / 144 | 37 / 112 / 143 |
+| threads at start | 122 | 46 | 22 |
+| idle start page, CPU % of one core | 0.25 | 0.10 | 0.00 |
+| idle 30 to 90 s after typing, CPU % of one core | 1.77 | 3.87 | not measured |
+| frames for 300 wheel notches, up / down | 1,140 / 1,166 | 791 / 841 | 746 / 758 |
+| gap between frames p50 / p95, ms | 3.3 / 6.7 | 6.7 / 10 | 6.7 / 10 |
+| longest gap scrolling up, ms | 13 (10–73) | 13 (13–73) | 15 (13–17) |
+| scroll CPU up / down, s | 3.9 / 4.0 | 19.3 / 17.8 | 11.3 / 10.9 |
+| key to composed frame, ms | 14.3 | 16.7 | 16.6 |
+
+Medians of 3 session runs, 2 in the third column. Scrolling is where WARP costs: about four cores
+of this CPU for the 4.8 seconds of wheel input, and about 2.3 when held to four logical processors.
+It starts faster because no vendor driver is loaded. In each configuration one session attempt drew
+only about 142 of the scroll frames and was repeated. Raw results:
+[`20261228-223051-gui-software-rendering.json`](../../bench/results/20261228-223051-gui-software-rendering.json)
+and [`20261228-225641-gui-warp-4cpu.json`](../../bench/results/20261228-225641-gui-warp-4cpu.json).
+
+Text, code, tables, formulas, Mermaid diagrams and the turn rail were checked in screen captures on
+WARP. Not measured: a real remote desktop session or virtual machine, an older CPU, or a window
+larger than 1280×820 (WARP's cost grows with the pixels drawn).
+
+**Device loss.** After a driver reset or update the frame thread sees
+`GetDeviceRemovedReason` fail, makes new devices 350 ms later (5 attempts) and has each window
+rebuild its renderer. A window that fails 5 rebuilds in a row, or a machine where no new device can
+be made, panics with "Device lost", which in the packaged build ends the app. The recovery was
+exercised three times in a row by a temporary patch that asked for new devices without a real
+reset: the app kept running and drew the conversation, diagrams included. A real reset was not
+forced, so its detection is checked by reading the code only.
+
 ## Method
 
 - **Isolation.** Every home the app could read points into a temporary folder, `PATH` is narrowed,

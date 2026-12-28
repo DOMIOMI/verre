@@ -130,7 +130,7 @@ were re-checked against the code, not against a live second core, a microphone o
 - [x] RENDER-B01 done: the app owns one selection over the loaded thread (see porting-notes.md, Conversation selection). Touch handles are not built.
 - [x] RENDER-B02 done: plain text laid out as the browser does; HTML too on Windows. Elsewhere the copy is plain text only.
 - [x] RENDER-B03 done: right click on selected text offers Copy; link and file menus take over on those.
-- [ ] RENDER-B23 partial: accessibility tree is what the kit provides.
+- [ ] RENDER-B23 partial: messages are readable, without table, list or heading structure (see Accessibility).
 
 ## Input
 
@@ -253,7 +253,7 @@ were re-checked against the code, not against a live second core, a microphone o
 - [x] SHELL-169 done: tooltips.
 - [x] SHELL-B01 done: timeline rows are tab stops (RENDER-130).
 - [x] SHELL-B02 done: sidebar rows, popup rows and request choices are tab stops; Tab leaves the message box.
-- [ ] SHELL-B03 partial: skipped: the accessibility tree is what the kit provides.
+- [ ] SHELL-B03 partial: controls are named (see Accessibility); what is left is listed there.
 
 ## State and protocol
 
@@ -269,3 +269,36 @@ Transport, auth and list loading run in-process or are ported in `verre-client`.
 - [x] STATE-172 done: see SHELL-075.
 - [x] STATE-178 done.
 - [x] STATE-181 done, through STATE-183.
+
+## Accessibility
+
+Checked on Windows by walking the UI Automation tree and Tab order of the running app (sidebar,
+thread with a permission request, composer, new thread, settings, a confirmation dialog, palette).
+It was not tried with Narrator or NVDA, so what is announced, and when, is unverified. The drawer,
+lightbox, find bar, voice and remote pairing screens were not walked. macOS and Linux were not
+checked.
+
+GPUI gives a node only to elements with a role, and none to a plain `.child("text")`. A new
+clickable `div` needs `.role`, `.aria_label` and `.tab_index(0)`; a disclosure uses
+`widgets::disclosure`; a popup trigger needs `widgets::invocable` to be invocable; a
+`PopupMenuItem::element` needs `.accessibility_label`.
+
+Exposed: sidebar projects, groups and threads; user messages, agent replies, code and links;
+thought and tool rows with their expanded state; permission and question cards (also a polite live
+region); palette results, pickers and folder choices; settings sections, rows with their hint,
+switches, segments and fields; confirmation dialog text.
+
+Still missing:
+
+- Plain text the app does not name: headings, the header breadcrumb, times and counts in the
+  sidebar, badges and errors on agent cards, storage figures, empty states, notices and footers.
+- A reply that streams in, or finishes, is not announced.
+- Tables, lists and headings inside a message are read as plain text.
+- Popup menus (component library): items have no Invoke pattern, the highlighted item is not
+  reported while arrowing, and label rows have no name. Enter still chooses.
+- Palette and pickers: focus stays on the input or list, and GPUI reports an active descendant only
+  under the focused element, so arrowing is not announced. The selection is exposed.
+- Dialogs without a visible title (palette) have no name; the dialog close button is named
+  "Close" in every language (component library).
+- Minimize, maximize and close are named but not invocable, because Windows hit-tests them. The
+  window's own UI Automation Window pattern and Alt+Space work.
