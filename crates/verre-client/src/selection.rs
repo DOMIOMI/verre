@@ -8,7 +8,8 @@ use markdown::{mdast::Node, ParseOptions};
 use verre_proto::{ContentBlock, Item, ItemKind, ToolCall, ToolContent, ToolStatus};
 
 use crate::{
-    markdown::{display, Files},
+    markdown::{display, Files, VISUALIZATION},
+    math,
     timeline::{self, Segment},
 };
 
@@ -295,6 +296,18 @@ impl Writer<'_> {
         self.text.push_str(text);
     }
 
+    /// Text on lines of its own, taken whole.
+    fn block(&mut self, raw: &str) -> String {
+        self.breaks = self.breaks.max(1);
+        self.emit(raw);
+        self.breaks = self.breaks.max(1);
+        if raw.is_empty() {
+            String::new()
+        } else {
+            format!("<div style=\"white-space:pre-wrap\">{}</div>", escape(raw))
+        }
+    }
+
     fn touches(&self, span: &Range<usize>) -> bool {
         span.start < self.range.end && span.end > self.range.start
     }
@@ -338,17 +351,35 @@ impl Writer<'_> {
                 let inner = self.value(span.start + ticks..span.end, &code.value);
                 wrap("code", inner)
             }
-            Node::InlineMath(_) => {
-                let raw = self.source[span].to_owned();
+            // A wrapped formula's value is what was typed.
+            Node::InlineMath(node) => {
+                let raw = match math::delimited(&node.value) {
+                    Some(_) => node.value.trim().to_owned(),
+                    None => self.source[span].to_owned(),
+                };
                 self.emit(&raw);
                 escape(&raw)
             }
-            Node::Math(_) => {
+            Node::Math(node) => {
+                let raw = match math::delimited(&node.value) {
+                    Some(_) => node.value.trim().to_owned(),
+                    None => self.source[span].to_owned(),
+                };
+                self.block(&raw)
+            }
+            // A drawn formula is copied as its whole fence, a chart block as its file.
+            Node::Code(code)
+                if code.lang.as_deref().is_some_and(math::is_math_lang)
+                    && math::is_closed_fence(&self.source[span.clone()]) =>
+            {
                 let raw = self.source[span].to_owned();
-                self.breaks = self.breaks.max(1);
-                self.emit(&raw);
-                self.breaks = self.breaks.max(1);
-                wrap("div", escape(&raw))
+                self.block(&raw)
+            }
+            Node::Code(code) if code.lang.as_deref() == Some(VISUALIZATION) => {
+                let path = serde_json::from_str::<serde_json::Value>(&code.value)
+                    .ok()
+                    .and_then(|data| data["path"].as_str().map(str::to_owned));
+                self.block(&path.unwrap_or_default())
             }
             Node::Break(_) => {
                 self.emit("\n");
@@ -807,6 +838,19 @@ mod tests {
         ])
     }
 
+    #[test]
+    fn math_and_diagrams_copy_their_sources() {
+        let typed = "Euler \\(e^{i\\pi}\\) costs $5.\n\n\\[\n\\sum_{i} a_i\n\\]\n\n$$\nb\n$$\n\n```math\nc_1\n```\n\n```mermaid\ngraph TD\n  A-->B\n```";
+        let shown = display(typed, true, Files::Off);
+        let (text, _) = markdown_fragment(&shown, 0..shown.len());
+        assert_eq!(
+            text,
+            "Euler \\(e^{i\\pi}\\) costs $5.\n\n\\[\n\\sum_{i} a_i\n\\]\n$$\nb\n$$\n```math\nc_1\n```\ngraph TD\n  A-->B"
+        );
+        // A drag ending inside a formula takes it whole.
+        let end = shown.find("e^").unwrap() + 1;
+        assert_eq!(markdown_fragment(&shown, 0..end).0, "Euler \\(e^{i\\pi}\\)");
+    }
     #[test]
     fn a_selection_reads_the_same_dragged_either_way() {
         let document = rows();

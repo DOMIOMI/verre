@@ -2,6 +2,7 @@
 //! (`apps/web/src/state`), driven by the frames of a core connection.
 
 pub mod agents;
+pub mod chart;
 pub mod composer;
 pub mod drafts;
 pub mod export;
@@ -11,6 +12,7 @@ pub mod i18n;
 pub mod keyboard;
 pub mod limits;
 pub mod markdown;
+pub mod math;
 pub mod notify;
 pub mod palette;
 pub mod prefs;

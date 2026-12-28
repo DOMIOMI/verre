@@ -4,6 +4,8 @@
 
 use std::collections::HashMap;
 
+use crate::math;
+
 /// Scheme of the links that stand for a local file.
 const FILE_SCHEME: &str = "verre-ref:";
 /// Scheme of the links that stand for a citation.
@@ -474,7 +476,7 @@ pub enum Files {
 fn escape_label(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        if matches!(c, '[' | ']' | '\\') {
+        if matches!(c, '[' | ']' | '\\' | '$') {
             out.push('\\');
         }
         out.push(c);
@@ -851,6 +853,11 @@ impl Inline<'_> {
             let c = rest.chars().next().unwrap_or_default();
             match c {
                 '\\' => {
+                    if let Some(len) = math::inline_len(text, at) {
+                        push_math(&rest[..len], out);
+                        at += len;
+                        continue;
+                    }
                     let next = rest[1..].chars().next();
                     // A backslash before the newline already breaks the line.
                     if matches!(next, Some('\n' | '\r')) {
@@ -864,6 +871,20 @@ impl Inline<'_> {
                     let len = 1 + next.map_or(0, char::len_utf8);
                     out.push_str(&rest[..len]);
                     at += len;
+                    continue;
+                }
+                // Only the math the web finds may reach the parser as math.
+                '$' => {
+                    match math::inline_len(text, at) {
+                        Some(len) => {
+                            push_math(&rest[..len], out);
+                            at += len;
+                        }
+                        None => {
+                            out.push_str("\\$");
+                            at += 1;
+                        }
+                    }
                     continue;
                 }
                 '`' => {
@@ -951,12 +972,41 @@ impl Inline<'_> {
     }
 }
 
+/// Adds `raw` as inline math, kept apart from math right before it.
+fn push_math(raw: &str, out: &mut String) {
+    if out.ends_with('$') && !out.ends_with("\\$") {
+        out.push('\u{200b}');
+    }
+    out.push_str(&math::wrap_inline(raw));
+}
+
 /// The fence a line opens or closes, after any indentation.
 fn fence(line: &str) -> Option<(char, usize, &str)> {
     let line = line.trim_start();
     let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let len = run_of(line, mark);
     (len >= 3).then(|| (mark, len, line[len..].trim()))
+}
+
+/// The info string of the fence standing for a `visualize` marker.
+pub const VISUALIZATION: &str = "\u{E200}visualize";
+
+/// A display formula or a visualization on lines of its own: what to show for it and how much
+/// of `text`, which starts with `line`, it takes.
+fn block(text: &str, line: &str, agent: bool) -> Option<(String, usize)> {
+    if let Some((source, len)) = math::block_len(text) {
+        return Some((math::wrap_block(&text[..source]), len));
+    }
+    let marker = line.trim();
+    if !agent || !marker.starts_with(VISUALIZATION) {
+        return None;
+    }
+    let (len, _) = Inline::visualization(marker)?;
+    let data = marker[..len]
+        .strip_prefix(VISUALIZATION)?
+        .strip_prefix('\u{E202}')?
+        .strip_suffix('\u{E201}')?;
+    (len == marker.len()).then(|| (format!("```{VISUALIZATION}\n{data}\n```\n"), line.len()))
 }
 
 /// The Markdown to hand the renderer for `text`. `agent` turns on the marks only agent
@@ -975,9 +1025,14 @@ pub fn display(text: &str, agent: bool, files: Files) -> String {
     let mut open: Option<(char, usize)> = None;
     let mut blank_before = true;
     let mut indented = false;
+    // The end of a block taken over several lines.
+    let mut taken = 0;
     for line in text.split_inclusive('\n') {
         let start = at;
         at += line.len();
+        if start < taken {
+            continue;
+        }
         let blank = line.trim().is_empty();
         if let Some((mark, len)) = open {
             out.push_str(line);
@@ -990,6 +1045,17 @@ pub fn display(text: &str, agent: bool, files: Files) -> String {
         }
         let code = line.starts_with("    ") || line.starts_with('\t');
         indented = code && !blank && (indented || blank_before);
+        let block = (!indented).then(|| block(&text[start..], line, agent));
+        if let Some((block, len)) = block.flatten() {
+            if prose_from < start {
+                inline.prose(&text[prose_from..start], &mut out);
+            }
+            out.push_str(&block);
+            taken = start + len;
+            prose_from = taken;
+            blank_before = false;
+            continue;
+        }
         let opening = fence(line).filter(|(mark, _, info)| *mark == '~' || !info.contains('`'));
         if opening.is_some() || indented || blank {
             if prose_from < start {
@@ -1191,6 +1257,30 @@ mod tests {
 
     fn shown(text: &str) -> String {
         display(text, true, Files::Folder)
+    }
+
+    #[test]
+    fn only_the_web_math_reaches_the_parser() {
+        assert_eq!(shown(r"$5 and $10, \(x\)"), r"\$5 and \$10, $ \(x\) $");
+        assert_eq!(shown("`$x$`"), "`$x$`");
+        assert_eq!(shown(r"$a$\(b\)"), "$$ $a$ $$\u{200b}$ \\(b\\) $");
+        assert_eq!(
+            shown("see\n\\[\na_1\n\\]\nafter"),
+            "see  \n$$$\n\\[\na_1\n\\]\n$$$\nafter"
+        );
+        // Unclosed math stays text while it streams.
+        assert_eq!(shown("$$\nx"), "\\$\\$  \nx");
+        assert_eq!(shown("    $$x$$\n"), "    $$x$$\n");
+    }
+
+    #[test]
+    fn visualization_lines_become_their_own_blocks() {
+        let marker = "\u{E200}visualize\u{E202}{\"path\":\"a.html\"}\u{E201}";
+        assert_eq!(
+            display(&format!("x\n{marker}\ny"), true, Files::Off),
+            format!("x  \n```{VISUALIZATION}\n{{\"path\":\"a.html\"}}\n```\ny")
+        );
+        assert!(!display(marker, false, Files::Off).contains("```"));
     }
 
     #[test]
