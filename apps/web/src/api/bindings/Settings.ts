@@ -43,4 +43,8 @@ autoTitle: boolean,
  * Installs new releases of Verre by itself while nobody is using it. Works only where
  * `AppInfo.selfUpdate` is true.
  */
-autoUpdate: boolean, };
+autoUpdate: boolean, 
+/**
+ * Include published beta versions when checking for updates on this machine.
+ */
+betaUpdates: boolean, };

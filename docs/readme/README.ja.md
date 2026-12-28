@@ -9,7 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/EveningStudy/verre/releases"><strong>ダウンロード</strong></a> ·
+  <a href="https://github.com/EveningStudy/verre/releases/latest"><strong>ダウンロード</strong></a> ·
+  <a href="https://github.com/EveningStudy/verre/releases">Beta</a> ·
   <a href="../remote.md">リモートアクセス</a> ·
   <a href="../ARCHITECTURE.md">アーキテクチャ</a> ·
   <a href="../../CONTRIBUTING.md">コントリビュート</a>
@@ -76,7 +77,7 @@ Verre は各エージェントの公式プロトコルを既存の設定・認�
 
 ## インストール
 
-[Releases](https://github.com/EveningStudy/verre/releases) からインストーラーまたはヘッドレス版 `verre` CLI をダウンロードしてください：
+[Releases](https://github.com/EveningStudy/verre/releases/latest) からインストーラーまたはヘッドレス版 `verre` CLI をダウンロードしてください：
 
 - **Windows:** NSIS インストーラー（`*-setup.exe`）および単体 `verre` CLI。
 - **macOS:** Apple Silicon / Intel 向け `.dmg`・`.app` および `verre` CLI。

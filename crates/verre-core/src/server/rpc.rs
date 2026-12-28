@@ -830,7 +830,7 @@ fn management_patch(patch: &Value) -> bool {
     patch.as_object().is_some_and(|fields| {
         fields.iter().all(|(key, value)| match key.as_str() {
             "idleReleaseMinutes" => value.is_u64(),
-            "autoTitle" | "autoUpdate" => value.is_boolean(),
+            "autoTitle" | "autoUpdate" | "betaUpdates" => value.is_boolean(),
             "notifications" => value.is_object(),
             "agents" => value.as_object().is_some_and(|agents| {
                 agents.values().all(|agent| {
@@ -856,6 +856,8 @@ fn management_never_accepts_launch_configuration() {
     assert!(!management_patch(&json!({"agents":{"test":null}})));
     assert!(management_patch(&json!({"autoTitle":true})));
     assert!(management_patch(&json!({"autoUpdate":true})));
+    assert!(management_patch(&json!({"betaUpdates":true})));
+    assert!(!management_patch(&json!({"betaUpdates":1})));
     assert!(!management_patch(&json!({"customAcpAgents":[]})));
     assert!(!management_patch(
         &json!({"idleReleaseMinutes":5, "port":5})

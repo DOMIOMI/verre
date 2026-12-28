@@ -7,7 +7,7 @@ vi.mock("~/api/client", () => ({ connection: () => ({ request, status: () => "op
 vi.mock("./prefs", () => ({ usePrefs: { getState: () => ({ language: "en" }) }, resolvedLanguage: () => "en" }));
 vi.mock("~/i18n", () => ({ translate: (_: string, key: string) => key }));
 
-const { installUpdate, machineReady, managesUpdates, offeredUpdate, setAutomatic, updateProgressed, useUpdates } = await import("./updates");
+const { installUpdate, machineReady, managesUpdates, offeredUpdate, setAutomatic, setBeta, updateProgressed, useUpdates } = await import("./updates");
 
 const info = (over: Partial<AppInfo> = {}) => ({ version: "1.0.0", remoteClient: false, manageHost: true, selfUpdate: true, ...over }) as AppInfo;
 const check: UpdateCheckResult = {
@@ -88,4 +88,13 @@ describe("updates", () => {
     expect(useUpdates.getState().host.automatic).toBe(true);
     expect(useUpdates.getState().device.automatic).toBeNull();
   });
+});
+
+it("switches tracks only on the selected machine and immediately checks", async () => {
+  request.mockResolvedValueOnce({ betaUpdates: true }).mockResolvedValueOnce(check);
+  await setBeta("host", true);
+  expect(request).toHaveBeenCalledWith("settings.update", { patch: { betaUpdates: true } });
+  expect(request).toHaveBeenLastCalledWith("app.checkUpdate", {});
+  expect(useUpdates.getState().host.beta).toBe(true);
+  expect(useUpdates.getState().device.beta).not.toBe(true);
 });

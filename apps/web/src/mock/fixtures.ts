@@ -1352,6 +1352,7 @@ export const settings: Settings = {
   externalEditor: null,
   autoTitle: false,
   autoUpdate: false,
+  betaUpdates: false,
   notificationsEnabled: true,
   notifications: {
     mode: "notifications",

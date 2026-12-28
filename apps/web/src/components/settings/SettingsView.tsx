@@ -115,7 +115,7 @@ import {
 import { activityOf, useHostName, useHosts } from "~/state/hosts";
 import { type SettingsSection, actions, switchHost, useCanManageHost, useIsLocalDesktop, useRemoteDevice, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
-import { checkUpdate, dismissUpdateConfirm, installUpdate, loadAutomatic, type Machine, managesUpdates, offeredUpdate, setAutomatic, useUpdates } from "~/state/updates";
+import { checkUpdate, dismissUpdateConfirm, installUpdate, loadAutomatic, type Machine, managesUpdates, offeredUpdate, setAutomatic, setBeta, useUpdates } from "~/state/updates";
 import { AgentIcon } from "../AgentIcon";
 import { HostTag } from "../HostSwitcher";
 import { FolderBrowser } from "../FolderBrowser";
@@ -2877,8 +2877,9 @@ function AboutSection() {
 
 function MachineUpdates({ machine, info }: { machine: Machine; info: AppInfo | null }) {
   const t = useT();
-  const { check, checking, installing, confirm, progress, automatic } = useUpdates((s) => s[machine]);
+  const { check, checking, installing, confirm, progress, automatic, beta } = useUpdates((s) => s[machine]);
   const [saving, setSaving] = useState(false);
+  const [confirmBeta, setConfirmBeta] = useState(false);
   useEffect(() => void loadAutomatic(machine), [machine]);
 
   const manages = managesUpdates(info);
@@ -2956,6 +2957,40 @@ function MachineUpdates({ machine, info }: { machine: Machine; info: AppInfo | n
             }}
           />
         </Row>
+      ) : null}
+      {info?.selfUpdate && manages && beta !== null ? (
+        <Row label={t("update.beta")} hint={t("update.betaHint")}>
+          <Switch
+            aria-label={t("update.beta")}
+            checked={beta}
+            disabled={saving || installing || checking}
+            onCheckedChange={(on) => on ? setConfirmBeta(true) : void setBeta(machine, false)}
+          />
+        </Row>
+      ) : null}
+      {confirmBeta ? (
+        <Dialog open onOpenChange={setConfirmBeta}>
+          <DialogPopup className="max-w-md">
+            <div className="flex flex-col gap-4 p-5">
+              <div className="flex flex-col gap-1.5 pe-8">
+                <DialogTitle>{t("update.betaTitle")}</DialogTitle>
+                <DialogDescription>{t("update.betaBody")}</DialogDescription>
+              </div>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button variant="ghost" onClick={() => setConfirmBeta(false)}>{t("common.cancel")}</Button>
+                <Button
+                  disabled={checking || installing}
+                  onClick={() => {
+                    setConfirmBeta(false);
+                    void setBeta(machine, true);
+                  }}
+                >
+                  {t("update.betaConfirm")}
+                </Button>
+              </div>
+            </div>
+          </DialogPopup>
+        </Dialog>
       ) : null}
       {confirm ? (
         <Dialog open onOpenChange={(open) => !open && dismissUpdateConfirm(machine)}>

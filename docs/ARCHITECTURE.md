@@ -204,6 +204,7 @@ Matching prefers exact evidence, then prompts, then matching directories and exe
 ## Updates
 
 - `UpdateDriver` hides how a copy of Verre replaces itself. The desktop shell uses the Tauri updater. The Linux CLI uses `self_update.rs`: it reads the `linux-<arch>-cli` entry of the same `latest.json`, verifies the minisign signature with the release key built into the binary, runs the new binary with `--version` and expects the announced version (the manifest itself is not signed), keeps the old binary as `<name>.old`, renames the new one into place, shuts down gracefully and `exec`s it. Builds without `VERRE_UPDATER_PUBKEY`, a `.deb` install, and a binary in a folder its user cannot write to only link to the release page.
+- With beta updates enabled for a machine, its updater also considers signed GitHub pre-releases tagged vX.Y.Z-beta.N. Turning the setting off returns to stable releases without downgrading. Both tracks use the same signature verification.
 - With `autoUpdate` on (off by default, per machine), `update_worker` checks every six hours, but only at an unused moment: no running session, background process, queued message or open question, and no client request for 10 minutes, or 30 while a client is on screen. The same condition is checked again after the download, right before anything is replaced. A version is tried automatically once (`updateTried`).
 - `state.json` keeps a `restart` marker while an update restarts Verre, so remote access that was on comes back even without `remoteResume`, and a window that was in the tray stays there. It is used once and ignored after 10 minutes.
 
@@ -222,3 +223,7 @@ Matching prefers exact evidence, then prompts, then matching directories and exe
 - **M3** links between agents, live child sessions.
 - **M4** remote access: pairing, `tailscale serve`, phone layout, reconnect.
 - **M5** macOS and Linux builds, installers, `verre serve`, docs.
+
+### Custom ACP history
+
+The background index lists custom ACP sessions and records their metadata. It never loads and closes them to collect transcripts. Some servers retire a running backend conversation on close, even under a different session ID. Opening a conversation explicitly can still load its history. Until then, full-text search may only find its title.

@@ -9,7 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/EveningStudy/verre/releases"><strong>Download</strong></a> ·
+  <a href="https://github.com/EveningStudy/verre/releases/latest"><strong>Download</strong></a> ·
+  <a href="https://github.com/EveningStudy/verre/releases">Beta</a> ·
   <a href="docs/remote.md">Remote access</a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
@@ -76,7 +77,7 @@ Verre launches each agent's official CLI interface directly with your existing c
 
 ## Install
 
-Download desktop installers or the headless `verre` CLI from [Releases](https://github.com/EveningStudy/verre/releases):
+Download desktop installers or the headless `verre` CLI from [Releases](https://github.com/EveningStudy/verre/releases/latest):
 
 - **Windows:** NSIS installer (`*-setup.exe`) and portable `verre` CLI.
 - **macOS:** Apple Silicon & Intel `.dmg` / `.app`, plus `verre` CLI.

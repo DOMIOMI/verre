@@ -9,7 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/EveningStudy/verre/releases"><strong>Télécharger</strong></a> ·
+  <a href="https://github.com/EveningStudy/verre/releases/latest"><strong>Télécharger</strong></a> ·
+  <a href="https://github.com/EveningStudy/verre/releases">Beta</a> ·
   <a href="../remote.md">Accès distant</a> ·
   <a href="../ARCHITECTURE.md">Architecture</a> ·
   <a href="../../CONTRIBUTING.md">Contribuer</a>
@@ -76,7 +77,7 @@ Verre lance directement l’interface CLI officielle de chaque agent tout en con
 
 ## Installation
 
-Téléchargez les installeurs de bureau ou le binaire `verre` CLI depuis [Releases](https://github.com/EveningStudy/verre/releases) :
+Téléchargez les installeurs de bureau ou le binaire `verre` CLI depuis [Releases](https://github.com/EveningStudy/verre/releases/latest) :
 
 - **Windows :** installeur NSIS (`*-setup.exe`) et CLI portable `verre`.
 - **macOS :** `.dmg` / `.app` Apple Silicon et Intel, plus CLI `verre`.

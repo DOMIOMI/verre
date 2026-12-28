@@ -9,7 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/EveningStudy/verre/releases"><strong>다운로드</strong></a> ·
+  <a href="https://github.com/EveningStudy/verre/releases/latest"><strong>다운로드</strong></a> ·
+  <a href="https://github.com/EveningStudy/verre/releases">Beta</a> ·
   <a href="../remote.md">원격 액세스</a> ·
   <a href="../ARCHITECTURE.md">아키텍처</a> ·
   <a href="../../CONTRIBUTING.md">기여하기</a>
@@ -76,7 +77,7 @@ Verre는 각 에이전트의 공식 CLI 인터페이스를 기존 설정과 로�
 
 ## 설치
 
-[Releases](https://github.com/EveningStudy/verre/releases)에서 데스크톱 설치 파일이나 헤드리스 `verre` CLI를 받을 수 있습니다:
+[Releases](https://github.com/EveningStudy/verre/releases/latest)에서 데스크톱 설치 파일이나 헤드리스 `verre` CLI를 받을 수 있습니다:
 
 - **Windows:** NSIS 설치 프로그램(`*-setup.exe`) 및 포터블 `verre` CLI.
 - **macOS:** Apple Silicon·Intel용 `.dmg` / `.app` 및 `verre` CLI.

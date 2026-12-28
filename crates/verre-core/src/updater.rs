@@ -138,6 +138,13 @@ struct GithubRelease {
     draft: bool,
     #[serde(default)]
     prerelease: bool,
+    #[serde(default)]
+    assets: Vec<ReleaseAsset>,
+}
+
+#[derive(Deserialize)]
+struct ReleaseAsset {
+    name: String,
 }
 
 impl UpdateDriver for GithubReleasesUpdater {
@@ -151,6 +158,88 @@ pub fn release_page(version: &str) -> String {
         "{REPO_URL_PREFIX}releases/tag/v{}",
         normalize_version(version)
     )
+}
+
+pub fn beta_enabled(core: &std::sync::Weak<Core>) -> bool {
+    core.upgrade()
+        .is_some_and(|core| core.home.settings().beta_updates)
+}
+
+pub fn accepts_version(beta: bool, version: &str) -> bool {
+    parse_semver(version).is_some_and(|parsed| match parsed.pre {
+        None => true,
+        Some(pre) => {
+            beta && pre
+                .strip_prefix("beta.")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        }
+    })
+}
+
+fn newest_beta(releases: &[GithubRelease]) -> Option<&GithubRelease> {
+    let mut best: Option<&GithubRelease> = None;
+    for release in releases {
+        let Some(version) = release.tag_name.strip_prefix('v') else {
+            continue;
+        };
+        if release.draft
+            || version.contains('+')
+            || !accepts_version(release.prerelease, version)
+            || release.prerelease != version.contains('-')
+            || !release
+                .assets
+                .iter()
+                .any(|asset| asset.name == "latest.json")
+        {
+            continue;
+        }
+        if best.is_none_or(|old| is_newer_version(&old.tag_name, version)) {
+            best = Some(release);
+        }
+    }
+    best.filter(|r| r.prerelease)
+}
+
+pub async fn update_manifest(beta: bool, stable: &str) -> Result<String> {
+    if !beta {
+        return Ok(stable.to_owned());
+    }
+    let releases: Vec<GithubRelease> = github_client()?
+        .get("https://api.github.com/repos/EveningStudy/verre/releases?per_page=20")
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(internal)?
+        .json()
+        .await
+        .map_err(internal)?;
+    Ok(match newest_beta(&releases) {
+        Some(r) => format!(
+            "{REPO_URL_PREFIX}releases/download/{}/latest.json",
+            r.tag_name
+        ),
+        None => stable.to_owned(),
+    })
+}
+
+#[test]
+fn beta_track_selects_published_candidates_and_graduates() {
+    assert!(!accepts_version(false, "1.0.0-beta.1"));
+    assert!(accepts_version(true, "1.0.0-beta.1"));
+    assert!(accepts_version(false, "1.0.0"));
+    assert!(accepts_version(true, "1.0.0"));
+    assert!(!accepts_version(true, "1.0.0-rc.1"));
+    let mut releases: Vec<GithubRelease> = serde_json::from_str(r#"[
+      {"tag_name":"v0.8.10","assets":[{"name":"latest.json"}]},
+      {"tag_name":"v1.0.0-beta.10","prerelease":true,"assets":[{"name":"latest.json"}]},
+      {"tag_name":"v1.0.0-beta.2","prerelease":true,"assets":[{"name":"latest.json"}]},
+      {"tag_name":"v1.0.0-beta.12","draft":true,"prerelease":true,"assets":[{"name":"latest.json"}]},
+      {"tag_name":"v1.0.0-beta.13","prerelease":true},
+      {"tag_name":"v1.0.0-nightly.14","prerelease":true,"assets":[{"name":"latest.json"}]}
+    ]"#).unwrap();
+    assert_eq!(newest_beta(&releases).unwrap().tag_name, "v1.0.0-beta.10");
+    releases[0].tag_name = "v1.0.0".into();
+    assert!(newest_beta(&releases).is_none());
 }
 
 pub async fn check_github_latest() -> Result<UpdateCheckResult> {
@@ -420,10 +509,14 @@ impl Core {
         if driver.can_install() {
             let publisher = Arc::clone(self);
             let core = Arc::clone(self);
+            let beta = self.home.settings().beta_updates;
             let started = driver
                 .install(
                     Arc::new(move |event| publisher.publish(event)),
-                    Arc::new(move || force || !core.sessions.has_active_work()),
+                    Arc::new(move || {
+                        core.home.settings().beta_updates == beta
+                            && (force || !core.sessions.has_active_work())
+                    }),
                 )
                 .await?;
             if started {
@@ -536,6 +629,7 @@ impl Core {
     /// does not come up as itself is not tried over and over.
     async fn auto_update(self: &Arc<Self>) -> Result<()> {
         let driver = self.updater();
+        let beta = self.home.settings().beta_updates;
         let check = driver.check().await?;
         let Some(version) = check
             .latest_version
@@ -573,7 +667,9 @@ impl Core {
         };
         let core = Arc::clone(self);
         let proceed = move || {
-            core.home.settings().auto_update
+            let settings = core.home.settings();
+            settings.auto_update
+                && settings.beta_updates == beta
                 && core.unused()
                 && core
                     .home

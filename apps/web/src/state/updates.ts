@@ -21,9 +21,10 @@ export interface UpdateState {
   progress: Progress | null;
   /** The machine's own automatic update switch, once read. */
   automatic: boolean | null;
+  beta: boolean | null;
 }
 
-const NOTHING: UpdateState = { check: null, checking: false, installing: false, confirm: false, progress: null, automatic: null };
+const NOTHING: UpdateState = { check: null, checking: false, installing: false, confirm: false, progress: null, automatic: null, beta: null };
 
 export const useUpdates = create<Record<Machine, UpdateState>>(() => ({ device: NOTHING, host: NOTHING }));
 
@@ -116,9 +117,23 @@ export function dismissUpdateConfirm(machine: Machine) {
 export async function loadAutomatic(machine: Machine) {
   try {
     const settings = await api(machine).request("settings.get", {});
-    patch(machine, { automatic: settings.autoUpdate ?? false });
+    patch(machine, { automatic: settings.autoUpdate ?? false, beta: settings.betaUpdates ?? null });
   } catch {
     // Read again when the machine answers next.
+  }
+}
+
+export async function setBeta(machine: Machine, betaUpdates: boolean) {
+  const state = useUpdates.getState()[machine];
+  if (state.checking || state.installing) return;
+  patch(machine, { checking: true, check: null, progress: null, confirm: false });
+  try {
+    const settings = await api(machine).request("settings.update", { patch: { betaUpdates } });
+    patch(machine, { beta: settings.betaUpdates, checking: false });
+    await checkUpdate(machine);
+  } catch (error) {
+    patch(machine, { checking: false });
+    toast.error(errorMessage(error));
   }
 }
 
