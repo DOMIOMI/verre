@@ -51,6 +51,20 @@ jobs:
         with:
           ref: ${{ env.RELEASE_TAG }}
 
+      # The native build, its cargo cache restore and the signed DMG together leave too little
+      # headroom on the default ~14 GB free disk of a macOS runner (hdiutil create then fails
+      # with "No space left on device"). None of this is needed to build or sign Verre.
+      - name: Free disk space (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          df -h /
+          sudo rm -rf /Users/runner/Library/Android/sdk /usr/local/lib/android \
+            /Applications/Xcode_15*.app /Applications/Xcode_16.[0-2]*.app \
+            ~/Library/Developer/CoreSimulator/Caches ~/Library/Developer/Xcode/DerivedData \
+            /usr/local/share/chromium /usr/local/share/powershell || true
+          df -h /
+
       - name: Verify release version matches tag
         shell: bash
         run: |
