@@ -141,7 +141,7 @@ mod tests {
     #[test]
     fn matches_ignore_case_without_overlapping_and_keep_byte_offsets() {
         assert_eq!(ranges("aAaa", "aa"), [0..2, 2..4]);
-        assert_eq!(ranges("x İstanbul", "istanbul"), [2..11]);
+        assert_eq!(ranges("x İstanbul", "istanbul"), vec![2..11]);
         assert_eq!(ranges("中文 English 中文", "中文"), [0..6, 15..21]);
         assert_eq!(ranges("a b", "  "), Vec::<Range<usize>>::new());
         assert_eq!(ranges("a b", " "), Vec::<Range<usize>>::new());

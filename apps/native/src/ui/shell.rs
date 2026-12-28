@@ -25,6 +25,7 @@ use super::{
     drawer::Drawer,
     keys,
     new_thread::NewThreadView,
+    palette::{PaletteClosed, PaletteView},
     settings::SettingsView,
     sidebar::SidebarView,
     thread::ThreadView,
@@ -74,6 +75,7 @@ pub struct Shell {
     /// Grows on each collapse or expand, so each one animates once.
     collapses: u64,
     release_prompt: Option<(String, String)>,
+    palette: Option<(Entity<PaletteView>, Subscription)>,
     save_placement: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -211,6 +213,7 @@ impl Shell {
             collapsed,
             collapses: 0,
             release_prompt: None,
+            palette: None,
             save_placement: None,
             _subscriptions: subscriptions,
         };
@@ -505,7 +508,7 @@ impl Shell {
         };
         let thread = self.model.read(cx).store.route.thread().is_some();
         match command {
-            Command::Palette => window.dispatch_action(Box::new(app::OpenPalette), cx),
+            Command::Palette => self.toggle_palette(window, cx),
             Command::Sidebar => app::toggle_sidebar(&self.model, cx),
             Command::NewThread => self.new_thread(cx),
             Command::Changes if thread => {
@@ -527,6 +530,18 @@ impl Shell {
             _ => return false,
         }
         true
+    }
+
+    fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((palette, _)) = self.palette.take() {
+            palette.update(cx, |palette, cx| palette.close(window, cx));
+            return;
+        }
+        let palette = PaletteView::open(self.model.clone(), window, cx);
+        let closed = cx.subscribe(&palette, |this, _, _: &PaletteClosed, _| {
+            this.palette = None
+        });
+        self.palette = Some((palette, closed));
     }
 
     fn open_settings(&mut self, cx: &mut Context<Self>) {
@@ -921,6 +936,11 @@ impl Render for Shell {
             .key_context("Verre")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &app::NewThread, _, cx| this.new_thread(cx)))
+            .on_action(
+                cx.listener(|this, _: &app::OpenPalette, window, cx| {
+                    this.toggle_palette(window, cx)
+                }),
+            )
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),

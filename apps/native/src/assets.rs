@@ -62,6 +62,7 @@ gpui_kit::assets::icon_assets!(
         Copy,
         Code,
         Command,
+        CornerDownLeft,
         CornerDownRight,
         CornerLeftUp,
         Download,
