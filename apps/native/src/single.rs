@@ -187,7 +187,81 @@ mod platform {
     }
 }
 
-#[cfg(unix)]
+/// The D-Bus name, object and method of tauri-plugin-single-instance, which the WebView shell uses.
+#[cfg(target_os = "linux")]
+mod platform {
+    use std::{sync::OnceLock, time::Duration};
+
+    use tokio::sync::mpsc;
+    use zbus::{
+        blocking::{Connection, connection::Builder},
+        interface,
+    };
+
+    const NAME: &str = concat!(env!("VERRE_APP_ID"), ".SingleInstance");
+    const INTERFACE: &str = "org.SingleInstance.DBus";
+
+    /// Holds the name for the life of the process.
+    static OWNER: OnceLock<Connection> = OnceLock::new();
+
+    struct Instance(mpsc::UnboundedSender<Vec<String>>);
+
+    #[interface(name = "org.SingleInstance.DBus")]
+    impl Instance {
+        fn execute_callback(&mut self, argv: Vec<String>, _cwd: String) {
+            let _ = self.0.send(argv);
+        }
+    }
+
+    pub(super) fn claim(sender: mpsc::UnboundedSender<Vec<String>>) -> bool {
+        let path = format!("/{}", NAME.replace('.', "/").replace('-', "_"));
+        let owner = Builder::session().and_then(|builder| {
+            builder
+                .name(NAME)?
+                .replace_existing_names(false)
+                .allow_name_replacements(false)
+                .serve_at(path.as_str(), Instance(sender))?
+                .build()
+        });
+        let failed = match owner {
+            Ok(connection) => {
+                let _ = OWNER.set(connection);
+                return true;
+            }
+            Err(zbus::Error::NameTaken) => match forward(&path) {
+                Ok(()) => return false,
+                Err(error) => error,
+            },
+            Err(error) => error,
+        };
+        // Start anyway: the data folder's lock still shows an error if another copy holds it.
+        eprintln!("Verre could not look for a running copy over D-Bus: {failed}");
+        true
+    }
+
+    fn forward(path: &str) -> zbus::Result<()> {
+        let args: Vec<String> = std::env::args_os()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        let cwd = std::env::current_dir()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        Builder::session()?
+            .method_timeout(Duration::from_secs(10))
+            .build()?
+            .call_method(
+                Some(NAME),
+                path,
+                Some(INTERFACE),
+                "ExecuteCallback",
+                &(args, cwd),
+            )
+            .map(drop)
+    }
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
 mod platform {
     use std::{
         io::{Read, Write},

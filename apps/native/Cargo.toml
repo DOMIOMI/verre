@@ -53,6 +53,8 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tray-icon = { version = "0.25.1", default-features = false, features = ["ksni"] }
+# Already in the tree through the tray and accessibility; the single-instance names live on D-Bus.
+zbus = "5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
