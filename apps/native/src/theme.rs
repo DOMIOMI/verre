@@ -1,5 +1,7 @@
 //! Verre's palettes on the component library's theme.
 
+use std::sync::OnceLock;
+
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Entity, Global, Hsla, Rgba, SharedString, Window};
 use verre_client::theme::{self, Mode, Palette};
@@ -7,25 +9,50 @@ use verre_client::theme::{self, Mode, Palette};
 use crate::model::Model;
 
 /// Web defaults, used when the preference leaves the font unset.
+struct Defaults {
+    sans: &'static str,
+    mono: &'static str,
+    serif: &'static str,
+}
+
+/// Filled by `apply`, which runs before anything is drawn.
+static DEFAULTS: OnceLock<Defaults> = OnceLock::new();
+
 #[cfg(target_os = "windows")]
-const SANS: &str = "Segoe UI";
+fn find_defaults(_: &App) -> Defaults {
+    Defaults {
+        sans: "Segoe UI",
+        mono: "Consolas",
+        serif: "Georgia",
+    }
+}
+
 #[cfg(target_os = "macos")]
-const SANS: &str = ".SystemUIFont";
+fn find_defaults(_: &App) -> Defaults {
+    Defaults {
+        sans: ".SystemUIFont",
+        mono: "Menlo",
+        serif: "serif",
+    }
+}
+
+/// Distributions differ in what they ship, and a missing family is drawn with a face that has
+/// neither bold nor italic, so the first installed one is taken.
 #[cfg(all(unix, not(target_os = "macos")))]
-const SANS: &str = "Noto Sans";
-
-#[cfg(target_os = "windows")]
-const MONO: &str = "Consolas";
-#[cfg(target_os = "macos")]
-const MONO: &str = "Menlo";
-#[cfg(all(unix, not(target_os = "macos")))]
-const MONO: &str = "Liberation Mono";
-
-#[cfg(target_os = "windows")]
-const SERIF: &str = "Georgia";
-#[cfg(not(target_os = "windows"))]
-const SERIF: &str = "serif";
-
+fn find_defaults(cx: &App) -> Defaults {
+    let installed = cx.text_system().all_font_names();
+    let first = |names: [&'static str; 3]| {
+        names
+            .into_iter()
+            .find(|name| installed.iter().any(|font| font == name))
+            .unwrap_or(names[0])
+    };
+    Defaults {
+        sans: first(["Noto Sans", "Liberation Sans", "DejaVu Sans"]),
+        mono: first(["Liberation Mono", "DejaVu Sans Mono", "Noto Sans Mono"]),
+        serif: first(["Noto Serif", "Liberation Serif", "DejaVu Serif"]),
+    }
+}
 pub struct Colors(pub Palette);
 
 impl Global for Colors {}
@@ -80,14 +107,16 @@ fn first_family(list: &str, fallback: &str) -> SharedString {
 /// The family chat text is drawn in.
 pub fn chat_font(model: &Model) -> SharedString {
     use verre_client::prefs::FontStyle;
+    let defaults = DEFAULTS.get().expect("theme::apply runs first");
     match model.store.ui.font_style {
-        FontStyle::Sans => first_family(&model.store.ui.font_sans, SANS),
-        FontStyle::Serif => SERIF.into(),
-        FontStyle::Mono => first_family(&model.store.ui.font_mono, MONO),
+        FontStyle::Sans => first_family(&model.store.ui.font_sans, defaults.sans),
+        FontStyle::Serif => defaults.serif.into(),
+        FontStyle::Mono => first_family(&model.store.ui.font_mono, defaults.mono),
     }
 }
 
 pub fn apply(model: &Entity<Model>, window: Option<&mut Window>, cx: &mut App) {
+    let defaults = DEFAULTS.get_or_init(|| find_defaults(cx));
     let model = model.read(cx);
     let (mode, tokens) = model.theme_preview.clone().unwrap_or_else(|| {
         theme::resolve(
@@ -97,8 +126,8 @@ pub fn apply(model: &Entity<Model>, window: Option<&mut Window>, cx: &mut App) {
         )
     });
     let palette = Palette::new(&tokens, mode);
-    let font_family = first_family(&model.store.ui.font_sans, SANS);
-    let mono_family = first_family(&model.store.ui.font_mono, MONO);
+    let font_family = first_family(&model.store.ui.font_sans, defaults.sans);
+    let mono_family = first_family(&model.store.ui.font_mono, defaults.mono);
     let zoom = model.store.ui.ui_zoom as f32;
     let component_mode = if mode == Mode::Dark {
         ThemeMode::Dark
