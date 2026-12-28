@@ -70,14 +70,25 @@ impl Store {
         self.opening.is_opening(thread_id)
     }
 
+    /// The sign-in the thread waited for is done; a failed open is tried again.
+    pub fn signed_in(&mut self, thread_id: &str) {
+        self.sign_in_required.remove(thread_id);
+        if self.open_errors.contains_key(thread_id) {
+            self.open_thread(thread_id, false);
+        }
+        self.touch();
+    }
+
     pub fn open_thread(&mut self, thread_id: &str, force: bool) {
         if !force && (self.open.contains_key(thread_id) || self.opening.is_opening(thread_id)) {
             return;
         }
         let generation = self.opening.bump(thread_id);
+        self.open_errors.remove(thread_id);
         self.opening
             .in_flight
             .insert(thread_id.to_owned(), generation);
+        self.touch();
         if !force && !self.lists.initial_done && !self.threads_loaded {
             self.opening
                 .waiting
@@ -114,10 +125,14 @@ impl Store {
                     }
                 }
                 Err(error) => {
-                    if !error.is_disconnected()
-                        && (!current || !store.abandon_resume(&thread_id, &error))
-                    {
-                        store.toast_error(error.message);
+                    if current && store.abandon_resume(&thread_id, &error) {
+                        return;
+                    }
+                    if !error.is_disconnected() {
+                        store.toast_error(error.message.clone());
+                    }
+                    if current {
+                        store.open_errors.insert(thread_id, error);
                     }
                 }
             }

@@ -63,6 +63,12 @@ impl RequestError {
     pub fn is_disconnected(&self) -> bool {
         self.code.is_none()
     }
+
+    /// Whether the agent asks the user to sign in.
+    pub fn needs_sign_in(&self) -> bool {
+        self.is(ErrorCode::AuthRequired)
+            || self.message.to_ascii_lowercase().contains("authenticat")
+    }
 }
 
 impl fmt::Display for RequestError {

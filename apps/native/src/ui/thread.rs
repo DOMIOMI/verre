@@ -1,7 +1,7 @@
 //! One conversation: header, timeline, pending requests and the message box.
 
 use gpui_kit::component::{
-    Sizable as _,
+    Sizable as _, Size,
     button::{Button, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenuItem},
     spinner::Spinner,
@@ -9,9 +9,10 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
+    RequestError,
     format::{basename, path_key, tilde_path},
     sidebar::is_quick_chat_folder,
-    store::{RightDrawer, Route, SendKind},
+    store::{RightDrawer, Route, SendKind, Status},
 };
 use verre_proto::{ThreadStatus, ThreadSummary, rpc::OpenTarget};
 
@@ -22,10 +23,13 @@ use super::{
     dialogs,
     requests::RequestDock,
     rows,
+    sign_in::{self, SignIn, SignedIn},
     timeline::{TimelineEvent, TimelineView},
     widgets,
 };
 use crate::{model::Model, theme};
+
+const MAX_AUTO_RETRIES: u8 = 2;
 
 pub struct ThreadView {
     model: Entity<Model>,
@@ -34,6 +38,9 @@ pub struct ThreadView {
     requests: Entity<RequestDock>,
     composer: Entity<Composer>,
     idle_seen: bool,
+    sign_in: Option<(Entity<SignIn>, Subscription)>,
+    /// Automatic reopens after the connection dropped while loading.
+    retries: u8,
     _observe: Subscription,
     _quotes: Subscription,
 }
@@ -59,13 +66,6 @@ fn spec(model: &Model, thread_id: &str) -> Spec {
         });
     }
     let read_only = summary.is_some_and(|s| !s.resumable);
-    let blocked = match agent {
-        Some(agent) if agent.auth.state == verre_proto::AuthState::Required => {
-            Some(store.tr("composer.needsSignIn").to_owned())
-        }
-        Some(agent) if !agent.installed => Some(store.tr("composer.unavailable").to_owned()),
-        _ => None,
-    };
     Spec {
         key: thread_id.to_owned(),
         kind: SendKind::Thread,
@@ -75,7 +75,8 @@ fn spec(model: &Model, thread_id: &str) -> Spec {
         agent_id,
         options: open.map(|o| o.options.clone()).unwrap_or_default(),
         commands,
-        blocked,
+        // A send that needs a sign-in fails and brings up the card instead.
+        blocked: None,
         read_only,
     }
 }
@@ -99,6 +100,7 @@ impl ThreadView {
             this.composer
                 .update(cx, |composer, cx| composer.set_spec(next, window, cx));
             this.refresh_git(cx);
+            this.sync_load(window, cx);
             cx.notify();
         });
         let quotes = cx.subscribe_in(&timeline, window, |this, _, event, window, cx| {
@@ -119,13 +121,174 @@ impl ThreadView {
             requests,
             composer,
             idle_seen: false,
+            sign_in: None,
+            retries: 0,
             _observe: observe,
             _quotes: quotes,
         };
         this.refresh_git(cx);
+        this.sync_load(window, cx);
         this.composer
             .update(cx, |composer, cx| composer.focus(window, cx));
         this
+    }
+
+    fn agent_id(&self, cx: &App) -> String {
+        self.summary(cx).map_or_else(
+            || {
+                let id = self.thread_id.split(':').next();
+                id.unwrap_or_default().to_owned()
+            },
+            |summary| summary.agent_id,
+        )
+    }
+
+    /// The sign-in card and the retries of a thread that did not load.
+    fn sync_load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let agent_id = self.agent_id(cx);
+        let store = &self.model.read(cx).store;
+        let open = store.open.contains_key(&self.thread_id);
+        if open {
+            self.retries = 0;
+        }
+        let failure = store.open_errors.get(&self.thread_id).filter(|_| !open);
+        let asked = failure.is_some_and(|error| error.needs_sign_in())
+            || (open
+                && (store.sign_in_required.contains(&self.thread_id)
+                    || store.agents.iter().any(|a| {
+                        a.id == agent_id && a.auth.state == verre_proto::AuthState::Required
+                    })));
+        let known = store.agents.iter().any(|a| a.id == agent_id);
+        let dropped = failure.is_some_and(|error| error.is_disconnected())
+            && store.connection == Status::Open;
+        if !(asked && known) {
+            self.sign_in = None;
+        } else if self.sign_in.is_none() {
+            let view =
+                cx.new(|cx| SignIn::new(self.model.clone(), agent_id, Size::Small, window, cx));
+            let done = cx.subscribe(&view, |this, _, _: &SignedIn, cx| {
+                let id = this.thread_id.clone();
+                this.model
+                    .update(cx, |model, cx| model.act(cx, |store| store.signed_in(&id)));
+            });
+            self.sign_in = Some((view, done));
+        }
+        if dropped && self.retries < MAX_AUTO_RETRIES {
+            self.retries += 1;
+            let id = self.thread_id.clone();
+            let last = self.retries == MAX_AUTO_RETRIES;
+            self.model.update(cx, |model, cx| {
+                model.act(cx, |store| {
+                    store.open_thread(&id, true);
+                    if last {
+                        store.clear_resumed_thread(&id);
+                    }
+                })
+            });
+        }
+    }
+
+    fn retry(&mut self, cx: &mut Context<Self>) {
+        self.retries = 0;
+        let id = self.thread_id.clone();
+        self.model.update(cx, |model, cx| {
+            model.act(cx, |store| store.open_thread(&id, false))
+        });
+    }
+
+    fn sign_in_card(&self, cx: &App) -> Option<AnyElement> {
+        let (view, _) = self.sign_in.as_ref()?;
+        let agent_id = self.agent_id(cx);
+        Some(sign_in::card(&self.model, &agent_id, view.clone(), cx))
+    }
+
+    /// Why the thread is not here, with the way out.
+    fn load_failure(&self, error: &RequestError, cx: &mut Context<Self>) -> AnyElement {
+        let store = &self.model.read(cx).store;
+        let muted = theme::color(cx, "mutedForeground");
+        let body = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(dp(12.))
+            .px(dp(20.))
+            .text_sm()
+            .text_color(muted)
+            .text_center();
+        if error.needs_sign_in()
+            && let Some(card) = self.sign_in_card(cx)
+        {
+            return body
+                .child(rows::column(self.model.read(cx), card))
+                .into_any_element();
+        }
+        let exhausted = error.is_disconnected() && self.retries >= MAX_AUTO_RETRIES;
+        if error.is_disconnected() && !exhausted {
+            return body
+                .flex_row()
+                .gap(dp(8.))
+                .child(Spinner::new().xsmall())
+                .child(store.tr("thread.reconnecting"))
+                .into_any_element();
+        }
+        let message = store.tr(if exhausted {
+            "thread.loadDisconnected"
+        } else {
+            "thread.notFound"
+        });
+        let (again, back) = (store.tr("common.retry"), store.tr("thread.backToList"));
+        let model = self.model.clone();
+        body.child(div().max_w(dp(448.)).child(message))
+            .when(!error.is_disconnected(), |d| {
+                d.child(div().max_w(dp(512.)).text_xs().child(error.message.clone()))
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_center()
+                    .gap(dp(8.))
+                    .child(
+                        Button::new("retry-load")
+                            .outline()
+                            .small()
+                            .label(again)
+                            .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
+                    )
+                    .child(
+                        Button::new("back-to-list")
+                            .ghost()
+                            .small()
+                            .label(back)
+                            .on_click(move |_, _, cx| {
+                                model.update(cx, |model, cx| {
+                                    model.act(cx, |store| store.navigate(Route::Empty, true))
+                                });
+                            }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Before the thread is known there is nothing to name yet.
+    fn bare_header(&self, loading: bool, window: &Window, cx: &App) -> AnyElement {
+        let model = self.model.read(cx);
+        chrome::drag_region(
+            div()
+                .h(dp(48.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(dp(8.))
+                .pl(dp(20. + chrome::start_inset(model, window)))
+                .pr(dp(chrome::end_inset(chrome::Slot::Main, model))),
+        )
+        .children(chrome::expand_button(&self.model, cx))
+        .when(loading, |d| d.child(Spinner::new().xsmall()))
+        .into_any_element()
     }
 
     /// Git status and worktrees refresh whenever a project thread becomes idle.
@@ -171,7 +334,8 @@ impl ThreadView {
         let model = self.model.read(cx);
         let store = &model.store;
         let Some(summary) = self.summary(cx) else {
-            return div().h(dp(48.)).into_any_element();
+            let loading = !store.open_errors.contains_key(&self.thread_id);
+            return self.bare_header(loading, window, cx);
         };
         let agent = store.agents.iter().find(|a| a.id == summary.agent_id);
         let home = store
@@ -562,6 +726,22 @@ fn badge(icon: &str, label: &str, role: &str, cx: &App) -> Div {
 impl Render for ThreadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let header = self.header(window, cx);
+        let store = &self.model.read(cx).store;
+        let failure = store
+            .open_errors
+            .get(&self.thread_id)
+            .filter(|_| !store.open.contains_key(&self.thread_id))
+            .cloned();
+        if let Some(error) = failure {
+            let body = self.load_failure(&error, cx);
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(header)
+                .child(body);
+        }
+        let card = self.sign_in_card(cx);
         let model = self.model.read(cx);
         let dock = rows::column(
             model,
@@ -571,6 +751,7 @@ impl Render for ThreadView {
                 .gap(dp(8.))
                 .pb(dp(12.))
                 .child(self.requests.clone())
+                .children(card)
                 .child(self.composer.clone())
                 .into_any_element(),
         );

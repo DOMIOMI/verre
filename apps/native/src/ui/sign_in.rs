@@ -19,6 +19,63 @@ use verre_proto::{AgentInfo, AuthState, rpc::AuthenticateResult};
 use super::{markdown, rows, widgets, widgets::dp};
 use crate::{model::Model, theme};
 
+/// The warning card around an agent's sign-in, above a message box or in place of a thread.
+pub fn card(
+    model: &Entity<Model>,
+    agent_id: &str,
+    sign_in: Entity<SignIn>,
+    cx: &App,
+) -> AnyElement {
+    let store = &model.read(cx).store;
+    let name = store
+        .agents
+        .iter()
+        .find(|agent| agent.id == agent_id)
+        .map_or_else(|| agent_id.to_owned(), |agent| agent.name.clone());
+    let warning = theme::color(cx, "warning");
+    div()
+        .w_full()
+        .flex()
+        .items_start()
+        .gap(dp(12.))
+        .px(dp(16.))
+        .py(dp(12.))
+        .rounded(dp(12.))
+        .border_1()
+        .border_color(warning.opacity(0.4))
+        .bg(theme::color(cx, "warningSurface").opacity(0.6))
+        .text_color(theme::color(cx, "foreground"))
+        .text_left()
+        .child(
+            div()
+                .pt(dp(2.))
+                .child(widgets::agent_icon(agent_id, 20., cx)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .items_start()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(store.tr("composer.needsSignIn")),
+                )
+                .child(
+                    div()
+                        .mt(dp(2.))
+                        .text_xs()
+                        .text_color(theme::color(cx, "mutedForeground"))
+                        .child(store.trv("composer.signInHint", &[("agent", &name)])),
+                )
+                .child(div().mt(dp(10.)).w_full().child(sign_in)),
+        )
+        .into_any_element()
+}
+
 /// The agent is signed in, so whatever asked for it can go on.
 pub struct SignedIn;
 

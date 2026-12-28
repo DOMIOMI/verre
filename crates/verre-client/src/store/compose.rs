@@ -1098,6 +1098,9 @@ impl Store {
             }
             Err(error) => {
                 self.return_outgoing(&key, &id);
+                if error.needs_sign_in() && self.open.contains_key(&key) {
+                    self.sign_in_required.insert(key.clone());
+                }
                 if unknown {
                     let text = self.tr("composer.deliveryUnknown");
                     self.toast_error(text);

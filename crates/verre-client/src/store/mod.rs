@@ -341,6 +341,10 @@ pub struct Store {
     pub outgoing: HashMap<String, Outgoing>,
     pub unconfirmed_drafts: HashSet<String>,
     pub draft_notices: HashMap<String, DraftNotice>,
+    /// Threads whose last send asked for a sign-in.
+    pub sign_in_required: HashSet<String>,
+    /// Why the latest open of each thread failed, until it is opened again.
+    pub open_errors: HashMap<String, RequestError>,
     pub side_questions: HashMap<String, Vec<SideQuestion>>,
     /// Unsent text in each thread's side question box.
     pub side_drafts: HashMap<String, String>,
@@ -887,6 +891,8 @@ impl Store {
             self.outgoing.remove(id);
             self.draft_notices.remove(id);
             self.unconfirmed_drafts.remove(id);
+            self.sign_in_required.remove(id);
+            self.open_errors.remove(id);
             self.compose.forget_attempt(id);
             self.lists.removed(id, version);
             unread_changed |= self.unread.remove(id).is_some();

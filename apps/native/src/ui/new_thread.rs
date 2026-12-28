@@ -1,7 +1,7 @@
 //! Starting a thread: agent, folder and settings around the message box.
 
 use gpui_kit::component::{
-    Sizable as _,
+    Sizable as _, Size,
     button::{Button, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenuItem},
     spinner::Spinner,
@@ -19,7 +19,9 @@ use super::widgets::dp;
 use super::{
     chrome,
     composer::{Composer, ComposerEvent, Spec},
-    dialogs, rows, widgets,
+    dialogs, rows,
+    sign_in::{self, SignIn},
+    widgets,
 };
 use crate::{model::Model, theme};
 
@@ -28,6 +30,7 @@ pub struct NewThreadView {
     project: Option<String>,
     agent: Option<String>,
     composer: Entity<Composer>,
+    sign_in: Option<(String, Entity<SignIn>)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -85,6 +88,7 @@ impl NewThreadView {
             project,
             agent,
             composer,
+            sign_in: None,
             _subscriptions: subscriptions,
         };
         this.sync(window, cx);
@@ -134,7 +138,29 @@ impl NewThreadView {
         let next = spec(self.model.read(cx));
         self.composer
             .update(cx, |composer, cx| composer.set_spec(next, window, cx));
+        self.sync_sign_in(window, cx);
         cx.notify();
+    }
+
+    /// The card for an agent that has to sign in before its first message.
+    fn sync_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let needed = self
+            .model
+            .read(cx)
+            .store
+            .new_thread_agent()
+            .filter(|agent| agent.auth.state == AuthState::Required)
+            .map(|agent| agent.id.clone());
+        match needed {
+            None => self.sign_in = None,
+            Some(id) if self.sign_in.as_ref().is_some_and(|(a, _)| *a == id) => {}
+            Some(id) => {
+                let agent = id.clone();
+                let view =
+                    cx.new(|cx| SignIn::new(self.model.clone(), agent, Size::Small, window, cx));
+                self.sign_in = Some((id, view));
+            }
+        }
     }
 
     fn select_folder(&mut self, next: Option<String>, cx: &mut Context<Self>) {
@@ -612,12 +638,17 @@ impl Render for NewThreadView {
                 ));
             }
         }
+        let card = self
+            .sign_in
+            .as_ref()
+            .map(|(agent, view)| sign_in::card(&self.model, agent, view.clone(), cx));
         body = body.child(rows::column(
             model,
             div()
                 .flex()
                 .flex_col()
                 .gap(dp(8.))
+                .children(card)
                 .child(self.composer.clone())
                 .child(status)
                 .into_any_element(),

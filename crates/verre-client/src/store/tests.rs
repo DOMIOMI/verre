@@ -727,3 +727,33 @@ fn a_failed_storage_read_is_kept_for_the_page() {
     h.store.refresh_storage();
     assert_eq!(h.store.storage_error, None);
 }
+
+#[test]
+fn keeps_why_a_thread_did_not_open_until_it_is_tried_again() {
+    let mut h = Harness::new();
+    h.store.retain("t1");
+    let open = h.next("threads.open");
+    h.fail(&open, "not_found");
+    let error = h.store.open_errors.get("t1").expect("the failure is kept");
+    assert!(!error.needs_sign_in());
+    assert_eq!(error.message, "not_found");
+    h.store.open_thread("t1", false);
+    assert!(h.store.open_errors.is_empty());
+    let open = h.next("threads.open");
+    h.fail(&open, "auth_required");
+    assert!(h.store.open_errors["t1"].needs_sign_in());
+}
+
+#[test]
+fn a_send_refused_for_sign_in_is_remembered_for_its_thread() {
+    let mut h = Harness::new();
+    h.store.retain("t1");
+    let open = h.next("threads.open");
+    h.reply(&open, snapshot("t1", 1, vec![]));
+    h.store.update_draft("t1", |draft| draft.text = "hi".into());
+    h.store.send_draft("t1", SendKind::Thread);
+    let send = h.next("threads.send");
+    h.fail(&send, "auth_required");
+    assert!(h.store.sign_in_required.contains("t1"));
+    assert_eq!(h.store.draft("t1").map(|d| d.text.as_str()), Some("hi"));
+}

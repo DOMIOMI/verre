@@ -11,11 +11,11 @@ listed behaved as the web does, as far as reading the code can tell.
 
 ## Chat rendering
 
-- [ ] RENDER-003 missing: open failure shows nothing but a toast; no message, Retry or Back to list.
-- [ ] RENDER-004 missing: Back to list.
-- [ ] RENDER-005 missing: reconnecting state and two automatic retries after a disconnected open.
-- [ ] RENDER-006 missing: no sign-in card in the thread view.
-- [ ] RENDER-007 partial: the bare header has no spinner or sidebar button.
+- [x] RENDER-003 done: failure message with Retry and Back to list.
+- [x] RENDER-004 done: Back to list.
+- [x] RENDER-005 done: reconnecting and two retries.
+- [x] RENDER-006 done: sign-in card in the thread view, also after a refused send.
+- [x] RENDER-007 done: bare header with spinner and sidebar button.
 - [ ] RENDER-010 partial: the child drawer hides pending requests instead of showing them inline.
 - [ ] RENDER-014 partial: header tooltip lacks the worktree badge, main repository path and source.
 - [ ] RENDER-015 missing: source labels (`sourceLabel.ts`).
@@ -149,7 +149,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] INPUT-061 partial: files picked after switching threads are lost.
 - [ ] INPUT-063 missing: thumbnails do not open a lightbox.
 - [ ] INPUT-074 partial: see RENDER-052.
-- [ ] INPUT-082 missing: a send that needs sign-in shows no card.
+- [x] INPUT-082 done: see RENDER-006.
 - [ ] INPUT-095 partial: draft warnings cannot be dismissed.
 - [ ] INPUT-106 partial: drafts are not flushed when the window loses focus.
 - [ ] INPUT-107 partial: closing the Add menu may not return focus to the box.
@@ -176,8 +176,8 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] INPUT-139 partial: no spinner while agents refresh.
 - [ ] INPUT-143 partial: no "Options…" button or "after the first message" note as in the web.
 - [ ] INPUT-148 partial: the last agent and project are not remembered.
-- [ ] INPUT-149 partial: heading only; see 150.
-- [ ] INPUT-150 missing: sign-in card on the new thread page.
+- [x] INPUT-149 done.
+- [x] INPUT-150 done: sign-in card on the new thread page.
 - [ ] INPUT-153 partial: pinned projects have no pin mark.
 - [ ] INPUT-154 missing: "Older projects" split.
 - [ ] INPUT-155 missing: project search.
@@ -209,7 +209,7 @@ listed behaved as the web does, as far as reading the code can tell.
 
 - [ ] SHELL-002 later (remote): auth states and pairing page.
 - [ ] SHELL-012 later (hosts): refused host screen.
-- [ ] SHELL-018 missing: failed thread load (see RENDER-003 to 006).
+- [x] SHELL-018 done: see RENDER-003 to 006.
 - [ ] SHELL-019 partial: no lightbox layer.
 - [ ] SHELL-020 later (hosts): window title.
 - [ ] SHELL-024 missing: no narrow layout (zoom above about 1.17 reaches it in the web app).
@@ -267,8 +267,8 @@ listed behaved as the web does, as far as reading the code can tell.
 Transport, auth and list loading run in-process or are ported in `verre-client`.
 
 - [ ] STATE-027 later (hosts), through STATE-034.
-- [ ] STATE-058 partial: the failure is toasted but the view is not told.
-- [ ] STATE-062 missing: retry after a disconnected open.
+- [x] STATE-058 done: the view shows why the open failed.
+- [x] STATE-062 done: two retries after a disconnected open.
 - [ ] STATE-083 partial: no error with Retry for a collapsed body.
 - [ ] STATE-138 partial: no way to acknowledge a failure from the UI.
 - [ ] STATE-150 later (hosts), through STATE-159.
