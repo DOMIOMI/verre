@@ -71,7 +71,8 @@ markers, math as its source. On Windows the clipboard holds CRLF text and HTML.
 - `rich.rs` turns TeX and Mermaid into SVG; diagram SVG goes through `sanitize` before it is
   rasterized or saved. `ui/rich.rs` holds the Markdown plugins and caches, `ui/chart.rs` the
   `visualize` charts.
-- Release builds abort on a panic, so one inside RaTeX or merman takes the app with it.
+- The packaged `native` profile unwinds and `rich.rs` catches a panic inside RaTeX or merman; see
+  [packaging.md](packaging.md).
 
 ## Verifying
 

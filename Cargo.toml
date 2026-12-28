@@ -21,7 +21,7 @@ strip = true
 panic = "abort"
 
 # The packaged native app. It unwinds so that a panic in a math or diagram renderer is caught
-# instead of ending the app.
+# instead of ending the app. `opt-level = "s"` is inherited: 3 adds 43% to the exe (docs/native/packaging.md).
 [profile.native]
 inherits = "release"
 panic = "unwind"
