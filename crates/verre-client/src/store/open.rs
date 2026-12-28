@@ -269,6 +269,7 @@ impl Store {
         if let Some(thread) = self.open.get_mut(thread_id) {
             patch(thread);
             thread.revision += 1;
+            self.touch();
         }
     }
 
@@ -292,6 +293,7 @@ impl Store {
         }
         thread.loading_older = true;
         thread.revision += 1;
+        self.touch();
         let generation = self.opening.generation(thread_id);
         let params = json!({"threadId": thread_id, "before": before, "limit": HISTORY_PAGE, "collapsed": true});
         let thread_id = thread_id.to_owned();
@@ -392,6 +394,7 @@ impl Store {
         };
         thread.loading_newer = true;
         thread.revision += 1;
+        self.touch();
         let generation = self.opening.generation(thread_id);
         let params = json!({"threadId": thread_id, "before": before, "after": after, "limit": HISTORY_PAGE, "collapsed": true});
         let thread_id = thread_id.to_owned();

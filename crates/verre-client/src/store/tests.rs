@@ -491,6 +491,10 @@ fn older_pages_past_the_limit_open_a_window_that_joins_back() {
         .items
         .windows(2)
         .all(|w| w[0].ordinal + 1 == w[1].ordinal));
+    // Views learn of it: going back to the latest replaces the rows they drew.
+    let before = h.store.revision;
+    h.store.follow_latest("t");
+    assert!(h.store.revision > before);
 }
 
 #[test]

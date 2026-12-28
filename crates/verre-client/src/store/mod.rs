@@ -37,6 +37,7 @@ pub use compose::{
 };
 pub use lists::{compare_active, is_active_root};
 pub use new_thread::NewThread;
+pub use open::Paged;
 
 use crate::{
     drafts::Draft,
