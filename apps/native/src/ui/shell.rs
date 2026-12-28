@@ -1126,6 +1126,7 @@ impl Shell {
         }
         let undo_label = store.tr("common.undo");
         let retry_label = store.tr("common.retry");
+        let original_label = store.tr("voice.undoPolish");
         let toasts: Vec<_> = store
             .toasts
             .iter()
@@ -1136,6 +1137,7 @@ impl Shell {
                     toast.text.clone(),
                     toast.undo.as_ref().map(|undo| match undo {
                         Undo::RetryArchive { .. } => retry_label,
+                        Undo::Polish { .. } => original_label,
                         _ => undo_label,
                     }),
                 )
