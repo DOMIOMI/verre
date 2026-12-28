@@ -6,7 +6,9 @@ use std::{
     sync::OnceLock,
 };
 
-use verre_proto::{ConfigCategory, ConfigChoice, ConfigOption, SlashCommand};
+use verre_proto::{
+    ConfigCategory, ConfigChoice, ConfigOption, MentionKind, MentionTarget, SlashCommand,
+};
 
 use crate::{i18n, prefs::SendKey};
 
@@ -411,6 +413,33 @@ pub fn fit_slots(slots: &[FitSlot], row: FitRow) -> Fit {
     fit
 }
 
+// --- mention targets -----------------------------------------------------------------------------
+
+/// The agent's skills, plugins and apps matching a query: a name starting with it (or containing
+/// `:query`) first, then by match position. Thirty at most, six before anything is typed; the
+/// result is ordered skills, plugins, apps.
+pub fn rank_targets<'a>(targets: &'a [MentionTarget], query: &str) -> Vec<&'a MentionTarget> {
+    let query = query.to_lowercase();
+    let limit = if query.is_empty() { 6 } else { 30 };
+    let mut hits: Vec<(usize, &MentionTarget)> = targets
+        .iter()
+        .filter_map(|target| {
+            let name = target.name.to_lowercase();
+            let at = name.find(&query)?;
+            let first = at == 0 || name.contains(&format!(":{query}"));
+            Some((if first { 0 } else { 1 + at }, target))
+        })
+        .collect();
+    hits.sort_by_key(|(rank, target)| (*rank, target.name.to_lowercase()));
+    hits.truncate(limit);
+    hits.sort_by_key(|(_, target)| match target.kind {
+        MentionKind::Skill => 0,
+        MentionKind::Plugin => 1,
+        MentionKind::App => 2,
+    });
+    hits.into_iter().map(|(_, target)| target).collect()
+}
+
 // --- commands ------------------------------------------------------------------------------------
 
 fn leading_command(draft: &str) -> Option<&str> {
@@ -641,6 +670,35 @@ mod fit_tests {
         let fit = fit_slots(&slots([false, false, true]), row(150.0));
         assert_eq!(fit.hidden, set(&[1]));
         assert!(fit.icon_only.contains(&2));
+    }
+
+    #[test]
+    fn mention_targets_rank_by_name_and_group_by_kind() {
+        let target = |kind, name: &str| MentionTarget {
+            kind,
+            name: name.into(),
+            description: None,
+            insert: format!("${name}"),
+        };
+        let list = [
+            target(MentionKind::App, "pdf"),
+            target(MentionKind::Skill, "xpdf"),
+            target(MentionKind::Skill, "docs:pdf"),
+            target(MentionKind::Plugin, "sheets"),
+        ];
+        let names = |query| -> Vec<&str> {
+            rank_targets(&list, query)
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect()
+        };
+        assert_eq!(names("PDF"), ["docs:pdf", "xpdf", "pdf"]);
+        assert_eq!(names("").len(), 4);
+        let many: Vec<MentionTarget> = (0..40)
+            .map(|i| target(MentionKind::Skill, &format!("s{i:02}")))
+            .collect();
+        assert_eq!(rank_targets(&many, "").len(), 6);
+        assert_eq!(rank_targets(&many, "s").len(), 30);
     }
 
     #[test]

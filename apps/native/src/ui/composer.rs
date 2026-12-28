@@ -5,7 +5,7 @@ use std::{
     path::Path,
     rc::Rc,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::base::input::{Enter, Escape, IndentInline, MoveDown, MoveUp};
@@ -22,14 +22,17 @@ use gpui_kit::*;
 use verre_client::{
     composer::{
         Choice, Fit, FitRow, FitSlot, choices, command_query, enter_sends, fit_slots,
-        leaving_command, matching_commands, mention_query, option_text, partition,
+        leaving_command, matching_commands, mention_query, option_text, partition, rank_targets,
         unlisted_command,
     },
     format::{basename, relative_to_cwd},
+    prefs::SendKey,
     store::{AttachmentSource, DraftNotice, SendKind, Stage},
 };
 use verre_proto::{
-    ConfigCategory, ConfigOption, ContentBlock, SlashCommand, ThreadStatus, rpc::FsFindResult,
+    ConfigCategory, ConfigOption, ContentBlock, MentionKind, MentionTarget, SlashCommand,
+    ThreadStatus,
+    rpc::{AgentMentionsResult, FsFindResult},
 };
 
 use super::widgets::dp;
@@ -84,6 +87,7 @@ pub enum ComposerEvent {
 #[derive(Clone)]
 enum MenuRow {
     Command(SlashCommand),
+    Target(MentionTarget),
     File(String),
 }
 
@@ -91,7 +95,21 @@ impl MenuRow {
     fn key(&self) -> String {
         match self {
             MenuRow::Command(c) => format!("/{}", c.name),
+            MenuRow::Target(t) => format!("{:?}:{}", t.kind, t.insert),
             MenuRow::File(path) => format!("@{path}"),
+        }
+    }
+
+    /// The heading its group goes under, and its icon.
+    fn group(&self) -> (&'static str, &'static str) {
+        match self {
+            MenuRow::Command(_) => ("composer.commands", "slash"),
+            MenuRow::Target(target) => match target.kind {
+                MentionKind::Skill => ("composer.skills", "sparkles"),
+                MentionKind::Plugin => ("composer.plugins", "puzzle"),
+                MentionKind::App => ("composer.apps", "app-window"),
+            },
+            MenuRow::File(_) => ("composer.files", "file"),
         }
     }
 }
@@ -115,6 +133,12 @@ pub struct Composer {
     menu: Option<Menu>,
     search: Option<Task<()>>,
     files: (String, String, Vec<String>),
+    /// The agent's `@` catalogue, kept for half a minute per agent and folder.
+    targets: Option<(String, Instant, Vec<MentionTarget>)>,
+    target_load: Option<(String, Task<()>)>,
+    menu_scroll: ScrollHandle,
+    caret: usize,
+    max_rows: usize,
     previews: HashMap<u64, Arc<Image>>,
     /// The open setting list, by option id.
     picker: Option<(String, Entity<Picker>)>,
@@ -150,6 +174,17 @@ impl Composer {
                     }
                 }),
                 cx.observe_in(&model, window, |this, _, window, cx| this.sync(window, cx)),
+                // Moving the caret out of a token closes its menu, and into one opens it.
+                cx.observe(&input, |this, input, cx| {
+                    let input = input.read(cx);
+                    let (caret, same) = (input.cursor(), input.value() == this.synced.as_str());
+                    if caret != this.caret {
+                        this.caret = caret;
+                        if same {
+                            this.update_menu(cx);
+                        }
+                    }
+                }),
                 cx.subscribe_in(&model, window, |this, _, event, window, cx| {
                     if let ModelEvent::FocusComposer(key) = event
                         && *key == this.spec.key
@@ -166,6 +201,11 @@ impl Composer {
             menu: None,
             search: None,
             files: Default::default(),
+            targets: None,
+            target_load: None,
+            menu_scroll: ScrollHandle::new(),
+            caret: 0,
+            max_rows: 12,
             previews: HashMap::new(),
             picker: None,
             more_open: false,
@@ -301,10 +341,11 @@ impl Composer {
             mention_query(before).filter(|_| self.spec.cwd.is_some() && !self.spec.read_only)
         {
             self.search_files(query.to_owned(), cx);
-            let rows = self
-                .kept_files(query)
+            let targets = self.matching_targets(query, cx);
+            let rows = targets
                 .into_iter()
-                .map(MenuRow::File)
+                .map(MenuRow::Target)
+                .chain(self.kept_files(query).into_iter().map(MenuRow::File))
                 .collect();
             Some(Menu {
                 start: at,
@@ -327,6 +368,51 @@ impl Composer {
             menu
         });
         cx.notify();
+    }
+
+    fn matching_targets(&mut self, query: &str, cx: &mut Context<Self>) -> Vec<MentionTarget> {
+        let Some(cwd) = self.spec.cwd.clone() else {
+            return Vec::new();
+        };
+        let offered = self
+            .model
+            .read(cx)
+            .store
+            .agents
+            .iter()
+            .any(|a| a.id == self.spec.agent_id && a.capabilities.mention_targets);
+        if !offered {
+            return Vec::new();
+        }
+        let key = format!("{}\n{cwd}", self.spec.agent_id);
+        let kept = self.targets.as_ref().filter(|(k, ..)| *k == key);
+        let fresh = kept.is_some_and(|(_, at, _)| at.elapsed() < Duration::from_secs(30));
+        let matching = kept.map_or_else(Vec::new, |(_, _, list)| {
+            rank_targets(list, query).into_iter().cloned().collect()
+        });
+        if !fresh && self.target_load.as_ref().is_none_or(|(k, _)| *k != key) {
+            let receiver = self.model.update(cx, |model, cx| {
+                model.ask::<AgentMentionsResult>(
+                    cx,
+                    "agents.mentions",
+                    serde_json::json!({"agentId": self.spec.agent_id, "cwd": cwd}),
+                )
+            });
+            let loaded = key.clone();
+            let task = cx.spawn(async move |this, cx| {
+                let result = receiver.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.target_load = None;
+                    // A failed read is asked again the next time the menu opens.
+                    if let Ok(Ok(result)) = result {
+                        this.targets = Some((loaded, Instant::now(), result.targets));
+                        this.update_menu(cx);
+                    }
+                });
+            });
+            self.target_load = Some((key, task));
+        }
+        matching
     }
 
     /// Results of the last search that still match, while the next one runs.
@@ -403,6 +489,7 @@ impl Composer {
         let value = self.input.read(cx).value().to_string();
         let (insert, mentioned) = match &row {
             MenuRow::Command(command) => (format!("/{} ", command.name), None),
+            MenuRow::Target(target) => (format!("{} ", target.insert), None),
             MenuRow::File(path) => (format!("@{path} "), Some(path.clone())),
         };
         let tail = value.get(menu.end..).unwrap_or_default();
@@ -438,6 +525,16 @@ impl Composer {
         };
         let len = menu.rows.len() as isize;
         menu.selected = (menu.selected as isize + delta).rem_euclid(len) as usize;
+        // Headings are rows of the list too.
+        let mut headings = 0;
+        let mut last = None;
+        for row in menu.rows.iter().take(menu.selected + 1) {
+            if last != Some(row.group().0) {
+                last = Some(row.group().0);
+                headings += 1;
+            }
+        }
+        self.menu_scroll.scroll_to_item(menu.selected + headings);
         cx.notify();
         true
     }
@@ -1172,31 +1269,43 @@ impl Composer {
             return None;
         }
         let store = &self.model.read(cx).store;
-        let heading = store.tr(if menu.mention {
-            "composer.files"
-        } else {
-            "composer.commands"
-        });
-        let none = store.tr("composer.noFiles");
         let muted = theme::color(cx, "mutedForeground");
         let selected = menu.selected;
-        let rows: Vec<AnyElement> = menu
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(index, row)| {
-                let (icon, label, detail) = match row {
-                    MenuRow::Command(command) => (
-                        "slash",
-                        format!("/{}", command.name),
-                        command
-                            .description
-                            .clone()
-                            .or_else(|| command.input_hint.clone())
-                            .unwrap_or_default(),
-                    ),
-                    MenuRow::File(path) => ("file", basename(path).to_owned(), path.clone()),
-                };
+        let heading = |key: &str| {
+            div()
+                .px(dp(8.))
+                .py(dp(2.))
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(muted)
+                .child(store.tr(key).to_owned())
+                .into_any_element()
+        };
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut group = None;
+        for (index, row) in menu.rows.iter().enumerate() {
+            let (title, icon) = row.group();
+            if group != Some(title) {
+                group = Some(title);
+                rows.push(heading(title));
+            }
+            let (label, detail) = match row {
+                MenuRow::Command(command) => (
+                    format!("/{}", command.name),
+                    command
+                        .description
+                        .clone()
+                        .or_else(|| command.input_hint.clone())
+                        .unwrap_or_default(),
+                ),
+                MenuRow::Target(target) => (
+                    target.name.clone(),
+                    target.description.clone().unwrap_or_default(),
+                ),
+                MenuRow::File(path) => (basename(path).to_owned(), path.clone()),
+            };
+            let command = matches!(row, MenuRow::Command(_));
+            rows.push(
                 div()
                     .id(("menu-row", index))
                     .flex()
@@ -1208,12 +1317,19 @@ impl Composer {
                     .cursor_pointer()
                     .when(index == selected, |d| d.bg(theme::color(cx, "accent")))
                     .child(widgets::icon(icon, 14., muted))
-                    .child(div().flex_none().font_family(rows::mono(cx)).child(label))
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_weight(FontWeight::MEDIUM)
+                            .when(command, |d| d.font_family(rows::mono(cx)))
+                            .child(label),
+                    )
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
+                            .text_xs()
                             .text_color(muted)
                             .child(detail),
                     )
@@ -1233,10 +1349,20 @@ impl Composer {
                             this.accept(index, window, cx);
                         }),
                     )
-                    .into_any_element()
-            })
-            .collect();
-        let empty = rows.is_empty();
+                    .into_any_element(),
+            );
+        }
+        if rows.is_empty() {
+            rows.push(heading("composer.files"));
+            rows.push(
+                div()
+                    .px(dp(8.))
+                    .py(dp(4.))
+                    .text_color(muted)
+                    .child(store.tr("composer.noFiles").to_owned())
+                    .into_any_element(),
+            );
+        }
         Some(
             div()
                 .id("composer-menu")
@@ -1245,8 +1371,11 @@ impl Composer {
                 .left_0()
                 .right_0()
                 .mb(dp(4.))
+                .flex()
+                .flex_col()
                 .max_h(dp(256.))
                 .overflow_y_scroll()
+                .track_scroll(&self.menu_scroll)
                 .occlude()
                 .p(dp(4.))
                 .rounded(dp(12.))
@@ -1255,29 +1384,10 @@ impl Composer {
                 .bg(theme::color(cx, "popover"))
                 .shadow_lg()
                 .text_sm()
-                .child(
-                    div()
-                        .px(dp(8.))
-                        .py(dp(2.))
-                        .text_xs()
-                        .text_color(muted)
-                        .child(heading),
-                )
                 .children(rows)
-                .when(empty, |d| {
-                    d.child(
-                        div()
-                            .px(dp(8.))
-                            .py(dp(4.))
-                            .text_xs()
-                            .text_color(muted)
-                            .child(none),
-                    )
-                })
                 .into_any_element(),
         )
     }
-
     fn thumbnails(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let attachments = self
             .model
@@ -1601,6 +1711,14 @@ fn placeholder(model: &Model, spec: &Spec) -> String {
 
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The box grows up to 40% of the window, then scrolls inside.
+        let line = f32::from(window.rem_size()) * 1.4;
+        let max_rows = ((f32::from(window.viewport_size().height) * 0.4 / line) as usize).max(1);
+        if max_rows != self.max_rows {
+            self.max_rows = max_rows;
+            self.input
+                .update(cx, |input, cx| input.set_auto_grow(1, max_rows, cx));
+        }
         let (primary, rest) = partition(&self.spec.options);
         let primary: Vec<ConfigOption> = primary.into_iter().cloned().collect();
         let rest: Vec<ConfigOption> = rest.into_iter().cloned().collect();
@@ -1777,9 +1895,26 @@ impl Render for Composer {
             .flex()
             .flex_col()
             .gap(dp(6.))
+            // Alt+Enter is no input action; it adds a line like Shift+Enter does.
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                if key.key == "enter"
+                    && key.modifiers.alt
+                    && !key.modifiers.control
+                    && !key.modifiers.platform
+                    && this.typing(window, cx)
+                    && this.menu.as_ref().is_none_or(|m| m.rows.is_empty())
+                    && this.model.read(cx).store.ui.send_key == SendKey::Enter
+                {
+                    this.input
+                        .update(cx, |input, cx| input.insert("\n", window, cx));
+                    cx.stop_propagation();
+                }
+            }))
             .capture_action(cx.listener(|this, action: &Enter, window, cx| {
                 // Popups opened from the box are its descendants; their keys are theirs.
-                if !this.typing(window, cx) {
+                // A key that is still composing belongs to the input method.
+                if !this.typing(window, cx) || this.input.read(cx).is_composing() {
                     return;
                 }
                 if this.menu.as_ref().is_some_and(|m| !m.rows.is_empty()) {

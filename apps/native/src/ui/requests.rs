@@ -11,6 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
     format::countdown,
+    markdown::Files,
     questions::{self, Answer},
 };
 use verre_proto::{
@@ -18,7 +19,10 @@ use verre_proto::{
 };
 
 use super::widgets::dp;
-use super::{rows, widgets};
+use super::{
+    markdown::{self, Links, MarkdownCache, Source},
+    rows, widgets,
+};
 use crate::{
     model::{Model, now_ms},
     theme,
@@ -30,6 +34,7 @@ struct Card {
     inputs: HashMap<String, Entity<InputState>>,
     submitting: bool,
     collapsed: bool,
+    focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -37,6 +42,9 @@ pub struct RequestDock {
     model: Entity<Model>,
     thread_id: String,
     cards: HashMap<String, Card>,
+    /// The row of answers of each approval, for its digit keys.
+    options: HashMap<String, FocusHandle>,
+    markdown: MarkdownCache,
     shown: Vec<InteractionRequest>,
     _observe: Subscription,
     _clock: Task<()>,
@@ -64,6 +72,8 @@ impl RequestDock {
             model,
             thread_id,
             cards: HashMap::new(),
+            options: HashMap::new(),
+            markdown: MarkdownCache::default(),
             shown: Vec::new(),
             _observe: observe,
             _clock: clock,
@@ -97,6 +107,8 @@ impl RequestDock {
         }
         self.cards
             .retain(|id, _| pending.iter().any(|r| r.request_id == *id));
+        self.options
+            .retain(|id, _| pending.iter().any(|r| r.request_id == *id));
         self.shown = pending;
         cx.notify();
     }
@@ -107,10 +119,95 @@ impl RequestDock {
         }
         let thread = self.thread_id.clone();
         let request = request_id.to_owned();
-        self.model.update(cx, |model, cx| {
-            model.act(cx, |store| store.respond(&thread, &request, resolution))
+        let params = serde_json::json!({
+            "threadId": thread,
+            "requestId": request,
+            "resolution": resolution,
         });
+        let receiver = self.model.update(cx, |model, cx| {
+            model.ask::<serde_json::Value>(cx, "threads.respond", params)
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Err(error)) = receiver.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                // Refused: the card takes answers again.
+                if let Some(card) = this.cards.get_mut(&request) {
+                    card.submitting = false;
+                }
+                this.model.update(cx, |model, cx| {
+                    model.act(cx, |store| store.toast_error(error.message))
+                });
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
+    }
+
+    /// Picks a choice of the shown question; a single choice moves on after a moment.
+    fn choose(
+        &mut self,
+        request_id: &str,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let questions = self.questions_of(request_id);
+        let Some(card) = self.cards.get_mut(request_id) else {
+            return;
+        };
+        let page = card.page;
+        let Some(question) = questions.get(page) else {
+            return;
+        };
+        let Some(choice) = question.choices.get(index).filter(|_| !card.submitting) else {
+            return;
+        };
+        let current = card.answers.get(&question.id).cloned().unwrap_or_default();
+        let next = questions::select(question, &current, &choice.label);
+        let advance = !question.multi_select && !next.selected.is_empty();
+        card.answers.insert(question.id.clone(), next);
+        if let Some(input) = card.inputs.get(&question.id).cloned()
+            && !question.multi_select
+        {
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        self.save_progress(request_id, cx);
+        cx.notify();
+        if advance && page + 1 != questions.len() {
+            let id = request_id.to_owned();
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(200))
+                    .await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if this.cards.get(&id).is_some_and(|c| c.page == page) {
+                        this.advance(&id, window, cx);
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// Keeps the keyboard in the card as it moves between questions.
+    fn keep_focus(&self, request_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let questions = self.questions_of(request_id);
+        let Some(card) = self.cards.get(request_id) else {
+            return;
+        };
+        let text_only = questions
+            .get(card.page)
+            .filter(|q| q.choices.is_empty())
+            .and_then(|q| card.inputs.get(&q.id));
+        match text_only {
+            Some(input) => input
+                .clone()
+                .update(cx, |input, cx| input.focus(window, cx)),
+            None => card.focus.focus(window, cx),
+        }
     }
 
     fn save_progress(&self, request_id: &str, cx: &mut Context<Self>) {
@@ -199,6 +296,7 @@ impl RequestDock {
                     inputs,
                     submitting: false,
                     collapsed: false,
+                    focus: cx.focus_handle().tab_stop(true),
                     _subscriptions: subscriptions,
                 },
             );
@@ -218,7 +316,7 @@ impl RequestDock {
     }
 
     /// Next question, or submit on the last one.
-    fn advance(&mut self, request_id: &str, _: &mut Window, cx: &mut Context<Self>) {
+    fn advance(&mut self, request_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let questions = self.questions_of(request_id);
         let Some(card) = self.cards.get_mut(request_id) else {
             return;
@@ -233,16 +331,28 @@ impl RequestDock {
         if card.page + 1 < questions.len() {
             card.page += 1;
             self.save_progress(request_id, cx);
+            self.keep_focus(request_id, window, cx);
             cx.notify();
         } else if let Some(answers) = questions::answers(&questions, &card.answers) {
             self.respond(request_id, RequestResolution::Answered { answers }, cx);
         }
     }
 
-    fn permission(&mut self, request: &InteractionRequest, cx: &mut Context<Self>) -> AnyElement {
+    fn permission(
+        &mut self,
+        request: &InteractionRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let RequestBody::Permission { options } = &request.body else {
             return div().into_any_element();
         };
+        let focus = self
+            .options
+            .entry(request.request_id.clone())
+            .or_insert_with(|| cx.focus_handle())
+            .clone();
+        let numbered = focus.contains_focused(window, cx);
         let store = &self.model.read(cx).store;
         let waiting = store.tr("request.waiting");
         let remaining = request
@@ -253,7 +363,8 @@ impl RequestDock {
         let mut primary_given = false;
         let buttons: Vec<AnyElement> = options
             .iter()
-            .map(|option| {
+            .enumerate()
+            .map(|(index, option)| {
                 let primary = !primary_given && option.kind == PermissionOptionKind::AllowOnce;
                 primary_given |= primary;
                 let (request_id, option_id) = (request.request_id.clone(), option.id.clone());
@@ -263,6 +374,7 @@ impl RequestDock {
                 )))
                 .small()
                 .label(option.label.clone())
+                .when(numbered && index < 9, |b| b.child(badge(index, cx)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.respond(
                         &request_id,
@@ -316,7 +428,29 @@ impl RequestDock {
                         )),
                 )
             })
-            .child(div().flex().flex_wrap().gap(dp(8.)).children(buttons))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(dp(8.))
+                    .track_focus(&focus)
+                    .on_key_down(cx.listener({
+                        let (id, options) = (request.request_id.clone(), options.clone());
+                        move |this, event: &KeyDownEvent, _, cx| {
+                            let Some(index) = digit(event) else { return };
+                            let Some(option) = options.get(index) else {
+                                return;
+                            };
+                            cx.stop_propagation();
+                            if !event.is_held {
+                                let option_id = option.id.clone();
+                                let resolution = RequestResolution::Selected { option_id };
+                                this.respond(&id, resolution, cx);
+                            }
+                        }
+                    }))
+                    .children(buttons),
+            )
             .into_any_element()
     }
 
@@ -333,10 +467,28 @@ impl RequestDock {
         let request_id = request.request_id.clone();
         let card = self.card(request, questions, window, cx);
         let (page, collapsed, submitting) = (card.page, card.collapsed, card.submitting);
+        let focus = card.focus.clone();
         let question = questions[page].clone();
         let answer = card.answers.get(&question.id).cloned().unwrap_or_default();
         let input = card.inputs.get(&question.id).cloned();
+        let typing = input
+            .as_ref()
+            .is_some_and(|input| input.focus_handle(cx).is_focused(window));
+        let numbered = focus.contains_focused(window, cx) && !typing;
         let complete = questions::answers(questions, &card.answers).is_some();
+        let parsed = self.markdown.parsed(
+            &format!("question:{request_id}:{}", question.id),
+            &question.text,
+            Source {
+                agent: false,
+                files: Files::Off,
+            },
+            cx,
+        );
+        let links = Links {
+            model: self.model.clone(),
+            cwd: None,
+        };
         let store = &self.model.read(cx).store;
         let agent = store
             .threads
@@ -428,10 +580,41 @@ impl RequestDock {
                     move |this, _, _, cx| this.respond(&id, RequestResolution::Cancelled, cx)
                 })),
             );
-        let mut body = card_frame(theme::color(cx, "border"), cx).child(header);
+        let frame = card_frame(theme::color(cx, "border"), cx)
+            .track_focus(&focus)
+            .on_key_down(cx.listener({
+                let id = request_id.clone();
+                move |this, event: &KeyDownEvent, window, cx| {
+                    let Some(index) = digit(event) else { return };
+                    let blocked = this.cards.get(&id).is_none_or(|card| {
+                        card.collapsed
+                            || card
+                                .inputs
+                                .values()
+                                .any(|i| i.focus_handle(cx).is_focused(window))
+                    });
+                    if !blocked {
+                        cx.stop_propagation();
+                        if !event.is_held {
+                            this.choose(&id, index, window, cx);
+                        }
+                    }
+                }
+            }))
+            .child(header);
         if collapsed {
-            return body.into_any_element();
+            return frame.into_any_element();
         }
+        let tallest = dp(352.)
+            .to_pixels(window.rem_size())
+            .min(window.viewport_size().height * 0.36);
+        let mut body = div()
+            .id("q-body")
+            .flex()
+            .flex_col()
+            .gap(dp(8.))
+            .max_h(tallest)
+            .overflow_y_scroll();
         if let Some(detail) = detail {
             body = body.child(
                 div()
@@ -447,7 +630,12 @@ impl RequestDock {
             div()
                 .flex()
                 .gap(dp(6.))
-                .child(div().flex_1().child(question.text.clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(markdown::view(&parsed, &links, cx)),
+                )
                 .when(!question.required, |d| {
                     d.child(div().text_xs().text_color(muted).child(labels.0))
                 }),
@@ -455,13 +643,12 @@ impl RequestDock {
         let free_text_active = !question.multi_select && !answer.free_text.trim().is_empty();
         for (index, choice) in question.choices.iter().enumerate() {
             let selected = !free_text_active && answer.selected.contains(&choice.label);
-            let (id, question_clone, label) =
-                (request_id.clone(), question.clone(), choice.label.clone());
-            let last = page + 1 == questions.len();
+            let id = request_id.clone();
             body = body.child(
                 div()
                     .id(("choice", index))
                     .flex()
+                    .flex_none()
                     .items_start()
                     .gap(dp(8.))
                     .p(dp(8.))
@@ -499,41 +686,10 @@ impl RequestDock {
                             },
                         ),
                     )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let Some(card) = this.cards.get_mut(&id) else {
-                            return;
-                        };
-                        let current = card
-                            .answers
-                            .get(&question_clone.id)
-                            .cloned()
-                            .unwrap_or_default();
-                        let next = questions::select(&question_clone, &current, &label);
-                        let advance = !question_clone.multi_select && !next.selected.is_empty();
-                        card.answers.insert(question_clone.id.clone(), next);
-                        if let Some(input) = card.inputs.get(&question_clone.id).cloned()
-                            && !question_clone.multi_select
-                        {
-                            input.update(cx, |input, cx| input.set_value("", window, cx));
-                        }
-                        this.save_progress(&id, cx);
-                        cx.notify();
-                        if advance && !last {
-                            let id = id.clone();
-                            let page = page;
-                            cx.spawn_in(window, async move |this, cx| {
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_millis(200))
-                                    .await;
-                                let _ = this.update_in(cx, |this, window, cx| {
-                                    if this.cards.get(&id).is_some_and(|c| c.page == page) {
-                                        this.advance(&id, window, cx);
-                                    }
-                                });
-                            })
-                            .detach();
-                        }
-                    })),
+                    .when(numbered && index < 9, |d| d.child(badge(index, cx)))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.choose(&id, index, window, cx)),
+                    ),
             );
         }
         if let Some(input) = input {
@@ -550,10 +706,11 @@ impl RequestDock {
                     .small()
                     .label(labels.1)
                     .disabled(submitting)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         if let Some(card) = this.cards.get_mut(&id) {
                             card.page = card.page.saturating_sub(1);
                             this.save_progress(&id, cx);
+                            this.keep_focus(&id, window, cx);
                             cx.notify();
                         }
                     })),
@@ -569,8 +726,31 @@ impl RequestDock {
                 .disabled(submitting || !satisfied || (last && !complete))
                 .on_click(cx.listener(move |this, _, window, cx| this.advance(&id, window, cx))),
         );
-        body.child(buttons).into_any_element()
+        frame.child(body).child(buttons).into_any_element()
     }
+}
+
+/// The option a number key names, without modifiers.
+fn digit(event: &KeyDownEvent) -> Option<usize> {
+    let key = &event.keystroke;
+    let held = key.modifiers.control || key.modifiers.alt || key.modifiers.platform;
+    match key.key.as_bytes() {
+        [n @ b'1'..=b'9'] if !held => Some(usize::from(n - b'1')),
+        _ => None,
+    }
+}
+
+fn badge(index: usize, cx: &App) -> Div {
+    div()
+        .flex_none()
+        .px(dp(5.))
+        .rounded(dp(4.))
+        .border_1()
+        .border_color(theme::color(cx, "border"))
+        .bg(theme::color(cx, "muted"))
+        .text_color(theme::color(cx, "mutedForeground"))
+        .text_xs()
+        .child((index + 1).to_string())
 }
 
 fn card_frame(border: Hsla, cx: &App) -> Div {
@@ -593,7 +773,7 @@ impl Render for RequestDock {
             .iter()
             .map(|request| {
                 let card = match &request.body {
-                    RequestBody::Permission { .. } => self.permission(request, cx),
+                    RequestBody::Permission { .. } => self.permission(request, window, cx),
                     RequestBody::Questions { questions } => {
                         self.question_card(request, questions, window, cx)
                     }

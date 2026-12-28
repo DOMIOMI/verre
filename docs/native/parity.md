@@ -53,7 +53,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] RENDER-142 partial: nested steps do not follow the newest one.
 - [ ] RENDER-143 partial: the open child's capsule is not highlighted.
 - [ ] RENDER-144 partial: a failed call has no exit code tooltip.
-- [ ] RENDER-149 missing: digits do not pick an approval option.
+- [x] RENDER-149 done: see INPUT-180.
 - [ ] RENDER-153 missing: turns without `turn_end` get no copy footer.
 - [ ] RENDER-156 partial: footer shows raw model and effort ids.
 - [ ] RENDER-157 missing: no turn details popover.
@@ -132,15 +132,15 @@ listed behaved as the web does, as far as reading the code can tell.
 
 ## Input
 
-- [ ] INPUT-002 partial: the box grows to 12 lines, not 40% of the window.
-- [ ] INPUT-006 partial: Enter has no explicit IME composition guard in the composer.
-- [ ] INPUT-007 partial: Alt+Enter is not known to add a line.
-- [ ] INPUT-017 partial: caret position is lost when switching threads.
-- [ ] INPUT-024 partial: moving the caret out of a `/` or `@` token leaves the menu open.
-- [ ] INPUT-028 missing: skills, plugins and apps in the `@` menu.
-- [ ] INPUT-029 missing: their ranking and grouping.
-- [ ] INPUT-032 partial: one heading instead of one per kind.
-- [ ] INPUT-033 partial: the highlighted row is not scrolled into view.
+- [x] INPUT-002 done: grows to 40% of the window.
+- [x] INPUT-006 done: Enter is left to the input method while composing.
+- [x] INPUT-007 done: Alt+Enter adds a line.
+- [x] INPUT-017 done: caret and selection stay while the box is unfocused; like the web they reset when the thread changes.
+- [x] INPUT-024 done: caret moves reopen or close the menu.
+- [x] INPUT-028 done: skills, plugins and apps (unit-tested; no fake agent offers them).
+- [x] INPUT-029 done: ranking ported with a test.
+- [x] INPUT-032 done: one heading per kind.
+- [x] INPUT-033 done: the highlighted row scrolls into view.
 - [ ] INPUT-040 partial: "Mention in message" from Changes does not focus the box.
 - [x] INPUT-048 done: BMP pastes become PNG (3444066).
 - [ ] INPUT-050 partial: the Add menu has no hint for agents without image input.
@@ -185,12 +185,12 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] INPUT-157 partial: "Add folder…" opens the system dialog, not the folder browser.
 - [ ] INPUT-158 partial: the trigger shows no path.
 - [ ] INPUT-159 partial: worktree rows lack the path.
-- [ ] INPUT-165 partial: question text is plain and the body does not scroll.
-- [ ] INPUT-172 partial: a failed answer leaves the card disabled.
-- [ ] INPUT-174 missing: digits do not pick a question choice.
-- [ ] INPUT-175 missing: number badges.
-- [ ] INPUT-176 partial: focus does not stay in the card between questions.
-- [ ] INPUT-180 missing: digits and badges on approval buttons.
+- [x] INPUT-165 done: question text is Markdown; detail and body scroll.
+- [x] INPUT-172 done: a refused answer re-enables the card and toasts.
+- [x] INPUT-174 done: digits choose with focus in the card.
+- [x] INPUT-175 done: badges while the card has focus.
+- [x] INPUT-176 done: focus follows to the next question.
+- [x] INPUT-180 done: approval digits and badges.
 - [x] INPUT-184 done: rollback edit.
 - [x] INPUT-185 done: branch and new-chat edit (not exercised on screen).
 - [x] INPUT-186 done: confirmation dialog.
@@ -201,9 +201,9 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] INPUT-191 done: see RENDER-160.
 - [x] INPUT-192 done: rewind files.
 - [ ] INPUT-197 later (voice).
-- [ ] INPUT-P01 missing: mention target cache.
+- [x] INPUT-P01 done: targets cached 30 s per agent and folder.
 - [x] INPUT-P15 done: probe buttons are laid out off screen; state changes only when the result differs.
-- [ ] INPUT-B02 missing: spellcheck.
+- [ ] INPUT-B02 skipped: GPUI's text input has no spell checker; one would mean shipping dictionaries, against the light-runtime rule.
 
 ## Shell
 
