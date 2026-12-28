@@ -23,8 +23,19 @@ pub struct Formula {
     pub baseline: f32,
 }
 
+/// RaTeX and merman can panic on unusual input. The packaged build unwinds, so such a source is
+/// shown as text instead of taking the app down.
+fn guarded<T>(draw: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(draw))
+        .unwrap_or_else(|_| Err("The renderer failed on this source".into()))
+}
+
 /// `tex` at `size` pixels per em in `color`; the error says why it cannot be set.
 pub fn formula(tex: &str, display: bool, size: f32, color: [f32; 4]) -> Result<Formula, String> {
+    guarded(|| set_formula(tex, display, size, color))
+}
+
+fn set_formula(tex: &str, display: bool, size: f32, color: [f32; 4]) -> Result<Formula, String> {
     if tex.len() > MAX_TEX {
         return Err("Formula is too long".into());
     }
@@ -189,6 +200,10 @@ pub struct Diagram {
 
 /// Lays out Mermaid `source`; the error is shown above the source.
 pub fn diagram(source: &str, palette: &Palette) -> Result<Diagram, String> {
+    guarded(|| lay_out(source, palette))
+}
+
+fn lay_out(source: &str, palette: &Palette) -> Result<Diagram, String> {
     let parser = SemanticParser::new().with_site_config(config(palette));
     let renderer = Renderer::new().with_semantic_parser(parser);
     let request = renderer
@@ -394,6 +409,12 @@ mod tests {
             primary: "#3355ff".into(),
             destructive: "#ff3333".into(),
         }
+    }
+
+    #[test]
+    fn a_panicking_renderer_becomes_an_error() {
+        let drawn: Result<(), String> = guarded(|| panic!("bad input"));
+        assert!(drawn.is_err());
     }
 
     #[test]

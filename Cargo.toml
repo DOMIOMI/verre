@@ -19,3 +19,9 @@ lto = "thin"
 codegen-units = 4
 strip = true
 panic = "abort"
+
+# The packaged native app. It unwinds so that a panic in a math or diagram renderer is caught
+# instead of ending the app.
+[profile.native]
+inherits = "release"
+panic = "unwind"

@@ -23,6 +23,7 @@ pub mod server;
 pub mod service;
 mod sessions;
 pub mod storage;
+pub mod update_feed;
 pub mod updater;
 mod voice;
 mod watch;

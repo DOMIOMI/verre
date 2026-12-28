@@ -11331,6 +11331,7 @@ dependencies = [
  "serde_json",
  "syntect",
  "sys-locale",
+ "tauri-winres",
  "tokio",
  "tray-icon",
  "two-face",

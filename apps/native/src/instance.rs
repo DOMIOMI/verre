@@ -5,10 +5,12 @@
 use std::{ffi::OsStr, sync::OnceLock};
 
 /// The installed program name, which the updater keeps.
-const INSTALLED_STEM: &str = "verre-desktop";
+const INSTALLED_STEM: &str = env!("VERRE_BINARY_STEM");
+/// The installed product's name, which its shortcuts and login entry carry.
+pub const PRODUCT: &str = env!("VERRE_PRODUCT_NAME");
 
 /// The installed app's identifier, which its Start menu shortcut and bundle carry.
-pub const APP_ID: &str = "io.github.eveningstudy.verre";
+pub const APP_ID: &str = env!("VERRE_APP_ID");
 
 /// The identity and name notifications are shown under. All side-by-side copies share one, so
 /// they neither pose as the installed app nor leave a registration per run.
@@ -16,9 +18,9 @@ pub fn identity() -> (&'static str, String) {
     let id = if tag().is_none() {
         APP_ID
     } else {
-        "io.github.eveningstudy.verre.side-by-side"
+        concat!(env!("VERRE_APP_ID"), ".side-by-side")
     };
-    (id, title("Verre"))
+    (id, title(PRODUCT))
 }
 
 /// `None` for the installed app; otherwise what tells this copy apart.

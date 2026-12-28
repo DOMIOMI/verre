@@ -60,7 +60,7 @@ fn window_options(restore: &placement::Restore, show: bool) -> WindowOptions {
         show,
         focus: show,
         titlebar: Some(TitlebarOptions {
-            title: Some(instance::title("Verre").into()),
+            title: Some(instance::title(instance::PRODUCT).into()),
             appears_transparent: !cfg!(target_os = "linux"),
             traffic_light_position: Some(point(px(16.), px(17.))),
         }),
@@ -74,12 +74,13 @@ fn window_options(restore: &placement::Restore, show: bool) -> WindowOptions {
 
 pub fn open_main_window(
     backend: Arc<Backend>,
-    autostart: bool,
+    hidden: bool,
     mut launches: crate::single::Launches,
+    mut updating: tokio::sync::mpsc::UnboundedReceiver<()>,
     cx: &mut App,
 ) {
     cx.set_global(keys::Capture::default());
-    let model = cx.new(|cx| Model::new(backend.clone(), !autostart, cx));
+    let model = cx.new(|cx| Model::new(backend.clone(), !hidden, cx));
     let system_dark = matches!(
         cx.window_appearance(),
         WindowAppearance::Dark | WindowAppearance::VibrantDark
@@ -108,7 +109,15 @@ pub fn open_main_window(
     // Before the window: notifications need the app's identity set first.
     desktop::install(model.clone(), backend.core.clone(), cx);
     let restore = placement::restore(&backend.core, cx);
-    let options = window_options(&restore, !autostart);
+    let options = window_options(&restore, !hidden);
+    desktop::set_on_screen(!hidden);
+    // A downloaded update takes over once this process is gone.
+    cx.spawn(async move |cx| {
+        if updating.recv().await.is_some() {
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
     let opened = gpui_kit::open_window(options, cx, move |window, cx| {
         restore.apply(window);
         theme::apply(&model, Some(window), cx);

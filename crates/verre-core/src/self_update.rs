@@ -2,7 +2,6 @@
 //! installs without the desktop app, such as a server.
 
 use std::{
-    collections::HashMap,
     ffi::{CString, OsString},
     io::Write,
     os::unix::{ffi::OsStrExt, fs::PermissionsExt, process::CommandExt},
@@ -11,45 +10,21 @@ use std::{
     time::Duration,
 };
 
-use base64::{engine::general_purpose::STANDARD, Engine};
-use futures_util::StreamExt;
-use minisign_verify::{PublicKey, Signature};
-use serde::Deserialize;
 use tokio::sync::watch;
 use verre_agent_api::{AgentError, Result};
 use verre_proto::rpc::{ErrorCode, UpdateCheckResult};
 
 use crate::{
     internal,
+    update_feed::{self, Release},
     updater::{
-        check_github_latest, is_newer_version, normalize_version, release_notes, release_page,
-        Installing, Proceed, Progress, Publish, UpdateDriver, UpdateFuture,
+        check_github_latest, is_newer_version, release_notes, release_page, Installing, Proceed,
+        Progress, Publish, UpdateDriver, UpdateFuture,
     },
     Core,
 };
 
-const MANIFEST: &str = "https://github.com/EveningStudy/verre/releases/latest/download/latest.json";
 const STAGED: &str = ".verre-update-";
-const MAX_BINARY: usize = 256 * 1024 * 1024;
-
-#[derive(Deserialize)]
-struct Manifest {
-    version: String,
-    pub_date: Option<String>,
-    platforms: HashMap<String, Artifact>,
-}
-
-#[derive(Clone, Deserialize)]
-struct Artifact {
-    signature: String,
-    url: String,
-}
-
-struct Release {
-    version: String,
-    published_at: Option<String>,
-    artifact: Artifact,
-}
 
 pub struct SelfUpdater {
     source: Source,
@@ -74,7 +49,7 @@ impl SelfUpdater {
         Ok(Arc::new(Self {
             source: Source {
                 exe,
-                manifest: MANIFEST.into(),
+                manifest: update_feed::MANIFEST.into(),
                 pubkey: pubkey.unwrap_or_default().trim().into(),
                 current: env!("CARGO_PKG_VERSION").into(),
             },
@@ -164,25 +139,8 @@ impl UpdateDriver for SelfUpdater {
 
 impl Source {
     async fn latest(&self) -> Result<Option<Release>> {
-        let mut manifest: Manifest = client()?
-            .get(&self.manifest)
-            .timeout(Duration::from_secs(30))
-            .send()
-            .await
-            .and_then(reqwest::Response::error_for_status)
-            .map_err(unreachable)?
-            .json()
-            .await
-            .map_err(unreachable)?;
         let platform = format!("linux-{}-cli", std::env::consts::ARCH);
-        Ok(manifest
-            .platforms
-            .remove(&platform)
-            .map(|artifact| Release {
-                version: normalize_version(&manifest.version).to_owned(),
-                published_at: manifest.pub_date,
-                artifact,
-            }))
+        update_feed::latest(&self.manifest, &[&platform]).await
     }
 
     async fn install(
@@ -191,8 +149,8 @@ impl Source {
         progress: &Progress,
         proceed: Proceed,
     ) -> Result<()> {
-        let bytes = download(&release.artifact.url, progress).await?;
-        self.verify(&bytes, &release.artifact.signature)?;
+        let bytes = update_feed::download(&release.url, progress).await?;
+        update_feed::verify(&self.pubkey, &bytes, &release.signature, &release.version)?;
         let source = self.clone();
         let staged = tokio::task::spawn_blocking(move || source.stage(&bytes))
             .await
@@ -208,16 +166,6 @@ impl Source {
         progress.installing();
         self.replace(staged)
             .map_err(|error| internal(format!("Could not replace {}: {error}", self.exe.display())))
-    }
-
-    fn verify(&self, bytes: &[u8], signature: &str) -> Result<()> {
-        let check = || -> Option<()> {
-            let text = |encoded: &str| String::from_utf8(STANDARD.decode(encoded).ok()?).ok();
-            let key = PublicKey::decode(&text(&self.pubkey)?).ok()?;
-            let signature = Signature::decode(&text(signature.trim())?).ok()?;
-            key.verify(bytes, &signature, true).ok()
-        };
-        check().ok_or_else(|| internal("The update's signature is not valid"))
     }
 
     /// Written next to the running binary, so putting it in place is a rename.
@@ -257,43 +205,6 @@ fn remove_unfinished(exe: &Path) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
-}
-
-fn client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
-        .user_agent(format!("verre/{}", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(15))
-        .read_timeout(Duration::from_secs(60))
-        .build()
-        .map_err(internal)
-}
-
-fn unreachable(error: reqwest::Error) -> AgentError {
-    AgentError::new(
-        ErrorCode::AgentUnavailable,
-        format!("Could not get the update: {error}"),
-    )
-}
-
-async fn download(url: &str, progress: &Progress) -> Result<Vec<u8>> {
-    let response = client()?
-        .get(url)
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(unreachable)?;
-    let total = response.content_length();
-    let mut stream = response.bytes_stream();
-    let mut bytes = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(unreachable)?;
-        if bytes.len() + chunk.len() > MAX_BINARY {
-            return Err(internal("The update is larger than expected"));
-        }
-        bytes.extend_from_slice(&chunk);
-        progress.received(chunk.len(), total);
-    }
-    Ok(bytes)
 }
 
 /// The new binary has to start on this machine and be the announced version: the manifest is not
@@ -338,6 +249,7 @@ fn writable(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use axum::{routing::get, Json, Router};
+    use base64::{engine::general_purpose::STANDARD, Engine};
     use ring::signature::{Ed25519KeyPair, KeyPair};
     use serde_json::json;
 

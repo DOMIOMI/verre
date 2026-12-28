@@ -10,7 +10,7 @@ pub const LOGIN_ARG: &str = "--autostart";
 /// The installed app's entry is "Verre", which the uninstaller deletes by that name. A
 /// side-by-side copy registers its own, so trying it out never touches the installed one.
 fn entry_name() -> String {
-    instance::title("Verre")
+    instance::title(instance::PRODUCT)
 }
 
 pub fn is_enabled() -> Result<bool, String> {
@@ -59,7 +59,7 @@ fn launcher() -> Result<AutoLaunch, String> {
     builder
         .set_app_path(&path)
         .set_macos_launch_mode(auto_launch::MacOSLaunchMode::LaunchAgent)
-        .set_bundle_identifiers(&["io.github.eveningstudy.verre"]);
+        .set_bundle_identifiers(&[instance::APP_ID]);
     #[cfg(not(target_os = "macos"))]
     builder.set_app_path(&format!("\"{path}\""));
     #[cfg(target_os = "windows")]

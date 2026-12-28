@@ -41,9 +41,9 @@ mod platform {
         },
     };
 
-    const CLASS: &str = "io.github.eveningstudy.verre-sic";
-    const WINDOW: &str = "io.github.eveningstudy.verre-siw";
-    const MUTEX: &str = "io.github.eveningstudy.verre-sim";
+    const CLASS: &str = concat!(env!("VERRE_APP_ID"), "-sic");
+    const WINDOW: &str = concat!(env!("VERRE_APP_ID"), "-siw");
+    const MUTEX: &str = concat!(env!("VERRE_APP_ID"), "-sim");
     /// Cwd and arguments separated by NUL.
     const DATA_NUL: usize = 1543;
     /// The older payload, joined by `|`.
@@ -196,7 +196,7 @@ mod platform {
 
     use tokio::sync::mpsc;
 
-    const SOCKET: &str = "/tmp/io_github_eveningstudy_verre_si.sock";
+    const SOCKET: &str = env!("VERRE_SOCKET");
 
     pub(super) fn claim(sender: mpsc::UnboundedSender<Vec<String>>) -> bool {
         if let Ok(mut running) = UnixStream::connect(SOCKET) {

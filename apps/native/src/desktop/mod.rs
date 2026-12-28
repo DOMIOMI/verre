@@ -8,7 +8,10 @@ mod taskbar;
 mod tray;
 mod window;
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -32,6 +35,18 @@ struct Desktop {
 }
 
 impl Global for Desktop {}
+
+/// Whether the window is shown, minimized or not, readable off the UI thread so that an update's
+/// restart can bring it back the same way.
+static ON_SCREEN: AtomicBool = AtomicBool::new(true);
+
+pub fn on_screen() -> bool {
+    ON_SCREEN.load(Ordering::Acquire)
+}
+
+pub fn set_on_screen(shown: bool) {
+    ON_SCREEN.store(shown, Ordering::Release);
+}
 
 /// Sets up what has to exist before the window does: the identity notifications are shown under,
 /// their delivery, and the place effects are kept until there is a window.
@@ -134,6 +149,7 @@ pub fn close_to_tray(model: &Entity<Model>, window: &mut Window, cx: &mut App) -
     match native {
         Some(native) => {
             desktop.hidden = true;
+            set_on_screen(false);
             native.hide();
             model.update(cx, |model, cx| {
                 model.act(cx, |store| store.set_visible(false))
@@ -155,6 +171,7 @@ pub fn restore(cx: &mut App) {
         return;
     };
     let hidden = std::mem::take(&mut desktop.hidden);
+    set_on_screen(true);
     let model = desktop.model.clone();
     cx.spawn(async move |cx| {
         // Activating shows a window that was never shown, but not one that was hidden since.
