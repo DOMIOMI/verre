@@ -16,6 +16,7 @@ use axum::{
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
+use tokio::sync::mpsc;
 use tokio_tungstenite::{
     tungstenite::{self, handshake::derive_accept_key, protocol::WebSocketConfig},
     WebSocketStream,
@@ -23,7 +24,7 @@ use tokio_tungstenite::{
 use verre_agent_api::{AgentError, Result};
 use verre_proto::{
     rpc::{
-        AppInfo, AuthSession, ErrorCode, HelloParams, HostCheck, HostState, RpcRequest,
+        AppInfo, Attachment, AuthSession, ErrorCode, HelloParams, HostCheck, HostState, RpcRequest,
         RpcResponse, SavedHost, ServerEvent,
     },
     PROTOCOL_VERSION,
@@ -31,6 +32,7 @@ use verre_proto::{
 
 use super::{
     auth::{self, Client, ExternalOrigin},
+    local::{AttachError, LocalFrame},
     HttpState, RequestHost, MAX_WS_MESSAGE, UPLOAD_TIMEOUT,
 };
 use crate::{
@@ -548,6 +550,184 @@ async fn relay(mut socket: WebSocket, state: &HttpState, id: &str) {
     }
 }
 
+/// Whether `id` is still paired the way it was when a relay started.
+fn same_pairing(state: &HttpState, id: &str, session: &str) -> bool {
+    state.core.home.read_state(|state| {
+        state
+            .hosts
+            .get(id)
+            .is_some_and(|now| now.session == session)
+    })
+}
+
+/// The relay for the UI inside this process, which has no session to swap: its requests go to the
+/// host signed in as this machine, and the host's frames come back typed.
+pub(super) async fn relay_local(
+    state: Arc<HttpState>,
+    id: String,
+    mut requests: mpsc::Receiver<RpcRequest>,
+    frames: mpsc::Sender<LocalFrame>,
+) {
+    let mut stopping = state.stopping.clone();
+    let relay = async {
+        let Some(mut hello) = requests.recv().await else {
+            return;
+        };
+        let connected = match find(&state.core.home, &id) {
+            Ok(host) => state
+                .hosts
+                .connect(&host)
+                .await
+                .map(|remote| (host, remote)),
+            Err(error) => Err(error),
+        };
+        let (host, remote) = match connected {
+            Ok(connected) => connected,
+            Err(error) => {
+                let response = RpcResponse {
+                    id: hello.id,
+                    result: None,
+                    error: Some(error.into()),
+                };
+                let _ = frames.send(LocalFrame::Response(response)).await;
+                return;
+            }
+        };
+        hello.params["session"] = Value::String(host.session.clone());
+        let (mut sink, mut stream) = remote.split();
+        let mut changes = state.auth.changes();
+        let revoked = async {
+            while same_pairing(&state, &id, &host.session) && changes.changed().await.is_ok() {}
+        };
+        let up = async {
+            let mut request = Some(hello);
+            while let Some(next) = request {
+                let Ok(text) = serde_json::to_string(&next) else {
+                    break;
+                };
+                if sink
+                    .send(tungstenite::Message::Text(text.into()))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+                request = requests.recv().await;
+            }
+            let _ = tokio::time::timeout(Duration::from_secs(1), sink.close()).await;
+        };
+        let down = async {
+            while let Some(Ok(message)) = stream.next().await {
+                let text = match message {
+                    tungstenite::Message::Text(text) => text,
+                    tungstenite::Message::Close(_) => break,
+                    _ => continue,
+                };
+                let Some(frame) = local_frame(text.as_str()) else {
+                    continue;
+                };
+                if frames.send(frame).await.is_err() {
+                    break;
+                }
+            }
+        };
+        tokio::select! {
+            () = revoked => {}
+            () = up => {}
+            () = down => {}
+        }
+    };
+    tokio::select! {
+        _ = stopping.wait_for(|stopping| *stopping) => {}
+        () = relay => {}
+    }
+}
+
+/// An event this build does not know, from a newer host, is skipped.
+fn local_frame(text: &str) -> Option<LocalFrame> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    if value.get("event").is_some() {
+        let event = serde_json::from_value::<ServerEvent>(value).ok()?;
+        return Some(LocalFrame::Event(Arc::new(event)));
+    }
+    serde_json::from_value(value).ok().map(LocalFrame::Response)
+}
+
+/// A request to a host's HTTP API on behalf of this machine.
+fn api(state: &HttpState, id: &str, method: Method, path: &str) -> Result<reqwest::RequestBuilder> {
+    let host = find(&state.core.home, id)?;
+    Ok(state
+        .hosts
+        .http
+        .request(method, format!("{}/api/{path}", host.address))
+        .bearer_auth(&host.session))
+}
+
+fn attachment_path(reference: &str) -> Result<String> {
+    let path = format!("attachments/{reference}");
+    if !forwardable(&Method::GET, &path) {
+        return Err(not_found("Unknown attachment"));
+    }
+    Ok(path)
+}
+
+fn failed(status: StatusCode) -> AgentError {
+    match status {
+        StatusCode::NOT_FOUND => not_found("The host no longer has this image"),
+        status => internal(format!("HTTP {}", status.as_u16())),
+    }
+}
+
+/// Stores an image on the host, as a client of the host does.
+pub(super) async fn upload_image(
+    state: &HttpState,
+    id: &str,
+    data: Vec<u8>,
+) -> std::result::Result<Attachment, AttachError> {
+    let response = api(state, id, Method::POST, "attachments")
+        .map_err(AttachError::Failed)?
+        .timeout(UPLOAD_TIMEOUT)
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(data)
+        .send()
+        .await
+        .map_err(|error| AttachError::Failed(internal(describe(error))))?;
+    match response.status() {
+        status if status.is_success() => response
+            .json()
+            .await
+            .map_err(|error| AttachError::Failed(internal(error))),
+        StatusCode::PAYLOAD_TOO_LARGE => Err(AttachError::TooLarge),
+        StatusCode::UNSUPPORTED_MEDIA_TYPE => Err(AttachError::NotAnImage),
+        status => Err(AttachError::Failed(failed(status))),
+    }
+}
+
+pub(super) async fn read_image(state: &HttpState, id: &str, reference: &str) -> Result<Vec<u8>> {
+    let response = api(state, id, Method::GET, &attachment_path(reference)?)?
+        .timeout(UPLOAD_TIMEOUT)
+        .send()
+        .await
+        .map_err(|error| internal(describe(error)))?;
+    if !response.status().is_success() {
+        return Err(failed(response.status()));
+    }
+    let bytes = response.bytes().await.map_err(internal)?;
+    Ok(bytes.to_vec())
+}
+
+pub(super) async fn remove_image(state: &HttpState, id: &str, reference: &str) -> Result<()> {
+    let response = api(state, id, Method::DELETE, &attachment_path(reference)?)?
+        .timeout(REQUEST_TIMEOUT)
+        .send()
+        .await
+        .map_err(|error| internal(describe(error)))?;
+    if !response.status().is_success() {
+        return Err(failed(response.status()));
+    }
+    Ok(())
+}
+
 /// The HTTP calls a client makes besides its WebSocket: images and PDF previews.
 fn forwardable(method: &Method, path: &str) -> bool {
     match path.split_once('/') {
@@ -803,6 +983,63 @@ mod tests {
         closed(&mut socket).await;
         assert!(list(&state.core.home).is_empty());
         assert!(check(state, &host.id).await.is_err());
+        local.stop().await;
+        remote.stop().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_ui_in_this_process_reaches_a_paired_host() {
+        let remote = Running::start(None).await;
+        let local = Running::start(Some(remote.state.address)).await;
+        let host = add_origin(&local.state, remote.origin(), &remote.code(true).await)
+            .await
+            .unwrap();
+        let server = crate::server::LocalServer {
+            state: local.state.clone(),
+            runtime: tokio::runtime::Handle::current(),
+        };
+        let mut connection = server.connect_host(&host.id);
+        let send = |id, method: &str| RpcRequest {
+            id,
+            method: method.into(),
+            params: json!({"clientName": "test", "protocolVersion": PROTOCOL_VERSION}),
+        };
+        connection
+            .requests
+            .send(send(1, "app.hello"))
+            .await
+            .unwrap();
+        let Some(LocalFrame::Response(hello)) = connection.frames.recv().await else {
+            panic!("no answer to app.hello");
+        };
+        let info: AppInfo = serde_json::from_value(hello.result.unwrap()).unwrap();
+        assert!(info.remote_client && info.manage_host);
+
+        let png =
+            b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89"
+                .to_vec();
+        let stored = server.add_host_image(&host.id, png.clone()).await.unwrap();
+        assert_eq!(stored.mime_type, "image/png");
+        let read = server.host_attachment(&host.id, &stored.id).await.unwrap();
+        assert_eq!(read, png);
+        server
+            .remove_host_attachment(&host.id, &stored.id)
+            .await
+            .unwrap();
+        let gone = server.host_attachment(&host.id, &stored.id).await;
+        assert_eq!(gone.unwrap_err().code, ErrorCode::NotFound);
+        assert!(server.host_attachment(&host.id, "../state").await.is_err());
+        assert!(matches!(
+            server.add_host_image(&host.id, b"text".to_vec()).await,
+            Err(AttachError::NotAnImage)
+        ));
+
+        // Forgetting the pairing ends the connection.
+        remove(&local.state, &host.id).await.unwrap();
+        let end = tokio::time::timeout(Duration::from_secs(10), async {
+            while connection.frames.recv().await.is_some() {}
+        });
+        end.await.unwrap();
         local.stop().await;
         remote.stop().await;
     }

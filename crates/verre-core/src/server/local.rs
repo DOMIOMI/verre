@@ -9,7 +9,7 @@ use verre_proto::rpc::{Attachment, RpcRequest, RpcResponse, ServerEvent, Workspa
 
 use super::{
     auth::Client,
-    rpc,
+    hosts, rpc,
     session::{is_recoverable_by_resync, Reply, Session},
     HttpState,
 };
@@ -60,6 +60,40 @@ impl LocalServer {
         self.runtime
             .spawn(run(self.state.clone(), incoming, outgoing));
         LocalConnection { requests, frames }
+    }
+
+    /// The same connection to a saved host, relayed through this machine's pairing there. It
+    /// closes when the host cannot be reached; `app.hello` is answered by the host.
+    pub fn connect_host(&self, id: &str) -> LocalConnection {
+        let (requests, incoming) = mpsc::channel(REQUEST_QUEUE);
+        let (outgoing, frames) = mpsc::channel(FRAME_QUEUE);
+        self.runtime.spawn(hosts::relay_local(
+            self.state.clone(),
+            id.to_owned(),
+            incoming,
+            outgoing,
+        ));
+        LocalConnection { requests, frames }
+    }
+
+    /// Stores an image on a saved host. Call on the server's runtime.
+    pub async fn add_host_image(
+        &self,
+        id: &str,
+        data: Vec<u8>,
+    ) -> std::result::Result<Attachment, AttachError> {
+        if data.len() > attachments::IMAGE_LIMIT {
+            return Err(AttachError::TooLarge);
+        }
+        hosts::upload_image(&self.state, id, data).await
+    }
+
+    pub async fn host_attachment(&self, id: &str, reference: &str) -> Result<Vec<u8>> {
+        hosts::read_image(&self.state, id, reference).await
+    }
+
+    pub async fn remove_host_attachment(&self, id: &str, reference: &str) -> Result<()> {
+        hosts::remove_image(&self.state, id, reference).await
     }
 
     /// Stores an image the UI holds in memory, as `POST /api/attachments` does.
