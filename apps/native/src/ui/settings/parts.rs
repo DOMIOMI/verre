@@ -284,6 +284,53 @@ pub fn select(
         .into_any_element()
 }
 
+/// What a badge says about its subject, as the web's badge variants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Info,
+    Success,
+    Warning,
+    Error,
+    Secondary,
+    Outline,
+}
+
+pub fn badge(tone: Tone, cx: &App) -> Div {
+    let tinted = |role: &str, text: &str| {
+        let strength = if theme::is_dark(cx) { 0.16 } else { 0.08 };
+        (
+            theme::color(cx, role).opacity(strength),
+            theme::color(cx, text),
+        )
+    };
+    let (background, text) = match tone {
+        Tone::Info => tinted("info", "infoForeground"),
+        Tone::Success => tinted("success", "successForeground"),
+        Tone::Warning => tinted("warning", "warningForeground"),
+        Tone::Error => tinted("error", "errorForeground"),
+        Tone::Secondary => tinted("foreground", "secondaryForeground"),
+        Tone::Outline => (transparent_black(), theme::color(cx, "mutedForeground")),
+    };
+    let border = match tone {
+        Tone::Outline => theme::color(cx, "border"),
+        _ => transparent_black(),
+    };
+    div()
+        .flex_none()
+        .h(dp(18.))
+        .flex()
+        .items_center()
+        .gap(dp(4.))
+        .px(dp(6.))
+        .rounded(dp(4.))
+        .border_1()
+        .border_color(border)
+        .bg(background)
+        .text_size(rems(11. / 16.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(text)
+}
+
 /// A key or chord, as printed on the keyboard.
 pub fn kbd(text: impl Into<SharedString>, cx: &App) -> AnyElement {
     div()

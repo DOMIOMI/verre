@@ -1,5 +1,6 @@
 //! Settings: the section list beside one section, with the fields that keep their text.
 
+mod agents;
 mod appearance;
 mod general;
 mod keyboard;
@@ -45,6 +46,7 @@ pub struct SettingsView {
     launch_at_login: Option<bool>,
     appearance: appearance::State,
     keyboard: keyboard::State,
+    agents: agents::State,
     scroll: ScrollHandle,
     _observe: Subscription,
     _activation: Subscription,
@@ -89,6 +91,7 @@ impl SettingsView {
             launch_at_login: None,
             appearance: Default::default(),
             keyboard: Default::default(),
+            agents: Default::default(),
             scroll: ScrollHandle::new(),
             _observe: observe,
             _activation: activation,
@@ -115,6 +118,10 @@ impl SettingsView {
         self.appearance = Default::default();
         self.stop_recording(cx);
         self.keyboard = Default::default();
+        self.agents = Default::default();
+        if self.section == SettingsSection::Agents {
+            self.enter_agents(cx);
+        }
         self.fields.clear();
         self.custom_days =
             ![7, 14, 30, 0].contains(&self.model.read(cx).store.ui.sidebar_activity_days);
@@ -258,6 +265,7 @@ impl SettingsView {
             SettingsSection::Appearance => self.appearance_page(window, cx),
             SettingsSection::Notifications => self.notifications(cx),
             SettingsSection::Keyboard => self.keyboard_page(cx),
+            SettingsSection::Agents => self.agents_page(window, cx),
             _ => div().into_any_element(),
         }
     }

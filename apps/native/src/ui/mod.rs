@@ -14,6 +14,7 @@ mod rows;
 mod settings;
 mod shell;
 mod sidebar;
+mod sign_in;
 mod thread;
 mod timeline;
 mod widgets;
