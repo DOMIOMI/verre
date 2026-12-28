@@ -5,9 +5,11 @@ Audit of `docs/native/inventory/{chat-rendering,input,shell,state}.md` against `
 listed behaved as the web does, as far as reading the code can tell.
 
 - `[x]` closed since the audit.
-- `[ ]` still missing or partial; the note says what is left.
-- "later" belongs to a separate task (math, diagrams and charts, voice,
-  remote hosts and pairing, updater).
+- `[ ]` still missing or partial; the note says what is left and why.
+- "not applicable" is behaviour of a browser or paired device, which the native window never is.
+
+The math, diagrams and charts, voice, remote hosts and updater tasks have landed; their items
+were re-checked against the code, not against a live second core, a microphone or a release.
 
 ## Chat rendering
 
@@ -56,7 +58,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] RENDER-149 done: see INPUT-180.
 - [x] RENDER-153 done: copy-only footer under the last answer of a turn without `turn_end` (not exercised on screen: the fake's replay records turn ends).
 - [x] RENDER-156 done: model and effort by their option labels, only when changed, then duration or tokens.
-- [ ] RENDER-157 partial: the details card opens on hover (200ms) but not on click or from the keyboard.
+- [x] RENDER-157 done differently: pointing shows the details as a tooltip; a click, Enter or Space opens the card.
 - [x] RENDER-160 done: fork and history actions use one capability check, including a disabled agent.
 - [x] RENDER-161 done: same check.
 - [x] RENDER-162 done: edit from here (rollback), edit in new branch, edit in new chat.
@@ -83,7 +85,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] RENDER-193 partial: file links are link-coloured with a tooltip; the kit offers no hover highlight for one link.
 - [ ] RENDER-196 partial: the wrap toggle applies to every block of its message; the kit styles code blocks per text view.
 - [x] RENDER-197 done: Markdown code, the source preview (a fenced block) and diffs follow the setting.
-- [ ] RENDER-198 partial: syntect (two-face grammars) in Markdown, which also colours languages outside the list and has no 60k limit; diffs and JSON follow the web's list and limit.
+- [ ] RENDER-198 partial: syntect (two-face grammars) in Markdown also colours languages outside the list and has no 60k limit, as the kit highlights inside its Markdown view with no per-block switch; diffs and JSON follow the web's list and limit.
 - [x] RENDER-201 done: rounded bordered table filling the width, shaded header, GFM alignment, top-aligned cells, horizontal scroll when too wide.
 - [ ] RENDER-202 partial: columns keep a readable floor (the kit's, at least 160px or the content) so CJK never collapses; inline code in a long cell can still wrap.
 - [x] RENDER-203 done: Markdown, CSV and rich table menu under each table, check for 1.2s.
@@ -97,7 +99,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] RENDER-211 done: wide display math scrolls in its own box.
 - [x] RENDER-212 done: a selection copies the source as typed, drawn math is tinted, right-click offers Copy LaTeX.
 - [x] RENDER-213 done: closed `mermaid` fences of finished messages, laid out off the UI thread by merman.
-- [ ] RENDER-214 partial: the source view is not syntax highlighted.
+- [ ] RENDER-214 partial: the source view is not syntax highlighted; two-face has no Mermaid grammar.
 - [x] RENDER-215 done: merman's message above the source.
 - [x] RENDER-216 done: links, pictures, scripts and outside references are removed from the SVG (`apps/native/src/rich.rs`, unit-tested).
 - [x] RENDER-217 done differently: theme colours and scaling match; layout and shapes are Mermaid's, not pele's.
@@ -111,7 +113,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] RENDER-225 done differently: number formats cover the common locales by a small table, not ICU.
 - [x] RENDER-226 done.
 - [x] RENDER-227 done.
-- [ ] RENDER-228 partial: pointer and keys work (keys not exercised on screen); no slider role or value text for screen readers.
+- [x] RENDER-228 done: pointer and keys, with slider role, range and value text.
 - [x] RENDER-229 done: `$ command`, "exit N", 18rem output box and a pulsing cursor while running (not exercised on screen: ACP has no terminal blocks).
 - [x] RENDER-230 done: path relative to the folder with the full one as tooltip, open button on hover, "new file", +N −M; the changes drawer draws the bare form.
 - [x] RENDER-231 done: +/− gutter, backgrounds, per-line syntax colours by extension, wrap setting, 24rem scroll. Past 1000 lines a copy button gives the whole text.
@@ -200,24 +202,24 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] INPUT-190 done: notice when images cannot be restored.
 - [x] INPUT-191 done: see RENDER-160.
 - [x] INPUT-192 done: rewind files.
-- [ ] INPUT-197 later (voice).
+- [x] INPUT-197 done.
 - [x] INPUT-P01 done: targets cached 30 s per agent and folder.
 - [x] INPUT-P15 done: probe buttons are laid out off screen; state changes only when the result differs.
 - [ ] INPUT-B02 skipped: GPUI's text input has no spell checker; one would mean shipping dictionaries, against the light-runtime rule.
 
 ## Shell
 
-- [ ] SHELL-002 later (remote): auth states and pairing page.
-- [ ] SHELL-012 later (hosts): refused host screen.
+- [x] SHELL-002 not applicable: the window signs in as the machine's own user with its first frame; the pairing page is the web UI's, for browsers. A core that cannot start shows the startup error window.
+- [x] SHELL-012 done: refused host screen.
 - [x] SHELL-018 done: see RENDER-003 to 006.
 - [x] SHELL-019 done: a shell-level lightbox layer (apps/native/src/ui/lightbox.rs), deferred above the popup.
-- [ ] SHELL-020 later (hosts): window title.
+- [x] SHELL-020 done.
 - [x] SHELL-024 done: narrow windows (under 768 design pixels) slide the sidebar over the page; backdrop, Escape and navigation close it.
 - [x] SHELL-028 done: side buttons are ignored under dialogs, menus, the palette, pictures and the drawer.
 - [x] SHELL-034 done: macOS leaves out the mark and name (not run on a Mac).
 - [x] SHELL-035 done: New thread is highlighted on the new thread page.
-- [ ] SHELL-037 partial: footer has the usage button; the update pill belongs to the updater task.
-- [ ] SHELL-038 later (updater).
+- [x] SHELL-037 done.
+- [x] SHELL-038 done: opens Settings, About (seen with a stubbed version).
 - [x] SHELL-061 done: the filter popup stays open, shows the hidden count and two columns of sources.
 - [x] SHELL-062 done: the filter button is tinted with Verre scope too.
 - [x] SHELL-068 done: the status word shows on rows of 20rem or more without a context label.
@@ -227,7 +229,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] SHELL-084 done: toasts offer Undo and Retry; the dialog closes at once.
 - [x] SHELL-085 done: a kept folder asks to hide it.
 - [x] SHELL-087 done: Loading until the preview arrives, Retry on failure.
-- [ ] SHELL-099 later (remote): web push.
+- [x] SHELL-099 not applicable: web push is for paired browsers.
 - [x] SHELL-114 done: the right drawer overlays a narrow window.
 - [x] SHELL-117 done: file links open the preview drawer.
 - [x] SHELL-119 done: launch outcome.
@@ -235,25 +237,16 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] SHELL-122 done: expand and collapse all, and a spinner on refresh.
 - [x] SHELL-126 done: full path tooltip.
 - [x] SHELL-127 done: open in editor on each row.
-- [ ] SHELL-129 partial: reveal added; buttons do not fold into More actions, which the web does only below 16rem (the drawer column is at least 340px).
-- [ ] SHELL-132 partial: no line numbers, target line or wrap setting: it needs a per-preview editor view instead of the fenced Markdown block.
+- [x] SHELL-129 done: reveal added. The web folds the buttons below 16rem, which the drawer (at least 340px) never reaches.
+- [x] SHELL-132 done: a read-only editor with line numbers, highlighting, the wrap setting and the linked line marked near the middle.
 - [x] SHELL-134 done differently: native rasterises SVG as a picture via GPUI's own renderer rather than interpreting it as DOM/HTML, so there is nothing to sanitise the way DOMPurify guards the web's blob-URL `<img>`.
 - [x] SHELL-135 done: preview images (raster and SVG) open the lightbox.
 - [ ] SHELL-136 partial: skipped: GPUI draws no PDF, and a renderer would be a heavy dependency; the open-externally card is the web's own fallback.
 - [x] SHELL-142 done: copy button per row, text selectable.
 - [x] SHELL-143 done: the note is shown.
-- [ ] SHELL-144 later (hosts).
-- [ ] SHELL-145 later (hosts).
-- [ ] SHELL-146 later (hosts).
-- [ ] SHELL-147 later (hosts).
-- [ ] SHELL-148 later (hosts).
-- [ ] SHELL-149 later (hosts).
-- [ ] SHELL-150 later (hosts).
-- [ ] SHELL-151 later (hosts).
-- [ ] SHELL-152 later (updater).
-- [ ] SHELL-153 later (updater).
-- [ ] SHELL-154 later (updater).
-- [ ] SHELL-155 later (updater).
+- [x] SHELL-144 to SHELL-150 done: switcher, host tag, refused screen, flushing before a switch, watching the other machines and diagnosing an unanswering one.
+- [x] SHELL-151 not applicable: the native window is never a paired device.
+- [x] SHELL-152 to SHELL-155 done: see STATE-181.
 - [x] SHELL-156 done: folder browser dialog.
 - [x] SHELL-157 done: a typed path is opened before it is chosen.
 - [x] SHELL-158 done: System... opens the OS dialog (it starts where the OS chooses: GPUI takes no start folder).
@@ -266,13 +259,13 @@ listed behaved as the web does, as far as reading the code can tell.
 
 Transport, auth and list loading run in-process or are ported in `verre-client`.
 
-- [ ] STATE-027 later (hosts), through STATE-034.
+- [x] STATE-027 done, through STATE-034.
 - [x] STATE-058 done: the view shows why the open failed.
 - [x] STATE-062 done: two retries after a disconnected open.
 - [x] STATE-083 done: the error stays in the row with Retry (also ends the endless re-read of RENDER-138).
 - [x] STATE-138 done: Mark as viewed.
-- [ ] STATE-150 later (hosts), through STATE-159.
+- [x] STATE-150 done, through STATE-159.
 - [x] STATE-170 done: see SHELL-087.
 - [x] STATE-172 done: see SHELL-075.
-- [ ] STATE-178 later (voice).
-- [ ] STATE-181 later (updater), through STATE-183.
+- [x] STATE-178 done.
+- [x] STATE-181 done, through STATE-183.
