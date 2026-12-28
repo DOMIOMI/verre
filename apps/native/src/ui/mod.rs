@@ -21,6 +21,7 @@ mod thread;
 mod timeline;
 mod timeline_find;
 mod timeline_jump;
+mod timeline_turns;
 mod widgets;
 
 use std::sync::Arc;

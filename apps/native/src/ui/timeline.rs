@@ -17,7 +17,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
     format::{duration, tokens},
-    store::{OpenThread, Stage},
+    store::{OpenThread, Paged, Stage},
     thread_state::is_catalog_stub,
     timeline::{self, Segment, Timeline},
 };
@@ -27,7 +27,9 @@ use verre_proto::{
 };
 
 use super::widgets::dp;
-use super::{markdown::MarkdownCache, rows, timeline_find::Matches, widgets};
+use super::{
+    markdown::MarkdownCache, rows, timeline_find::Matches, timeline_turns::Turns, widgets,
+};
 use crate::{
     model::{Model, now_ms},
     theme,
@@ -41,6 +43,8 @@ enum Entry {
     Segment(usize),
     Outgoing,
     Working,
+    /// The button reading on from a window over older history.
+    Newer,
 }
 
 pub struct TimelineView {
@@ -58,13 +62,20 @@ pub struct TimelineView {
     working_since: HashMap<String, i64>,
     near_top: Rc<Cell<bool>>,
     prefilled: u8,
+    /// Whether the rows are a window over older history, where the end is not the latest.
+    detached: bool,
+    /// A newer page failed; only the button asks again.
+    newer_failed: Rc<Cell<bool>>,
     /// Whether this is the thread's own view rather than a drawer: only that one has find,
     /// the turn rail and selection actions.
     pub(super) primary: bool,
     pub(super) matches: Matches,
+    pub(super) turns: Turns,
     /// Bumped to abandon a jump that has not landed.
     pub(super) jumps: Rc<Cell<u64>>,
     _observe: Subscription,
+    /// Clears the rail's preview when keyboard focus leaves it.
+    _blur: Option<Subscription>,
     _clock: Task<()>,
 }
 
@@ -128,14 +139,20 @@ impl TimelineView {
             working_since: HashMap::new(),
             near_top,
             prefilled: 0,
+            detached: false,
+            newer_failed: Rc::default(),
             primary,
             matches: Matches::default(),
+            turns: Turns::new(cx),
             jumps: Rc::default(),
             _observe: observe,
+            _blur: None,
             _clock: clock,
         };
         this.refresh(cx);
         this.sync_find(window, cx);
+        let focus = this.turns.focus.clone();
+        this._blur = Some(cx.on_blur(&focus, window, |this, _, cx| this.blur_rail(cx)));
         this
     }
 
@@ -208,6 +225,11 @@ impl TimelineView {
             keys.push("working".into());
             entries.push(Entry::Working);
         }
+        let detached = thread.history.is_some();
+        if detached {
+            keys.push("newer".into());
+            entries.push(Entry::Newer);
+        }
         let prefix = self
             .keys
             .iter()
@@ -233,6 +255,17 @@ impl TimelineView {
         self.keys = keys;
         self.entries = entries;
         self.timeline = built;
+        if detached != self.detached {
+            self.detached = detached;
+            if detached {
+                self.list.set_follow_mode(FollowMode::Normal);
+            } else {
+                // Following resumes at the end, without moving a reader who is elsewhere.
+                let top = self.list.logical_scroll_top();
+                self.list.set_follow_mode(FollowMode::Tail);
+                self.list.scroll_to(top);
+            }
+        }
         if jump {
             self.list.set_follow_mode(FollowMode::Tail);
             self.list.scroll_to_end();
@@ -247,7 +280,57 @@ impl TimelineView {
         if !has_more {
             self.near_top.set(false);
         }
+        self.refresh_turns(cx);
         cx.notify();
+    }
+
+    pub(super) fn load_newer(&mut self, cx: &mut Context<Self>) {
+        let id = self.thread_id.clone();
+        let (failed, drawn) = (self.newer_failed.clone(), self.turns.drawn.clone());
+        failed.set(false);
+        self.model.update(cx, |model, cx| {
+            model.act(cx, |store| {
+                store.load_newer(&id, move |_, paged| {
+                    failed.set(paged == Paged::Failed);
+                    // A page folded into the rows already there changes none of them, so
+                    // the next layout must look again.
+                    drawn.take();
+                })
+            })
+        });
+    }
+
+    /// Reads newer history once the end of the window is near or the window is too short to
+    /// scroll.
+    pub(super) fn wants_newer(&self, cx: &App) -> bool {
+        self.detached
+            && !self.newer_failed.get()
+            && self
+                .thread(self.model.read(cx))
+                .is_some_and(|thread| !thread.loading_newer && !thread.loading_older)
+            && self
+                .visible_rows()
+                .is_some_and(|(_, last)| last + PREFETCH_ROWS >= self.entries.len())
+    }
+
+    fn newer_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let loading = self
+            .thread(self.model.read(cx))
+            .is_some_and(|thread| thread.loading_newer);
+        let label = self.model.read(cx).store.tr("thread.newer");
+        div()
+            .pt(dp(16.))
+            .flex()
+            .justify_center()
+            .child(
+                Button::new("load-newer")
+                    .ghost()
+                    .xsmall()
+                    .label(label)
+                    .loading(loading)
+                    .on_click(cx.listener(|this, _, _, cx| this.load_newer(cx))),
+            )
+            .into_any_element()
     }
 
     pub fn toggle(&mut self, id: &str, row: usize, cx: &mut Context<Self>) {
@@ -271,6 +354,7 @@ impl TimelineView {
             Entry::Segment(at) => self.segment(row, at, window, cx),
             Entry::Outgoing => self.outgoing_row(cx),
             Entry::Working => self.working_row(cx),
+            Entry::Newer => self.newer_row(cx),
         };
         let last = row + 1 == self.entries.len();
         rows::column(self.model.read(cx), element)
@@ -1419,7 +1503,11 @@ impl TimelineView {
 }
 
 impl Render for TimelineView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A frame can be drawn before the model's observers run; its rows must match the items.
+        self.refresh(cx);
+        let rail = self.turn_rail(window, cx);
+        let watch = self.watch_layout(cx);
         let following = self.list.is_following_tail();
         let empty = self.empty_state(cx);
         let latest = self.model.read(cx).store.tr("thread.jumpLatest");
@@ -1430,8 +1518,10 @@ impl Render for TimelineView {
             .relative()
             .size_full()
             .child(list(self.list.clone(), cx.processor(Self::render_row)).size_full())
+            .child(watch)
             .child(Scrollbar::vertical(&self.list))
             .children(empty)
+            .children(rail)
             .children(self.matches.bar.as_ref().map(|(bar, _)| {
                 div()
                     .absolute()
@@ -1454,33 +1544,36 @@ impl Render for TimelineView {
                         .child(Spinner::new().small()),
                 )
             })
-            .when(!following && !self.entries.is_empty(), |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .bottom(dp(12.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(
-                            Button::new("jump-latest")
-                                .outline()
-                                .small()
-                                .rounded(gpui_kit::component::button::ButtonRounded::Large)
-                                .icon(widgets::lucide("arrow-down"))
-                                .label(latest)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    let id = this.thread_id.clone();
-                                    this.model.update(cx, |model, cx| {
-                                        model.act(cx, |store| store.follow_latest(&id))
-                                    });
-                                    this.list.set_follow_mode(FollowMode::Tail);
-                                    this.list.scroll_to_end();
-                                    cx.notify();
-                                })),
-                        ),
-                )
-            })
+            .when(
+                (!following || self.detached) && !self.entries.is_empty(),
+                |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .bottom(dp(12.))
+                            .left_0()
+                            .right_0()
+                            .flex()
+                            .justify_center()
+                            .child(
+                                Button::new("jump-latest")
+                                    .outline()
+                                    .small()
+                                    .rounded(gpui_kit::component::button::ButtonRounded::Large)
+                                    .icon(widgets::lucide("arrow-down"))
+                                    .label(latest)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let id = this.thread_id.clone();
+                                        this.model.update(cx, |model, cx| {
+                                            model.act(cx, |store| store.follow_latest(&id))
+                                        });
+                                        this.list.set_follow_mode(FollowMode::Tail);
+                                        this.list.scroll_to_end();
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                },
+            )
     }
 }

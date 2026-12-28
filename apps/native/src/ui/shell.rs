@@ -511,6 +511,8 @@ impl Shell {
             Command::Palette => self.toggle_palette(window, cx),
             Command::Sidebar => app::toggle_sidebar(&self.model, cx),
             Command::Find if self.palette.is_none() => return self.open_find(window, cx),
+            Command::PreviousTurn if quiet => return self.step_turn(-1, window, cx),
+            Command::NextTurn if quiet => return self.step_turn(1, window, cx),
             Command::NewThread => self.new_thread(cx),
             Command::Changes if thread => {
                 self.act(cx, |store| store.toggle_drawer(RightDrawer::Changes))
@@ -539,6 +541,15 @@ impl Shell {
         };
         let timeline = view.read(cx).timeline.clone();
         timeline.update(cx, |timeline, cx| timeline.open_find(window, cx));
+        true
+    }
+
+    fn step_turn(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Main::Thread(view) = &self.main else {
+            return false;
+        };
+        let timeline = view.read(cx).timeline.clone();
+        timeline.update(cx, |timeline, cx| timeline.step_turn(delta, window, cx));
         true
     }
 

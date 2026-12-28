@@ -18,16 +18,20 @@ use super::widgets;
 use super::widgets::dp;
 use crate::{model::Model, theme};
 
-/// The centred chat column, as wide as the width preference says.
-pub fn column(model: &Model, content: AnyElement) -> Div {
-    let width = match model.store.ui.chat_width {
+/// The widest the chat column gets, in design pixels; `None` for the whole width.
+pub fn column_width(model: &Model) -> Option<f32> {
+    match model.store.ui.chat_width {
         ChatWidth::Standard => Some(46. * 16.),
         ChatWidth::Wide => Some(60. * 16.),
         ChatWidth::Full => None,
-    };
+    }
+}
+
+/// The centred chat column, as wide as the width preference says.
+pub fn column(model: &Model, content: AnyElement) -> Div {
     let inner = div()
         .w_full()
-        .when_some(width, |d, width| d.max_w(rems(width / 16.)))
+        .when_some(column_width(model), |d, width| d.max_w(rems(width / 16.)))
         .text_size(rems(model.store.ui.chat_font_size as f32 / 16.))
         .line_height(relative(1.6))
         .font_family(theme::chat_font(model))
