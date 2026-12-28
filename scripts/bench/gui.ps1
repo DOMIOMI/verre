@@ -276,6 +276,7 @@ function Measure-Session($Build) {
         [void](Send "click $($ThreadAt -join ' ')")
         $match = Send 'await-ref 30000 50' -AllowError
         $settle = Send 'settle 2000 30000'
+        if ($null -eq $match.ms) { throw "The opened conversation never matched its reference ($($match.offReference))" }
         $result.open = [ordered]@{ matchMs = $match.ms; lastChangeMs = $settle.lastChangeMs; offReference = $match.offReference }
         $result.open.cpuSeconds = (Get-Rate $before (Get-TreeSample $root)).cpuSeconds
         Start-Sleep -Seconds 10
@@ -287,6 +288,8 @@ function Measure-Session($Build) {
             $frames = Send "wheel $($ScrollAt -join ' ') $($direction[1]) $WheelNotches 16"
             $rate = Get-Rate $before (Get-TreeSample $root)
             $frames | Add-Member cpuSeconds $rate.cpuSeconds
+            # Input can be lost, for example to someone using the machine; such a run is repeated.
+            if ($frames.frames -lt $WheelNotches / 2) { throw "Scrolling $($direction[0]) drew only $($frames.frames) frames" }
             $scroll[$direction[0]] = $frames
             [void](Send 'settle 2000 30000')
         }
@@ -333,6 +336,7 @@ try {
             sha256   = (Get-FileHash $build.Exe -Algorithm SHA256).Hash.ToLowerInvariant()
             cold     = @()
             sessions = @()
+            failedRuns = @()
         }
     }
     if ($Phases -contains 'cold') {
@@ -348,7 +352,15 @@ try {
     if ($Phases -contains 'session') {
         foreach ($run in 1..$Runs) {
             foreach ($build in $targets) {
-                $one = Measure-Session $build
+                $one = $null
+                foreach ($attempt in 1..3) {
+                    try { $one = Measure-Session $build; break }
+                    catch {
+                        Write-Host "  session $($build.Label) #$run attempt $attempt failed: $_"
+                        $report.builds[$build.Label].failedRuns += "#$run attempt ${attempt}: $_"
+                    }
+                }
+                if (-not $one) { continue }
                 $report.builds[$build.Label].sessions += $one
                 Write-Host ("  session {0} #{1}: open {2} ms, {3}/{4} frames scrolling, {5:n0} MB start, {6:n0} MB open" -f `
                         $build.Label, $run, $one.open.matchMs, $one.scroll.up.frames, $one.scroll.down.frames, `
