@@ -273,6 +273,12 @@ pub enum Undo {
     Archived(Vec<String>),
     /// Archives again the threads of a project that could not be.
     RetryArchive { path: String, ids: Vec<String> },
+    /// Puts the words as recognised back over a polished dictation.
+    Polish {
+        key: String,
+        span: crate::voice::Span,
+        raw: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1129,6 +1135,14 @@ impl Store {
                 }
             }),
             Undo::RetryArchive { path, ids } => self.archive_project(&path, Some(ids)),
+            Undo::Polish { key, span, raw } => self.update_draft(&key, |draft| {
+                let end = draft.text.len();
+                if let Some(inserted) =
+                    crate::voice::insert_transcript(&draft.text, end..end, &raw, Some(&span))
+                {
+                    draft.text = inserted.draft;
+                }
+            }),
         }
     }
 

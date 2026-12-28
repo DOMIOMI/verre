@@ -24,6 +24,7 @@ pub mod timeline;
 pub mod transport;
 pub mod turns;
 pub mod updates;
+pub mod voice;
 
 pub use store::Store;
 pub use transport::{Conn, Frame, RequestError, Transport};
