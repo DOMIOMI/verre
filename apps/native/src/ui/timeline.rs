@@ -28,7 +28,8 @@ use verre_proto::{
 
 use super::widgets::dp;
 use super::{
-    markdown::MarkdownCache, rows, timeline_find::Matches, timeline_turns::Turns, widgets,
+    markdown::MarkdownCache, rows, timeline_find::Matches, timeline_quote::Quoting,
+    timeline_turns::Turns, widgets,
 };
 use crate::{
     model::{Model, now_ms},
@@ -46,6 +47,13 @@ enum Entry {
     /// The button reading on from a window over older history.
     Newer,
 }
+
+pub enum TimelineEvent {
+    /// A block to put in the message box.
+    Quote(String),
+}
+
+impl EventEmitter<TimelineEvent> for TimelineView {}
 
 pub struct TimelineView {
     pub model: Entity<Model>,
@@ -71,6 +79,7 @@ pub struct TimelineView {
     pub(super) primary: bool,
     pub(super) matches: Matches,
     pub(super) turns: Turns,
+    pub(super) quoting: Quoting,
     /// Bumped to abandon a jump that has not landed.
     pub(super) jumps: Rc<Cell<u64>>,
     _observe: Subscription,
@@ -144,6 +153,7 @@ impl TimelineView {
             primary,
             matches: Matches::default(),
             turns: Turns::new(cx),
+            quoting: Quoting::new(cx),
             jumps: Rc::default(),
             _observe: observe,
             _blur: None,
@@ -1507,6 +1517,7 @@ impl Render for TimelineView {
         // A frame can be drawn before the model's observers run; its rows must match the items.
         self.refresh(cx);
         let rail = self.turn_rail(window, cx);
+        let quote_bar = self.quote_bar(window, cx);
         let watch = self.watch_layout(cx);
         let following = self.list.is_following_tail();
         let empty = self.empty_state(cx);
@@ -1517,11 +1528,30 @@ impl Render for TimelineView {
         div()
             .relative()
             .size_full()
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.press_outside_bar(event.position, cx)
+            }))
+            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.press_outside_bar(event.position, cx)
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    this.selection_released(event.position, window, cx)
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    this.selection_released(event.position, window, cx)
+                }),
+            )
             .child(list(self.list.clone(), cx.processor(Self::render_row)).size_full())
             .child(watch)
             .child(Scrollbar::vertical(&self.list))
             .children(empty)
             .children(rail)
+            .children(quote_bar)
             .children(self.matches.bar.as_ref().map(|(bar, _)| {
                 div()
                     .absolute()

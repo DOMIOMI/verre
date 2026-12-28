@@ -28,7 +28,10 @@ use super::widgets::dp;
 use super::{
     actions as app_actions, chrome, markdown::MarkdownCache, rows, timeline::TimelineView, widgets,
 };
-use crate::{model::Model, theme};
+use crate::{
+    model::{Model, ModelEvent},
+    theme,
+};
 
 pub struct EditedFile {
     pub path: String,
@@ -124,11 +127,17 @@ pub struct Drawer {
     markdown: MarkdownCache,
     drawer: Option<RightDrawer>,
     _observe: Subscription,
+    _events: Subscription,
 }
 
 impl Drawer {
     pub fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let observe = cx.observe_in(&model, window, |this, _, window, cx| this.sync(window, cx));
+        let events = cx.subscribe_in(&model, window, |this, _, event, window, cx| {
+            if let ModelEvent::FocusSide(thread) = event {
+                this.focus_side(thread, window, cx);
+            }
+        });
         let mut this = Self {
             model,
             changes: Changes::default(),
@@ -140,6 +149,7 @@ impl Drawer {
             markdown: MarkdownCache::default(),
             drawer: None,
             _observe: observe,
+            _events: events,
         };
         this.sync(window, cx);
         this
@@ -397,6 +407,24 @@ impl Drawer {
             input.update(cx, |input, cx| input.set_value(draft, window, cx));
         }
         self.side_scroll.scroll_to_bottom();
+    }
+
+    fn focus_side(&mut self, thread: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((id, input, _)) = &self.side_input else {
+            return;
+        };
+        if id != thread {
+            return;
+        }
+        let input = input.clone();
+        // After the box has taken the quoted draft.
+        window.defer(cx, move |window, cx| {
+            input.update(cx, |input, cx| {
+                input.focus(window, cx);
+                let end = input.text().len();
+                input.set_selected_range(end..end, cx);
+            });
+        });
     }
 
     fn ask_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {

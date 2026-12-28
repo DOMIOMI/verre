@@ -22,7 +22,7 @@ use super::{
     dialogs,
     requests::RequestDock,
     rows,
-    timeline::TimelineView,
+    timeline::{TimelineEvent, TimelineView},
     widgets,
 };
 use crate::{model::Model, theme};
@@ -35,6 +35,7 @@ pub struct ThreadView {
     composer: Entity<Composer>,
     idle_seen: bool,
     _observe: Subscription,
+    _quotes: Subscription,
 }
 
 /// What the composer of this thread writes to.
@@ -100,6 +101,11 @@ impl ThreadView {
             this.refresh_git(cx);
             cx.notify();
         });
+        let quotes = cx.subscribe_in(&timeline, window, |this, _, event, window, cx| {
+            let TimelineEvent::Quote(block) = event;
+            this.composer
+                .update(cx, |composer, cx| composer.insert_block(block, window, cx));
+        });
         cx.on_release(|this, cx| {
             let id = this.thread_id.clone();
             this.model
@@ -114,6 +120,7 @@ impl ThreadView {
             composer,
             idle_seen: false,
             _observe: observe,
+            _quotes: quotes,
         };
         this.refresh_git(cx);
         this.composer

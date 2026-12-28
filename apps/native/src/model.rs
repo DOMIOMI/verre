@@ -18,6 +18,8 @@ use crate::{
 
 pub enum ModelEvent {
     FocusComposer(String),
+    /// Put the caret at the end of this thread's side question box.
+    FocusSide(String),
     /// Preferences that shape the look changed.
     ThemeChanged,
 }

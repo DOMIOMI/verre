@@ -29,6 +29,7 @@ use super::{
     settings::SettingsView,
     sidebar::SidebarView,
     thread::ThreadView,
+    timeline::TimelineView,
     widgets::{self, dp},
 };
 use crate::{
@@ -148,6 +149,7 @@ impl Shell {
                     match event {
                         ModelEvent::FocusComposer(_) => this.focus_composer(window, cx),
                         ModelEvent::ThemeChanged => this.apply_theme(window, cx),
+                        ModelEvent::FocusSide(_) => {}
                     }
                 }),
                 cx.observe_window_activation(window, |this, window, cx| {
@@ -434,6 +436,16 @@ impl Shell {
     /// Modified shortcuts run before text fields see the key, as a web page's handler overrides
     /// the field's own.
     fn intercept(&mut self, press: &Press, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // Tab goes into the quote bar first, before the focus ring would move past it.
+        if press.is_bare()
+            && !press.shift
+            && press.key == "tab"
+            && let Some(timeline) = self.quote_bar(window, cx)
+            && !timeline.read(cx).quote_bar_focused(window, cx)
+        {
+            timeline.update(cx, |timeline, cx| timeline.focus_quote_bar(window, cx));
+            return true;
+        }
         if press.is_bare() {
             return false;
         }
@@ -479,6 +491,13 @@ impl Shell {
         let typing = contexts.iter().any(|context| context.contains("Input"));
         let composing = contexts.iter().any(|context| context.contains("Composer"));
         let quiet = !window.has_active_dialog(cx);
+        if press.key == "escape"
+            && let Some(timeline) = self.quote_bar(window, cx)
+        {
+            timeline.update(cx, |timeline, cx| timeline.hide_quote_bar(cx));
+            cx.stop_propagation();
+            return;
+        }
         let handled = match self.bound(&press, cx) {
             // A bare stop key belongs to the message box.
             Some(Command::Stop) => composing && quiet && self.stop_turn(cx),
@@ -511,6 +530,7 @@ impl Shell {
             Command::Palette => self.toggle_palette(window, cx),
             Command::Sidebar => app::toggle_sidebar(&self.model, cx),
             Command::Find if self.palette.is_none() => return self.open_find(window, cx),
+            Command::QuoteSelection if quiet => return self.quote_selection(window, cx),
             Command::PreviousTurn if quiet => return self.step_turn(-1, window, cx),
             Command::NextTurn if quiet => return self.step_turn(1, window, cx),
             Command::NewThread => self.new_thread(cx),
@@ -542,6 +562,30 @@ impl Shell {
         let timeline = view.read(cx).timeline.clone();
         timeline.update(cx, |timeline, cx| timeline.open_find(window, cx));
         true
+    }
+
+    fn quote_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Main::Thread(view) = &self.main else {
+            return false;
+        };
+        let timeline = view.read(cx).timeline.clone();
+        timeline.update(cx, |timeline, cx| timeline.quote_selection(window, cx))
+    }
+
+    /// The timeline whose quote bar is showing, outside a text field and with no dialog up.
+    fn quote_bar(&self, window: &mut Window, cx: &mut App) -> Option<Entity<TimelineView>> {
+        let Main::Thread(view) = &self.main else {
+            return None;
+        };
+        let typing = window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains("Input"));
+        if typing || window.has_active_dialog(cx) {
+            return None;
+        }
+        let timeline = view.read(cx).timeline.clone();
+        timeline.read(cx).quote_bar_shown().then_some(timeline)
     }
 
     fn step_turn(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) -> bool {

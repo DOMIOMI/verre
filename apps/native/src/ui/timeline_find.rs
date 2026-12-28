@@ -287,8 +287,11 @@ impl TimelineView {
     }
 
     pub(super) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let selected = gpui_kit::base::TextSelection::selected_text(window, cx);
+        let selected = self.selection_text(window, cx);
         let prefill = find::prefill(&selected).map(str::to_owned);
+        // The search box takes the selection, as focusing one does in a browser.
+        gpui_kit::base::TextSelection::clear(window, cx);
+        self.hide_quote_bar(cx);
         let thread = self.thread_id.clone();
         self.model.update(cx, |model, cx| {
             model.act(cx, |store| store.open_find(&thread, prefill, None))

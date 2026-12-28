@@ -167,6 +167,20 @@ impl Composer {
         });
     }
 
+    /// Puts a block such as a quote at the caret, on lines of its own.
+    pub fn insert_block(&mut self, block: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.input.read(cx);
+        let range = input.selected_range();
+        let (text, caret) =
+            verre_client::quote::insert_block(&input.value(), range.start, range.end, block);
+        self.input.update(cx, |input, cx| {
+            input.set_value(text, window, cx);
+            input.set_selected_range(caret..caret, cx);
+            input.focus(window, cx);
+        });
+        self.changed(window, cx);
+    }
+
     fn draft_text(&self, cx: &App) -> String {
         self.model
             .read(cx)
