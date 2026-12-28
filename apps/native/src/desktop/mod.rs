@@ -241,7 +241,6 @@ fn popup_target(tag: &str) -> Option<(String, Option<String>)> {
 }
 
 /// The popup of the Notifications page's Test button. The core drops it unless popups are on.
-#[allow(dead_code)] // For the Notifications settings page.
 pub fn test_popup(
     model: &Entity<Model>,
     cx: &mut App,

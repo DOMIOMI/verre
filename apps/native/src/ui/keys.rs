@@ -18,19 +18,36 @@ impl Global for Capture {}
 pub fn press(keystroke: &Keystroke) -> Press {
     let modifiers = keystroke.modifiers;
     let mac = cfg!(target_os = "macos");
+    let primary = if mac {
+        modifiers.platform
+    } else {
+        modifiers.control
+    };
+    let mut shift = modifiers.shift;
     let key = match keystroke.key.as_str() {
         "up" => "arrowup",
         "down" => "arrowdown",
         "left" => "arrowleft",
         "right" => "arrowright",
-        other => other,
-    };
-    Press {
-        primary: if mac {
-            modifiers.platform
-        } else {
-            modifiers.control
+        // Saved shortcuts name the key: Shift+1 arrives here as "!" with Shift already spent.
+        other => match keyboard::unshifted(other) {
+            Some(physical) => {
+                shift = true;
+                physical
+            }
+            None => other,
         },
+    };
+    // AltGr reports Ctrl+Alt on Windows but types a character, so it spells no shortcut.
+    let typed = !mac
+        && primary
+        && modifiers.alt
+        && keystroke
+            .key_char
+            .as_ref()
+            .is_some_and(|typed| !typed.eq_ignore_ascii_case(&keystroke.key));
+    Press {
+        primary,
         // Elsewhere the Windows key never takes part in a shortcut.
         ctrl: if mac {
             modifiers.control
@@ -38,11 +55,10 @@ pub fn press(keystroke: &Keystroke) -> Press {
             modifiers.platform
         },
         alt: modifiers.alt,
-        shift: modifiers.shift,
-        key: key.to_owned(),
+        shift,
+        key: if typed { String::new() } else { key.to_owned() },
     }
 }
-
 /// The shortcut a command runs on, formatted for this platform; empty when turned off.
 pub fn label(model: &Model, command: Command) -> String {
     keyboard::format(

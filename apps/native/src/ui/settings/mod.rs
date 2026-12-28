@@ -2,6 +2,8 @@
 
 mod appearance;
 mod general;
+mod keyboard;
+mod notifications;
 mod parts;
 
 use std::collections::HashMap;
@@ -42,8 +44,10 @@ pub struct SettingsView {
     /// Whether Verre starts at sign-in, once the system answers.
     launch_at_login: Option<bool>,
     appearance: appearance::State,
+    keyboard: keyboard::State,
     scroll: ScrollHandle,
     _observe: Subscription,
+    _activation: Subscription,
 }
 
 /// Whether the window may change what the shown computer owns.
@@ -62,8 +66,15 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let observe = cx.observe(&model, |_, _, cx| cx.notify());
-        // Leaving settings drops an unsaved theme preview.
+        // A shortcut being recorded is dropped with the window's focus.
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.stop_recording(cx);
+            }
+        });
+        // Leaving settings drops an unsaved theme preview and an unfinished recording.
         cx.on_release(|this: &mut Self, cx| {
+            this.release_recording(cx);
             if this.model.read(cx).theme_preview.is_some() {
                 this.model.update(cx, |model, _| model.theme_preview = None);
                 theme::apply(&this.model, None, cx);
@@ -77,8 +88,10 @@ impl SettingsView {
             custom_days: false,
             launch_at_login: None,
             appearance: Default::default(),
+            keyboard: Default::default(),
             scroll: ScrollHandle::new(),
             _observe: observe,
+            _activation: activation,
         };
         this.enter(window, cx);
         this
@@ -100,6 +113,8 @@ impl SettingsView {
     fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_editor(Some(window), cx);
         self.appearance = Default::default();
+        self.stop_recording(cx);
+        self.keyboard = Default::default();
         self.fields.clear();
         self.custom_days =
             ![7, 14, 30, 0].contains(&self.model.read(cx).store.ui.sidebar_activity_days);
@@ -241,6 +256,8 @@ impl SettingsView {
             SettingsSection::General => self.general(window, cx),
             SettingsSection::Threads => self.threads(window, cx),
             SettingsSection::Appearance => self.appearance_page(window, cx),
+            SettingsSection::Notifications => self.notifications(cx),
+            SettingsSection::Keyboard => self.keyboard_page(cx),
             _ => div().into_any_element(),
         }
     }

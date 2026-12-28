@@ -292,6 +292,97 @@ pub fn problem(
         .map(|other| Problem::Taken(other.label()))
 }
 
+/// The key behind a symbol a US layout types with Shift, for platforms that report the typed
+/// character and drop the Shift.
+pub fn unshifted(symbol: &str) -> Option<&'static str> {
+    const SYMBOLS: &str = "!@#$%^&*()_+{}|:\"<>?~";
+    const KEYS: [&str; 21] = [
+        "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "[", "]", "\\", ";", "'", ",",
+        ".", "/", "`",
+    ];
+    let mut chars = symbol.chars();
+    let (first, None) = (chars.next()?, chars.next()) else {
+        return None;
+    };
+    SYMBOLS.find(first).map(|at| KEYS[at])
+}
+
+/// Whether a shortcut can name this key.
+pub fn is_token(key: &str) -> bool {
+    const NAMED: [&str; 14] = [
+        "space",
+        "enter",
+        "escape",
+        "tab",
+        "backspace",
+        "delete",
+        "arrowup",
+        "arrowdown",
+        "arrowleft",
+        "arrowright",
+        "home",
+        "end",
+        "pageup",
+        "pagedown",
+    ];
+    if let [byte] = key.as_bytes() {
+        return byte.is_ascii_lowercase()
+            || byte.is_ascii_digit()
+            || b"=-[]\\;',./`".contains(byte);
+    }
+    NAMED.contains(&key)
+        || key
+            .strip_prefix('f')
+            .and_then(|n| n.parse::<u8>().ok())
+            .is_some_and(|n| (1..=19).contains(&n))
+}
+
+/// What a key press does to the shortcut being recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Recorded {
+    /// Keep what was there.
+    Cancel,
+    TurnOff,
+    /// The new shortcut, still to be checked with [`problem`].
+    Bind(String),
+    /// Not a key a shortcut can use.
+    Wait,
+}
+
+/// `mac` says whether `ctrl` is a key of its own; elsewhere it is the Windows key, which takes
+/// no part in shortcuts.
+pub fn record(command: Command, press: &Press, mac: bool) -> Recorded {
+    let plain = !press.primary && !press.ctrl && !press.alt && !press.shift;
+    if plain && press.key == "escape" && command != Command::Stop {
+        return Recorded::Cancel;
+    }
+    if plain && (press.key == "backspace" || press.key == "delete") {
+        return Recorded::TurnOff;
+    }
+    if !is_token(&press.key) {
+        return Recorded::Wait;
+    }
+    let mut press = press.clone();
+    press.ctrl &= mac;
+    Recorded::Bind(press.shortcut())
+}
+
+/// The overrides after `command` takes `shortcut`: its default is not stored, and an empty
+/// string turns it off.
+pub fn rebind(
+    overrides: &BTreeMap<String, String>,
+    command: Command,
+    shortcut: &str,
+) -> BTreeMap<String, String> {
+    let mut next = overrides.clone();
+    if shortcut == command.default_binding() {
+        next.remove(command.id());
+    } else {
+        next.insert(command.id().to_owned(), shortcut.to_owned());
+    }
+    next
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,5 +432,44 @@ mod tests {
         let off = BTreeMap::from([("sidebar".to_owned(), String::new())]);
         assert_eq!(binding(&off, Command::Sidebar), "");
         assert_eq!(problem(&off, Command::Palette, "mod+b"), None);
+    }
+
+    #[test]
+    fn recording_reads_escape_backspace_and_physical_keys() {
+        assert_eq!(unshifted("!"), Some("1"));
+        assert_eq!(unshifted("?"), Some("/"));
+        assert_eq!(unshifted("~"), Some("`"));
+        assert_eq!(unshifted("a"), None);
+        assert_eq!(unshifted("enter"), None);
+        for key in ["a", "7", "\\", "`", "f19", "pageup"] {
+            assert!(is_token(key), "{key}");
+        }
+        for key in ["é", "A", "f20", "insert", "+", ""] {
+            assert!(!is_token(key), "{key}");
+        }
+        let record = |command, shortcut| record(command, &press(shortcut), false);
+        assert_eq!(record(Command::Find, "escape"), Recorded::Cancel);
+        assert_eq!(
+            record(Command::Stop, "escape"),
+            Recorded::Bind("escape".into())
+        );
+        assert_eq!(record(Command::Find, "backspace"), Recorded::TurnOff);
+        assert_eq!(record(Command::Find, "delete"), Recorded::TurnOff);
+        assert_eq!(
+            record(Command::Find, "mod+backspace"),
+            Recorded::Bind("mod+backspace".into())
+        );
+        assert_eq!(record(Command::Find, "mod+insert"), Recorded::Wait);
+        // The Windows key is not part of the shortcut it leaves behind.
+        assert_eq!(record(Command::Find, "ctrl+k"), Recorded::Bind("k".into()));
+    }
+
+    #[test]
+    fn a_default_is_not_stored() {
+        let none = BTreeMap::new();
+        let changed = rebind(&none, Command::Find, "mod+g");
+        assert_eq!(changed["find"], "mod+g");
+        assert_eq!(rebind(&changed, Command::Find, "mod+f"), none);
+        assert_eq!(rebind(&none, Command::Find, "")["find"], "");
     }
 }

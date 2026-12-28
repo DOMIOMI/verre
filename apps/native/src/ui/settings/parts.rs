@@ -80,6 +80,17 @@ pub fn row(
     control: Option<AnyElement>,
     cx: &App,
 ) -> AnyElement {
+    let hint = hint.map(|hint| div().child(hint).into_any_element());
+    rich_row(label, hint, control, cx)
+}
+
+/// `row` with a hint of more than one piece of text.
+pub fn rich_row(
+    label: impl IntoElement,
+    hint: Option<AnyElement>,
+    control: Option<AnyElement>,
+    cx: &App,
+) -> AnyElement {
     div()
         .flex()
         .flex_wrap()
@@ -168,6 +179,18 @@ pub fn segmented<S: Into<Segment>>(
     + 'static,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
+    segmented_disabled(id, options, selected, false, on_select, cx)
+}
+
+pub fn segmented_disabled<S: Into<Segment>>(
+    id: &'static str,
+    options: Vec<S>,
+    selected: &str,
+    disabled: bool,
+    on_select: impl Fn(&mut SettingsView, &'static str, &mut Window, &mut Context<SettingsView>)
+    + 'static,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
     let on_select = Rc::new(on_select);
     let muted = theme::color(cx, "muted");
     let surface = theme::color(cx, "background");
@@ -180,6 +203,7 @@ pub fn segmented<S: Into<Segment>>(
         .p(dp(2.))
         .rounded(dp(8.))
         .bg(muted)
+        .when(disabled, |d| d.opacity(0.5))
         .children(options.into_iter().map(|option| {
             let Segment { value, label, icon } = option.into();
             let current = value == selected;
@@ -193,7 +217,7 @@ pub fn segmented<S: Into<Segment>>(
                 .rounded(dp(6.))
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
+                .when(!disabled, |d| d.cursor_pointer())
                 .text_color(if current { foreground } else { quiet })
                 .gap(dp(6.))
                 .when(current, |d| d.bg(surface).shadow_xs())
@@ -203,9 +227,11 @@ pub fn segmented<S: Into<Segment>>(
                     }),
                 )
                 .child(label)
-                .on_click(
-                    cx.listener(move |this, _, window, cx| on_select(this, value, window, cx)),
-                )
+                .when(!disabled, |d| {
+                    d.on_click(
+                        cx.listener(move |this, _, window, cx| on_select(this, value, window, cx)),
+                    )
+                })
         }))
         .into_any_element()
 }
@@ -255,5 +281,23 @@ pub fn select(
             }
             menu
         })
+        .into_any_element()
+}
+
+/// A key or chord, as printed on the keyboard.
+pub fn kbd(text: impl Into<SharedString>, cx: &App) -> AnyElement {
+    div()
+        .h(dp(20.))
+        .min_w(dp(20.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(dp(6.))
+        .rounded(dp(4.))
+        .bg(theme::color(cx, "foreground").opacity(0.07))
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::color(cx, "mutedForeground"))
+        .child(text.into())
         .into_any_element()
 }

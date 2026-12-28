@@ -89,6 +89,7 @@ gpui_kit::assets::icon_assets!(
         Pin,
         PinOff,
         Plug,
+        RotateCcw,
         Save,
         ScrollText,
         Send,
