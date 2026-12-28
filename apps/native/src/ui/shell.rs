@@ -150,14 +150,6 @@ impl Shell {
                         });
                     }));
                 }),
-                cx.on_app_quit(|this, cx| {
-                    this.act(cx, |store| {
-                        store.flush();
-                        store.flush_prefs();
-                    });
-                    this.model.read(cx).backend.shutdown();
-                    async {}
-                }),
             ];
         let weak = model.clone();
         window.on_window_should_close(cx, move |window, cx| may_close(&weak, window, cx));

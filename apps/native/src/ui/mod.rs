@@ -61,6 +61,19 @@ pub fn open_main_window(
     );
     model.update(cx, |model, _| model.system_dark = system_dark);
     theme::apply(&model, None, cx);
+    // On the app rather than a view: closing the window releases its views before the app quits.
+    let quitting = model.clone();
+    cx.on_app_quit(move |cx| {
+        quitting.update(cx, |model, cx| {
+            model.act(cx, |store| {
+                store.flush();
+                store.flush_prefs();
+            });
+            model.backend.shutdown();
+        });
+        async {}
+    })
+    .detach();
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
             cx.quit();
