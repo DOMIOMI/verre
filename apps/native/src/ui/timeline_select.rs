@@ -371,6 +371,15 @@ impl TimelineView {
         Some((caret(range.start), caret(range.end)))
     }
 
+    /// Whether the press went to a Markdown view, which focuses itself and so claims it.
+    fn focused_text(&self, position: Point<Pixels>, window: &Window, cx: &App) -> bool {
+        self.selecting.runs.borrow().iter().any(|run| {
+            run.bounds.contains(&position)
+                && matches!(&run.text, RunText::Markdown(state)
+                    if state.read(cx).focus_handle().is_focused(window))
+        })
+    }
+
     pub(super) fn select_press(
         &mut self,
         event: &MouseDownEvent,
@@ -378,7 +387,8 @@ impl TimelineView {
         cx: &mut Context<Self>,
     ) {
         let viewport = self.list.viewport_bounds();
-        if window.default_prevented()
+        // A control keeps its press; text that took the focus for itself does not.
+        if (window.default_prevented() && !self.focused_text(event.position, window, cx))
             || !viewport.contains(&event.position)
             || event.position.x > viewport.right() - px(SCROLLBAR * self.scroll.zoom)
         {
@@ -395,6 +405,7 @@ impl TimelineView {
             return;
         };
         window.focus(&self.scroll.focus, cx);
+        window.prevent_default();
         TextSelection::clear(window, cx);
         match &mut self.selecting.selection {
             Some(selection) if extending => selection.extend(from, to),
