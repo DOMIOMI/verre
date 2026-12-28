@@ -434,6 +434,12 @@ impl RequestDock {
                     .flex()
                     .flex_wrap()
                     .gap(dp(8.))
+                    // The options take the focus for the number keys.
+                    .id(ElementId::Name(
+                        format!("options:{}", request.request_id).into(),
+                    ))
+                    .role(Role::Group)
+                    .aria_label(SharedString::from(request.title.clone()))
                     .track_focus(&focus)
                     .on_key_down(cx.listener({
                         let (id, options) = (request.request_id.clone(), options.clone());
@@ -529,6 +535,7 @@ impl RequestDock {
             .detail
             .clone()
             .filter(|d| page == 0 && *d != heading && *d != question.text);
+        let spoken_heading = SharedString::from(heading.clone());
         let header = div()
             .flex()
             .items_center()
@@ -582,6 +589,9 @@ impl RequestDock {
                 })),
             );
         let frame = card_frame(theme::color(cx, "border"), cx)
+            .id(ElementId::Name(format!("question:{request_id}").into()))
+            .role(Role::Group)
+            .aria_label(spoken_heading)
             .track_focus(&focus)
             .on_key_down(cx.listener({
                 let id = request_id.clone();

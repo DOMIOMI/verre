@@ -81,7 +81,15 @@ pub fn confirm_closing(
                     .flex()
                     .flex_col()
                     .gap(dp(16.))
-                    .child(div().text_sm().text_color(muted).child(description.clone()))
+                    .child(
+                        div()
+                            .id("confirm-text")
+                            .role(Role::Label)
+                            .aria_value(SharedString::from(description.clone()))
+                            .text_sm()
+                            .text_color(muted)
+                            .child(description.clone()),
+                    )
                     .child(
                         div()
                             .flex()

@@ -238,6 +238,8 @@ impl TimelineView {
         let ring = theme::color(cx, "ring");
         let area = div()
             .id("turn-rail")
+            .role(Role::Group)
+            .aria_label(self.model.read(cx).store.tr("thread.turns"))
             .track_focus(&self.turns.focus)
             .absolute()
             .left(dp(STRIP_LEFT))
