@@ -32,7 +32,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] RENDER-059 done: PageUp/Down, Home, End, arrows, Space/Shift+Space, Ctrl+Home/End and Meta+arrows (`timeline_scroll::step`).
 - [x] RENDER-060 done: keys go to the timeline holding the focus, else (nothing focused) to the last pressed or wheeled one.
 - [x] RENDER-061 done differently: GPUI never scrolls the list to a focused control, so tabbing cannot move or fight the reading position and follow is left alone.
-- [ ] RENDER-063 missing: middle-click autoscroll.
+- [x] RENDER-063 done: middle click starts autoscroll (speed by distance from a marker), ended by any press or Escape; the web gets this from the browser.
 - [x] RENDER-069 done: follow flag, top item and offset kept in memory per thread.
 - [x] RENDER-070 done: up to 3 older pages are read for the remembered item, then the remembered row is used.
 - [x] RENDER-073 done: button above the first row with its loading state.
@@ -68,7 +68,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] RENDER-168 done: web heading sizes.
 - [x] RENDER-174 done: raw HTML shows as text.
 - [x] RENDER-175 done: images are named, never fetched.
-- [ ] RENDER-179 partial: citations read `[n]` with their sources as a tooltip, not superscript.
+- [ ] RENDER-179 partial: citations read `[n]` with their sources as a tooltip; the kit's Markdown view has no superscript.
 - [x] RENDER-181 done: URL tooltip.
 - [x] RENDER-182 done: web link context menu.
 - [x] RENDER-183 done: bare URLs stop before CJK prose.
@@ -80,10 +80,10 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] RENDER-189 done: click to preview, editor or reveal.
 - [x] RENDER-190 done: network paths are copied.
 - [x] RENDER-191 done: file link context menu.
-- [ ] RENDER-193 partial: file links are link-coloured with a tooltip instead of highlighting on hover.
-- [ ] RENDER-196 partial: the wrap toggle applies to every block of its message, not one block.
+- [ ] RENDER-193 partial: file links are link-coloured with a tooltip; the kit offers no hover highlight for one link.
+- [ ] RENDER-196 partial: the wrap toggle applies to every block of its message; the kit styles code blocks per text view.
 - [x] RENDER-197 done: Markdown code, the source preview (a fenced block) and diffs follow the setting.
-- [ ] RENDER-198 partial: highlighting uses syntect grammars, not highlight.js.
+- [ ] RENDER-198 partial: syntect (two-face grammars) in Markdown, which also colours languages outside the list and has no 60k limit; diffs and JSON follow the web's list and limit.
 - [x] RENDER-201 done: rounded bordered table filling the width, shaded header, GFM alignment, top-aligned cells, horizontal scroll when too wide.
 - [ ] RENDER-202 partial: columns keep a readable floor (the kit's, at least 160px or the content) so CJK never collapses; inline code in a long cell can still wrap.
 - [x] RENDER-203 done: Markdown, CSV and rich table menu under each table, check for 1.2s.
@@ -126,8 +126,8 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] RENDER-245 done: running labels shine (2.2s, 30 steps); off when Windows animations are off; macOS and Linux do not read that setting.
 - [x] RENDER-P25 done: diff lines and counts are computed once per diff text.
 - [ ] RENDER-B01 later (selection across messages).
-- [ ] RENDER-B02 partial: selections copy Markdown source; no rich text flavour.
-- [ ] RENDER-B03 missing: no context menu on selected text.
+- [ ] RENDER-B02 partial: a selection copies the text as shown; no HTML flavour.
+- [x] RENDER-B03 done: right click on selected text offers Copy; link and file menus take over on those.
 - [ ] RENDER-B23 partial: accessibility tree is what the kit provides.
 
 ## Input
@@ -258,7 +258,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] SHELL-157 done: a typed path is opened before it is chosen.
 - [x] SHELL-158 done: System... opens the OS dialog (it starts where the OS chooses: GPUI takes no start folder).
 - [x] SHELL-169 done: tooltips.
-- [ ] SHELL-B01 partial: rings on sidebar, popup, chip and request rows; timeline rows are RENDER-130.
+- [x] SHELL-B01 done: timeline rows are tab stops (RENDER-130).
 - [x] SHELL-B02 done: sidebar rows, popup rows and request choices are tab stops; Tab leaves the message box.
 - [ ] SHELL-B03 partial: skipped: the accessibility tree is what the kit provides.
 

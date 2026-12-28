@@ -1,7 +1,7 @@
 //! Following, reading positions, older pages and scroll keys of a timeline
 //! (`apps/web/src/components/chat/timelineScroll.ts` and `Timeline.tsx`).
 
-use std::{cell::Cell, collections::HashMap, rc::Rc};
+use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
 use gpui_kit::component::{
     Sizable as _, WindowExt as _,
@@ -55,6 +55,15 @@ pub struct Scroll {
     pub loading_older: bool,
     last_top: (usize, Pixels),
     pub zoom: f32,
+    pub autoscroll: Option<Autoscroll>,
+}
+
+/// Middle-click scrolling, which the web gets from the browser: the further the pointer is from
+/// where it was pressed, the faster.
+pub struct Autoscroll {
+    pub origin: Point<Pixels>,
+    pub pointer: Point<Pixels>,
+    _tick: Task<()>,
 }
 
 impl Scroll {
@@ -69,6 +78,7 @@ impl Scroll {
             loading_older: false,
             last_top: (0, px(0.)),
             zoom: 1.,
+            autoscroll: None,
         }
     }
 }
@@ -221,6 +231,64 @@ impl TimelineView {
         self.after_scroll(cx);
     }
 
+    pub(super) fn start_autoscroll(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        // Only where there is history above to go to.
+        let top = self.list.logical_scroll_top();
+        let above = self.list.scroll_px_offset_for_scrollbar().y < px(-1.);
+        if !above && top.item_ix == 0 && !self.scroll.has_older {
+            return;
+        }
+        let tick = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                if this
+                    .update(cx, |this, cx| this.autoscroll_step(cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        self.scroll.autoscroll = Some(Autoscroll {
+            origin: at,
+            pointer: at,
+            _tick: tick,
+        });
+        cx.notify();
+    }
+
+    fn autoscroll_step(&mut self, cx: &mut Context<Self>) {
+        let Some(auto) = &self.scroll.autoscroll else {
+            return;
+        };
+        let away = auto.pointer.y - auto.origin.y;
+        let dead = px(8. * self.scroll.zoom);
+        if away.abs() <= dead {
+            return;
+        }
+        let delta = (away - dead * away.signum()) * 0.15;
+        if delta < px(0.) || !self.list.is_following_tail() {
+            let max = self.list.max_offset_for_scrollbar().y;
+            let current = -self.list.scroll_px_offset_for_scrollbar().y;
+            self.list
+                .scroll_by((current.min(max) + delta).max(px(0.)) - current);
+            if delta < px(0.) && self.list.logical_scroll_top().item_ix < PREFETCH_ROWS {
+                self.near_top_reached(cx);
+            }
+            self.after_scroll(cx);
+        }
+    }
+
+    pub(super) fn stop_autoscroll(&mut self, cx: &mut Context<Self>) -> bool {
+        let stopped = self.scroll.autoscroll.take().is_some();
+        if stopped {
+            cx.notify();
+        }
+        stopped
+    }
+
     /// Scroll keys while the focus is inside the timeline.
     pub(super) fn scroll_key_down(
         &mut self,
@@ -232,6 +300,10 @@ impl TimelineView {
             .context_stack()
             .iter()
             .any(|context| context.contains("Input"));
+        if event.keystroke.key == "escape" && self.stop_autoscroll(cx) {
+            cx.stop_propagation();
+            return;
+        }
         // Space on a focused row or button presses it.
         let pressing = event.keystroke.key == "space" && !self.scroll.focus.is_focused(window);
         if typing || pressing || window.has_active_dialog(cx) {

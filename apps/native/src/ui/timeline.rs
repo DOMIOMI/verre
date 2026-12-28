@@ -11,6 +11,7 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{
     Sizable as _,
     button::{Button, ButtonVariants as _},
+    menu::PopupMenuItem,
     scroll::Scrollbar,
     spinner::Spinner,
 };
@@ -40,7 +41,7 @@ use super::{
     turn_footer, widgets,
 };
 use crate::{
-    model::{Model, now_ms},
+    model::{MenuBuilder, Model, ModelEvent, now_ms},
     theme,
 };
 
@@ -293,6 +294,28 @@ impl TimelineView {
             ),
             last_user_message,
         };
+    }
+
+    /// Right-clicking a selection offers to copy it; links and file references, which open
+    /// their own menu on release, replace it.
+    fn selection_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.selection_text(window, cx);
+        if text.trim().is_empty() {
+            return;
+        }
+        let label = self.model.read(cx).store.tr("common.copy");
+        let build: MenuBuilder = Rc::new(move |menu, _, _| {
+            let text = text.clone();
+            menu.item(
+                PopupMenuItem::new(label)
+                    .icon(widgets::lucide("copy"))
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+                    }),
+            )
+        });
+        self.model
+            .update(cx, |_, cx| cx.emit(ModelEvent::Menu(at, build)));
     }
 
     /// The rewind and edit buttons of a user message.
@@ -1831,7 +1854,28 @@ impl Render for TimelineView {
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                 let view = cx.weak_entity();
                 cx.set_global(Touched(Some(view)));
+                // Any press ends autoscroll; a middle press elsewhere starts it again.
+                this.stop_autoscroll(cx);
                 this.press_outside_bar(event.position, cx)
+            }))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    if !window.default_prevented() {
+                        this.start_autoscroll(event.position, cx);
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.selection_menu(event.position, window, cx)
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
+                if let Some(auto) = &mut this.scroll.autoscroll {
+                    auto.pointer = event.position;
+                }
             }))
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                 this.press_outside_bar(event.position, cx)
@@ -1856,6 +1900,17 @@ impl Render for TimelineView {
             .children(empty)
             .children(rail)
             .children(quote_bar)
+            .children(self.scroll.autoscroll.as_ref().map(|auto| {
+                let at = auto.origin - self.list.viewport_bounds().origin;
+                div()
+                    .absolute()
+                    .left(at.x - px(5.))
+                    .top(at.y - px(5.))
+                    .size(px(10.))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(theme::color(cx, "mutedForeground"))
+            }))
             .children(self.matches.bar.as_ref().map(|(bar, _)| {
                 div()
                     .absolute()
