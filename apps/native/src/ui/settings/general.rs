@@ -61,7 +61,7 @@ impl SettingsView {
         let t = |key: &str| SharedString::from(store.tr(key));
         let language = store.ui.language.clone();
         let settings = store.settings.clone();
-        let remote = store.app.as_ref().is_some_and(|app| app.remote_client);
+        let remote = store.remote_device();
         let manage = can_manage(store);
         let (general, language_label, host_only) = (
             t("settings.general"),

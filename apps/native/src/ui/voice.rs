@@ -772,7 +772,7 @@ impl VoiceControl {
                         .find(|m| m.id == voice.active_model_id)
                         .map_or_else(|| voice.model_name.clone(), |m| model_label(store, m))
                 });
-                let remote = store.app.as_ref().is_some_and(|app| app.remote_client);
+                let remote = store.remote_device();
                 let size = voice.as_ref().map_or(0, |v| v.download_bytes);
                 let installable = !remote && voice.as_ref().is_none_or(|v| v.supported);
                 let active = voice.map(|v| v.active_model_id);
@@ -878,7 +878,7 @@ impl Render for VoiceControl {
                     self.setup_open = false;
                     self.microphone_button(cx)
                 } else {
-                    let remote = store.app.as_ref().is_some_and(|app| app.remote_client);
+                    let remote = store.remote_device();
                     let supported = store.voice.as_ref().is_none_or(|voice| voice.supported);
                     // Voice is set up on the computer running Verre.
                     if !installing(store) && (remote || !supported) {

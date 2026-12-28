@@ -223,7 +223,6 @@ impl HostProblem {
     pub fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let placeholder = model.read(cx).store.tr("settings.hostCode");
         let code = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
-        code.read(cx).focus_handle(cx).focus(window, cx);
         let subscriptions = vec![
             cx.observe(&model, |_, _, cx| cx.notify()),
             cx.subscribe_in(&code, window, |this, _, event, window, cx| {
@@ -239,6 +238,11 @@ impl HostProblem {
             busy: false,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// What takes the keyboard while this screen covers the page.
+    pub fn code_focus(&self, cx: &App) -> FocusHandle {
+        self.code.read(cx).focus_handle(cx)
     }
 
     fn pair(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -342,8 +346,7 @@ impl Render for HostProblem {
             )
         };
         div()
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .flex()
             .items_center()
             .justify_center()

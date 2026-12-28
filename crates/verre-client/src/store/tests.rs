@@ -967,3 +967,14 @@ fn an_unanswering_shown_host_is_asked_about_at_most_every_five_seconds() {
     harness.open_conn(Conn::Host);
     assert!(harness.store.host_check().is_none());
 }
+
+#[test]
+fn a_clicked_notification_of_another_host_switches_to_its_thread() {
+    let mut harness = Harness::new();
+    harness.effects.clear();
+    harness.event(json!({"event": "app.navigate", "data": {"threadId": "t", "hostId": HOST}}));
+    assert!(harness.effects.contains(&Effect::SwitchHost {
+        host: Some(HOST.into()),
+        thread: Some("t".into()),
+    }));
+}

@@ -69,7 +69,7 @@ impl SettingsView {
     fn test_alert(&mut self, cx: &mut Context<Self>) {
         let store = &self.model.read(cx).store;
         let notif = store.notification_settings();
-        let remote = store.app.as_ref().is_some_and(|app| app.remote_client);
+        let remote = store.remote_device();
         if notif.mode == NotificationMode::Off {
             self.act(cx, |store| {
                 let text = store.tr("settings.notificationsTestOff");

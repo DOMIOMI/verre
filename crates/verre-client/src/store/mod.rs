@@ -442,6 +442,12 @@ impl Store {
         store
     }
 
+    /// Whether the window itself is a paired device. A shown host reports this computer as one
+    /// too, which says nothing about what this computer may set.
+    pub fn remote_device(&self) -> bool {
+        self.device.as_ref().is_some_and(|app| app.remote_client)
+    }
+
     pub fn now(&self) -> i64 {
         self.now
     }

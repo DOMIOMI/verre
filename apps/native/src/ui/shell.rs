@@ -303,7 +303,8 @@ impl Shell {
         let route = store.route.clone();
         let collapsed = store.ui.sidebar_collapsed;
         let prompt = store.detach_prompt.clone();
-        if self.route.as_ref() != Some(&route) {
+        let moved = self.route.as_ref() != Some(&route);
+        if moved {
             // Going anywhere closes the narrow sidebar.
             if self.route.is_some() {
                 self.show_overlay(false, cx);
@@ -312,7 +313,7 @@ impl Shell {
             self.show(route, window, cx);
         }
         self.measure(window, cx);
-        self.sync_host(window, cx);
+        self.sync_host(moved, window, cx);
         let overlay = self.model.read(cx).sidebar_overlay;
         if overlay != self.overlay_open {
             self.overlay_open = overlay;
@@ -335,7 +336,7 @@ impl Shell {
     }
 
     /// The window's title and the screen for a refused host follow the shown host.
-    fn sync_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_host(&mut self, moved: bool, window: &mut Window, cx: &mut Context<Self>) {
         let store = &self.model.read(cx).store;
         let refused = hosts::refused(store).is_some();
         let title = instance::title(&match store.shown_host_name() {
@@ -346,9 +347,18 @@ impl Shell {
             window.set_window_title(&title);
             self.title = title;
         }
+        let appeared = refused && self.problem.is_none();
         if refused != self.problem.is_some() {
             let model = self.model.clone();
             self.problem = refused.then(|| cx.new(|cx| HostProblem::new(model, window, cx)));
+        }
+        // The page it covers may just have taken the keyboard.
+        if let Some(problem) = &self.problem
+            && (appeared || moved)
+            && !matches!(self.main, Main::Settings(_))
+        {
+            let code = problem.read(cx).code_focus(cx);
+            code.focus(window, cx);
         }
     }
 

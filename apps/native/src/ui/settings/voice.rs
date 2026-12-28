@@ -677,7 +677,7 @@ impl SettingsView {
             self.voice.pending = None;
         }
         let status = store.voice.clone();
-        let remote = store.app.as_ref().is_some_and(|app| app.remote_client);
+        let remote = store.remote_device();
         let saved = self.saved_voice(cx);
         let editable = !remote && saved.is_some();
         let (mode, provider) = cleanup_choice(status.as_ref(), saved.as_ref());
