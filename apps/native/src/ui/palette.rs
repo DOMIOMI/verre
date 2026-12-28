@@ -404,8 +404,18 @@ impl PaletteView {
                     Rc::new(move |_, cx| app::toggle_sidebar(&entity, cx)),
                 )
             }
-            // The native app cannot show another machine yet, so it offers no switch.
-            Action::SwitchHost(_) => return None,
+            Action::SwitchHost(host) => {
+                let (icon, name) = match host {
+                    Some(id) => ("server", store.host_name(id)?.to_owned()),
+                    None => ("monitor", tr("host.thisComputer")),
+                };
+                let host = host.clone();
+                (
+                    icon,
+                    store.trv("host.switchTo", &[("host", &name)]),
+                    with_store(Box::new(move |store| store.switch_host(host.clone(), None))),
+                )
+            }
             Action::NavBack => (
                 "arrow-left",
                 tr("keys.navBack"),

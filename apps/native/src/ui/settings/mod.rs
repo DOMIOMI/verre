@@ -294,6 +294,34 @@ impl SettingsView {
     }
 }
 
+impl SettingsView {
+    /// While another host is shown, says whose settings a section holds. The sections left out
+    /// hold both kinds and mark the rows that belong to the host.
+    fn host_banner(&self, cx: &App) -> Option<Div> {
+        use SettingsSection::{
+            Agents, Appearance, Keyboard, Notifications, Remote, Storage, Voice,
+        };
+        let store = &self.model.read(cx).store;
+        let host = store.shown_host_name()?;
+        let key = match self.section {
+            Agents | Storage => "host.settingsHost",
+            Appearance | Notifications | Keyboard | Voice | Remote => "host.settingsDevice",
+            _ => return None,
+        };
+        Some(
+            div()
+                .mb(dp(16.))
+                .px(dp(12.))
+                .py(dp(8.))
+                .rounded(dp(8.))
+                .bg(theme::color(cx, "info").opacity(0.08))
+                .text_xs()
+                .text_color(theme::color(cx, "infoForeground"))
+                .child(store.trv(key, &[("host", host)])),
+        )
+    }
+}
+
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = self.page(window, cx);
@@ -311,6 +339,7 @@ impl Render for SettingsView {
         )
         .children(chrome::expand_button(&self.model, cx))
         .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title));
+        let banner = self.host_banner(cx);
         let content = div()
             .id("settings-scroll")
             .flex_1()
@@ -325,6 +354,7 @@ impl Render for SettingsView {
                     .mx_auto()
                     .px(dp(20.))
                     .pb(dp(64.))
+                    .children(banner)
                     .child(page),
             );
         let editor = self.editor_panel(cx);

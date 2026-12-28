@@ -23,6 +23,7 @@ use verre_client::{
 use super::{
     actions as app, chrome, dialogs,
     drawer::Drawer,
+    hosts::{self, HostProblem},
     keys,
     lightbox::{Lightbox, Picture},
     new_thread::NewThreadView,
@@ -37,7 +38,7 @@ use super::{
     widgets::{self, dp},
 };
 use crate::{
-    desktop,
+    desktop, instance,
     model::{Model, ModelEvent},
     placement, theme,
 };
@@ -90,6 +91,9 @@ pub struct Shell {
     /// Grows on each collapse or expand, so each one animates once.
     collapses: u64,
     release_prompt: Option<(String, String)>,
+    /// Shown in place of the page while the shown host refuses this computer.
+    problem: Option<Entity<HostProblem>>,
+    title: String,
     palette: Option<(Entity<PaletteView>, Subscription)>,
     save_placement: Option<Task<()>>,
     popup: Option<Popup>,
@@ -170,6 +174,7 @@ impl Shell {
                     ModelEvent::FocusComposer(_) => this.focus_composer(window, cx),
                     ModelEvent::ThemeChanged => this.apply_theme(window, cx),
                     ModelEvent::FocusSide(_) | ModelEvent::Drop(_) => {}
+                    ModelEvent::HostSwitched => this.start_over(window, cx),
                     ModelEvent::Lightbox(picture) => {
                         this.open_lightbox(picture.clone(), window, cx)
                     }
@@ -183,6 +188,7 @@ impl Shell {
             ),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
+                    this.model.read(cx).backend.wake();
                     this.act(cx, |store| store.seen());
                 } else {
                     if let Some(voice) = this.voice(cx) {
@@ -250,6 +256,8 @@ impl Shell {
             collapsed,
             collapses: 0,
             release_prompt: None,
+            problem: None,
+            title: instance::title("Verre"),
             palette: None,
             save_placement: None,
             popup: None,
@@ -260,6 +268,26 @@ impl Shell {
         };
         this.sync(window, cx);
         this
+    }
+
+    /// Rebuilds every view after a switch of host, which keeps their state apart.
+    fn start_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.close_all_dialogs(cx);
+        let model = self.model.clone();
+        self.sidebar = cx.new(|cx| SidebarView::new(model.clone(), cx));
+        self.drawer = cx.new(|cx| Drawer::new(model.clone(), window, cx));
+        self.main = Main::Empty;
+        self.route = None;
+        self.resize = None;
+        self.release_prompt = None;
+        self.problem = None;
+        self.palette = None;
+        self.popup = None;
+        self.lightbox = None;
+        self.overlay_open = false;
+        window.focus(&self.focus, cx);
+        // The model is being updated; its new state is read once it is done.
+        cx.defer_in(window, |this, window, cx| this.sync(window, cx));
     }
 
     fn act<T>(
@@ -284,6 +312,7 @@ impl Shell {
             self.show(route, window, cx);
         }
         self.measure(window, cx);
+        self.sync_host(window, cx);
         let overlay = self.model.read(cx).sidebar_overlay;
         if overlay != self.overlay_open {
             self.overlay_open = overlay;
@@ -303,6 +332,24 @@ impl Shell {
             }
         }
         cx.notify();
+    }
+
+    /// The window's title and the screen for a refused host follow the shown host.
+    fn sync_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let store = &self.model.read(cx).store;
+        let refused = hosts::refused(store).is_some();
+        let title = instance::title(&match store.shown_host_name() {
+            Some(host) => format!("{host} · Verre"),
+            None => "Verre".into(),
+        });
+        if title != self.title {
+            window.set_window_title(&title);
+            self.title = title;
+        }
+        if refused != self.problem.is_some() {
+            let model = self.model.clone();
+            self.problem = refused.then(|| cx.new(|cx| HostProblem::new(model, window, cx)));
+        }
     }
 
     /// Whether the window has room for the columns side by side.
@@ -1201,14 +1248,33 @@ impl Shell {
 
     fn connection_banner(&self, cx: &App) -> Option<AnyElement> {
         let store = &self.model.read(cx).store;
-        if store.connection == Status::Open {
+        if store.connection == Status::Open || hosts::refused(store).is_some() {
             return None;
         }
-        let status = if store.threads_loaded {
-            store.tr("conn.lost")
-        } else {
-            store.tr("conn.connecting")
+        let status = match store.shown_host_name() {
+            Some(host) => {
+                let key = if store.host_check().is_some() || store.threads_loaded {
+                    "host.unreachable"
+                } else {
+                    "host.connecting"
+                };
+                store.trv(key, &[("host", host)])
+            }
+            None if store.threads_loaded => store.tr("conn.lost").to_owned(),
+            None => store.tr("conn.connecting").to_owned(),
         };
+        let back = store.host.is_some().then(|| {
+            let model = self.model.clone();
+            Button::new("banner-back")
+                .ghost()
+                .xsmall()
+                .label(store.tr("host.back"))
+                .on_click(move |_, _, cx| {
+                    model.update(cx, |model, cx| {
+                        model.act(cx, |store| store.switch_host(None, None))
+                    });
+                })
+        });
         Some(
             div()
                 .absolute()
@@ -1236,7 +1302,8 @@ impl Shell {
                             14.,
                             theme::color(cx, "warningForeground"),
                         ))
-                        .child(status),
+                        .child(status)
+                        .children(back),
                 )
                 .into_any_element(),
         )
@@ -1261,6 +1328,12 @@ impl Render for Shell {
             Main::Thread(view) => view.clone().into_any_element(),
             Main::New(view) => view.clone().into_any_element(),
             Main::Settings(view) => view.clone().into_any_element(),
+        };
+        let main = match &self.problem {
+            Some(problem) if !matches!(self.main, Main::Settings(_)) => {
+                problem.clone().into_any_element()
+            }
+            _ => main,
         };
         let toasts = self.toasts(cx);
         let banner = self.connection_banner(cx);

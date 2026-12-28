@@ -6,7 +6,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::keyboard::Command;
 
-use super::{actions as app_actions, keys, widgets};
+use super::{actions as app_actions, hosts, keys, widgets};
 use crate::{model::Model, theme};
 
 pub const TOPBAR: f32 = 48.;
@@ -66,7 +66,7 @@ pub fn drag_region(element: Div) -> Div {
     )
 }
 
-/// Brings a collapsed sidebar back; part of every main header.
+/// Brings a collapsed sidebar back and names another host; part of every main header.
 pub fn expand_button(model: &Entity<Model>, cx: &App) -> Option<Div> {
     let state = model.read(cx);
     let (store, narrow) = (&state.store, state.narrow);
@@ -79,12 +79,20 @@ pub fn expand_button(model: &Entity<Model>, cx: &App) -> Option<Div> {
         ("sidebar.expand", "panel-left-open")
     };
     let label = keys::hint(state, store.tr(key), Command::Sidebar);
+    let tag = hosts::tag(store, cx);
     let model = model.clone();
     Some(
-        div().occlude().flex_none().child(
-            widgets::icon_button("expand-sidebar", icon, label)
-                .on_click(move |_, _, cx| app_actions::toggle_sidebar(&model, cx)),
-        ),
+        div()
+            .occlude()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(widgets::dp(8.))
+            .child(
+                widgets::icon_button("expand-sidebar", icon, label)
+                    .on_click(move |_, _, cx| app_actions::toggle_sidebar(&model, cx)),
+            )
+            .children(tag),
     )
 }
 

@@ -1526,6 +1526,13 @@ fn attach_paths(
 ) {
     let mut images = Vec::new();
     let mut mentions = Vec::new();
+    let store = &model.read(cx).store;
+    // Another machine cannot read a path of this one, so only images reach it.
+    let host = store.host.as_ref().map(|_| {
+        store
+            .shown_host_name()
+            .map_or_else(String::new, str::to_owned)
+    });
     for path in paths {
         match mime_of(&path).filter(|_| target.takes_images) {
             Some(mime) => {
@@ -1537,6 +1544,22 @@ fn attach_paths(
     }
     attach_images(model, target, images, cx);
     if mentions.is_empty() {
+        return;
+    }
+    if let Some(host) = host {
+        let other = mentions
+            .iter()
+            .any(|path| mime_of(std::path::Path::new(path)).is_none());
+        model.update(cx, |model, cx| {
+            model.act(cx, |store| {
+                if other {
+                    let text = store.trv("composer.filesOtherHost", &[("host", &host)]);
+                    store.toast_info(text);
+                } else {
+                    store.toast_error(store.tr("composer.imageUpload"));
+                }
+            })
+        });
         return;
     }
     model.update(cx, |model, cx| {

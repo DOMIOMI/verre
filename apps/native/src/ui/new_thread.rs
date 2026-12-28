@@ -18,6 +18,7 @@ use verre_proto::AuthState;
 
 use super::widgets::dp;
 use super::{
+    hosts,
     chrome,
     composer::{Composer, ComposerEvent, Spec},
     dialogs,
@@ -606,6 +607,7 @@ impl Render for NewThreadView {
             .gap(dp(8.))
             .flex_wrap()
             .child(agent_picker)
+            .children(hosts::tag(&self.model.read(cx).store, cx))
             .child(project_picker)
             .children(worktree_picker)
             .when(loading || agents_loading, |d| {

@@ -10,6 +10,7 @@ mod export;
 mod find;
 mod folders;
 mod history;
+mod hosts;
 mod keys;
 mod lightbox;
 mod markdown;

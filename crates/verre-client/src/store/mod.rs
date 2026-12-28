@@ -317,6 +317,8 @@ pub struct Init {
     /// `desktop-recovery.json`, as the core read it.
     pub recovery: Option<Value>,
     pub visible: bool,
+    /// This computer's preferences as the window last had them, shown until the core's arrive.
+    pub prefs: Prefs,
     /// The system's UI languages, most preferred first.
     pub system_locales: Vec<String>,
     pub now: i64,
@@ -433,6 +435,8 @@ impl Store {
             now: init.now,
             ..Store::default()
         };
+        store.ui = prefs::Ui::parse(&init.prefs);
+        store.prefs = init.prefs;
         store.restore_recovery(init.recovery);
         store.history = vec![store.route.clone()];
         store

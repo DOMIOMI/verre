@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use tokio::sync::oneshot;
 use verre_client::{
     RequestError,
-    store::{Effect, Init, Store},
+    store::{Effect, Init, Route, Store},
     theme::Mode,
 };
 
@@ -33,6 +33,8 @@ pub enum ModelEvent {
     FocusSide(String),
     /// Show a picture over the whole window.
     Lightbox(crate::ui::Picture),
+    /// The window started over on another host; views built for the last one are stale.
+    HostSwitched,
     /// Files dropped on the window.
     Drop(Vec<std::path::PathBuf>),
     /// Preferences that shape the look changed.
@@ -51,7 +53,12 @@ pub struct Model {
     pub sidebar_overlay: bool,
     /// A theme draft being edited, shown on the whole app without being saved.
     pub theme_preview: Option<(Mode, verre_client::theme::Tokens)>,
+    /// A switch of host is waiting for preferences to be stored.
+    switching: bool,
 }
+
+/// How long a switch of host waits for preferences to reach their cores.
+const SWITCH_WAIT: Duration = Duration::from_millis(1500);
 
 impl EventEmitter<ModelEvent> for Model {}
 
@@ -77,6 +84,7 @@ impl Model {
             host: None,
             recovery: backend.recovery_snapshot(),
             visible,
+            prefs: Default::default(),
             system_locales: system_locales(),
             now: now_ms(),
         });
@@ -92,8 +100,11 @@ impl Model {
                         }
                     }
                     let applied = this.update(cx, |model, cx| {
+                        let current = model.backend.generation();
                         model.act(cx, |store| {
-                            for incoming in batch {
+                            // What a dropped connection still had belongs to another window state.
+                            for (_, incoming) in batch.into_iter().filter(|(of, _)| *of == current)
+                            {
                                 match incoming {
                                     Incoming::Frame(conn, frame) => store.handle(conn, frame),
                                     Incoming::Uploaded(id, result) => store.uploaded(id, result),
@@ -120,6 +131,7 @@ impl Model {
             narrow: false,
             sidebar_overlay: false,
             theme_preview: None,
+            switching: false,
         };
         model.pump(cx);
         model
@@ -168,8 +180,9 @@ impl Model {
                 Effect::FocusComposer(key) => cx.emit(ModelEvent::FocusComposer(key)),
                 Effect::Chime(kind, sound) => drop(desktop::chime::play(kind, sound)),
                 Effect::Badge(badge) => desktop::set_badge(badge, cx),
-                Effect::SwitchHost { .. } => {}
-            }
+                Effect::SwitchHost { host, thread } => self.switch_host(host, thread, cx),
+                Effect::ConnectHost(host) => self.backend.watch(host),
+                Effect::DisconnectHost(host) => self.backend.unwatch(host),            }
         }
         for request in requests {
             self.backend.send(request);
@@ -190,6 +203,49 @@ impl Model {
             cx.emit(ModelEvent::ThemeChanged);
         }
         self.arm_timer(cx);
+    }
+
+    /// Starts over on `host`, as the web reloads its page, so nothing of one host reaches another.
+    fn switch_host(&mut self, host: Option<String>, thread: Option<String>, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.switching, true) {
+            return;
+        }
+        let deadline = std::time::Instant::now() + SWITCH_WAIT;
+        cx.spawn(async move |this, cx| {
+            loop {
+                let settled = this.read_with(cx, |this, _| this.store.prefs_settled());
+                if settled.unwrap_or(true) || std::time::Instant::now() >= deadline {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(30))
+                    .await;
+            }
+            let _ = this.update(cx, |this, cx| this.restart(host, thread, cx));
+        })
+        .detach();
+    }
+
+    fn restart(&mut self, host: Option<String>, thread: Option<String>, cx: &mut Context<Self>) {
+        self.switching = false;
+        self.backend.restart(host.clone());
+        self.store = Store::new(Init {
+            host,
+            recovery: self.backend.recovery_snapshot(),
+            visible: self.store.visible,
+            prefs: verre_client::prefs::split(&self.store.prefs).0,
+            system_locales: system_locales(),
+            now: now_ms(),
+        });
+        if let Some(thread) = thread {
+            self.store.navigate(Route::Thread(thread), false);
+        }
+        self.timer = None;
+        self.sidebar_overlay = false;
+        self.theme_preview = None;
+        cx.emit(ModelEvent::HostSwitched);
+        self.pump(cx);
+        cx.notify();
     }
 
     fn arm_timer(&mut self, cx: &mut Context<Self>) {

@@ -22,7 +22,7 @@ use verre_client::{
 use verre_proto::ThreadSummary;
 
 use super::widgets::dp;
-use super::{actions as app_actions, dialogs, keys, usage, widgets};
+use super::{actions as app_actions, dialogs, hosts, keys, usage, widgets};
 use crate::{
     model::{Model, now_ms},
     theme,
@@ -1234,6 +1234,8 @@ impl Render for SidebarView {
         let composing = matches!(store.route, Route::New { .. });
         let narrow = model.narrow;
         let usage_button = usage::overview_button(&self.model, cx);
+        let switcher = hosts::switcher(&self.model, cx)
+            .map(|switcher| div().occlude().min_w_0().flex().child(switcher));
         let _ = window;
 
         let header = div()
@@ -1248,7 +1250,17 @@ impl Render for SidebarView {
             // macOS has its traffic lights there, so the mark and name are left out.
             .map(|d| {
                 if cfg!(target_os = "macos") {
-                    return d.child(div().flex_1());
+                    return d.child(div().flex_1().min_w_0().flex().children(switcher));
+                }
+                if let Some(switcher) = switcher {
+                    return d
+                        .child(
+                            svg()
+                                .path("verre.svg")
+                                .size(rems(18. / 16.))
+                                .text_color(foreground),
+                        )
+                        .child(div().flex_1().min_w_0().flex().child(switcher));
                 }
                 d.child(
                     svg()

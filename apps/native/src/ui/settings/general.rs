@@ -13,7 +13,10 @@ use super::{
     SettingsView, can_manage,
     parts::{group, note, row, section_title, segmented, select, subtitle, switch},
 };
-use crate::{autostart, theme, ui::widgets::dp};
+use crate::{
+    autostart, theme,
+    ui::{hosts, widgets::dp},
+};
 
 const EDITORS: [&str; 5] = ["auto", "cursor", "code", "zed", "system"];
 
@@ -71,6 +74,7 @@ impl SettingsView {
         );
         let (idle_label, idle_hint) = (t("settings.idleRelease"), t("settings.idleReleaseHint"));
         let system = t("settings.languageSystem");
+        let idle_row = hosts::row_label(idle_label, store, cx);
         let editors: Vec<(String, SharedString)> = EDITORS
             .iter()
             .map(|id| (id.to_string(), t(&format!("settings.editor.{id}"))))
@@ -143,7 +147,7 @@ impl SettingsView {
             group(
                 vec![
                     row(editor_label, Some(editor_hint), Some(editor_select), cx),
-                    row(idle_label, Some(idle_hint), Some(idle), cx),
+                    row(idle_row, Some(idle_hint), Some(idle), cx),
                 ],
                 cx,
             )
@@ -237,6 +241,7 @@ impl SettingsView {
             )
         };
         let no_agent = capable.is_empty();
+        let title_row = hosts::row_label(title_label.clone(), store, cx);
         let day_options: Vec<(&'static str, SharedString)> = [("7", 7), ("14", 14), ("30", 30)]
             .into_iter()
             .map(|(value, n)| {
@@ -415,7 +420,7 @@ impl SettingsView {
             ))
             .child(subtitle(titles_title, false, cx))
             .child(group(
-                vec![row(title_label, Some(title_hint), Some(title_control), cx)],
+                vec![row(title_row, Some(title_hint), Some(title_control), cx)],
                 cx,
             ))
             .child(subtitle(permissions_title, false, cx))

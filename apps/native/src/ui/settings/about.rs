@@ -1,14 +1,13 @@
-//! About: the version and machine, and this computer's updates. Another host's rows wait for
-//! the native app to show other hosts.
+//! About: the version and machine, and the updates of this computer and of a shown host.
 
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
 };
 use gpui_kit::*;
-use serde_json::json;
 use verre_client::{
     markdown::Files,
+    store::Machine,
     updates::{self, Status},
 };
 
@@ -19,7 +18,7 @@ use super::{
 use crate::{
     theme,
     ui::{
-        dialogs, markdown,
+        dialogs, hosts, markdown,
         markdown::{Links, MarkdownCache, Source},
         rows, widgets,
         widgets::dp,
@@ -30,8 +29,8 @@ use crate::{
 pub(super) struct State {
     /// The active-work question is on screen.
     asking: bool,
-    /// The automatic update switch is being saved.
-    saving: bool,
+    /// The machine whose automatic update switch is being saved.
+    saving: Option<Machine>,
     notes: MarkdownCache,
 }
 
@@ -47,19 +46,19 @@ fn value(text: String, cx: &App) -> Option<AnyElement> {
 }
 
 impl SettingsView {
-    fn set_automatic(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.about.saving = true;
+    fn set_automatic(&mut self, machine: Machine, on: bool, cx: &mut Context<Self>) {
+        self.about.saving = Some(machine);
         cx.notify();
         let (sender, saved) = tokio::sync::oneshot::channel();
         self.act(cx, |store| {
-            store.update_settings(json!({ "autoUpdate": on }), move |_, _| {
+            store.set_auto_update(machine, on, move |_| {
                 let _ = sender.send(());
             })
         });
         cx.spawn(async move |this, cx| {
             let _ = saved.await;
             let _ = this.update(cx, |this, cx| {
-                this.about.saving = false;
+                this.about.saving = None;
                 cx.notify();
             });
         })
@@ -69,9 +68,12 @@ impl SettingsView {
     /// Asks before an update stops running work.
     fn ask_to_stop_work(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let store = &self.model.read(cx).store;
-        if !store.updates.confirm || self.about.asking {
+        let confirming = [Machine::Device, Machine::Host]
+            .into_iter()
+            .find(|machine| store.updates_of(*machine).confirm);
+        let Some(machine) = confirming.filter(|_| !self.about.asking) else {
             return;
-        }
+        };
         self.about.asking = true;
         let title = store.tr("update.activeWorkTitle").to_owned();
         let body = store.tr("update.activeWorkBody").to_owned();
@@ -93,12 +95,12 @@ impl SettingsView {
                 cx,
                 move |_, cx| {
                     model.update(cx, |model, cx| {
-                        model.act(cx, |store| store.install_update(true))
+                        model.act(cx, |store| store.install_update(machine, true))
                     });
                 },
                 move |cx| {
                     closing.update(cx, |model, cx| {
-                        model.act(cx, |store| store.dismiss_update_confirm())
+                        model.act(cx, |store| store.dismiss_update_confirm(machine))
                     });
                     let _ = view.update(cx, |this, _| this.about.asking = false);
                 },
@@ -106,11 +108,15 @@ impl SettingsView {
         });
     }
 
-    fn update_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn update_rows(&mut self, machine: Machine, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let store = &self.model.read(cx).store;
         let t = |key: &str| SharedString::from(store.tr(key));
-        let info = store.device.as_ref();
-        let state = &store.updates;
+        let info = store.machine_info(machine);
+        let state = store.updates_of(machine);
+        let (suffix, notes_key) = match machine {
+            Machine::Device => (0usize, "release-notes"),
+            Machine::Host => (1usize, "host-release-notes"),
+        };
         let manages = updates::manages(info);
         let installable = state.installable(info);
         let version = state.new_version().map(str::to_owned);
@@ -158,7 +164,7 @@ impl SettingsView {
             .filter(|check| check.notes.is_some() || check.release_url.is_some());
         let automatic = info
             .is_some_and(|info| info.self_update)
-            .then(|| store.device_settings.as_ref().map(|s| s.auto_update));
+            .then(|| store.auto_update(machine));
         let [
             title,
             check,
@@ -183,16 +189,18 @@ impl SettingsView {
             SharedString::from(store.trv("update.whatsNew", &[("version", &format!("v{version}"))]))
         });
 
-        let check_button = Button::new("update-check")
+        let check_button = Button::new(("update-check", suffix))
             .outline()
             .small()
             .icon(widgets::lucide("refresh-cw"))
             .label(if checking { checking_label } else { check })
             .loading(checking)
             .disabled(checking || installing)
-            .on_click(cx.listener(|this, _, _, cx| this.act(cx, |store| store.check_update())));
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.act(cx, |store| store.check_update(machine))
+            }));
         let install_button = installable.then(|| {
-            Button::new("update-install")
+            Button::new(("update-install", suffix))
                 .primary()
                 .small()
                 .icon(widgets::lucide("download"))
@@ -200,7 +208,9 @@ impl SettingsView {
                 .loading(installing)
                 .disabled(installing)
                 .on_click(
-                    cx.listener(|this, _, _, cx| this.act(cx, |store| store.install_update(false))),
+                    cx.listener(move |this, _, _, cx| {
+                        this.act(cx, |store| store.install_update(machine, false))
+                    }),
                 )
         });
         let control = div()
@@ -239,7 +249,7 @@ impl SettingsView {
             let foreground = theme::color(cx, "foreground");
             let link = release.release_url.map(|url| {
                 div()
-                    .id("view-release")
+                    .id(("view-release", suffix))
                     .flex_none()
                     .flex()
                     .items_center()
@@ -258,13 +268,13 @@ impl SettingsView {
                     agent: false,
                     files: Files::Off,
                 };
-                let parsed = self.about.notes.parsed("release-notes", &notes, source, cx);
+                let parsed = self.about.notes.parsed(notes_key, &notes, source, cx);
                 let links = Links {
                     model: self.model.clone(),
                     cwd: None,
                 };
                 div()
-                    .id("release-notes")
+                    .id(("release-notes", suffix))
                     .mt(dp(8.))
                     .max_h(dp(288.))
                     .overflow_y_scroll()
@@ -295,12 +305,16 @@ impl SettingsView {
             );
         }
         if let Some(automatic) = automatic.filter(|_| manages) {
+            let id = match machine {
+                Machine::Device => "auto-update",
+                Machine::Host => "host-auto-update",
+            };
             let control = switch(
-                "auto-update",
+                id,
                 automatic_label.clone(),
                 automatic.unwrap_or(false),
-                automatic.is_none() || self.about.saving,
-                |this, on, cx| this.set_automatic(on, cx),
+                automatic.is_none() || self.about.saving == Some(machine),
+                move |this, on, cx| this.set_automatic(machine, on, cx),
                 cx,
             );
             entries.push(row(
@@ -334,16 +348,30 @@ impl SettingsView {
             .unwrap_or_default();
         let version = value(version, cx);
         let mut entries = vec![row(version_label, None, version, cx)];
-        entries.extend(self.update_rows(cx));
+        entries.extend(self.update_rows(Machine::Device, cx));
         let machine = value(machine, cx);
         entries.push(row(machine_label, None, machine, cx));
         let protocol = value(protocol, cx);
         entries.push(row(protocol_label, None, protocol, cx));
+        let store = &self.model.read(cx).store;
+        let shown = store.app.as_ref().filter(|_| store.shown_host_name().is_some());
+        let host = shown.map(|app| {
+            let about = format!("{} · {} · {}", app.version, app.hostname, app.platform);
+            let label = store.tr("settings.version");
+            (hosts::row_label(label, store, cx), about)
+        });
+        let host = host.map(|(label, about)| {
+            let about = value(about, cx);
+            let mut entries = vec![row(label, None, about, cx)];
+            entries.extend(self.update_rows(Machine::Host, cx));
+            group(entries, cx).mt(dp(16.))
+        });
         div()
             .flex()
             .flex_col()
             .child(section_title(title, None))
             .child(group(entries, cx))
+            .children(host)
             .into_any_element()
     }
 }
