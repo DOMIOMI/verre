@@ -6,6 +6,7 @@
 mod assets;
 mod autostart;
 mod backend;
+mod desktop;
 mod instance;
 mod model;
 mod placement;

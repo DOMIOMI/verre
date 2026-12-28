@@ -11,7 +11,10 @@ use verre_client::{
     theme::Mode,
 };
 
-use crate::backend::{Backend, Incoming};
+use crate::{
+    backend::{Backend, Incoming},
+    desktop,
+};
 
 pub enum ModelEvent {
     FocusComposer(String),
@@ -134,7 +137,8 @@ impl Model {
                     reference,
                 } => self.backend.read_attachment(attachment, reference),
                 Effect::FocusComposer(key) => cx.emit(ModelEvent::FocusComposer(key)),
-                Effect::Chime(..) | Effect::Badge(_) | Effect::SwitchHost { .. } => {}
+                Effect::Chime(kind, sound) => drop(desktop::chime::play(kind, sound)),
+                Effect::Badge(_) | Effect::SwitchHost { .. } => {}
             }
         }
         for request in requests {
