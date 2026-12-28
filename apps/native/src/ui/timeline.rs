@@ -17,6 +17,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
     format::{duration, tokens},
+    markdown::Files,
     store::{OpenThread, Paged, Stage},
     thread_state::is_catalog_stub,
     timeline::{self, Segment, Timeline},
@@ -28,8 +29,12 @@ use verre_proto::{
 
 use super::widgets::dp;
 use super::{
-    markdown::MarkdownCache, rows, timeline_find::Matches, timeline_quote::Quoting,
-    timeline_turns::Turns, widgets,
+    markdown::{Links, MarkdownCache, Parsed, Source},
+    rows,
+    timeline_find::Matches,
+    timeline_quote::Quoting,
+    timeline_turns::Turns,
+    widgets,
 };
 use crate::{
     model::{Model, now_ms},
@@ -688,14 +693,45 @@ impl TimelineView {
         if text.is_empty() && streaming {
             return rows::cursor(cx).into_any_element();
         }
-        let state = self.markdown.state(&item.id, text, cx);
-        self.mark_message(&item.id, &state, cx);
+        let (parsed, links) = self.parsed(&item.id, text, true, cx);
+        self.mark_message(&item.id, &parsed.state, cx);
         let muted = theme::color(cx, "mutedForeground");
         div()
             .w_full()
             .when(grouped, |d| d.text_sm().text_color(muted).py(dp(4.)))
-            .child(super::markdown::view(&state, cx))
+            .child(super::markdown::view(&parsed, &links, cx))
             .into_any_element()
+    }
+
+    /// Markdown of this thread, whose relative paths name files in its folder.
+    fn parsed(
+        &mut self,
+        key: &str,
+        text: &str,
+        agent: bool,
+        cx: &mut Context<Self>,
+    ) -> (Parsed, Links) {
+        let links = Links {
+            model: self.model.clone(),
+            cwd: self.cwd(cx),
+        };
+        let source = Source {
+            agent,
+            files: if links.cwd.is_some() {
+                Files::Folder
+            } else {
+                Files::Absolute
+            },
+        };
+        (self.markdown.parsed(key, text, source, cx), links)
+    }
+
+    pub(super) fn cwd(&self, cx: &App) -> Option<String> {
+        self.thread(self.model.read(cx))?
+            .summary
+            .cwd
+            .clone()
+            .filter(|cwd| !cwd.trim().is_empty())
     }
 
     fn reasoning(
@@ -736,7 +772,7 @@ impl TimelineView {
             d.on_click(cx.listener(move |this, _, _, cx| this.toggle(&header_id, row, cx)))
         });
         let body = open.then(|| {
-            let state = self.markdown.state(&format!("thought:{id}"), text, cx);
+            let (parsed, links) = self.parsed(&format!("thought:{id}"), text, false, cx);
             div()
                 .id(ElementId::Name(format!("thought-body:{id}").into()))
                 .ml(dp(32.))
@@ -744,7 +780,7 @@ impl TimelineView {
                 .overflow_y_scroll()
                 .text_sm()
                 .text_color(muted)
-                .child(super::markdown::view(&state, cx))
+                .child(super::markdown::view(&parsed, &links, cx))
         });
         div()
             .flex()
@@ -1026,13 +1062,7 @@ impl TimelineView {
             for (index, content) in call.content.iter().enumerate() {
                 let key = format!("{}:{index}", item.id);
                 body = body.child(match content {
-                    ToolContent::Text { text } => {
-                        let state = self.markdown.state(&key, text, cx);
-                        div()
-                            .text_sm()
-                            .child(super::markdown::view(&state, cx))
-                            .into_any_element()
-                    }
+                    ToolContent::Text { text } => rows::text_block(&key, text, cx),
                     ToolContent::Diff { path, .. } => {
                         rows::diff_block(&key, path, &timeline::diff_lines(content), cx)
                     }

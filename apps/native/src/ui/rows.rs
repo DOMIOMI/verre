@@ -244,6 +244,27 @@ pub fn terminal_block(key: &str, command: Option<&str>, output: &str, cx: &App) 
     code_box(key, header, body, cx).into_any_element()
 }
 
+/// Plain output of a tool, as written.
+pub fn text_block(key: &str, text: &str, cx: &App) -> AnyElement {
+    let shown: String = text
+        .lines()
+        .take(SHOWN_LINES)
+        .collect::<Vec<_>>()
+        .join("\n");
+    div()
+        .id(ElementId::Name(format!("text:{key}").into()))
+        .max_h(dp(256.))
+        .overflow_y_scroll()
+        .font_family(mono(cx))
+        .text_size(rems(12. / 16.))
+        .line_height(dp(18.))
+        .child(gpui_kit::base::SelectableText::new(
+            ElementId::Name(format!("text-body:{key}").into()),
+            shown,
+        ))
+        .into_any_element()
+}
+
 pub fn json_block(key: &str, label: &str, value: &Value, cx: &App) -> AnyElement {
     let text = serde_json::to_string_pretty(value).unwrap_or_default();
     let shown: String = text

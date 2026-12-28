@@ -26,6 +26,7 @@ use super::{
     keys,
     new_thread::NewThreadView,
     palette::{PaletteClosed, PaletteView},
+    popup::Popup,
     settings::SettingsView,
     sidebar::SidebarView,
     thread::ThreadView,
@@ -78,6 +79,7 @@ pub struct Shell {
     release_prompt: Option<(String, String)>,
     palette: Option<(Entity<PaletteView>, Subscription)>,
     save_placement: Option<Task<()>>,
+    popup: Option<Popup>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -142,43 +144,50 @@ impl Shell {
     pub fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let sidebar = cx.new(|cx| SidebarView::new(model.clone(), cx));
         let drawer = cx.new(|cx| Drawer::new(model.clone(), window, cx));
-        let subscriptions =
-            vec![
-                cx.observe_in(&model, window, |this, _, window, cx| this.sync(window, cx)),
-                cx.subscribe_in(&model, window, |this, _, event: &ModelEvent, window, cx| {
-                    match event {
-                        ModelEvent::FocusComposer(_) => this.focus_composer(window, cx),
-                        ModelEvent::ThemeChanged => this.apply_theme(window, cx),
-                        ModelEvent::FocusSide(_) => {}
+        let subscriptions = vec![
+            cx.observe_in(&model, window, |this, _, window, cx| this.sync(window, cx)),
+            cx.subscribe_in(
+                &model,
+                window,
+                |this, _, event: &ModelEvent, window, cx| match event {
+                    ModelEvent::FocusComposer(_) => this.focus_composer(window, cx),
+                    ModelEvent::ThemeChanged => this.apply_theme(window, cx),
+                    ModelEvent::FocusSide(_) => {}
+                    ModelEvent::Menu(at, build) => {
+                        let popup =
+                            Popup::open(*at, build.clone(), window, cx, |this| this.popup = None);
+                        this.popup = Some(popup);
+                        cx.notify();
                     }
-                }),
-                cx.observe_window_activation(window, |this, window, cx| {
-                    if window.is_window_active() {
-                        this.act(cx, |store| store.seen());
-                    }
-                }),
-                cx.observe_window_visibility(window, |this, visibility, _, cx| {
-                    let visible = visibility == WindowVisibility::Visible;
-                    this.act(cx, |store| store.set_visible(visible));
-                }),
-                cx.observe_window_appearance(window, |this, window, cx| {
-                    let system_dark = dark(window.appearance());
-                    this.model
-                        .update(cx, |model, _| model.system_dark = system_dark);
-                    this.apply_theme(window, cx);
-                }),
-                cx.observe_window_bounds(window, |this, window, cx| {
-                    cx.notify();
-                    // Replacing the task drops the previous one, so only a settled window is saved.
-                    this.save_placement = Some(cx.spawn_in(window, async |this, cx| {
-                        cx.background_executor().timer(PLACEMENT_SETTLED).await;
-                        let _ = this.update_in(cx, |this, window, cx| {
-                            let core = this.model.read(cx).backend.core.clone();
-                            placement::save(&core, window, cx);
-                        });
-                    }));
-                }),
-            ];
+                },
+            ),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.act(cx, |store| store.seen());
+                }
+            }),
+            cx.observe_window_visibility(window, |this, visibility, _, cx| {
+                let visible = visibility == WindowVisibility::Visible;
+                this.act(cx, |store| store.set_visible(visible));
+            }),
+            cx.observe_window_appearance(window, |this, window, cx| {
+                let system_dark = dark(window.appearance());
+                this.model
+                    .update(cx, |model, _| model.system_dark = system_dark);
+                this.apply_theme(window, cx);
+            }),
+            cx.observe_window_bounds(window, |this, window, cx| {
+                cx.notify();
+                // Replacing the task drops the previous one, so only a settled window is saved.
+                this.save_placement = Some(cx.spawn_in(window, async |this, cx| {
+                    cx.background_executor().timer(PLACEMENT_SETTLED).await;
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        let core = this.model.read(cx).backend.core.clone();
+                        placement::save(&core, window, cx);
+                    });
+                }));
+            }),
+        ];
         let weak = model.clone();
         window.on_window_should_close(cx, move |window, cx| may_close(&weak, window, cx));
         let (shell, own) = (cx.weak_entity(), window.window_handle());
@@ -217,6 +226,7 @@ impl Shell {
             release_prompt: None,
             palette: None,
             save_placement: None,
+            popup: None,
             _subscriptions: subscriptions,
         };
         this.sync(window, cx);
@@ -1031,5 +1041,6 @@ impl Render for Shell {
             .children(banner.map(|banner| deferred(banner).with_priority(2)))
             .children(toasts.map(|toasts| deferred(toasts).with_priority(3)))
             .children(grain.map(|grain| deferred(grain).with_priority(4)))
+            .children(self.popup.as_ref().map(Popup::element))
     }
 }

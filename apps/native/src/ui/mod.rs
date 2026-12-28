@@ -11,6 +11,7 @@ mod keys;
 mod markdown;
 mod new_thread;
 mod palette;
+mod popup;
 mod requests;
 mod rows;
 mod settings;

@@ -64,25 +64,25 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] RENDER-164 missing: what happens after an edit.
 - [ ] RENDER-165 missing: rewind files dialog.
 - [ ] RENDER-166 missing: rewind results.
-- [ ] RENDER-167 partial: single newlines join into one line.
-- [ ] RENDER-168 partial: heading levels and sizes are the kit's defaults.
-- [ ] RENDER-174 partial: raw HTML is interpreted.
-- [ ] RENDER-175 partial: Markdown images are fetched from the network.
-- [ ] RENDER-179 missing: Codex citation markers render as unknown glyphs.
-- [ ] RENDER-181 partial: web links have no URL tooltip.
-- [ ] RENDER-182 missing: web link context menu.
-- [ ] RENDER-183 partial: bare URL autolinking follows GFM, not the web's CJK-aware rules.
-- [ ] RENDER-184 partial: bare URL trimming follows GFM.
-- [ ] RENDER-185 missing: inline code naming a file is not a file link.
-- [ ] RENDER-186 missing: line suffixes.
-- [ ] RENDER-187 missing: `file://` and local path links.
-- [ ] RENDER-188 missing: `<ref_file>` and `<ref_snippet>` tags.
-- [ ] RENDER-189 missing: preview, editor and reveal on click.
-- [ ] RENDER-190 missing: network paths are copied only.
-- [ ] RENDER-191 missing: file link context menu.
-- [ ] RENDER-193 missing: file link hover highlight and tooltip.
-- [ ] RENDER-196 partial: code block header has no wrap toggle.
-- [ ] RENDER-197 missing: the "wrap code" setting is ignored.
+- [x] RENDER-167 done: single newlines break lines.
+- [x] RENDER-168 done: web heading sizes.
+- [x] RENDER-174 done: raw HTML shows as text.
+- [x] RENDER-175 done: images are named, never fetched.
+- [ ] RENDER-179 partial: citations read `[n]` with their sources as a tooltip, not superscript.
+- [x] RENDER-181 done: URL tooltip.
+- [x] RENDER-182 done: web link context menu.
+- [x] RENDER-183 done: bare URLs stop before CJK prose.
+- [x] RENDER-184 done: web trimming rules.
+- [x] RENDER-185 done: inline code file links.
+- [x] RENDER-186 done: line suffixes.
+- [x] RENDER-187 done: `file://` and local path links.
+- [x] RENDER-188 done: ref tags.
+- [x] RENDER-189 done: click to preview, editor or reveal.
+- [x] RENDER-190 done: network paths are copied.
+- [x] RENDER-191 done: file link context menu.
+- [ ] RENDER-193 partial: file links are link-coloured with a tooltip instead of highlighting on hover.
+- [ ] RENDER-196 partial: the wrap toggle applies to every block of its message, not one block.
+- [ ] RENDER-197 partial: Markdown code follows the setting; diffs and the source preview do not yet.
 - [ ] RENDER-198 partial: highlighting uses syntect grammars, not highlight.js.
 - [ ] RENDER-201 partial: tables use the kit's defaults.
 - [ ] RENDER-202 partial: no minimum column width rule.
@@ -116,7 +116,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] RENDER-230 partial: diff header shows the absolute path, no "new file", counts or open button.
 - [ ] RENDER-231 partial: diffs ignore wrap and have no syntax colours.
 - [ ] RENDER-234 partial: JSON is not highlighted.
-- [ ] RENDER-235 partial: tool text is rendered as Markdown.
+- [x] RENDER-235 done: tool text is plain monospace.
 - [ ] RENDER-236 missing: open-file button.
 - [ ] RENDER-237 missing: image lightbox.
 - [ ] RENDER-238 missing: fit and actual size.
@@ -229,7 +229,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] SHELL-087 partial: delete can be confirmed when the preview failed; no Retry.
 - [ ] SHELL-099 later (remote): web push.
 - [ ] SHELL-114 missing: no overlay drawer (no narrow layout).
-- [ ] SHELL-117 partial: file links do not open the preview drawer.
+- [x] SHELL-117 done: file links open the preview drawer.
 - [ ] SHELL-119 partial: linked list rows show no failed or cancelled launch outcome.
 - [ ] SHELL-120 partial: same.
 - [ ] SHELL-122 partial: no expand/collapse all or refresh spinner.

@@ -15,6 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
     format::{basename, bytes, relative_to_cwd},
+    markdown::Files,
     store::{RightDrawer, Route},
     thread_state,
     timeline::{diff_lines, diff_stats},
@@ -26,7 +27,11 @@ use verre_proto::{
 
 use super::widgets::dp;
 use super::{
-    actions as app_actions, chrome, markdown::MarkdownCache, rows, timeline::TimelineView, widgets,
+    actions as app_actions, chrome,
+    markdown::{Links, MarkdownCache, Source},
+    rows,
+    timeline::TimelineView,
+    widgets,
 };
 use crate::{
     model::{Model, ModelEvent},
@@ -1042,17 +1047,25 @@ impl Drawer {
                     .child(text),
             )
         };
+        let links = Links {
+            model: self.model.clone(),
+            cwd: None,
+        };
         let mut body = div().flex().flex_col().gap(dp(10.)).p(dp(12.)).text_sm();
         if answers.is_empty() && questions.is_empty() {
             body = body.child(div().text_color(muted).child(empty));
         }
         for answer in &answers {
-            let state = self
-                .markdown
-                .state(&format!("side:{}", answer.id), &answer.answer, cx);
+            let source = Source {
+                agent: false,
+                files: Files::Absolute,
+            };
+            let parsed =
+                self.markdown
+                    .parsed(&format!("side:{}", answer.id), &answer.answer, source, cx);
             body = body
                 .child(bubble(answer.question.clone()))
-                .child(super::markdown::view(&state, cx));
+                .child(super::markdown::view(&parsed, &links, cx));
         }
         for question in &questions {
             body = body.child(bubble(question.question.clone()));
@@ -1362,14 +1375,30 @@ impl Drawer {
                             column = column
                                 .child(div().text_xs().text_color(muted).child(truncated_note));
                         }
+                        let links = Links {
+                            model: self.model.clone(),
+                            cwd: None,
+                        };
+                        let kind = Source {
+                            agent: false,
+                            files: Files::Absolute,
+                        };
                         if is_markdown && !source && line.is_none() {
-                            let state = self.markdown.state(&format!("preview:{path}"), &text, cx);
-                            column = column.text_sm().child(super::markdown::view(&state, cx));
+                            let parsed =
+                                self.markdown
+                                    .parsed(&format!("preview:{path}"), &text, kind, cx);
+                            column = column
+                                .text_sm()
+                                .child(super::markdown::view(&parsed, &links, cx));
                         } else {
                             let language = language.unwrap_or_default();
                             let fenced = format!("````{language}\n{text}\n````");
-                            let state = self.markdown.state(&format!("source:{path}"), &fenced, cx);
-                            column = column.text_xs().child(super::markdown::view(&state, cx));
+                            let parsed =
+                                self.markdown
+                                    .parsed(&format!("source:{path}"), &fenced, kind, cx);
+                            column = column
+                                .text_xs()
+                                .child(super::markdown::view(&parsed, &links, cx));
                         }
                         column.into_any_element()
                     }

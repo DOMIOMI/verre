@@ -7,7 +7,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 use serde_json::json;
-use verre_client::updates::{self, Status};
+use verre_client::{
+    markdown::Files,
+    updates::{self, Status},
+};
 
 use super::{
     SettingsView,
@@ -15,7 +18,12 @@ use super::{
 };
 use crate::{
     theme,
-    ui::{dialogs, markdown, markdown::MarkdownCache, rows, widgets, widgets::dp},
+    ui::{
+        dialogs, markdown,
+        markdown::{Links, MarkdownCache, Source},
+        rows, widgets,
+        widgets::dp,
+    },
 };
 
 #[derive(Default)]
@@ -245,7 +253,16 @@ impl SettingsView {
                     .on_click(move |_, _, cx| markdown::open_link(&url, cx))
             });
             let notes = release.notes.map(|notes| {
-                let state = self.about.notes.state("release-notes", &notes, cx);
+                // Release notes are not the user's own thread: no file links.
+                let source = Source {
+                    agent: false,
+                    files: Files::Off,
+                };
+                let parsed = self.about.notes.parsed("release-notes", &notes, source, cx);
+                let links = Links {
+                    model: self.model.clone(),
+                    cwd: None,
+                };
                 div()
                     .id("release-notes")
                     .mt(dp(8.))
@@ -253,7 +270,7 @@ impl SettingsView {
                     .overflow_y_scroll()
                     .text_sm()
                     .text_color(foreground.opacity(0.9))
-                    .child(markdown::view(&state, cx))
+                    .child(markdown::view(&parsed, &links, cx))
             });
             entries.push(
                 div()

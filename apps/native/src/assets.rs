@@ -66,6 +66,8 @@ gpui_kit::assets::icon_assets!(
         CornerDownRight,
         CornerLeftUp,
         Download,
+        Eye,
+        TextWrap,
         FileDiff,
         FilePen,
         FileUp,

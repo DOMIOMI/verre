@@ -16,8 +16,19 @@ use crate::{
     desktop,
 };
 
+/// Fills a menu opened at a point.
+pub type MenuBuilder = std::rc::Rc<
+    dyn Fn(
+        gpui_kit::component::menu::PopupMenu,
+        &mut gpui_kit::Window,
+        &mut Context<gpui_kit::component::menu::PopupMenu>,
+    ) -> gpui_kit::component::menu::PopupMenu,
+>;
+
 pub enum ModelEvent {
     FocusComposer(String),
+    /// Show a menu at this window position.
+    Menu(gpui_kit::Point<gpui_kit::Pixels>, MenuBuilder),
     /// Put the caret at the end of this thread's side question box.
     FocusSide(String),
     /// Preferences that shape the look changed.
