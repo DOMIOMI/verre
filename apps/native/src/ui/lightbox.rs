@@ -24,6 +24,28 @@ pub fn show(model: &Entity<Model>, image: Arc<Image>, filename: Option<String>, 
     });
 }
 
+/// An SVG drawn into a PNG, for the clipboard.
+fn as_png(image: &Image, cx: &App) -> Result<Image, String> {
+    let drawn = cx
+        .svg_renderer()
+        .render_single_frame(image.bytes(), 1.)
+        .map_err(|error| error.to_string())?;
+    let size = drawn.size(0);
+    let mut pixels = drawn.as_bytes(0).ok_or("The drawing is empty")?.to_vec();
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, size.width.0 as u32, size.height.0 as u32);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .and_then(|mut writer| writer.write_image_data(&pixels))
+        .map_err(|error| error.to_string())?;
+    Ok(Image::from_bytes(ImageFormat::Png, bytes))
+}
+
 pub struct Lightbox {
     model: Entity<Model>,
     picture: Picture,
@@ -54,7 +76,20 @@ impl Lightbox {
     }
 
     fn copy(&mut self, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_image(&self.picture.image));
+        // Pasting elsewhere takes pixels, so a drawing is copied as PNG.
+        let picture = match self.picture.image.format() {
+            ImageFormat::Svg => match as_png(&self.picture.image, cx) {
+                Ok(image) => image,
+                Err(error) => {
+                    self.model.update(cx, |model, cx| {
+                        model.act(cx, |store| store.toast_error(error))
+                    });
+                    return;
+                }
+            },
+            _ => (*self.picture.image).clone(),
+        };
+        cx.write_to_clipboard(ClipboardItem::new_image(&picture));
         self.copied = true;
         self.revert = cx.spawn(async move |this, cx| {
             cx.background_executor()

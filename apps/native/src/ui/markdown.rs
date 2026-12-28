@@ -48,6 +48,8 @@ pub struct Parsed {
     wrap: Arc<AtomicU8>,
     /// Where the shown source ends, for a caret after it.
     pub end: usize,
+    /// Still arriving: diagrams and charts wait for the rest.
+    pub streaming: bool,
 }
 
 struct Kept {
@@ -101,6 +103,7 @@ impl MarkdownCache {
             state,
             wrap: Arc::new(AtomicU8::new(WRAP_SETTING)),
             end,
+            streaming: false,
         };
         self.states.insert(
             key.to_owned(),
@@ -177,7 +180,7 @@ impl Links {
         });
     }
 
-    fn open_file(&self, target: &FileTarget, edit: bool, cx: &mut App) {
+    pub(super) fn open_file(&self, target: &FileTarget, edit: bool, cx: &mut App) {
         let (_, path) = self.place(target, cx);
         if verre_client::markdown::is_network_path(&path) {
             copy(&self.model, target.path.clone(), cx);
@@ -193,7 +196,7 @@ impl Links {
         }
     }
 
-    fn menu(&self, at: Point<Pixels>, target: LinkTarget, url: String, cx: &mut App) {
+    pub(super) fn menu(&self, at: Point<Pixels>, target: LinkTarget, url: String, cx: &mut App) {
         let links = self.clone();
         let store = &self.model.read(cx).store;
         match target {
@@ -264,7 +267,7 @@ impl Links {
         }
     }
 
-    fn show(
+    pub(super) fn show(
         &self,
         at: Point<Pixels>,
         cx: &mut App,
@@ -364,7 +367,12 @@ pub fn view(parsed: &Parsed, links: &Links, cx: &App) -> TextView {
         // A copied selection is the text as shown, as in the web app.
         .selection_format(SelectionFormat::Plain)
         // Tags an agent writes are shown, never interpreted.
-        .markdown_extensions(MarkdownExtensions::default().raw_html(false))
+        .markdown_extensions(super::rich::extensions(
+            MarkdownExtensions::default().raw_html(false),
+            parsed.state.entity_id(),
+            links,
+            parsed.streaming,
+        ))
         // Nothing a document names is ever fetched.
         .image_source(|_| ImageSource::Resource(Resource::Embedded(SharedString::default())))
         .style(style)

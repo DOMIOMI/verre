@@ -1,6 +1,7 @@
 //! The windows and views of the app.
 
 mod actions;
+mod chart;
 mod chrome;
 mod code;
 mod composer;
@@ -21,6 +22,7 @@ mod picker;
 mod popup;
 mod project_menu;
 mod requests;
+mod rich;
 mod rows;
 mod settings;
 mod shell;

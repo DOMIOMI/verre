@@ -83,7 +83,53 @@ const long = Array.from({ length: 80 }, (_, i) => [
   ),
 ]).flat();
 
-const sessions = { rich, long, short: [user("Hello"), agent("Hi there.")] };
+// Formulas, diagrams and charts. The `visualize` marker names files the test itself writes.
+const fence = (lang, body) => "```" + lang + "\n" + body + "\n```";
+const visual = (path, title) => `\uE200visualize\uE202${JSON.stringify({ path, title })}\uE201`;
+const mathText = String.raw`Inline $e^{i\pi}+1=0$ and \(\alpha_1 + \beta_2\); it costs $5 and $10. Sum $\sum_{k=1}^{n} k$ and $\frac{a}{b}$ in a line.
+
+$$
+\int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}
+$$
+
+\[ A = \begin{pmatrix} a & b \\ c & d \end{pmatrix}, \quad \text{中文} \]
+
+| Formula | Value |
+| --- | --- |
+| $x^2$ | \(y_1\) |
+
+Broken: $\frac{1}{$ stays as typed.
+
+$$
+\frac{1}{
+$$
+
+$$
+f(x) = a_0 + \sum_{n=1}^{\infty} \left( a_n \cos \frac{n \pi x}{L} + b_n \sin \frac{n \pi x}{L} \right) + \sum_{m=1}^{\infty} \left( c_m \cos \frac{m \pi x}{L} + d_m \sin \frac{m \pi x}{L} \right) + g(x) + h(x)
+$$
+`;
+const drawings = [
+  user("Show me formulas, diagrams and charts."),
+  agent(`${mathText}\n${fence("math", "E = mc^2")}`),
+  user("Diagrams"),
+  agent(
+    [
+      fence(
+        "mermaid",
+        'flowchart LR\n  A[开始 Start] -->|yes| B{Choose}\n  B --> C[(Database)]\n  B -->|no| D[Done]\n  click A "https://evil.example/x"\n  C@{ img: "https://evil.example/i.png", label: "picture" }',
+      ),
+      fence("mermaid", "sequenceDiagram\n  Alice->>Bob: Hello Bob\n  Bob-->>Alice: Hi\n  Note over Alice,Bob: A note"),
+      fence("mermaid", 'pie title Pets\n  "Dogs" : 386\n  "Cats" : 85\n  "Rats" : 15'),
+      fence("mermaid", "stateDiagram-v2\n  [*] --> Still\n  Still --> Moving\n  Moving --> [*]"),
+      fence("mermaid", "gantt\n  title Plan\n  dateFormat YYYY-MM-DD\n  section A\n  Design :done, a1, 2026-01-01, 20d\n  Build :active, after a1, 30d"),
+      fence("mermaid", "flowchart TD\n  A -->"),
+    ].join("\n\n"),
+  ),
+  user("Charts"),
+  agent(`A report.\n\n${visual("report.html", "Weekly report")}\n\nAnd one outside.\n\n${visual("../outside.html", "Elsewhere")}`),
+];
+
+const sessions = { rich, long, short: [user("Hello"), agent("Hi there.")], drawings };
 let created = 0;
 const cancelled = new Set();
 
@@ -102,6 +148,17 @@ async function stream(id, sessionId) {
     await sleep(120);
   }
   emit({ id, result: { stopReason: cancelled.has(sessionId) ? "cancelled" : "end_turn" } });
+}
+
+// Leaves a formula open for a while, then a closed diagram in a message still streaming.
+async function draw(id, sessionId) {
+  cancelled.delete(sessionId);
+  update(sessionId, agent("Streaming a formula $$\\sum_{i=1}^{n} "));
+  await sleep(4000);
+  update(sessionId, agent("i$$ now closed.\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n$$\nx^"));
+  await sleep(6000);
+  update(sessionId, agent("2\n$$\n"));
+  emit({ id, result: { stopReason: "end_turn" } });
 }
 
 for await (const line of readline.createInterface({ input: process.stdin })) {
@@ -139,7 +196,9 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   } else if (method === "session/new") {
     emit({ id, result: { sessionId: `new-${++created}` } });
   } else if (method === "session/prompt") {
-    stream(id, params.sessionId);
+    const typed = params.prompt?.[0]?.text ?? "";
+    if (typed.includes("draw")) draw(id, params.sessionId);
+    else stream(id, params.sessionId);
   } else if (method === "session/close") {
     emit({ id, result: {} });
   } else {

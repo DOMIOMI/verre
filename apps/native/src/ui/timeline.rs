@@ -958,7 +958,8 @@ impl TimelineView {
         if text.is_empty() && streaming {
             return rows::cursor(cx).into_any_element();
         }
-        let (parsed, links) = self.parsed(&item.id, text, true, cx);
+        let (mut parsed, links) = self.parsed(&item.id, text, true, cx);
+        parsed.streaming = streaming;
         self.mark_message(&item.id, &item.id, "", &parsed.state, cx);
         let muted = theme::color(cx, "mutedForeground");
         let fallback = self.timeline.fallbacks.get(&item.id).cloned();

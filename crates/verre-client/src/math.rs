@@ -48,8 +48,8 @@ pub fn inline_len(text: &str, at: usize) -> Option<usize> {
             .and_then(|r| r.chars().next())
             .map_or(1, char::len_utf8)
     };
-    let len = if rest.starts_with("$$") {
-        if rest[2..].starts_with('$') {
+    let len = if let Some(after) = rest.strip_prefix("$$") {
+        if after.starts_with('$') {
             return None;
         }
         let mut from = first(2);

@@ -119,6 +119,7 @@ impl TimelineView {
         let query = self.find_query(cx).filter(|_| part.is_empty());
         let text = state.read(cx).rendered_text();
         let selected = self.selecting.paint.range(item, part, text.source().len());
+        super::rich::set_selected(state.entity_id(), selected.clone(), cx);
         if query.is_none() && selected.is_none() {
             if self.matches.painted.remove(key).is_some() {
                 state.update(cx, |state, cx| state.clear_range_highlights(cx));
