@@ -43,3 +43,39 @@ index once and reuse the result:
 ```
 
 The seed folder holds a full-text index of your conversations. Delete it afterwards.
+
+# Desktop app benchmark
+
+`gui.ps1` measures the app as a user sees it: start, opening and scrolling a long conversation,
+typing, and the memory, CPU and wakeups of its process tree. Windows only. It compares builds that
+were never built for testing: the probe watches the window and posts input to it. The results and
+their limits are in [docs/native/performance.md](../../docs/native/performance.md).
+
+```powershell
+$env:CARGO_TARGET_DIR = "$env:TEMP\verre-probe"
+cargo build --release --manifest-path scripts/bench/probe/Cargo.toml
+Remove-Item Env:CARGO_TARGET_DIR
+
+pnpm --dir apps/web install; pnpm --dir apps/web build
+cargo build --release -p verre-desktop --features tauri/custom-protocol
+cargo build --profile native -p verre-native
+# A copy under another name runs beside an installed Verre. Never run its installer.
+New-Item -ItemType Directory -Force $env:TEMP\verre-builds | Out-Null
+Copy-Item target\release\verre-desktop.exe $env:TEMP\verre-builds\verre-branch.exe
+
+./scripts/bench/gui.ps1 -Probe $env:TEMP\verre-probe\release\verre-bench-probe.exe `
+    -Builds "webview=$env:TEMP\verre-builds\verre-branch.exe,native=target\native\verre-native.exe"
+./scripts/bench/gui-summary.ps1 bench/results/<the new file>.json
+```
+
+`node` must be on `PATH` (it writes the synthetic history). A full run of three builds with the
+defaults takes about 75 minutes, most of it the idle wait (`-LongIdleSeconds 0` leaves it out).
+Do not use the machine meanwhile: the window stays on top and the cursor is moved onto it.
+
+The app never sees real sessions: every home points into `-Work` (under `TEMP` by default), every
+agent but Claude Code is disabled, and Claude Code is given a binary that does not exist. Delete the
+work folder afterwards.
+
+The click positions (`-ExpandAt`, `-ThreadAt`, `-ScrollAt`, `-ComposerAt`, `-ComposerBox`) are
+client coordinates of the 1280×820 window. Check them against the reference screenshots in
+`<work>\seed` after a change to the layout; `-Prepare` takes those anew.

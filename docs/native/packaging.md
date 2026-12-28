@@ -16,7 +16,8 @@ installer that accepts the old updater's arguments.
   | `s` | 75.2 MB | 19.9 MB |
   | `3` | 107.6 MB | 27.4 MB |
 
-  The 0.8.9 WebView shell's exe is 17.8 MB (it uses the system WebView). Speed is not measured yet.
+  The 0.8.9 WebView shell's exe is 17.8 MB (it uses the system WebView). Speed, memory and the two
+  `opt-level` settings at run time are compared in [performance.md](performance.md).
 - Packaged builds rename `verre-native` to `verre-desktop`. Any other name is a side-by-side copy
   (`apps/native/src/instance.rs`).
 - `VERRE_UPDATER_PUBKEY` is compiled in, as in the Tauri build. Without it the app only links to
