@@ -474,6 +474,18 @@ impl Store {
         self.touch();
     }
 
+    /// Adds a quote to the end of the side question box and opens the side panel.
+    pub fn quote_aside(&mut self, thread_id: &str, quote: &str) {
+        let current = self
+            .side_drafts
+            .get(thread_id)
+            .map(String::as_str)
+            .unwrap_or_default();
+        let (text, _) = crate::quote::insert_block(current, current.len(), current.len(), quote);
+        self.side_drafts.insert(thread_id.to_owned(), text);
+        self.open_drawer(RightDrawer::Side);
+    }
+
     pub fn ask_side(&mut self, thread_id: &str, question: &str) {
         self.actions.side_ids += 1;
         let id = self.actions.side_ids;
