@@ -6,19 +6,22 @@ Measured on Windows only, with `scripts/bench/gui.ps1` (see [scripts/bench](../.
 |---|---|
 | v0.8.9 | The released WebView shell (the installed `verre-desktop.exe`, copied aside) |
 | branch WebView | The same shell built from this branch (`cargo build --release -p verre-desktop --features tauri/custom-protocol`) |
-| native | `cargo build --profile native -p verre-native` from this branch, `opt-level = "s"`, with the wheel fix below |
+| native | `cargo build --profile native -p verre-native` from this branch, `opt-level = "s"`, with the changes below |
 
 ## Machine
 
 AMD Ryzen 9 9955HX (16 cores, 32 threads), 32 GB RAM, NVIDIA GeForce RTX 5070 Ti Laptop (driver
 32.0.16.1742), Windows 11 (10.0.26300), WebView2 159.0.4402.78, "balanced" power plan. The window
 is 1280×820 at 100 % scaling on a 1920×1080, 300 Hz monitor. The installed Verre was running during
-the measurements, and the machine was not reserved for them.
+the measurements, and the machine was not reserved for them. A wallpaper slideshow with automatic
+accent colour changed the system colours once a minute.
 
 ## Results
 
 Medians, with the range where it matters. MB is 2^20 bytes. Memory, CPU and wakeups are summed over
-the app's process tree (WebView2 included, no agent processes).
+the app's process tree (WebView2 included, no agent processes). The native app's scrolling rows were
+measured again after [smooth wheel scrolling and the repaint fix](#changes-made-after-measuring); the
+other rows are from the first run.
 
 | | v0.8.9 | branch WebView | native |
 |---|---|---|---|
@@ -50,10 +53,10 @@ the app's process tree (WebView2 included, no agent processes).
 | 5th minute after use: CPU, % of one core | 2.95 | 2.74 | 2.13 |
 | 5th minute after use: wakeups per s | 767 | 502 | 146 |
 | **Scrolling** (300 notches in 4.8 s, up then down) | | | |
-| frames drawn, up / down | 878 / 892 | 870 / 900 | 300 / 300 |
-| gap between frames p50 / p95, ms | 3.3 / 10 | 3.3 / 10 | 16.7 / 20 |
-| longest gap scrolling up, ms | 47 (40–47) | 43 (43–47) | 23 (23–150) |
-| CPU up / down, s | 8.4 / 7.9 | 8.3 / 7.7 | 2.3 / 2.2 |
+| frames drawn, up / down | 878 / 892 | 870 / 900 | 1,114 / 1,164 |
+| gap between frames p50 / p95, ms | 3.3 / 10 | 3.3 / 10 | 3.3 / 6.7 |
+| longest gap scrolling up, ms | 47 (40–47) | 43 (43–47) | 13 (10–60) |
+| CPU up / down, s | 8.4 / 7.9 | 8.3 / 7.7 | 3.9 / 3.9 |
 | **Typing** (35 keys × 3 runs) | | | |
 | key to composed frame, ms, median (max) | 14.5 (64) | 14.5 (35) | 13.7 (26) |
 
@@ -85,22 +88,39 @@ notice, for 44 % more exe. `"s"` stays. Cold start was not compared.
 - Typing latency is the same for practical purposes.
 - The exe and installer are 3 to 4 times larger. The WebView shell borrows the system's WebView2,
   which these sizes and no others here leave out.
-- **Scrolling is less smooth.** The native app draws one frame per wheel notch, so each notch jumps
-  100 px. Chromium animates a notch over about 19 frames. The native app's lower scroll CPU is partly
-  the frames it does not draw. Animating the wheel in the native app would close the gap and cost
-  CPU; it has not been done.
-- **Occasional hitch scrolling up.** 4 of 45 upward scrolls with the native app had a gap of 150 to
-  277 ms between frames (3 of 13 in the benchmark). The WebView's longest was 47 ms in its 6. The
-  cause is not found. Reading older history 24 rows ahead instead of 6 did not remove it (2 of 20
-  trial scrolls still had one), so that change was dropped. The repeated traces are not in the result
-  files.
+- Wheel scrolling is animated like the WebView's and costs less than half the CPU.
 
-### Fixed while measuring
+## Changes made after measuring
 
-The native app scrolled 60 px per wheel notch against the WebView's 100 px: gpui's list takes a
-wheel line as 20 px, Chromium as 33.3 px. `apps/native/src/ui/wheel.rs` turns lines into pixels on
-Windows. Three notches now move 300 px in both. All numbers above are with the fix.
+**Wheel distance.** The native app scrolled 60 px per wheel notch against the WebView's 100 px:
+gpui's list takes a wheel line as 20 px, Chromium as 33.3 px.
 
+**Smooth wheel.** The native app also drew one frame per notch, so each notch jumped 100 px.
+`apps/native/src/ui/wheel.rs` now eases it with Chromium's curve: 200 ms for one notch, retargeted
+when more arrive, none when Windows has animations off. Touchpad pixels apply at once. Traced frame
+by frame, one notch moves 100 px over 180 ms in v0.8.9 and 170 ms in the native app, and five notches
+100 ms apart move 500 px over 580 and 573 ms. The trace used a temporary addition to the probe.
+Scrolling up, the native CPU rose from 2.3 to 3.9 s because it now draws 1,114 frames, not 300.
+
+**Stalls.** 4 of 45 upward scrolls had had a gap of 150 to 277 ms. Older history, Markdown and
+highlighting were not the cause: sampled stacks showed the UI thread idle. Every stall traced fell
+on the slideshow's colour change (`WM_DWMCOLORIZATIONCOLORCHANGED`, `ImmersiveColorSet`), when Windows
+holds back `WM_PAINT` for about 250 ms, and gpui draws only from that message. For 400 ms after a
+change, `apps/native/src/desktop/repaint.rs` now sends the window a paint per frame. The longest gap
+in three scrolls timed across a change:
+
+| | before | after | v0.8.9 |
+|---|---|---|---|
+| longest gap, ms | 247, 203, 253 | 57, 70, 90 | 50, 43, 43 |
+
+What remains is time the UI thread spends in Windows' own handling of the change; the WebView
+composes on another thread. 30 further upward scrolls had no gap over 20 ms.
+
+The later run, with every sample, is
+[`20261228-213619-gui-smooth-scroll.json`](../../bench/results/20261228-213619-gui-smooth-scroll.json).
+Its native build held the same memory as before (27 / 78 / 98 MB at start, open and after
+scrolling), used 0.15 % of a core idle with 89 wakeups a second, and has one thread more (122). Its
+exe was 72.3 MB; the difference from 75.9 MB was not looked into.
 ## Method
 
 - **Isolation.** Every home the app could read points into a temporary folder, `PATH` is narrowed,

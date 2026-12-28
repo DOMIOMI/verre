@@ -28,6 +28,8 @@ behaviour to reproduce, with web source lines.
   panics in debug. Native-only strings go in `assets/native-i18n.json`, all 8 locales.
 - Icons: `widgets::icon(name, size, color)` / `widgets::lucide(name)`. Lucide icons outside the
   kit's default bundle must be listed in `assets.rs` (`icon_assets!`); a test checks this.
+- Wheel: views only see pixel scroll events. `ui/wheel.rs` eases a mouse notch into one event per
+  frame, so a scroll listener must not count events.
 - Keys: shortcuts are matched in `ui/shell.rs` against saved bindings
   (`verre_client::keyboard`). Do not add global GPUI key bindings. A control that records a key
   sets `keys::Capture`.
