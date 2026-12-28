@@ -103,6 +103,12 @@ pub fn basename(path: &str) -> &str {
         .unwrap_or(path)
 }
 
+/// `path` as shown: without the `\\?\` prefix Windows adds to long paths.
+pub fn display_path(path: Option<&str>) -> &str {
+    let path = path.unwrap_or_default();
+    path.strip_prefix(r"\\?\").unwrap_or(path)
+}
+
 /// `path` with the user's home folder written as `~`.
 pub fn tilde_path(path: &str, home: &str) -> String {
     let root = home.trim_end_matches(['\\', '/']);
@@ -233,6 +239,13 @@ pub fn same_path(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_path_prefixes_are_not_shown() {
+        assert_eq!(display_path(Some(r"\\?\C:\a")), r"C:\a");
+        assert_eq!(display_path(Some("/usr/bin")), "/usr/bin");
+        assert_eq!(display_path(None), "");
+    }
 
     #[test]
     fn times_and_sizes_read_as_the_web_writes_them() {

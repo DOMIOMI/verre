@@ -11,6 +11,7 @@ mod new_thread;
 mod open;
 #[cfg(test)]
 mod tests;
+mod updates;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -44,6 +45,7 @@ use crate::{
     prefs::{self, Filters, Prefs},
     thread_state::{self, NotificationKind},
     transport::{Conn, Frame, RequestError},
+    updates::{Progress, Updates},
 };
 
 /// Methods the serving core answers even when the window shows another host.
@@ -284,6 +286,7 @@ enum Timer {
     Delivered { key: String, id: String },
     Prefs,
     Recovery,
+    Updates,
 }
 
 /// What the app knows when it starts.
@@ -324,6 +327,9 @@ pub struct Store {
     pub open: HashMap<String, OpenThread>,
     pub remote: Option<RemoteStatus>,
     pub storage: Option<StorageStatus>,
+    /// Why the latest storage read failed; storage keeps the one before it.
+    pub storage_error: Option<String>,
+    pub updates: Updates,
     pub hosts: Vec<SavedHost>,
     pub route: Route,
     history: Vec<Route>,
@@ -549,7 +555,7 @@ impl Store {
     }
 
     fn schedule(&mut self, delay: i64, timer: Timer) {
-        if matches!(timer, Timer::Prefs | Timer::Recovery) {
+        if matches!(timer, Timer::Prefs | Timer::Recovery | Timer::Updates) {
             self.timers.retain(|(_, existing)| *existing != timer);
         }
         self.timers.push((self.now + delay, timer));
@@ -561,6 +567,7 @@ impl Store {
             Timer::Delivered { key, id } => self.drop_outgoing(&key, &id),
             Timer::Prefs => self.flush_prefs(),
             Timer::Recovery => self.write_recovery_now(),
+            Timer::Updates => self.scheduled_update_check(),
         }
     }
 
@@ -679,6 +686,7 @@ impl Store {
             });
         }
         self.badge = Badge::NONE;
+        self.updates_ready();
     }
 
     pub fn apply_hosts(&mut self, hosts: Vec<SavedHost>) {
@@ -771,7 +779,22 @@ impl Store {
                     self.refresh_voice();
                 }
             }
-            ServerEvent::UpdateProgress { .. } | ServerEvent::IndexProgress { .. } => {}
+            ServerEvent::UpdateProgress {
+                stage,
+                downloaded_bytes,
+                total_bytes,
+                done,
+                error,
+            } => self.update_progressed(
+                Progress {
+                    stage: stage.clone(),
+                    downloaded_bytes: *downloaded_bytes,
+                    total_bytes: *total_bytes,
+                    error: error.clone(),
+                },
+                *done,
+            ),
+            ServerEvent::IndexProgress { .. } => {}
             ServerEvent::AppResync {} => {
                 // A reload of lists and open threads, as after a reconnection.
                 self.load_lists();

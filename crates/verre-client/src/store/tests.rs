@@ -651,3 +651,75 @@ fn preferences_win_over_the_core_until_stored() {
     let set = h.next("prefs.set");
     assert_eq!(set.params["prefs"]["theme"], "dark");
 }
+
+fn update_check(available: bool) -> Value {
+    json!({
+        "currentVersion": "1.0.0", "latestVersion": "1.1.0", "available": available,
+        "canAutoInstall": false, "releaseUrl": null, "notes": null, "publishedAt": null
+    })
+}
+
+#[test]
+fn updates_are_checked_on_a_schedule_and_announced_once() {
+    let mut h = Harness::new();
+    assert_eq!(h.pending("app.checkUpdate"), 0);
+    h.store.set_now(1_000 + 4_500);
+    h.answer("app.checkUpdate", update_check(true));
+    assert_eq!(h.store.updates.new_version(), Some("1.1.0"));
+    assert_eq!(h.store.toasts.len(), 1);
+    // Six hours on the first toast is gone, and the same version does not bring another.
+    h.store.set_now(5_500 + 6 * 3_600_000);
+    h.answer("app.checkUpdate", update_check(true));
+    assert!(h.store.toasts.is_empty());
+}
+
+#[test]
+fn a_failed_scheduled_check_is_quiet_and_retried_sooner() {
+    let mut h = Harness::new();
+    h.store.set_now(1_000 + 4_500);
+    let request = h.next("app.checkUpdate");
+    h.fail(&request, "agent_unavailable");
+    assert!(h.store.toasts.is_empty());
+    h.store.set_now(5_500 + 30 * 60_000);
+    h.answer("app.checkUpdate", update_check(false));
+    h.store.check_update();
+    let request = h.next("app.checkUpdate");
+    h.fail(&request, "agent_unavailable");
+    assert_eq!(h.store.toasts.len(), 1, "an asked-for check says why");
+}
+
+#[test]
+fn installing_over_running_work_asks_first() {
+    let mut h = Harness::new();
+    h.store.install_update(false);
+    let request = h.next("app.installUpdate");
+    assert_eq!(request.params, json!({}));
+    h.fail(&request, "background_work");
+    assert!(h.store.updates.confirm && !h.store.updates.installing);
+    assert!(h.store.toasts.is_empty());
+    h.store.install_update(true);
+    assert!(!h.store.updates.confirm);
+    let request = h.next("app.installUpdate");
+    assert_eq!(request.params, json!({"force": true}));
+    h.reply(
+        &request,
+        json!({"restarting": true, "openedExternal": false}),
+    );
+    assert!(h.store.updates.installing);
+    h.event(json!({"event": "update.progress", "data": {
+        "stage": "error", "downloadedBytes": 1, "totalBytes": 2, "done": true,
+        "error": "broke"}}));
+    assert!(!h.store.updates.installing);
+    assert_eq!(h.store.toasts.len(), 1);
+}
+
+#[test]
+fn a_failed_storage_read_is_kept_for_the_page() {
+    let mut h = Harness::new();
+    h.store.refresh_storage();
+    let request = h.next("storage.status");
+    h.fail(&request, "internal");
+    assert_eq!(h.store.storage_error.as_deref(), Some("internal"));
+    h.store.refresh_storage();
+    assert_eq!(h.store.storage_error, None);
+}

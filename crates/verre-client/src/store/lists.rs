@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use verre_proto::{
     rpc::{
         AgentsResult, ErrorCode, ProjectArchiveResult, ProjectsResult, SettingsUpdateParams,
-        StorageStatus, ThreadResult, ThreadsListResult, VoiceStatus,
+        StorageKind, StorageSetParams, StorageStatus, ThreadResult, ThreadsListResult, VoiceStatus,
     },
     Project, ThreadSource, ThreadSummary,
 };
@@ -548,6 +548,19 @@ impl Store {
                 }
                 Err(error) => store.toast_error(error.message),
             }
+        });
+    }
+
+    /// Detects the agents again and keeps what comes back; `then` hears why it could not.
+    pub fn refresh_agents(&mut self, then: impl FnOnce(&mut Store, Result<(), String>) + 'static) {
+        self.call::<AgentsResult>("agents.refresh", json!({}), |store, result| match result {
+            Ok(result) => {
+                store.agents = result.agents;
+                store.agents_loading = false;
+                store.touch_lists();
+                then(store, Ok(()));
+            }
+            Err(error) => then(store, Err(error.message)),
         });
     }
 
@@ -1144,7 +1157,48 @@ impl Store {
             app.quick_chat_dirs = dirs;
         }
         self.storage = Some(storage);
+        self.storage_error = None;
         self.touch_lists();
+    }
+
+    /// Moves a folder the user may choose; `None` returns it to the default.
+    pub fn change_storage(
+        &mut self,
+        kind: StorageKind,
+        path: Option<String>,
+        then: impl FnOnce(&mut Store) + 'static,
+    ) {
+        let params = StorageSetParams { kind, path };
+        self.call::<StorageStatus>("storage.set", params, move |store, result| {
+            match result {
+                Ok(storage) => {
+                    store.set_storage(storage);
+                    if kind == StorageKind::Voice {
+                        store.refresh_voice();
+                    }
+                }
+                Err(error) if error.is(ErrorCode::BadRequest) => {
+                    let message = store.tr("storage.unusable");
+                    store.toast_error(message);
+                }
+                Err(error) => store.toast_error(error.message),
+            }
+            then(store);
+        });
+    }
+
+    pub fn clear_diagnostics(&mut self, then: impl FnOnce(&mut Store) + 'static) {
+        self.call::<StorageStatus>(
+            "storage.clearDiagnostics",
+            json!({}),
+            move |store, result| {
+                match result {
+                    Ok(storage) => store.set_storage(storage),
+                    Err(error) => store.toast_error(error.message),
+                }
+                then(store);
+            },
+        );
     }
 
     /// A status read that a change overtook is dropped, so the page never steps back.
@@ -1155,12 +1209,13 @@ impl Store {
         }
         self.lists.storage_reading = true;
         let writes = self.lists.storage_writes;
+        self.storage_error = None;
         self.call::<StorageStatus>("storage.status", json!({}), move |store, result| {
             store.lists.storage_reading = false;
-            if let Ok(storage) = result {
-                if store.lists.storage_writes == writes {
-                    store.set_storage(storage);
-                }
+            match result {
+                Ok(storage) if store.lists.storage_writes == writes => store.set_storage(storage),
+                Ok(_) => {}
+                Err(error) => store.storage_error = Some(error.message),
             }
             if std::mem::take(&mut store.lists.storage_read_again) {
                 store.refresh_storage();
