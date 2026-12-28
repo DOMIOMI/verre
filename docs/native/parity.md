@@ -25,7 +25,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] RENDER-022 partial: changes pill tooltip has no count or shortcut.
 - [ ] RENDER-024 partial: raw log has no shortcut label; resume command does not open a terminal.
 - [ ] RENDER-025 partial: the menu has no source and path footer.
-- [ ] RENDER-046 partial: calls after the last turn end of an unobserved thread never show as running.
+- [x] RENDER-046 done: an in-progress call at or before the last turn end of an unobserved thread shows no spinner or shine.
 - [ ] RENDER-051 partial: the outgoing message shows icons instead of image previews.
 - [x] RENDER-052 done: see INPUT-074.
 - [x] RENDER-054 done: any upward scroll releases; scrolling down to within 48px of the end follows again, and the jump button hides inside that band.
@@ -43,20 +43,20 @@ listed behaved as the web does, as far as reading the code can tell.
 - [ ] RENDER-118 partial: long user text is clipped by line and byte count, without the fade.
 - [x] RENDER-119 done: message images open the lightbox.
 - [x] RENDER-121 done: rewind and edit actions on user messages.
-- [ ] RENDER-124 missing: no blinking caret after streaming text.
-- [ ] RENDER-127 partial: expanded reasoning does not follow the stream.
-- [ ] RENDER-128 partial: reasoning rows show no timestamp.
-- [ ] RENDER-130 partial: work rows cannot be reached or toggled by keyboard.
-- [ ] RENDER-133 partial: no full-title tooltip on tool rows.
+- [x] RENDER-124 done: blinking caret painted after the last rendered text of the streaming answer.
+- [x] RENDER-127 done: 24rem box follows the stream until scrolled up past 24px; reopening follows again.
+- [x] RENDER-128 done: time on hover.
+- [x] RENDER-130 done: expandable rows are tab stops with a focus ring; Enter and Space toggle.
+- [x] RENDER-133 done: file names in the title (already) and the full title as tooltip.
 - [x] RENDER-138 done: see STATE-083.
 - [x] RENDER-139 done: tool images open the lightbox.
-- [ ] RENDER-142 partial: nested steps do not follow the newest one.
-- [ ] RENDER-143 partial: the open child's capsule is not highlighted.
-- [ ] RENDER-144 partial: a failed call has no exit code tooltip.
+- [x] RENDER-142 done: nested steps follow the newest until scrolled up past 24px.
+- [x] RENDER-143 done: the open child's capsule is highlighted.
+- [x] RENDER-144 done: a failed call's mark says "command failed · exit N".
 - [x] RENDER-149 done: see INPUT-180.
-- [ ] RENDER-153 missing: turns without `turn_end` get no copy footer.
-- [ ] RENDER-156 partial: footer shows raw model and effort ids.
-- [ ] RENDER-157 missing: no turn details popover.
+- [x] RENDER-153 done: copy-only footer under the last answer of a turn without `turn_end` (not exercised on screen: the fake's replay records turn ends).
+- [x] RENDER-156 done: model and effort by their option labels, only when changed, then duration or tokens.
+- [ ] RENDER-157 partial: the details card opens on hover (200ms) but not on click or from the keyboard.
 - [x] RENDER-160 done: fork and history actions use one capability check, including a disabled agent.
 - [x] RENDER-161 done: same check.
 - [x] RENDER-162 done: edit from here (rollback), edit in new branch, edit in new chat.
@@ -123,7 +123,7 @@ listed behaved as the web does, as far as reading the code can tell.
 - [x] RENDER-239 done: copy image to the clipboard (not screenshotted; code path mirrors export::copy_markdown).
 - [x] RENDER-240 done: download, via the OS save dialog (not exercised by the driver: the dialog blocks headlessly).
 - [x] RENDER-241 done: nothing to release; the view closes on Escape, backdrop click or the close button.
-- [ ] RENDER-245 missing: running labels do not shine.
+- [x] RENDER-245 done: running labels shine (2.2s, 30 steps); off when Windows animations are off; macOS and Linux do not read that setting.
 - [x] RENDER-P25 done: diff lines and counts are computed once per diff text.
 - [ ] RENDER-B01 later (selection across messages).
 - [ ] RENDER-B02 partial: selections copy Markdown source; no rich text flavour.

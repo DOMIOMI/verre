@@ -232,7 +232,9 @@ impl TimelineView {
             .context_stack()
             .iter()
             .any(|context| context.contains("Input"));
-        if typing || window.has_active_dialog(cx) {
+        // Space on a focused row or button presses it.
+        let pressing = event.keystroke.key == "space" && !self.scroll.focus.is_focused(window);
+        if typing || pressing || window.has_active_dialog(cx) {
             return;
         }
         if let Some(step) = step(&event.keystroke) {

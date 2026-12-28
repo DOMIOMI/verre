@@ -16,7 +16,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
-    format::{duration, one_line, tokens},
+    format::{duration, one_line},
     markdown::Files,
     store::{OpenThread, Paged, Stage},
     thread_state::is_catalog_stub,
@@ -24,19 +24,19 @@ use verre_client::{
 };
 use verre_proto::{
     ContentBlock, Item, ItemKind, NoticeLevel, PlanStatus, RequestBody, RequestResolution,
-    StopReason, ThreadStatus, ToolCall, ToolContent, ToolKind, ToolStatus,
+    ThreadStatus, ToolCall, ToolContent, ToolKind, ToolStatus,
 };
 
 use super::widgets::dp;
 use super::{
     code, history,
     markdown::{Links, MarkdownCache, Parsed, Source},
-    rows,
+    motion, rows,
     timeline_find::Matches,
     timeline_quote::Quoting,
     timeline_scroll::{PREFETCH_ROWS, Scroll, Touched},
     timeline_turns::Turns,
-    widgets,
+    turn_footer, widgets,
 };
 use crate::{
     model::{Model, now_ms},
@@ -87,6 +87,29 @@ pub enum TimelineEvent {
 
 impl EventEmitter<TimelineEvent> for TimelineView {}
 
+/// The exit code a call ended with, when a command reported one.
+fn exit_code(call: &ToolCall) -> Option<i32> {
+    call.content.iter().find_map(|content| match content {
+        ToolContent::Terminal { exit_code, .. } | ToolContent::Omitted { exit_code, .. } => {
+            *exit_code
+        }
+        _ => None,
+    })
+}
+
+/// When a work row happened, shown while it is pointed at.
+fn row_time(id: &str, ts: Option<i64>, muted: Hsla) -> Div {
+    div()
+        .flex_none()
+        .text_size(rems(11. / 16.))
+        .text_color(muted.opacity(0.7))
+        .invisible()
+        .group_hover(SharedString::from(format!("work-row:{id}")), |s| {
+            s.visible()
+        })
+        .children(ts.map(rows::clock))
+}
+
 pub struct TimelineView {
     pub model: Entity<Model>,
     pub thread_id: String,
@@ -98,6 +121,8 @@ pub struct TimelineView {
     /// Expanded rows and groups, by item id.
     pub expanded: HashSet<String>,
     seen: (u64, u64, usize),
+    /// The scroll boxes following their newest content, by item id.
+    follows: HashMap<String, (ScrollHandle, Rc<Cell<bool>>)>,
     scroll_signal: u64,
     working_since: HashMap<String, i64>,
     near_top: Rc<Cell<bool>>,
@@ -183,6 +208,7 @@ impl TimelineView {
             markdown: MarkdownCache::default(),
             expanded: HashSet::new(),
             seen: (u64::MAX, 0, 0),
+            follows: HashMap::new(),
             scroll_signal: 0,
             working_since: HashMap::new(),
             near_top,
@@ -497,7 +523,10 @@ impl TimelineView {
     }
 
     pub fn toggle(&mut self, id: &str, row: usize, cx: &mut Context<Self>) {
-        if !self.expanded.remove(id) {
+        if self.expanded.remove(id) {
+            // Opening again starts at the newest content.
+            self.follows.remove(id);
+        } else {
             self.expanded.insert(id.to_owned());
         }
         self.list.remeasure_items(row..row + 1);
@@ -858,10 +887,17 @@ impl TimelineView {
         let (parsed, links) = self.parsed(&item.id, text, true, cx);
         self.mark_message(&item.id, &parsed.state, cx);
         let muted = theme::color(cx, "mutedForeground");
+        let fallback = self.timeline.fallbacks.get(&item.id).cloned();
+        let caret = streaming.then(|| {
+            let color = theme::color(cx, "foreground");
+            motion::caret(item.id.clone(), parsed.state.clone(), parsed.end, color)
+        });
         div()
             .w_full()
             .when(grouped, |d| d.text_sm().text_color(muted).py(dp(4.)))
             .child(super::markdown::view(&parsed, &links, cx))
+            .children(caret)
+            .children(fallback.map(|answer| turn_footer::answer_footer(&item.id, answer)))
             .into_any_element()
     }
 
@@ -923,26 +959,36 @@ impl TimelineView {
                 .flex()
                 .gap(dp(8.))
                 .min_w_0()
-                .child(div().flex_none().child(label))
+                .child(div().flex_none().map(|d| {
+                    if streaming {
+                        let bright = theme::color(cx, "foreground");
+                        d.child(motion::shine(id.clone(), label.to_owned(), muted, bright))
+                    } else {
+                        d.child(label)
+                    }
+                }))
                 .when(!open, |d| {
                     d.child(div().min_w_0().truncate().opacity(0.7).child(preview))
                 }),
             expandable.then_some(open),
             cx,
         )
+        .group(SharedString::from(format!("work-row:{id}")))
+        .child(row_time(&id, item.ts, muted))
         .when(expandable, |d| {
             d.on_click(cx.listener(move |this, _, _, cx| this.toggle(&header_id, row, cx)))
         });
         let body = open.then(|| {
             let (parsed, links) = self.parsed(&format!("thought:{id}"), text, false, cx);
-            div()
+            let body = div()
                 .id(ElementId::Name(format!("thought-body:{id}").into()))
                 .ml(dp(32.))
                 .max_h(dp(384.))
                 .overflow_y_scroll()
                 .text_sm()
                 .text_color(muted)
-                .child(super::markdown::view(&parsed, &links, cx))
+                .child(super::markdown::view(&parsed, &links, cx));
+            self.follow_box(&id, body, cx)
         });
         div()
             .flex()
@@ -964,8 +1010,8 @@ impl TimelineView {
         let open = self.expanded.contains(&id);
         let expandable = !call.content.is_empty() || call.input.is_some() || call.output.is_some();
         let nested = timeline::subagent_items(call, item.ordinal);
+        let running = self.running_call(item, call, cx);
         let store = &self.model.read(cx).store;
-        let running = call.status == ToolStatus::InProgress && self.observed(cx);
         let failed = call.status == ToolStatus::Failed;
         let muted = theme::color(cx, "mutedForeground");
         let error = theme::color(cx, "errorForeground");
@@ -1000,21 +1046,16 @@ impl TimelineView {
             .map(timeline::subagent_activity)
             .filter(|a| !a.is_empty());
         let (added, removed) = timeline::diff_stats(&call.content);
-        let exit = call.content.iter().find_map(|c| match c {
-            ToolContent::Terminal { exit_code, .. } => *exit_code,
-            ToolContent::Omitted { exit_code, .. } => *exit_code,
-            _ => None,
-        });
-        let time = item.ts.map(rows::clock).unwrap_or_default();
+
         let status_label = match call.status {
             ToolStatus::Pending => Some(store.tr("item.pending").to_owned()),
             ToolStatus::Cancelled => Some(store.tr("item.stop.cancelled").to_owned()),
-            ToolStatus::Failed => exit
-                .filter(|code| *code != 0)
-                .map(|code| format!("exit {code}")),
+            ToolStatus::Failed => exit_code(call)
+                .map(|code| store.trv("item.exitCode", &[("code", &code.to_string())])),
             _ => None,
         };
-        let group = SharedString::from(format!("tool-row:{id}"));
+        let pending = call.status == ToolStatus::Pending;
+        let title_full = call.title.clone();
         let header_id = id.clone();
         let header = rows::log_header(
             SharedString::from(format!("tool:{id}")),
@@ -1024,7 +1065,17 @@ impl TimelineView {
                 .gap(dp(8.))
                 .min_w_0()
                 .when(failed, |d| d.text_color(error))
-                .child(div().min_w_0().truncate().child(one_line(&title)))
+                .child(if running {
+                    let base = if failed { error } else { muted };
+                    let bright = theme::color(cx, "foreground");
+                    motion::shine(id.clone(), one_line(&title), base, bright)
+                } else {
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(one_line(&title))
+                        .into_any_element()
+                })
                 .when_some(activity, |d, activity| {
                     let activity = one_line(&activity);
                     d.child(div().min_w_0().truncate().opacity(0.6).child(activity))
@@ -1032,27 +1083,31 @@ impl TimelineView {
             expandable.then_some(open),
             cx,
         )
-        .group(group.clone())
+        .group(SharedString::from(format!("work-row:{id}")))
         .when(added + removed > 0, |d| {
             d.child(rows::diff_counts(added, removed, cx))
         })
         .when_some(status_label, |d, label| {
-            d.child(div().flex_none().text_xs().text_color(muted).child(label))
+            let color = if pending {
+                theme::color(cx, "warningForeground")
+            } else if failed {
+                error
+            } else {
+                muted
+            };
+            d.child(div().flex_none().text_xs().text_color(color).child(label))
         })
         .when(failed, |d| d.child(widgets::icon("x", 14., error)))
-        .child(
-            div()
-                .flex_none()
-                .text_xs()
-                .text_color(muted.opacity(0.7))
-                .invisible()
-                .group_hover(group, |s| s.visible())
-                .child(time),
-        )
+        .child(row_time(&id, item.ts, muted))
         .when(expandable, |d| {
             let header_id = header_id.clone();
             d.on_click(cx.listener(move |this, _, _, cx| this.toggle(&header_id, row, cx)))
         });
+        let header = if title_full.is_empty() {
+            header
+        } else {
+            widgets::with_tooltip(header, title_full)
+        };
         let body = open.then(|| self.tool_body(row, item, call, nested, window, cx));
         let children = self.delegations(&item.id, call, cx);
         div()
@@ -1064,10 +1119,49 @@ impl TimelineView {
             .into_any_element()
     }
 
-    /// Whether something is attached that would report a call as finished.
-    fn observed(&self, cx: &App) -> bool {
-        self.thread(self.model.read(cx))
-            .is_some_and(|t| t.summary.live || t.summary.status == ThreadStatus::Running)
+    /// Whether the call is still shown as running: not once nothing watches its thread and
+    /// the turn it belongs to has ended.
+    fn running_call(&self, item: &Item, call: &ToolCall, cx: &App) -> bool {
+        if call.status != ToolStatus::InProgress {
+            return false;
+        }
+        let Some(thread) = self.thread(self.model.read(cx)) else {
+            return false;
+        };
+        let observed = thread.summary.live || thread.summary.status == ThreadStatus::Running;
+        timeline::unobserved_before(thread.timeline().0, observed)
+            .is_none_or(|ended| item.ordinal > ended)
+    }
+
+    /// A short scroll box that stays at its newest content until the reader scrolls up.
+    fn follow_box(
+        &mut self,
+        id: &str,
+        content: Stateful<Div>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let (handle, follow) = self
+            .follows
+            .entry(id.to_owned())
+            .or_insert_with(|| (ScrollHandle::new(), Rc::new(Cell::new(true))))
+            .clone();
+        if follow.get() {
+            handle.scroll_to_bottom();
+        }
+        let zoom = self.scroll.zoom;
+        content.track_scroll(&handle).on_scroll(cx.listener(
+            move |_, event: &ScrollEvent, window, cx| {
+                // Scrolling up lets go at once, before the box is pinned again.
+                if event.delta.pixel_delta(px(20.)).y > px(0.) {
+                    follow.set(false);
+                }
+                let (handle, follow) = (handle.clone(), follow.clone());
+                cx.defer_in(window, move |_, _, _| {
+                    let left = handle.max_offset().y + handle.offset().y;
+                    follow.set(left < px(24. * zoom));
+                });
+            },
+        ))
     }
 
     fn delegations(
@@ -1076,11 +1170,18 @@ impl TimelineView {
         call: &ToolCall,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let model = self.model.read(cx);
-        let store = &model.store;
+        let exit = exit_code(call);
+        let shown = match &self.model.read(cx).store.right_drawer {
+            Some(verre_client::store::RightDrawer::Child { thread, .. }) => Some(thread.clone()),
+            _ => None,
+        };
         call.child_thread_ids
             .iter()
             .map(|child| {
+                let failed_mark = (call.status == ToolStatus::Failed)
+                    .then(|| self.failed_mark(format!("failed:{item}:{child}"), exit, cx));
+                let selected = shown.as_ref() == Some(child);
+                let store = &self.model.read(cx).store;
                 let thread = store.threads.get(child);
                 let agent_id = thread
                     .map(|t| t.agent_id.clone())
@@ -1097,9 +1198,10 @@ impl TimelineView {
                         ThreadStatus::Running | ThreadStatus::AwaitingInput
                     )
                 }) || call.status == ToolStatus::InProgress;
-                let failed = call.status == ToolStatus::Failed
-                    || thread.is_some_and(|t| t.status == ThreadStatus::Error);
-                let outcome = if failed {
+                let failed = thread.is_some_and(|t| t.status == ThreadStatus::Error);
+                let outcome = if let Some(mark) = failed_mark {
+                    Some(mark)
+                } else if failed {
                     Some(
                         widgets::icon("circle-alert", 14., theme::color(cx, "error"))
                             .into_any_element(),
@@ -1138,6 +1240,7 @@ impl TimelineView {
                             .text_xs()
                             .cursor_pointer()
                             .hover(|s| s.bg(theme::color(cx, "accent")))
+                            .when(selected, |d| d.bg(theme::color(cx, "accent")))
                             .child(widgets::agent_icon(&agent_id, 14., cx))
                             .child(
                                 div()
@@ -1243,13 +1346,13 @@ impl TimelineView {
             for step in steps {
                 list = list.child(self.item(row, step, true, window, cx));
             }
-            body = body.child(list);
+            body = body.child(self.follow_box(&item.id, list, cx));
         }
         let hide_content =
             nested.as_ref().is_some_and(|s| !s.is_empty()) && call.status != ToolStatus::Failed;
         if !hide_content {
             let cwd = self.cwd(cx);
-            let running = call.status == ToolStatus::InProgress && self.observed(cx);
+            let running = self.running_call(item, call, cx);
             for (index, content) in call.content.iter().enumerate() {
                 let key = format!("{}:{index}", item.id);
                 body = body.child(match content {
@@ -1479,82 +1582,11 @@ impl TimelineView {
             .into_any_element()
     }
 
-    fn turn_end(
+    pub(super) fn fork_button(
         &mut self,
         item: &Item,
-        reason: StopReason,
-        duration_ms: Option<u64>,
-        usage: Option<&verre_proto::TokenUsage>,
-        run: &verre_proto::TurnRun,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let store = &self.model.read(cx).store;
-        let label = timeline::stop_label(reason).map(|key| store.tr(key));
-        let answer = self
-            .timeline
-            .answers
-            .get(&item.id)
-            .filter(|a| !a.is_empty())
-            .cloned();
-        let meta = self.timeline.turns.get(&item.id);
-        let mut text = Vec::new();
-        if meta.is_some_and(|m| m.changed) {
-            text.extend(run.model.clone());
-            text.extend(run.effort.clone());
-        }
-        if let Some(ms) = duration_ms {
-            text.push(duration(ms));
-        } else if let Some(usage) = usage
-            && let (Some(input), Some(output)) = (usage.input, usage.output)
-        {
-            text.push(format!("{} / {}", tokens(input), tokens(output)));
-        }
-        if text.is_empty() {
-            text.extend(run.model.clone());
-            text.extend(run.effort.clone());
-        }
-        let text = text.join(" · ");
-        if label.is_none() && answer.is_none() && text.is_empty() {
-            return div().into_any_element();
-        }
-        let muted = theme::color(cx, "mutedForeground");
-        let fork = self.fork_button(item, cx);
-        let last = self.timeline.last_turn_end.as_deref() == Some(item.id.as_str());
-        div()
-            .flex()
-            .items_center()
-            .gap(dp(6.))
-            .h(dp(24.))
-            .text_xs()
-            .text_color(muted)
-            .opacity(if last { 0.85 } else { 0.7 })
-            .hover(|s| s.opacity(1.))
-            .when_some(label, |d, label| {
-                d.child(
-                    div()
-                        .text_color(theme::color(
-                            cx,
-                            if reason == StopReason::Error {
-                                "errorForeground"
-                            } else {
-                                "warningForeground"
-                            },
-                        ))
-                        .child(label),
-                )
-            })
-            .when_some(answer, |d, answer| {
-                d.child(rows::copy_button(
-                    SharedString::from(format!("copy-turn:{}", item.id)),
-                    answer,
-                ))
-            })
-            .children(fork)
-            .child(div().child(text))
-            .into_any_element()
-    }
-
-    fn fork_button(&mut self, item: &Item, cx: &mut Context<Self>) -> Option<AnyElement> {
+    ) -> Option<AnyElement> {
         let model = self.model.read(cx);
         let capabilities = model.store.history_capabilities(&self.thread_id)?;
         let turn = item.turn_id.clone();
@@ -1672,7 +1704,12 @@ impl TimelineView {
             .text_sm()
             .text_color(muted)
             .child(rows::icon_box(Spinner::new().xsmall().color(muted)))
-            .child(label)
+            .child(motion::shine(
+                "working".into(),
+                label,
+                muted,
+                theme::color(cx, "foreground"),
+            ))
             .into_any_element()
     }
 

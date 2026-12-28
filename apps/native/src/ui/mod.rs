@@ -13,6 +13,7 @@ mod history;
 mod keys;
 mod lightbox;
 mod markdown;
+mod motion;
 mod new_thread;
 mod palette;
 mod picker;
@@ -31,6 +32,7 @@ mod timeline_jump;
 mod timeline_quote;
 mod timeline_scroll;
 mod timeline_turns;
+mod turn_footer;
 mod usage;
 mod widgets;
 

@@ -59,6 +59,7 @@ pub fn log_header(
 ) -> Stateful<Div> {
     let muted = theme::color(cx, "mutedForeground");
     let foreground = theme::color(cx, "foreground");
+    let ring = theme::color(cx, "ring");
     div()
         .id(id)
         .min_h(dp(24.))
@@ -69,7 +70,14 @@ pub fn log_header(
         .text_sm()
         .text_color(muted)
         .when(open.is_some(), |d| {
-            d.cursor_pointer().hover(|s| s.text_color(foreground))
+            // A focusable row is a button: Enter and Space click it.
+            d.tab_index(0)
+                .border_1()
+                .my(px(-1.))
+                .border_color(transparent_black())
+                .focus_visible(move |s| s.border_color(ring.opacity(0.7)))
+                .cursor_pointer()
+                .hover(|s| s.text_color(foreground))
         })
         .child(icon_box(icon))
         .child(div().flex_1().min_w_0().overflow_hidden().child(label))
@@ -321,7 +329,12 @@ pub fn outgoing(
                 .text_xs()
                 .text_color(muted)
                 .child(Spinner::new().xsmall().color(muted))
-                .child(status)
+                .child(super::motion::shine(
+                    "outgoing".into(),
+                    status,
+                    muted,
+                    theme::color(cx, "foreground"),
+                ))
                 .children(cancel),
         )
         .when_some(hint, |d, hint| {

@@ -46,6 +46,8 @@ const WRAP_OFF: u8 = 2;
 pub struct Parsed {
     pub state: Entity<TextViewState>,
     wrap: Arc<AtomicU8>,
+    /// Where the shown source ends, for a caret after it.
+    pub end: usize,
 }
 
 struct Kept {
@@ -86,16 +88,19 @@ impl MarkdownCache {
                     Some(appended) => state.push_str(appended, cx),
                     None => state.set_text(&after, cx),
                 });
+                kept.parsed.end = after.trim_end().len();
                 kept.text = text.to_owned();
                 kept.files = source.files;
             }
             return kept.parsed.clone();
         }
         let shown = display(text, source.agent, source.files);
+        let end = shown.trim_end().len();
         let state = cx.new(|cx| TextViewState::markdown(&shown, cx).hit_testable(true));
         let parsed = Parsed {
             state,
             wrap: Arc::new(AtomicU8::new(WRAP_SETTING)),
+            end,
         };
         self.states.insert(
             key.to_owned(),
