@@ -3759,19 +3759,27 @@ fn without_math(text: &str, options: pulldown_cmark::Options) -> std::borrow::Co
     if !text.contains('$') && !text.contains("\\(") && !text.contains("\\[") {
         return text.into();
     }
-    let code: Vec<_> = Parser::new_ext(text, options)
-        .into_offset_iter()
-        .filter(|(event, _)| matches!(event, Event::Code(_) | Event::Start(Tag::CodeBlock(_))))
-        .map(|(_, range)| range)
-        .collect();
+    let (mut code, mut cells) = (Vec::new(), Vec::new());
+    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+        match event {
+            Event::Code(_) | Event::Start(Tag::CodeBlock(_)) => code.push(range),
+            Event::Start(Tag::TableCell) => cells.push(range),
+            _ => {}
+        }
+    }
     let mut shown = String::with_capacity(text.len());
     let mut copied = 0;
     let mut at = 0;
     while let Some(found) = text[at..].find(['$', '\\']) {
         at += found;
+        // A formula cannot reach past its table cell.
+        let end = cells
+            .iter()
+            .find(|cell| cell.contains(&at))
+            .map_or(text.len(), |cell| cell.end);
         if let Some(range) = code.iter().find(|range| range.contains(&at)) {
             at = range.end;
-        } else if let Some(len) = formula_len(text, at) {
+        } else if let Some(len) = formula_len(&text[..end], at) {
             shown.push_str(&text[copied..at]);
             shown.push(' ');
             at += len;
@@ -3791,7 +3799,8 @@ fn without_math(text: &str, options: pulldown_cmark::Options) -> std::borrow::Co
 /// paragraph.
 fn formula_len(text: &str, at: usize) -> Option<usize> {
     let indent = &text[text[..at].rfind('\n').map_or(0, |end| end + 1)..at];
-    if indent.len() <= 3 && indent.bytes().all(|byte| byte == b' ') {
+    // Nested list items indent their blocks further; indented code is already set aside.
+    if indent.bytes().all(|byte| byte == b' ') {
         if let Some((len, _)) = verre_proto::math::block_len(&text[at..]) {
             return Some(len);
         }
@@ -4629,6 +4638,19 @@ mod tests {
         }
         let quoted = searchable_markdown("> $$\n> y\n> $$\n\n  $$\ny\n\ny\n  $$\n\n- \\(y\\)");
         assert!(!quoted.contains('y'), "{quoted:?}");
+
+        let nested =
+            searchable_markdown("1. step\n   - sub:\n\n     $$\n     q\n\n     q\n     $$");
+        assert!(!nested.contains('q'), "{nested:?}");
+        let indented = searchable_markdown("text\n\n    $$\n    q\n    $$");
+        assert_eq!(indented.matches('q').count(), 1, "{indented:?}");
+
+        let table = searchable_markdown("| a | b |\n|---|---|\n| total $u | v$ end |\n| $q$ | 2 |");
+        assert!(table.contains("$u") && table.contains("v$"), "{table:?}");
+        assert!(!table.contains('q'), "{table:?}");
+
+        let url = searchable_markdown("see http://x.test/$u$ and [v](http://x.test/$w$/z) now");
+        assert!(url.contains("http://x.test/$u$"), "{url:?}");
     }
 
     #[test]

@@ -34,9 +34,29 @@ fn valid_dollar(body: &str, previous: Option<char>, next: Option<char>) -> bool 
                     && !body.contains(|c| "\\^_{}=+-*/<>|".contains(c))))
 }
 
+/// Whether byte `at` is past the host of a bare URL, which is shown as written.
+fn in_url(text: &str, at: usize) -> bool {
+    let word = text[..at]
+        .rsplit(|c: char| !c.is_ascii_graphic() || "<>\"`\\{}|".contains(c))
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches(['(', '*', '_', '~'])
+        .to_ascii_lowercase();
+    ["http://", "https://", "www."]
+        .iter()
+        .filter_map(|prefix| word.strip_prefix(prefix))
+        .any(|rest| {
+            rest.find(['/', '?', '#'])
+                .is_some_and(|end| end > 0 && !rest[..end].contains('$'))
+        })
+}
+
 /// The length of the math that starts at byte `at` of a run of prose.
 pub fn inline_len(text: &str, at: usize) -> Option<usize> {
     let rest = &text[at..];
+    if rest.starts_with('$') && in_url(text, at) {
+        return None;
+    }
     let closed = |close: &str, from: usize| {
         let end = from + rest.get(from..)?.find(close)?;
         Some(end + close.len())
@@ -170,6 +190,22 @@ mod tests {
         }
         assert_eq!(found("$5 and $10 with $x$"), ["$x$"]);
         assert_eq!(found("$2x + 1$"), ["$2x + 1$"]);
+    }
+
+    #[test]
+    fn leaves_dollars_in_a_bare_url() {
+        for text in [
+            "see http://x.test/$a$ now",
+            "(https://x.test/q?v=$a$)",
+            "**www.x.test/#$a$**",
+            "见HTTP://x.test/$$a$$",
+        ] {
+            assert!(found(text).is_empty(), "{text:?} gave {:?}", found(text));
+        }
+        assert_eq!(found("see http://x.test/ $a$"), ["$a$"]);
+        assert_eq!(found("见 http://x.test/，价格$a$"), ["$a$"]);
+        assert_eq!(found(r"http://x.test/\(a\)"), [r"\(a\)"]);
+        assert_eq!(found("[docs](http://x.test/)$a$"), ["$a$"]);
     }
 
     #[test]
