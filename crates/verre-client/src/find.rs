@@ -202,6 +202,31 @@ mod tests {
     }
 
     #[test]
+    fn matches_stay_between_formulas_as_the_core_counts_them() {
+        let search = |source: &str, query: &str| {
+            let shown = crate::markdown::display(source, true, crate::markdown::Files::Off);
+            let hidden = drawn(&shown);
+            (hidden.len(), ranges_outside(&shown, query, &hidden).len())
+        };
+        // No match runs across a formula.
+        assert_eq!(search("其中$x$是变量", "中是"), (1, 0));
+        // A block formula in a nested list item is drawn, blank lines and all.
+        assert_eq!(
+            search(
+                "1. step\n   - sub:\n\n     $$\n     q\n\n     q\n     $$",
+                "q"
+            ),
+            (1, 0)
+        );
+        // Table cells and URLs show their dollars as written.
+        assert_eq!(
+            search("| a | b |\n|---|---|\n| total $u | v$ end |", "$"),
+            (0, 2)
+        );
+        assert_eq!(search("see http://x.test/$a$ now", "now"), (0, 1));
+    }
+
+    #[test]
     fn a_selection_seeds_the_search_only_when_it_is_one_short_line() {
         assert_eq!(prefill("  word  "), Some("word"));
         assert_eq!(prefill("two\nlines"), None);

@@ -3,6 +3,10 @@
 //! never loaded, file references and citations become links, and tables can be copied.
 
 use std::collections::HashMap;
+use std::ops::Range;
+
+use markdown::mdast::Node;
+use markdown::ParseOptions;
 
 use crate::math;
 
@@ -725,13 +729,6 @@ fn trim_url(raw: &str) -> &str {
 /// A bare URL that GFM would read further than the web app does, rewritten as a link that
 /// ends where the web's does.
 fn bare_url(before: &str, rest: &str) -> Option<(usize, String)> {
-    let boundary = before
-        .chars()
-        .next_back()
-        .is_none_or(|c| c.is_whitespace() || "(*_~".contains(c) || !c.is_ascii());
-    if !boundary {
-        return None;
-    }
     let prefix = ["http://", "https://", "www."].into_iter().find(|prefix| {
         rest.get(..prefix.len())
             .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
@@ -740,8 +737,17 @@ fn bare_url(before: &str, rest: &str) -> Option<(usize, String)> {
         .find(|c: char| c.is_whitespace() || c == '<')
         .unwrap_or(rest.len());
     let url = trim_url(&rest[..end]);
-    if url.len() == end || url.len() <= prefix.len() {
+    // The web reads no `$` math in a URL, so one holding a `$` is kept from the parser whole.
+    let dollar = url.contains('$');
+    let boundary = before.chars().next_back().is_none_or(|c| {
+        c.is_whitespace() || "(*_~".contains(c) || !c.is_ascii() || dollar && "<>\"{}|".contains(c)
+    });
+    if !boundary || url.len() <= prefix.len() || url.len() == end && !dollar {
         return None;
+    }
+    // `<url>` is a link already.
+    if dollar && before.ends_with('<') && rest[url.len()..].starts_with('>') {
+        return Some((url.len(), url.to_owned()));
     }
     let authority = url[prefix.len()..].split(['/', '?', '#']).next()?;
     let host = authority.rsplit('@').next()?;
@@ -759,10 +765,18 @@ fn bare_url(before: &str, rest: &str) -> Option<(usize, String)> {
         return None;
     }
     let scheme = if prefix == "www." { "http://" } else { "" };
-    Some((
-        url.len(),
-        format!("[{}](<{scheme}{url}>)", escape_label(url)),
-    ))
+    let mut label = escape_label(url);
+    if dollar {
+        // GFM would link the label again and show its escapes; a character reference hides the
+        // scheme from it.
+        let (at, reference) = if prefix == "www." {
+            (3, "&#46;")
+        } else {
+            (label.find(':')?, "&#58;")
+        };
+        label.replace_range(at..=at, reference);
+    }
+    Some((url.len(), format!("[{label}](<{scheme}{url}>)")))
 }
 
 struct Inline<'a> {
@@ -847,13 +861,22 @@ impl Inline<'_> {
 
     /// Rewrites one run of prose, adding a hard break at each newline.
     fn prose(&mut self, text: &str, out: &mut String) {
+        let cells = cells(text);
+        // A formula cannot reach past its table cell.
+        let formula = |at: usize| {
+            let end = cells
+                .iter()
+                .find(|cell| cell.contains(&at))
+                .map_or(text.len(), |cell| cell.end);
+            math::inline_len(&text[..end], at)
+        };
         let mut at = 0;
         while at < text.len() {
             let rest = &text[at..];
             let c = rest.chars().next().unwrap_or_default();
             match c {
                 '\\' => {
-                    if let Some(len) = math::inline_len(text, at) {
+                    if let Some(len) = formula(at) {
                         push_math(&rest[..len], out);
                         at += len;
                         continue;
@@ -875,7 +898,7 @@ impl Inline<'_> {
                 }
                 // Only the math the web finds may reach the parser as math.
                 '$' => {
-                    match math::inline_len(text, at) {
+                    match formula(at) {
                         Some(len) => {
                             push_math(&rest[..len], out);
                             at += len;
@@ -970,6 +993,31 @@ impl Inline<'_> {
             at += c.len_utf8();
         }
     }
+}
+
+/// Where the table cells of a run of prose lie, when it may hold a formula.
+fn cells(text: &str) -> Vec<Range<usize>> {
+    fn walk(node: &Node, out: &mut Vec<Range<usize>>) {
+        match node {
+            Node::TableCell(cell) => out.extend(
+                cell.position
+                    .as_ref()
+                    .map(|at| at.start.offset..at.end.offset),
+            ),
+            _ => node
+                .children()
+                .into_iter()
+                .flatten()
+                .for_each(|child| walk(child, out)),
+        }
+    }
+    let mut out = Vec::new();
+    if text.contains('|') && text.contains(['$', '\\']) {
+        if let Ok(tree) = markdown::to_mdast(text, &ParseOptions::gfm()) {
+            walk(&tree, &mut out);
+        }
+    }
+    out
 }
 
 /// Adds `raw` as inline math, kept apart from math right before it.
@@ -1357,6 +1405,23 @@ mod tests {
         );
         assert_eq!(shown("https://x.test/a"), "https://x.test/a");
         assert_eq!(shown("[w](https://x.test/路)"), "[w](https://x.test/路)");
+    }
+
+    #[test]
+    fn dollars_in_a_table_or_a_bare_url_do_not_break_them() {
+        assert_eq!(
+            shown("| a | b |\n|---|---|\n| $u | v$ |"),
+            "| a | b |  \n|---|---|  \n| \\$u | v\\$ |"
+        );
+        assert_eq!(
+            shown("see http://x.test/$a$ now"),
+            "see [http&#58;//x.test/\\$a\\$](<http://x.test/$a$>) now"
+        );
+        assert_eq!(
+            shown("\"www.x.test/$a$\""),
+            "\"[www&#46;x.test/\\$a\\$](<http://www.x.test/$a$>)\""
+        );
+        assert_eq!(shown("<http://x.test/$a$>"), "<http://x.test/$a$>");
     }
 
     #[test]
