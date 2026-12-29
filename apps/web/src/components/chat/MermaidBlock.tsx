@@ -4,6 +4,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "~/i18n";
 import { copyText } from "~/lib/utils";
 import { actions } from "~/state/store";
+import { Button } from "../ui/button";
 import { Tip } from "../ui/overlay";
 import { useHighlighter } from "./highlight";
 
@@ -138,24 +139,20 @@ export const MermaidBlock = memo(function MermaidBlock({ code, streaming }: { co
 
   return (
     <div className="chat-markdown-codeblock group/code relative">
-      <div className="flex h-8 items-center justify-between border-b ps-3 pe-1 text-muted-foreground text-xs select-none">
-        <span className="font-mono">mermaid</span>
+      <div className="chat-markdown-codeblock-header">
+        <span className="min-w-0 truncate font-mono text-2xs">mermaid</span>
         <div className="flex items-center gap-0.5">
           {!streaming ? (
             <Tip label={toggleLabel}>
-              <button
-                type="button"
-                aria-label={toggleLabel}
-                onClick={() => setShowCode((value) => !value)}
-                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md opacity-70 hover:bg-accent hover:opacity-100"
-              >
-                {showCode ? <WorkflowIcon className="size-3.5" /> : <CodeIcon className="size-3.5" />}
-              </button>
+              <Button size="icon-xs" variant="ghost-muted" aria-label={toggleLabel} onClick={() => setShowCode((value) => !value)}>
+                {showCode ? <WorkflowIcon className="size-3" /> : <CodeIcon className="size-3" />}
+              </Button>
             </Tip>
           ) : null}
           <Tip label={copied ? t("common.copied") : t("common.copy")}>
-            <button
-              type="button"
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
               aria-label={t("common.copy")}
               onClick={() => {
                 void copyText(code).then(() => {
@@ -163,10 +160,9 @@ export const MermaidBlock = memo(function MermaidBlock({ code, streaming }: { co
                   setTimeout(() => setCopied(false), 1200);
                 });
               }}
-              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md opacity-70 hover:bg-accent hover:opacity-100"
             >
-              {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
-            </button>
+              {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
+            </Button>
           </Tip>
         </div>
       </div>

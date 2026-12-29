@@ -7,6 +7,7 @@ import { cn, copyText } from "~/lib/utils";
 import { usePrefs } from "~/state/prefs";
 import { actions, useIsLocalDesktop, useStore } from "~/state/store";
 import { toast } from "~/state/toast";
+import { Button } from "../ui/button";
 import { ContextMenu, Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, Tip } from "../ui/overlay";
 import { useHighlighter } from "./highlight";
 import { type CitationToken, type FileRefToken, isClosedFence, isMathCodeLang, lexMarkdown, type MathRenderFn, type MathToken, tokensContainMath, useMathRenderer, type VisualizationToken } from "./math";
@@ -24,26 +25,24 @@ function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   const html = useMemo(() => highlight?.(code, lang) ?? null, [highlight, code, lang]);
   return (
     <div className="chat-markdown-codeblock group/code relative" data-wrap={wrapped ? "true" : "false"}>
-      <div className="flex h-8 items-center justify-between border-b ps-3 pe-1 text-muted-foreground text-xs select-none">
-        <span className="font-mono">{lang || "text"}</span>
+      <div className="chat-markdown-codeblock-header">
+        <span className="min-w-0 truncate font-mono text-2xs">{lang || "text"}</span>
         <div className="flex items-center gap-0.5">
           <Tip label={wrapped ? t("code.unwrap") : t("code.wrap")}>
-            <button
-              type="button"
+            <Button
+              size="icon-xs"
+              variant={wrapped ? "secondary" : "ghost-muted"}
               aria-label={wrapped ? t("code.unwrap") : t("code.wrap")}
               aria-pressed={wrapped}
               onClick={() => setWrapOverride(!wrapped)}
-              className={cn(
-                "inline-flex size-6 cursor-pointer items-center justify-center rounded-md hover:bg-accent hover:opacity-100",
-                wrapOverride !== null ? "bg-accent/70 text-foreground opacity-100" : "opacity-70",
-              )}
             >
-              <WrapTextIcon className="size-3.5" />
-            </button>
+              <WrapTextIcon className="size-3" />
+            </Button>
           </Tip>
           <Tip label={copied ? t("common.copied") : t("common.copy")}>
-            <button
-              type="button"
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
               aria-label={t("common.copy")}
               onClick={() => {
                 void copyText(code).then(() => {
@@ -51,10 +50,9 @@ function CodeBlock({ code, lang }: { code: string; lang?: string }) {
                   setTimeout(() => setCopied(false), 1200);
                 });
               }}
-              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md opacity-70 hover:bg-accent hover:opacity-100"
             >
-              {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
-            </button>
+              {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
+            </Button>
           </Tip>
         </div>
       </div>
