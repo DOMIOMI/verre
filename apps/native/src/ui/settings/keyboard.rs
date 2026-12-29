@@ -50,7 +50,8 @@ fn problem_text(store: &Store, problem: Problem) -> String {
 impl SettingsView {
     /// Stops taking key presses, however recording ended.
     pub(super) fn stop_recording(&mut self, cx: &mut Context<Self>) {
-        if self.keyboard.recording.take().is_some() {
+        if let Some(command) = self.keyboard.recording.take() {
+            self.keyboard.problems.remove(&command);
             cx.set_global(keys::Capture::default());
             cx.notify();
         }
@@ -109,7 +110,8 @@ impl SettingsView {
     }
 
     fn save_binding(&mut self, command: Command, shortcut: &str, cx: &mut Context<Self>) {
-        self.keyboard.problems.remove(&command);
+        // A refusal is about the bindings as they were.
+        self.keyboard.problems.clear();
         let next = keyboard::rebind(&self.model.read(cx).store.ui.keybindings, command, shortcut);
         self.pref("keybindings", json!(next), cx);
         cx.notify();
@@ -174,6 +176,13 @@ impl SettingsView {
             .flex()
             .items_center()
             .gap(dp(4.))
+            // Moving on drops a refused choice, as the fields losing focus do.
+            .when(problem.is_some() && !recording, |d| {
+                d.on_mouse_down_out(cx.listener(move |this, _, _, cx| {
+                    this.keyboard.problems.remove(&command);
+                    cx.notify();
+                }))
+            })
             .when(current != command.default_binding(), |d| {
                 d.child(
                     widgets::icon_button(

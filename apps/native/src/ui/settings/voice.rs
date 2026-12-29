@@ -1,6 +1,6 @@
 //! Settings → Voice: the on-device models, recognition, terms, polishing and endpoints.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
@@ -11,7 +11,10 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
-use verre_client::voice::size_label;
+use verre_client::{
+    checks::{is_endpoint_url, one_sided_term_lines},
+    voice::size_label,
+};
 use verre_proto::rpc::{VoiceSettings, VoiceStatus};
 
 use super::{
@@ -42,6 +45,8 @@ pub struct State {
     /// The model whose download was started here.
     pending: Option<String>,
     areas: HashMap<&'static str, Area>,
+    /// Address fields holding text that was not saved.
+    rejected: HashSet<&'static str>,
 }
 
 struct Area {
@@ -132,6 +137,25 @@ fn entry(label: Option<String>, control: AnyElement, hint: Option<String>, cx: &
         .into_any_element()
 }
 
+/// A field with a line under it on why its text will not do what it looks like.
+fn noted(control: AnyElement, note: Option<(String, &'static str)>, cx: &App) -> AnyElement {
+    let Some((text, role)) = note else {
+        return control;
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(dp(4.))
+        .child(control)
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme::color(cx, role))
+                .child(text),
+        )
+        .into_any_element()
+}
+
 fn badge(tone: Tone, text: String, cx: &App) -> Div {
     parts::badge(tone, cx).child(text)
 }
@@ -217,6 +241,13 @@ impl SettingsView {
             return;
         };
         let saved = self.saved_voice(cx);
+        // An address the core would refuse stays in its field until fixed.
+        if key.ends_with("-url") && !is_endpoint_url(&text) {
+            self.voice.rejected.insert(key);
+            cx.notify();
+            return;
+        }
+        self.voice.rejected.remove(key);
         if saved.is_none() || text == saved_text(saved.as_ref(), key) {
             return;
         }
@@ -237,11 +268,17 @@ impl SettingsView {
         input.update(cx, |input, cx| {
             input.set_placeholder(placeholder, window, cx)
         });
-        div()
+        let control = div()
             .font_family(rows::mono(cx))
             .text_xs()
             .child(Input::new(&input).small().disabled(disabled))
-            .into_any_element()
+            .into_any_element();
+        let problem = self
+            .voice
+            .rejected
+            .contains(key)
+            .then(|| self.say("voice.urlInvalid", cx));
+        noted(control, problem.map(|text| (text, "errorForeground")), cx)
     }
 
     /// A multiline voice field, saved when the focus leaves.
@@ -278,6 +315,9 @@ impl SettingsView {
                     if matches!(event, InputEvent::Blur) {
                         let text = input.read(cx).value().to_string();
                         this.commit_voice(key, text, window, cx);
+                    } else if matches!(event, InputEvent::Change) {
+                        // Warnings under the field follow what is typed.
+                        cx.notify();
                     }
                 });
             self.voice.areas.insert(
@@ -494,7 +534,11 @@ impl SettingsView {
             let name = div()
                 .text_color(theme::color(cx, "mutedForeground"))
                 .child(voice.model_name.clone());
-            rows.push(parts::row(name, None, None, cx));
+            let hint = div()
+                .text_color(theme::color(cx, "warningForeground"))
+                .child(self.say("voice.noLocalModel", cx))
+                .into_any_element();
+            rows.push(parts::rich_row(name, Some(hint), None, cx));
         }
         for model in &voice.models {
             let store = &self.model.read(cx).store;
@@ -793,6 +837,18 @@ impl SettingsView {
             window,
             cx,
         );
+        let typed = self.voice.areas.get("voice-terms");
+        let one_sided = typed
+            .map(|area| one_sided_term_lines(&area.input.read(cx).value()))
+            .filter(|lines| !lines.is_empty())
+            .map(|lines| {
+                let lines: Vec<String> = lines.iter().map(usize::to_string).collect();
+                self.model
+                    .read(cx)
+                    .store
+                    .trv("voice.termsOneSided", &[("lines", &lines.join(", "))])
+            });
+        let terms = noted(terms, one_sided.map(|text| (text, "warningForeground")), cx);
         let heading = self.say("voice.terms", cx);
         let hint = self.say("voice.termsHint", cx);
         page = page

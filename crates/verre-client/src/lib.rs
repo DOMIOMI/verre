@@ -3,6 +3,7 @@
 
 pub mod agents;
 pub mod chart;
+pub mod checks;
 pub mod composer;
 pub mod drafts;
 pub mod export;

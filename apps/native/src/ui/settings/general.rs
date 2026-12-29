@@ -5,6 +5,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::json;
 use verre_client::{
+    checks::bounded_number,
     prefs::{BypassScope, LOCALE_LABELS, LOCALES, SidebarOrder},
     store::Store,
 };
@@ -19,6 +20,8 @@ use crate::{
 };
 
 const EDITORS: [&str; 5] = ["auto", "cursor", "code", "zed", "system"];
+/// A year; the setting is a 32-bit count of minutes.
+const MAX_IDLE_MINUTES: u32 = 525_600;
 
 impl SettingsView {
     pub(super) fn commit_idle(
@@ -31,7 +34,7 @@ impl SettingsView {
         let Some(saved) = store.settings.as_ref().map(|s| s.idle_release_minutes) else {
             return;
         };
-        let minutes = value.trim().parse::<f64>().unwrap_or(0.).round().max(0.) as u32;
+        let minutes = bounded_number(&value, 0, MAX_IDLE_MINUTES).unwrap_or(saved);
         if minutes != saved {
             self.patch(json!({ "idleReleaseMinutes": minutes }), cx);
         }
@@ -45,17 +48,12 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         let saved = self.model.read(cx).store.ui.sidebar_activity_days;
-        let days = value.trim().parse::<f64>().map(f64::round);
-        match days {
-            Ok(days) if days.is_finite() && days > 0. && days as u32 != saved => {
-                let days = days.min(3650.) as u32;
-                self.pref("sidebarActivityDays", days, cx);
-                self.reset_field("days", days.to_string(), window, cx);
-            }
-            _ => self.reset_field("days", saved.to_string(), window, cx),
+        let days = bounded_number(&value, 1, 3650).unwrap_or(saved);
+        if days != saved {
+            self.pref("sidebarActivityDays", days, cx);
         }
+        self.reset_field("days", days.to_string(), window, cx);
     }
-
     pub(super) fn general(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let store = &self.model.read(cx).store;
         let t = |key: &str| SharedString::from(store.tr(key));
@@ -129,7 +127,7 @@ impl SettingsView {
             .unwrap_or_default();
         let idle = self.field("idle", idle, window, cx);
         let idle = div()
-            .w(dp(80.))
+            .w(dp(96.))
             .child(
                 Input::new(&idle)
                     .aria_label(idle_label)

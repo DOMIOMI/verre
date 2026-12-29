@@ -48,8 +48,8 @@ impl Store {
             .is_none_or(|a| a.enabled)
     }
 
-    /// Picks the preselected agent: the chosen one if usable, else a signed-in enabled one, else
-    /// any enabled one, then the same among disabled ones.
+    /// Picks the preselected agent: the chosen one if usable, else a signed-in one, else any.
+    /// A turned-off agent is never picked.
     pub fn new_thread_agent(&self) -> Option<&AgentInfo> {
         let chosen = self.new_thread.chosen_agent.as_deref();
         let agents = &self.agents;
@@ -60,13 +60,6 @@ impl Store {
             .find(|a| Some(a.id.as_str()) == chosen && enabled(a))
             .or_else(|| agents.iter().find(|a| enabled(a) && signed_in(a)))
             .or_else(|| agents.iter().find(enabled))
-            .or_else(|| {
-                agents
-                    .iter()
-                    .find(|a| Some(a.id.as_str()) == chosen && usable(a))
-            })
-            .or_else(|| agents.iter().find(|a| usable(a) && signed_in(a)))
-            .or_else(|| agents.iter().find(|a| usable(a)))
     }
 
     /// Agents the picker lists: enabled installed ones, else every enabled one.
@@ -79,16 +72,18 @@ impl Store {
         if !installed.is_empty() {
             return installed;
         }
-        let enabled: Vec<&AgentInfo> = self
-            .agents
+        self.agents
             .iter()
             .filter(|a| self.agent_enabled(&a.id))
-            .collect();
-        if enabled.is_empty() {
-            self.agents.iter().collect()
-        } else {
-            enabled
-        }
+            .collect()
+    }
+
+    /// Every agent is turned off, so there is nothing to start a thread with.
+    pub fn no_agents_enabled(&self) -> bool {
+        self.settings.is_some()
+            && !self.agents_loading
+            && !self.agents.is_empty()
+            && self.picker_agents().is_empty()
     }
 
     /// The folder a new thread starts in, as the project names it.

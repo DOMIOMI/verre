@@ -152,6 +152,12 @@ pub fn contrast_ratio(a: &str, b: &str) -> Option<f32> {
     Some((a.max(b) + 0.05) / (a.min(b) + 0.05))
 }
 
+/// The text contrast on the canvas, when it is below the 4.5:1 that stays readable.
+pub fn low_contrast_ratio(tokens: &Tokens) -> Option<f32> {
+    let hex = |role: &str| tokens.get(role).and_then(|value| resolve_hex(value));
+    contrast_ratio(&hex("foreground")?, &hex("background")?).filter(|ratio| *ratio < 4.5)
+}
+
 pub fn seed_from_tokens(tokens: &Tokens) -> Tokens {
     SEED_ROLES
         .iter()
@@ -585,8 +591,9 @@ fn parse_t3(data: &Map<String, Value>, invalid: &mut Vec<String>) -> Option<Cust
     })
 }
 
-/// Parses Verre theme JSON or a T3 Code ThemeFile v1; raw `css` is ignored.
-pub fn parse_json(raw: &str, id: String) -> Result<CustomTheme, ImportError> {
+/// Parses Verre theme JSON or a T3 Code ThemeFile v1; raw `css` is ignored. Also names the
+/// values that are no colours and were left to defaults.
+pub fn parse_json(raw: &str, id: String) -> Result<(CustomTheme, Vec<String>), ImportError> {
     let data: Value = serde_json::from_str(raw).map_err(|_| ImportError::Json)?;
     let Value::Object(data) = data else {
         return Err(ImportError::Shape);
@@ -600,17 +607,15 @@ pub fn parse_json(raw: &str, id: String) -> Result<CustomTheme, ImportError> {
     } else {
         parse_verre(&data, &mut invalid)
     };
-    match parsed {
-        Some(theme) => Ok(CustomTheme { id, ..theme }),
-        None if !invalid.is_empty() => {
-            let mut seen = Vec::new();
-            for key in invalid {
-                if !seen.contains(&key) && seen.len() < 6 {
-                    seen.push(key);
-                }
-            }
-            Err(ImportError::Invalid(seen))
+    let mut named: Vec<String> = Vec::new();
+    for key in invalid {
+        if !named.contains(&key) && named.len() < 6 {
+            named.push(key);
         }
+    }
+    match parsed {
+        Some(theme) => Ok((CustomTheme { id, ..theme }, named)),
+        None if !named.is_empty() => Err(ImportError::Invalid(named)),
         None => Err(ImportError::Missing),
     }
 }
@@ -681,7 +686,7 @@ mod tests {
         let tokens = copy.tokens(Mode::Dark);
         assert_eq!(tokens.get("border"), theme.dark.get("border"));
 
-        let imported = parse_json(&copy.export_json(), "custom-x".into()).unwrap();
+        let (imported, _) = parse_json(&copy.export_json(), "custom-x".into()).unwrap();
         assert_eq!(imported.name, "Mine");
         assert_eq!(imported.appearance, Appearance::Both);
         assert_eq!(imported.overrides(Mode::Light), copy.overrides(Mode::Light));
@@ -701,7 +706,7 @@ mod tests {
     #[test]
     fn t3_files_import_and_bad_files_say_why() {
         let t3 = r##"{"name":"Nord","colors":{"canvas":"#2e3440","text":"#eceff4","accent":"#88c0d0"}}"##;
-        let theme = parse_json(t3, "custom-2".into()).unwrap();
+        let (theme, _) = parse_json(t3, "custom-2".into()).unwrap();
         assert_eq!(theme.appearance, Appearance::Dark);
         assert_eq!(
             theme.seed(Mode::Dark).get("primary").map(String::as_str),
@@ -716,5 +721,21 @@ mod tests {
             error(r#"{"light":{"background":"url(x)"}}"#),
             ImportError::Invalid(vec!["background".into()])
         );
+    }
+
+    #[test]
+    fn names_left_out_colours_and_hard_to_read_text() {
+        let import = |colors: &str| {
+            let raw = format!(r#"{{"version":1,"name":"x","colors":{colors}}}"#);
+            parse_json(&raw, "custom-t".into()).unwrap()
+        };
+        let (_, ignored) =
+            import(r##"{"canvas":"#ffffff","text":"#111111","sidebar":"not-a-colour"}"##);
+        assert_eq!(ignored, ["sidebar"]);
+        let (theme, ignored) = import(r##"{"canvas":"#ffffff","text":"#111111"}"##);
+        assert!(ignored.is_empty());
+        assert_eq!(low_contrast_ratio(&theme.tokens(Mode::Light)), None);
+        let (pale, _) = import(r##"{"canvas":"#ffffff","text":"#eeeeee"}"##);
+        assert!(low_contrast_ratio(&pale.tokens(Mode::Light)).unwrap() < 1.5);
     }
 }

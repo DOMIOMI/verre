@@ -27,6 +27,20 @@ pub fn parse_env(text: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// Numbers of the lines `parse_env` would drop: not blank, and without a name before `=`.
+pub fn bad_env_lines(text: &str) -> Vec<usize> {
+    text.split('\n')
+        .enumerate()
+        .filter(|(_, line)| {
+            !line.trim().is_empty()
+                && line
+                    .split_once('=')
+                    .is_none_or(|(name, _)| name.trim().is_empty())
+        })
+        .map(|(index, _)| index + 1)
+        .collect()
+}
+
 pub fn parse_args(text: &str) -> Vec<String> {
     text.lines()
         .map(str::trim)
@@ -146,6 +160,37 @@ pub fn slug(name: &str) -> String {
         .join("-")
 }
 
+/// FNV-1a in base 36, to tell apart names an ASCII slug cannot.
+fn name_hash(name: &str) -> String {
+    let mut hash = name.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    });
+    let mut digits = Vec::new();
+    loop {
+        digits.push(char::from_digit(hash % 36, 36).unwrap_or('0'));
+        hash /= 36;
+        if hash == 0 {
+            break;
+        }
+    }
+    digits.iter().rev().collect()
+}
+
+/// The stable id of a custom agent, from its name. A name with letters an ASCII slug would drop,
+/// such as a Chinese one, adds a hash of the whole name; the web makes the same ids.
+pub fn custom_agent_id(name: &str) -> String {
+    let trimmed = name.trim();
+    let slug = slug(trimmed);
+    let lossless = trimmed
+        .chars()
+        .all(|c| c.is_ascii() || !c.is_alphanumeric());
+    if trimmed.is_empty() || (!slug.is_empty() && lossless) {
+        return slug;
+    }
+    let stem = if slug.is_empty() { "agent" } else { &slug };
+    format!("{stem}-{}", name_hash(trimmed))
+}
+
 /// The custom agent being added or edited. The whole list is saved at once.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CustomDraft {
@@ -177,7 +222,9 @@ impl CustomDraft {
 
     /// Fixed once created; a new agent's follows its name.
     pub fn id(&self) -> String {
-        self.original.clone().unwrap_or_else(|| slug(&self.name))
+        self.original
+            .clone()
+            .unwrap_or_else(|| custom_agent_id(&self.name))
     }
 
     /// The id belongs to a built-in, detected or other custom agent.
@@ -187,11 +234,21 @@ impl CustomDraft {
             && (reserved.contains(&id) || list.iter().any(|agent| agent.id == id))
     }
 
+    /// The message saying why it cannot be saved yet.
+    pub fn missing(&self, reserved: &[String], list: &[CustomAcpAgent]) -> Option<&'static str> {
+        if self.name.trim().is_empty() {
+            Some("custom.needName")
+        } else if self.command.trim().is_empty() {
+            Some("custom.needCommand")
+        } else {
+            self.clashes(reserved, list).then_some("custom.idTaken")
+        }
+    }
+
     pub fn is_valid(&self, reserved: &[String], list: &[CustomAcpAgent]) -> bool {
-        !self.name.trim().is_empty()
-            && !self.command.trim().is_empty()
+        self.missing(reserved, list).is_none()
             && !self.id().is_empty()
-            && !self.clashes(reserved, list)
+            && bad_env_lines(&self.env).is_empty()
     }
 
     /// The list with this agent added or replaced.
@@ -348,6 +405,22 @@ mod tests {
     fn custom_agents_take_a_free_id_from_their_name() {
         assert_eq!(slug("  My Agent_2! "), "my-agent-2");
         assert_eq!(slug("!!!"), "");
+        // The ids the web gives the same names.
+        for (name, id) in [
+            ("My Agent", "my-agent"),
+            (" 助手 ", "agent-j3mx75"),
+            ("写作 agent", "agent-bmyytr"),
+            ("翻译 agent", "agent-1kocqbh"),
+            ("Café", "caf-1ln98yx"),
+            ("!!!", "agent-ckr8de"),
+            ("  ", ""),
+        ] {
+            assert_eq!(custom_agent_id(name), id, "{name}");
+        }
+        assert_eq!(
+            bad_env_lines("KEY=value\n\nEXPORT KEY\n=x\n  =y\nA==b"),
+            [3, 4, 5]
+        );
         let list = vec![custom("mine")];
         let reserved = vec!["claude".to_owned()];
         let mut draft = CustomDraft::new();

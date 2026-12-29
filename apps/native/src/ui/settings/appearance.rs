@@ -239,6 +239,23 @@ fn miniature(palette: &Palette) -> Div {
         )
 }
 
+fn low_contrast(store: &Store, ratio: f32) -> String {
+    let ratio = format!("{ratio:.1}");
+    store.trv("theme.editor.lowContrast", &[("ratio", &ratio)])
+}
+
+/// The first of the theme's own appearances whose text is hard to read.
+fn hard_to_read(theme: &CustomTheme) -> Option<f32> {
+    let modes: &[Mode] = match theme.appearance {
+        Appearance::Both => &[Mode::Light, Mode::Dark],
+        Appearance::Light => &[Mode::Light],
+        Appearance::Dark => &[Mode::Dark],
+    };
+    modes
+        .iter()
+        .find_map(|&mode| edit::low_contrast_ratio(&theme.tokens(mode)))
+}
+
 fn import_message(store: &Store, error: &ImportError) -> String {
     match error {
         ImportError::Json => store.tr("theme.error.json").into(),
@@ -477,7 +494,21 @@ impl SettingsView {
                 Some(Err(error)) => Some(import_message(store, error)),
                 _ => None,
             };
-            let theme = parsed.and_then(Result::ok);
+            let (theme, ignored) = parsed
+                .and_then(Result::ok)
+                .map_or((None, Vec::new()), |(theme, ignored)| {
+                    (Some(theme), ignored)
+                });
+            let mut warnings = Vec::new();
+            if !ignored.is_empty() {
+                let keys = ignored.join(", ");
+                warnings.push(store.trv("theme.ignoredColors", &[("keys", &keys)]));
+            }
+            if let Some(ratio) = theme.as_ref().and_then(hard_to_read) {
+                warnings.push(low_contrast(store, ratio));
+            }
+            let warned = theme::color(cx, "warningForeground");
+            let warned_surface = theme::color(cx, "warningSurface");
             let (title, hint) = (store.tr("theme.importTitle"), store.tr("theme.importHint"));
             let (choose, cancel, submit) = (
                 store.tr("theme.importFile"),
@@ -498,6 +529,19 @@ impl SettingsView {
                     .when_some(error, |d, error| {
                         d.child(div().text_xs().text_color(failed).child(error))
                     })
+                    .children(warnings.into_iter().map(|warning| {
+                        div()
+                            .flex()
+                            .gap(px(6.))
+                            .px(px(8.))
+                            .py(px(6.))
+                            .rounded(px(6.))
+                            .bg(warned_surface)
+                            .text_xs()
+                            .text_color(warned)
+                            .child(widgets::icon("triangle-alert", 14., warned))
+                            .child(div().flex_1().min_w_0().child(warning))
+                    }))
                     .child(
                         div()
                             .flex()
@@ -743,6 +787,24 @@ impl SettingsView {
             wrap_hint,
         ] = labels;
 
+        // A theme with one appearance wins over the Light/Dark choice; say so rather than seem
+        // broken.
+        let store = &self.model.read(cx).store;
+        let single_mode = custom_themes(store)
+            .into_iter()
+            .find(|theme| theme.id == store.ui.theme_id)
+            .and_then(|theme| {
+                let (only, name) = match theme.appearance {
+                    Appearance::Light => ("light", "settings.themeLight"),
+                    Appearance::Dark => ("dark", "settings.themeDark"),
+                    Appearance::Both => return None,
+                };
+                (only != mode_pref).then(|| {
+                    let vars = [("name", theme.name.as_str()), ("mode", store.tr(name))];
+                    SharedString::from(store.trv("settings.themeSingleMode", &vars))
+                })
+            });
+
         let mode_control = segmented(
             "mode",
             vec![
@@ -857,7 +919,7 @@ impl SettingsView {
             .flex_col()
             .child(section_title(title, None))
             .child(group(
-                vec![row(mode_label, None, Some(mode_control), cx)],
+                vec![row(mode_label, single_mode, Some(mode_control), cx)],
                 cx,
             ))
             .child(gallery)
@@ -1263,18 +1325,8 @@ impl SettingsView {
                 )
             })
             .collect();
-        let ratio = tokens
-            .get("foreground")
-            .and_then(|v| edit::resolve_hex(v))
-            .zip(tokens.get("background").and_then(|v| edit::resolve_hex(v)))
-            .and_then(|(fg, bg)| edit::contrast_ratio(&fg, &bg))
-            .filter(|ratio| *ratio < 4.5)
-            .map(|ratio| {
-                SharedString::from(store.trv(
-                    "theme.editor.lowContrast",
-                    &[("ratio", &format!("{ratio:.1}"))],
-                ))
-            });
+        let ratio = edit::low_contrast_ratio(&tokens)
+            .map(|ratio| SharedString::from(low_contrast(store, ratio)));
         let labels = [
             "theme.editor.title",
             "theme.editor.hint",

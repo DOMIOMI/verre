@@ -130,10 +130,12 @@ impl Command {
     }
 }
 
-/// The binding in effect; an empty string means the shortcut is turned off.
+/// The binding in effect; an empty string means the shortcut is turned off. A saved choice of a
+/// key that is now reserved, such as Ctrl+C from an older version, falls back to the default.
 pub fn binding(overrides: &BTreeMap<String, String>, command: Command) -> &str {
     overrides
         .get(command.id())
+        .filter(|chosen| Press::parse(chosen).is_none_or(|press| reserved(&press).is_none()))
         .map_or_else(|| command.default_binding(), String::as_str)
 }
 
@@ -253,6 +255,15 @@ fn reserved(press: &Press) -> Option<&'static str> {
         return Some("keys.messageBox");
     }
     let mod_only = press.primary && !press.ctrl && !press.alt;
+    // Copy, cut, paste, select all, undo and redo belong to the text fields.
+    let editing: &[&str] = if press.shift {
+        &["v", "z"]
+    } else {
+        &["a", "c", "v", "x", "y", "z"]
+    };
+    if mod_only && editing.contains(&press.key.as_str()) {
+        return Some("keys.editing");
+    }
     if mod_only && (press.key == "=" || press.key == "-" || (press.key == "0" && !press.shift)) {
         return Some("keys.zoom");
     }
@@ -471,5 +482,47 @@ mod tests {
         assert_eq!(changed["find"], "mod+g");
         assert_eq!(rebind(&changed, Command::Find, "mod+f"), none);
         assert_eq!(rebind(&none, Command::Find, "")["find"], "");
+    }
+
+    #[test]
+    fn keeps_the_text_editing_keys_for_the_text_fields() {
+        let none = BTreeMap::new();
+        for key in [
+            "mod+c",
+            "mod+v",
+            "mod+x",
+            "mod+a",
+            "mod+z",
+            "mod+y",
+            "mod+shift+z",
+            "mod+shift+v",
+        ] {
+            assert_eq!(
+                problem(&none, Command::Stop, key),
+                Some(Problem::Taken("keys.editing")),
+                "{key}"
+            );
+        }
+        let saved = |value: &str| BTreeMap::from([(Command::Stop.id().to_owned(), value.into())]);
+        assert_eq!(
+            binding(&saved("mod+c"), Command::Stop),
+            Command::Stop.default_binding()
+        );
+        assert_eq!(binding(&saved(""), Command::Stop), "");
+        for command in COMMANDS {
+            assert_eq!(problem(&none, command, command.default_binding()), None);
+        }
+    }
+
+    #[test]
+    fn lets_a_function_key_stand_alone() {
+        let none = BTreeMap::new();
+        for key in ["f1", "f9", "f12", "f19"] {
+            assert_eq!(problem(&none, Command::Palette, key), None, "{key}");
+        }
+        assert_eq!(
+            problem(&none, Command::Palette, "a"),
+            Some(Problem::NeedsModifier)
+        );
     }
 }

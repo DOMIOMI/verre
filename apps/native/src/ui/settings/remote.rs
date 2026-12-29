@@ -596,7 +596,6 @@ impl SettingsView {
             serve,
             refresh,
             lan,
-            lan_hint,
             proxy,
             resume_label,
             resume_hint,
@@ -613,12 +612,22 @@ impl SettingsView {
             "settings.tailscaleServe",
             "settings.remoteRefresh",
             "settings.lan",
-            "settings.lanHint",
             "settings.remoteProxy",
             "settings.remoteResume",
             "settings.remoteResumeHint",
         ]
         .map(t);
+        // The server runs on the computer Verre runs on, whose firewall asks.
+        let windows = store
+            .app
+            .as_ref()
+            .is_some_and(|app| app.platform == "windows");
+        let firewall = if windows {
+            store.tr("settings.lanFirewallWindows")
+        } else {
+            ""
+        };
+        let lan_hint = SharedString::from(store.trv("settings.lanHint", &[("firewall", firewall)]));
         let setup = (address.is_none() && !tailscale_ready(remote))
             .then(|| self.tailscale_setup(remote, cx));
         let stop = |id: &'static str, cx: &mut Context<Self>| {

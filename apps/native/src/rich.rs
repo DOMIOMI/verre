@@ -216,8 +216,15 @@ fn lay_out(source: &str, palette: &Palette) -> Result<Diagram, String> {
     let output = renderer
         .render_svg_with(source, request, OperationControl::new())
         .map_err(|error| error.to_string())?;
-    sanitize(output.svg(), None)
+    // Label boxes are opaque, or edges run through the text. merman refuses `themeCSS`.
+    let svg = output
+        .svg()
+        .replace(HALF_LABEL, ".edgeLabel rect{opacity:1;");
+    sanitize(&svg, None)
 }
+
+/// Mermaid's edge label boxes, half transparent.
+const HALF_LABEL: &str = ".edgeLabel rect{opacity:0.5;";
 
 /// Elements that draw or run something from outside the document.
 const FORBIDDEN: [&str; 10] = [
@@ -411,6 +418,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn edge_labels_hide_the_line_behind_them() {
+        let svg = diagram("flowchart LR\n  A -->|no| B", &palette())
+            .unwrap()
+            .svg;
+        assert!(svg.contains(".edgeLabel rect{opacity:1;"), "{svg}");
+        assert!(!svg.contains(HALF_LABEL));
+    }
     #[test]
     fn a_panicking_renderer_becomes_an_error() {
         let drawn: Result<(), String> = guarded(|| panic!("bad input"));

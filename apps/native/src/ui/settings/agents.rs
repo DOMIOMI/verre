@@ -30,7 +30,7 @@ use super::{
 use crate::{
     model::now_ms,
     theme,
-    ui::{rows, sign_in::SignIn, widgets, widgets::dp},
+    ui::{dialogs, rows, sign_in::SignIn, widgets, widgets::dp},
 };
 
 #[derive(Default)]
@@ -100,6 +100,28 @@ fn labelled(label: SharedString, field: impl IntoElement, hint: Option<Div>) -> 
         .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label))
         .child(field)
         .children(hint)
+}
+
+/// The environment hint, naming the lines that would be dropped.
+fn env_note(store: &Store, hint: SharedString, text: &str, cx: &App) -> Div {
+    let bad: Vec<String> = agents::bad_env_lines(text)
+        .iter()
+        .map(usize::to_string)
+        .collect();
+    let mut note = div()
+        .flex()
+        .flex_col()
+        .gap(dp(2.))
+        .child(small_hint(hint, cx));
+    if !bad.is_empty() {
+        note = note.child(
+            div()
+                .text_xs()
+                .text_color(theme::color(cx, "errorForeground"))
+                .child(store.trv("settings.envBadLines", &[("lines", &bad.join(", "))])),
+        );
+    }
+    note
 }
 
 fn small_hint(text: impl Into<SharedString>, cx: &App) -> Div {
@@ -240,6 +262,13 @@ impl SettingsView {
             });
             let args = cx.new(|cx| TextareaState::new(window, cx).rows(3).default_value(args));
             let env = cx.new(|cx| TextareaState::new(window, cx).rows(3).default_value(env));
+            // Lines that would be dropped are named as they are typed.
+            cx.subscribe(&env, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            })
+            .detach();
             self.agents.drafts.insert(
                 agent.id.clone(),
                 Draft {
@@ -670,6 +699,9 @@ impl SettingsView {
         let (binary, args, env) = self.draft(agent, window, cx);
         let mono = rows::mono(cx);
         let id = agent.id.clone();
+        let typed = env.read(cx).value().to_string();
+        let droppable = !agents::bad_env_lines(&typed).is_empty();
+        let env_note = env_note(&self.model.read(cx).store, env_hint, &typed, cx);
         let fields = div()
             .flex()
             .flex_col()
@@ -696,7 +728,7 @@ impl SettingsView {
                 labelled(
                     env_label,
                     div().font_family(mono).text_xs().child(Textarea::new(&env)),
-                    Some(small_hint(env_hint, cx)),
+                    Some(env_note),
                 ),
             ))
             .child(
@@ -705,6 +737,7 @@ impl SettingsView {
                         .primary()
                         .small()
                         .label(save)
+                        .disabled(droppable)
                         .on_click(cx.listener(move |this, _, _, cx| this.save_launch(&id, cx))),
                 ),
             )
@@ -738,6 +771,34 @@ impl SettingsView {
         group(parts, cx).into_any_element()
     }
 
+    /// Removing forgets the command, arguments and variables, so it asks first.
+    fn ask_remove_custom(
+        &mut self,
+        name: &str,
+        rest: Vec<CustomAcpAgent>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let store = &self.model.read(cx).store;
+        let title = store.trv("custom.removeTitle", &[("name", name)]);
+        let body = store.tr("custom.removeBody").to_owned();
+        let (cancel, remove) = (store.tr("common.cancel"), store.tr("custom.remove"));
+        let view = cx.weak_entity();
+        dialogs::confirm(
+            title,
+            body,
+            cancel,
+            remove,
+            true,
+            window,
+            cx,
+            move |_, cx| {
+                let rest = rest.clone();
+                let _ = view.update(cx, |this, cx| this.save_custom(rest, false, cx));
+            },
+        );
+    }
+
     fn custom_form(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let form = self.agents.custom.as_ref()?;
         let draft = form.draft(cx);
@@ -750,6 +811,9 @@ impl SettingsView {
             id_line = format!("{id_line} · {}", store.tr("custom.idTaken"));
         }
         let valid = draft.is_valid(&reserved, &list);
+        let missing = draft
+            .missing(&reserved, &list)
+            .map(|key| SharedString::from(store.tr(key)));
         let [
             name_label,
             command_label,
@@ -770,6 +834,7 @@ impl SettingsView {
             "common.save",
         ]
         .map(t);
+        let env_note = env_note(store, env_hint, &draft.env, cx);
         let mono = rows::mono(cx);
         let id_line = div()
             .font_family(mono.clone())
@@ -806,13 +871,22 @@ impl SettingsView {
                         area(&form.args),
                         Some(small_hint(args_hint, cx)),
                     ),
-                    labelled(env_label, area(&form.env), Some(small_hint(env_hint, cx))),
+                    labelled(env_label, area(&form.env), Some(env_note)),
                 ))
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
+                        .items_center()
                         .justify_end()
                         .gap(dp(8.))
+                        .children(missing.map(|missing| {
+                            div()
+                                .mr_auto()
+                                .text_xs()
+                                .text_color(theme::color(cx, "mutedForeground"))
+                                .child(missing)
+                        }))
                         .child(Button::new("custom-cancel").ghost().label(cancel).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.agents.custom = None;
@@ -889,6 +963,7 @@ impl SettingsView {
             let actions = (!read_only).then(|| {
                 let edit = agent.clone();
                 let id = agent.id.clone();
+                let name = agent.name.clone();
                 let rest = list.clone();
                 div()
                     .flex()
@@ -911,10 +986,12 @@ impl SettingsView {
                             "trash",
                             remove.clone(),
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let next = rest.iter().filter(|a| a.id != id).cloned().collect();
-                            this.save_custom(next, false, cx);
-                        })),
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                let next = rest.iter().filter(|a| a.id != id).cloned().collect();
+                                this.ask_remove_custom(&name, next, window, cx);
+                            },
+                        )),
                     )
             });
             entries.push(

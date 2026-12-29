@@ -721,12 +721,45 @@ impl Render for NewThreadView {
             .sign_in
             .as_ref()
             .map(|(agent, view)| sign_in::card(&self.model, agent, view.clone(), cx));
+        let store = &self.model.read(cx).store;
+        let turned_off = store.no_agents_enabled().then(|| {
+            let model = self.model.clone();
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(dp(8.))
+                .px(dp(16.))
+                .py(dp(12.))
+                .rounded(dp(12.))
+                .border_1()
+                .border_color(theme::color(cx, "border"))
+                .bg(theme::color(cx, "card"))
+                .text_sm()
+                .child(store.tr("new.noAgentsEnabled"))
+                .child(
+                    Button::new("open-agent-settings")
+                        .outline()
+                        .small()
+                        .label(store.tr("new.openAgentSettings"))
+                        .on_click(move |_, _, cx| {
+                            model.update(cx, |model, cx| {
+                                model.act(cx, |store| {
+                                    let section = SettingsSection::Agents;
+                                    store.navigate(Route::Settings(section), false)
+                                })
+                            });
+                        }),
+                )
+        });
         body = body.child(rows::column(
             model,
             div()
                 .flex()
                 .flex_col()
                 .gap(dp(8.))
+                .children(turned_off)
                 .children(card)
                 .child(self.composer.clone())
                 .child(status)
