@@ -140,6 +140,15 @@ pub enum Note {
     Missing,
 }
 
+/// Why the projects list is empty, offered with the way to see them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hint {
+    /// Projects the user hid.
+    Hidden,
+    /// Chats of turned-off agents.
+    Disabled,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Row {
     Heading {
@@ -156,6 +165,8 @@ pub enum Row {
         hidden: bool,
         count: usize,
         archivable: usize,
+        /// Every chat is loaded and none can be archived.
+        nothing_to_archive: bool,
         collapsed: bool,
         attention: Option<Dot>,
     },
@@ -167,6 +178,11 @@ pub enum Row {
         children_open: bool,
         /// Set for a linked child listed under its parent.
         parent: Option<String>,
+        /// Place in the Active group, which the row keeps while its thread is open.
+        slot: Option<usize>,
+        /// Listed under Active too, where it is highlighted.
+        echo: bool,
+        in_pinned: bool,
     },
     More {
         path: String,
@@ -190,6 +206,7 @@ pub enum Row {
         in_project: bool,
         nested: bool,
     },
+    Hint(Hint),
     LoadAll,
 }
 
@@ -199,6 +216,8 @@ pub struct ViewState {
     pub expanded_more: HashSet<String>,
     pub children_open: HashSet<String>,
     pub children_loading: HashSet<String>,
+    /// The thread last opened from the Active group, and its place there.
+    pub held: Option<(String, usize)>,
 }
 
 struct Entry<'a> {
@@ -227,6 +246,8 @@ struct Builder<'a> {
     worktree_parent: HashMap<String, (String, String)>,
     loaded: HashMap<String, usize>,
     children: HashMap<&'a str, Vec<&'a ThreadSummary>>,
+    /// Threads listed under Active.
+    attention: HashSet<&'a str>,
 }
 
 impl<'a> Builder<'a> {
@@ -240,6 +261,17 @@ impl<'a> Builder<'a> {
     }
 
     fn thread(&mut self, thread: &ThreadSummary, in_project: bool, context: Option<String>) {
+        self.listed_thread(thread, in_project, context, None, false);
+    }
+
+    fn listed_thread(
+        &mut self,
+        thread: &ThreadSummary,
+        in_project: bool,
+        context: Option<String>,
+        slot: Option<usize>,
+        in_pinned: bool,
+    ) {
         let open = thread.child_count > 0 && self.view.children_open.contains(&thread.id);
         self.rows.push(Row::Thread {
             id: thread.id.clone(),
@@ -247,6 +279,10 @@ impl<'a> Builder<'a> {
             context,
             children_open: open,
             parent: None,
+            slot,
+            // A thread already listed as Active is highlighted there only.
+            echo: slot.is_none() && self.attention.contains(thread.id.as_str()),
+            in_pinned,
         });
         if !open {
             return;
@@ -260,6 +296,9 @@ impl<'a> Builder<'a> {
                         context: None,
                         children_open: false,
                         parent: Some(thread.id.clone()),
+                        slot: None,
+                        echo: false,
+                        in_pinned: false,
                     });
                 }
             }
@@ -275,10 +314,12 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// The project a listed thread belongs to. A quick chat has none, and naming the section
+    /// instead would only squeeze its title.
     fn folder_label(&self, thread: &ThreadSummary) -> Option<String> {
         let cwd = thread.cwd.as_deref().unwrap_or_default();
         if is_quick_chat_folder(cwd, &self.store.projects, self.store.app.as_ref()) {
-            return Some(self.store.tr("sidebar.quickChats").to_owned());
+            return None;
         }
         Some(basename(cwd))
             .filter(|name| !name.is_empty())
@@ -312,6 +353,7 @@ pub fn row_keys(rows: &[Row]) -> Vec<String> {
                 Row::More { path, .. } => format!("more {path}"),
                 Row::Automated { group, .. } => format!("automated {group}"),
                 Row::Note { note, nested, .. } => format!("note {note:?} {nested}"),
+                Row::Hint(hint) => format!("hint {hint:?}"),
                 Row::LoadAll => "load all".to_owned(),
             };
             let key = format!("{section}/{own}");
@@ -345,10 +387,12 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
             .then_with(|| a.id.cmp(&b.id))
     });
 
+    // The open thread shows whatever the filters say, so a thread just started is never missing.
     let base_matches = |thread: &ThreadSummary| {
-        (scope == SidebarScope::All || thread.source == ThreadSource::Verre)
-            && (filters.agent_ids.is_empty() || filters.agent_ids.contains(&thread.agent_id))
-            && (filters.sources.is_empty() || filters.sources.contains(&thread.source))
+        (Some(thread.id.as_str()) == active
+            || (scope == SidebarScope::All || thread.source == ThreadSource::Verre)
+                && (filters.agent_ids.is_empty() || filters.agent_ids.contains(&thread.agent_id))
+                && (filters.sources.is_empty() || filters.sources.contains(&thread.source)))
             && (!thread.internal
                 || filters.show_internal
                 || filters.sources.contains(&ThreadSource::Exec))
@@ -437,7 +481,17 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
         .copied()
         .filter(|thread| is_active_root(thread, filters, &store.unread))
         .collect();
-    attention.sort_by(|a, b| compare_active(a, b).then_with(|| a.id.cmp(&b.id)));
+    attention.sort_by(|a, b| compare_active(a, b));
+    // The row the reader just opened keeps its place although opening it cleared what put it
+    // there, so the next row does not jump under the pointer.
+    if let Some((id, slot)) = &view.held {
+        let held = store.threads.get(id).filter(|thread| !thread.archived);
+        if let Some(thread) = held.filter(|_| active == Some(id.as_str())) {
+            if !attention.iter().any(|listed| listed.id == *id) {
+                attention.insert((*slot).min(attention.len()), thread);
+            }
+        }
+    }
     let attention_ids: HashSet<&str> = attention.iter().map(|t| t.id.as_str()).collect();
     let pinned: Vec<&ThreadSummary> = all
         .iter()
@@ -589,6 +643,7 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
         worktree_parent,
         loaded,
         children,
+        attention: attention_ids,
     };
 
     for (heading, list) in [(Heading::Active, &attention), (Heading::Pinned, &pinned)] {
@@ -599,9 +654,10 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
             heading,
             count: list.len(),
         });
-        for thread in list {
+        for (at, thread) in list.iter().enumerate() {
             let context = builder.folder_label(thread);
-            builder.thread(thread, false, context);
+            let slot = (heading == Heading::Active).then_some(at);
+            builder.listed_thread(thread, false, context, slot, heading == Heading::Pinned);
         }
     }
 
@@ -709,18 +765,21 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
             } else {
                 None
             };
-            let archivable = list
-                .iter()
-                .filter(|t| {
-                    path_key(t.cwd.as_deref().unwrap_or_default()) == entry.key
-                        && !t.live
-                        && matches!(t.status, ThreadStatus::Idle | ThreadStatus::Error)
-                        && !t.archived
-                        && !t.pinned
-                        && !t.open_question
-                        && !t.internal
-                })
-                .count();
+            let eligible = |t: &ThreadSummary| {
+                path_key(t.cwd.as_deref().unwrap_or_default()) == entry.key
+                    && !t.live
+                    && matches!(t.status, ThreadStatus::Idle | ThreadStatus::Error)
+                    && !t.archived
+                    && !t.pinned
+                    && !t.open_question
+                    && !t.internal
+            };
+            let archivable = list.iter().filter(|t| eligible(t)).count();
+            let unloaded = !entry.key.is_empty()
+                && builder.store.project_cursors.get(&project.path) != Some(&None)
+                && project.root_thread_count as usize
+                    > builder.loaded.get(&entry.key).copied().unwrap_or(0);
+            let nothing_to_archive = !unloaded && !all.iter().any(|t| eligible(t));
             builder.rows.push(Row::Project {
                 path: project.path.clone(),
                 name,
@@ -730,6 +789,7 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
                 hidden: project.hidden,
                 count: list.len(),
                 archivable,
+                nothing_to_archive,
                 collapsed,
                 attention,
             });
@@ -898,15 +958,28 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
             }
         }
         if builder.rows.len() == start && builder.store.threads_loaded {
-            builder.rows.push(Row::Note {
-                note: if filtering || scoped {
-                    Note::NoMatches
-                } else {
-                    Note::NoProjects
-                },
-                in_project: false,
-                nested: false,
-            });
+            let hidden = !filters.show_hidden && projects.iter().any(|project| project.hidden);
+            let disabled = all
+                .iter()
+                .any(|thread| builder.store.agent_disabled(&thread.agent_id));
+            let note = if filtering || scoped {
+                Some(Note::NoMatches)
+            } else {
+                (!hidden && !disabled).then_some(Note::NoProjects)
+            };
+            if let Some(note) = note {
+                builder.rows.push(Row::Note {
+                    note,
+                    in_project: false,
+                    nested: false,
+                });
+            }
+            if hidden {
+                builder.rows.push(Row::Hint(Hint::Hidden));
+            }
+            if disabled {
+                builder.rows.push(Row::Hint(Hint::Disabled));
+            }
         }
     };
 
@@ -1209,5 +1282,101 @@ mod tests {
         assert_eq!(keys.iter().collect::<HashSet<_>>().len(), rows.len());
         assert!(keys.contains(&"Pinned/thread pinned ".to_owned()));
         assert!(keys.contains(&"project /code/a/thread pinned ".to_owned()));
+    }
+
+    fn listed_store() -> Store {
+        let mut store = Store::new(Init {
+            visible: true,
+            now: 100 * DAY,
+            ..Init::default()
+        });
+        store.threads_loaded = true;
+        store
+    }
+
+    fn add(store: &mut Store, id: &str, cwd: &str, edit: impl FnOnce(&mut ThreadSummary)) {
+        let mut thread = summary(id);
+        thread.cwd = Some(cwd.into());
+        thread.updated_at = 100 * DAY;
+        edit(&mut thread);
+        store.threads.insert(thread.id.clone(), thread);
+    }
+
+    #[test]
+    fn an_empty_projects_list_says_why() {
+        let mut store = listed_store();
+        let mut hidden = project("/code/a");
+        hidden.hidden = true;
+        store.projects = vec![hidden];
+        let listed = rows(&store, &ViewState::default(), 100 * DAY);
+        assert!(listed.contains(&Row::Hint(Hint::Hidden)));
+        assert!(!listed.iter().any(|row| matches!(
+            row,
+            Row::Note {
+                note: Note::NoProjects,
+                ..
+            }
+        )));
+        store.projects.clear();
+        let listed = rows(&store, &ViewState::default(), 100 * DAY);
+        assert!(listed.iter().any(|row| matches!(
+            row,
+            Row::Note {
+                note: Note::NoProjects,
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn the_open_thread_shows_whatever_the_filters_say() {
+        let mut store = listed_store();
+        store.projects = vec![project("/code/a")];
+        add(&mut store, "started", "/code/a", |_| {});
+        store.filters.agent_ids = vec!["other".into()];
+        let listed = |store: &Store| {
+            rows(store, &ViewState::default(), 100 * DAY)
+                .iter()
+                .any(|row| matches!(row, Row::Thread { id, .. } if id == "started"))
+        };
+        assert!(!listed(&store));
+        store.navigate(crate::store::Route::Thread("started".into()), false);
+        assert!(listed(&store));
+    }
+
+    #[test]
+    fn a_row_opened_from_active_keeps_its_place_and_is_highlighted_once() {
+        let mut store = listed_store();
+        store.projects = vec![project("/code/a")];
+        add(&mut store, "first", "/code/a", |t| {
+            t.status = ThreadStatus::Running;
+            t.created_at = Some(2);
+        });
+        add(&mut store, "second", "/code/a", |t| {
+            t.status = ThreadStatus::Running;
+            t.created_at = Some(1);
+            t.updated_at = 101 * DAY;
+        });
+        add(&mut store, "read", "/code/a", |_| {});
+        store.navigate(crate::store::Route::Thread("read".into()), false);
+        let view = ViewState {
+            held: Some(("read".into(), 1)),
+            ..ViewState::default()
+        };
+        let listed = rows(&store, &view, 100 * DAY);
+        let active: Vec<&str> = listed
+            .iter()
+            .filter_map(|row| match row {
+                Row::Thread {
+                    id, slot: Some(_), ..
+                } => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(active, ["first", "read", "second"]);
+        assert!(listed.iter().any(|row| matches!(
+            row,
+            Row::Thread { id, slot: None, echo: true, .. } if id == "read"
+        )));
     }
 }

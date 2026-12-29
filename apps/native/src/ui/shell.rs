@@ -16,7 +16,7 @@ use verre_client::{
         clamp_sidebar_width, clamp_zoom,
     },
     sidebar::{is_quick_chat_folder, is_scratch_or_temp},
-    store::{RightDrawer, Route, SettingsSection, Status, ToastKind, Undo},
+    store::{DetachPrompt, RightDrawer, Route, SettingsSection, Status, ToastKind, Undo},
     thread_state,
 };
 
@@ -90,7 +90,7 @@ pub struct Shell {
     collapsed: bool,
     /// Grows on each collapse or expand, so each one animates once.
     collapses: u64,
-    release_prompt: Option<(String, String)>,
+    release_prompt: Option<DetachPrompt>,
     /// Shown in place of the page while the shown host refuses this computer.
     problem: Option<Entity<HostProblem>>,
     title: String,
@@ -349,8 +349,8 @@ impl Shell {
         }
         if prompt != self.release_prompt {
             self.release_prompt = prompt;
-            if let Some((thread, _)) = self.release_prompt.clone() {
-                self.ask_release(thread, window, cx);
+            if let Some(prompt) = self.release_prompt.clone() {
+                self.ask_release(prompt, window, cx);
             }
         }
         cx.notify();
@@ -576,12 +576,39 @@ impl Shell {
         }
     }
 
-    fn ask_release(&mut self, thread: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask_release(&mut self, prompt: DetachPrompt, window: &mut Window, cx: &mut Context<Self>) {
+        let DetachPrompt {
+            thread_id: thread,
+            ends_conversation: ends,
+            message,
+        } = prompt;
         let store = &self.model.read(cx).store;
-        let title = store.tr("thread.detachBackgroundTitle").to_owned();
-        let body = store.tr("thread.detachBackgroundBody").to_owned();
+        let (title, body, release) = if ends {
+            let agent_id = store
+                .threads
+                .get(&thread)
+                .map(|summary| summary.agent_id.as_str())
+                .unwrap_or_default();
+            let agent = store
+                .agents
+                .iter()
+                .find(|agent| agent.id == agent_id)
+                .map_or(agent_id, |agent| agent.name.as_str());
+            (
+                "thread.releaseFinalTitle",
+                store.trv("thread.releaseFinalBody", &[("agent", agent)]),
+                "thread.releaseFinalConfirm",
+            )
+        } else {
+            (
+                "thread.detachBackgroundTitle",
+                format!("{message} {}", store.tr("thread.detachBackgroundBody")),
+                "thread.detachBackgroundConfirm",
+            )
+        };
+        let title = store.tr(title).to_owned();
         let cancel = store.tr("common.cancel");
-        let release = store.tr("thread.detachBackgroundConfirm");
+        let release = store.tr(release);
         let model = self.model.clone();
         let closed = self.model.clone();
         dialogs::confirm_closing(
@@ -595,14 +622,7 @@ impl Shell {
             move |_, cx| {
                 let thread = thread.clone();
                 model.update(cx, |model, cx| {
-                    model.act(cx, |store| {
-                        store.detach(&thread, true, |store, released| {
-                            if released {
-                                let message = store.tr("thread.detached");
-                                store.toast_info(message);
-                            }
-                        })
-                    })
+                    model.act(cx, |store| store.release_thread(&thread, !ends))
                 });
             },
             move |cx| {
@@ -1273,8 +1293,10 @@ impl Shell {
         Some(
             div()
                 .absolute()
+                // Top right below the header, as in T3 Code, so a notice never covers send
+                // or stop.
+                .top(dp(chrome::TOPBAR + 8.))
                 .right(dp(16.))
-                .bottom(dp(16.))
                 .flex()
                 .flex_col()
                 .items_end()

@@ -383,7 +383,7 @@ pub fn thread_menu(
                 model.update(cx, |model, cx| {
                     model.act(cx, |store| {
                         if live {
-                            store.detach(&id, false, |_, _| {})
+                            store.request_release(&id)
                         } else {
                             store.attach(&id)
                         }

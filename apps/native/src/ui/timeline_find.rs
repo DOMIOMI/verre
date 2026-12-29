@@ -16,6 +16,8 @@ use crate::theme;
 
 /// Frames to wait for a row to be drawn before settling for what is there.
 const FRAMES: u8 = 30;
+/// The room an open find bar takes above the first line, in design pixels.
+pub(super) const FIND_ROOM: f32 = 40.;
 
 /// What the open bar asks the timeline to mark.
 /// What one view's highlights were made from.
@@ -86,6 +88,7 @@ impl TimelineView {
                     this.reveal_match(occurrence.clone(), window, cx);
                 });
                 self.matches.bar = Some((bar, events));
+                self.make_find_room(true);
                 cx.notify();
             }
             (false, true) => {
@@ -93,10 +96,32 @@ impl TimelineView {
                 self.matches.active = None;
                 self.cancel_jump();
                 self.clear_marks(cx);
+                self.make_find_room(false);
                 cx.notify();
             }
             (true, true) => cx.notify(),
             (false, false) => {}
+        }
+    }
+
+    /// The first row grows or shrinks by the bar's room without moving what is being read.
+    fn make_find_room(&mut self, open: bool) {
+        if self.rows() == 0 {
+            return;
+        }
+        let top = self.list.logical_scroll_top();
+        self.list.remeasure_items(0..1);
+        if !self.list.is_following_tail() && top.item_ix == 0 && top.offset_in_item > px(0.) {
+            let room = px(FIND_ROOM * self.scroll.zoom);
+            let offset = if open {
+                top.offset_in_item + room
+            } else {
+                (top.offset_in_item - room).max(px(0.))
+            };
+            self.list.scroll_to(ListOffset {
+                item_ix: 0,
+                offset_in_item: offset,
+            });
         }
     }
 

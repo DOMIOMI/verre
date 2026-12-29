@@ -324,6 +324,16 @@ pub struct Init {
     pub now: i64,
 }
 
+/// A release that asks first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DetachPrompt {
+    pub thread_id: String,
+    /// Ends the conversation, because the agent cannot resume it; otherwise ends the background
+    /// processes that made the core refuse.
+    pub ends_conversation: bool,
+    pub message: String,
+}
+
 #[derive(Default)]
 pub struct Store {
     pub host: Option<String>,
@@ -384,7 +394,7 @@ pub struct Store {
     pub worktrees: HashMap<String, WorktreesResult>,
     pub voice: Option<VoiceStatus>,
     pub voice_progress: Option<VoiceProgress>,
-    pub detach_prompt: Option<(String, String)>,
+    pub detach_prompt: Option<DetachPrompt>,
     pub toasts: Vec<Toast>,
     pub prefs: Prefs,
     pub ui: prefs::Ui,
@@ -538,6 +548,7 @@ impl Store {
             method,
             params,
             Box::new(move |store, result| {
+                let result = result.map_err(|error| store.worded(error));
                 let result = result.and_then(|value| {
                     serde_json::from_value(value).map_err(|error| {
                         RequestError::new(
@@ -552,6 +563,25 @@ impl Store {
         );
     }
 
+    /// A failure in the words shown, as the web words it: the core counts background processes
+    /// and the client names them, and the protocol's framing around an agent's message goes.
+    fn worded(&self, mut error: RequestError) -> RequestError {
+        error.message = if error.is(ErrorCode::BackgroundWork) {
+            let count = error
+                .message
+                .split_once(" background process")
+                .map(|(count, _)| count)
+                .filter(|count| !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit()));
+            match count {
+                Some("1") => self.tr("error.backgroundWorkOne").to_owned(),
+                Some(count) => self.trv("error.backgroundWork", &[("count", count)]),
+                None => self.tr("error.backgroundRestart").to_owned(),
+            }
+        } else {
+            unframed(&error.message)
+        };
+        error
+    }
     pub fn call<T: DeserializeOwned + 'static>(
         &mut self,
         method: &'static str,
@@ -1229,6 +1259,29 @@ impl Store {
     }
 }
 
+/// `message` without any `JSON-RPC error -32603: ` in it.
+fn unframed(message: &str) -> String {
+    const FRAME: &str = "JSON-RPC error ";
+    let mut out = String::new();
+    let mut rest = message;
+    while let Some(at) = rest.find(FRAME) {
+        let tail = &rest[at + FRAME.len()..];
+        let digits = tail.strip_prefix('-').unwrap_or(tail);
+        let after = digits.trim_start_matches(|c: char| c.is_ascii_digit());
+        match after.strip_prefix(": ") {
+            Some(next) if after.len() < digits.len() => {
+                out.push_str(&rest[..at]);
+                rest = next;
+            }
+            _ => {
+                out.push_str(&rest[..at + FRAME.len()]);
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
 /// Replaces the item with this id in place, or appends it in ordinal order.
 fn upsert(items: &mut Vec<Item>, item: Item) {
     match items.iter().rposition(|existing| existing.id == item.id) {

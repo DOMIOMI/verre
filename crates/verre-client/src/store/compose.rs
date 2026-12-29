@@ -1130,6 +1130,9 @@ impl Store {
     fn started(&mut self, key: &str, result: ThreadResult) {
         let thread = result.thread;
         self.merge_summaries(vec![thread.clone()]);
+        if let Some(cwd) = thread.cwd.as_deref() {
+            self.show_project_of(cwd);
+        }
         if let Some(mut sent) = self.outgoing.get(key).cloned() {
             sent.stage = Stage::Delivered;
             sent.after = Some(-1);

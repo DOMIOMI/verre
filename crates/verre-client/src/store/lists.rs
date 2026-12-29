@@ -122,7 +122,17 @@ pub fn is_active_root(
 pub fn compare_active(a: &ThreadSummary, b: &ThreadSummary) -> std::cmp::Ordering {
     active_order(a)
         .cmp(&active_order(b))
-        .then_with(|| b.updated_at.cmp(&a.updated_at))
+        .then_with(|| active_time(b).cmp(&active_time(a)))
+        .then_with(|| a.id.cmp(&b.id))
+}
+
+/// A working thread's `updated_at` moves with every streamed piece, so it keeps its place by age.
+fn active_time(thread: &ThreadSummary) -> i64 {
+    if thread_state::is_busy(thread.status) {
+        thread.created_at.unwrap_or(0)
+    } else {
+        thread.updated_at
+    }
 }
 
 impl Store {
@@ -144,6 +154,13 @@ impl Store {
             self.lists.removed_at.remove(&thread.id);
             if thread.archived && self.unread.remove(&thread.id).is_some() {
                 unread_changed = true;
+            }
+            // An "archived" notice leaves with the archived state, however the thread came back.
+            if !thread.archived {
+                self.toasts.retain(|toast| {
+                    !matches!(&toast.undo,
+                        Some(Undo::Archive { thread_id, .. }) if *thread_id == thread.id)
+                });
             }
             if let Some(open) = self.open.get_mut(&thread.id) {
                 open.summary = thread.clone();
@@ -1085,6 +1102,25 @@ impl Store {
         );
     }
 
+    /// Opens the sidebar folder of a thread just started, so it is seen; a worktree belongs to
+    /// its main checkout.
+    pub(crate) fn show_project_of(&mut self, cwd: &str) {
+        let key = path_key(cwd);
+        let main = self
+            .worktrees
+            .values()
+            .find(|info| info.is_repo && info.worktrees.iter().any(|wt| path_key(&wt.path) == key))
+            .and_then(|info| info.main_root.as_deref().map(path_key));
+        let owner = main.unwrap_or(key);
+        let project = self
+            .projects
+            .iter()
+            .find(|project| path_key(&project.path) == owner)
+            .map(|project| project.path.clone());
+        if let Some(path) = project {
+            self.set_project_expanded(&path, true);
+        }
+    }
     /// Records an explicit choice so the default expand rule no longer applies to this project.
     pub fn set_project_expanded(&mut self, path: &str, expanded: bool) {
         let mut map = self

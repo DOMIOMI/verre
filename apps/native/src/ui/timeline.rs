@@ -34,7 +34,7 @@ use super::{
     code, history,
     markdown::{Links, MarkdownCache, Parsed, Source},
     motion, rows,
-    timeline_find::Matches,
+    timeline_find::{FIND_ROOM, Matches},
     timeline_quote::Quoting,
     timeline_scroll::{PREFETCH_ROWS, Scroll, Touched},
     timeline_select::{Selecting, Slot},
@@ -602,6 +602,33 @@ impl TimelineView {
         cx.notify();
     }
 
+    /// Collapsing a long message pulls the later conversation up, so its button stays where the
+    /// reader clicked it, as far as scrolling allows.
+    fn collapse_in_place(
+        &mut self,
+        id: &str,
+        row: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self
+            .list
+            .bounds_for_item(row)
+            .filter(|_| !self.list.is_following_tail());
+        self.toggle(id, row, cx);
+        let Some(before) = before else { return };
+        cx.on_next_frame(window, move |_, window, cx| {
+            // The frame after this one has measured the shorter row.
+            cx.on_next_frame(window, move |this, _, cx| {
+                if let Some(after) = this.list.bounds_for_item(row) {
+                    this.list.scroll_by(after.bottom() - before.bottom());
+                    cx.notify();
+                }
+            });
+            cx.notify();
+        });
+    }
+
     pub fn toggle(&mut self, id: &str, row: usize, cx: &mut Context<Self>) {
         if self.expanded.remove(id) {
             // Opening again starts at the newest content.
@@ -642,7 +669,14 @@ impl TimelineView {
         };
         rows::column(self.model.read(cx), element)
             .when(row == 0, |d| {
-                d.pt(dp(if self.scroll.has_older { 16. } else { 12. }))
+                let top = if self.scroll.has_older { 16. } else { 12. };
+                // An open find bar gets room of its own above the first line.
+                let room = if self.matches.bar.is_some() {
+                    FIND_ROOM
+                } else {
+                    0.
+                };
+                d.pt(dp(top + room))
             })
             .when(last, |d| d.pb(dp(24.)))
             .into_any_element()
@@ -1010,9 +1044,13 @@ impl TimelineView {
                         .opacity(0.7)
                         .cursor_pointer()
                         .child(more)
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.toggle(&toggle_id, row, cx)),
-                        ),
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if expanded {
+                                this.collapse_in_place(&toggle_id, row, window, cx);
+                            } else {
+                                this.toggle(&toggle_id, row, cx);
+                            }
+                        })),
                 )
             });
         div()

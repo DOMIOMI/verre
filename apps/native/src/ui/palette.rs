@@ -508,14 +508,7 @@ impl PaletteView {
                 (
                     "unplug",
                     tr("thread.detach"),
-                    with_store(Box::new(move |store| {
-                        store.detach(&id, false, |store, released| {
-                            if released {
-                                let message = store.tr("thread.detached");
-                                store.toast_info(message);
-                            }
-                        })
-                    })),
+                    with_store(Box::new(move |store| store.request_release(&id))),
                 )
             }
             Action::Settings => (

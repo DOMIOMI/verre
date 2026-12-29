@@ -276,6 +276,10 @@ impl Composer {
     }
 
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A read-only box is for copying out of, not for typing into.
+        if self.spec.read_only {
+            return;
+        }
         self.input.update(cx, |input, cx| {
             input.focus(window, cx);
             let end = input.text().len();
@@ -1997,10 +2001,15 @@ impl Render for Composer {
             .children(self.thumbnails(cx))
             .child(
                 div().px(dp(6.)).pt(dp(6.)).child(
+                    // Read-only, not disabled: a draft left in a finished conversation can
+                    // still be copied out.
                     Textarea::new(&self.input)
                         .appearance(false)
                         .bordered(false)
-                        .disabled(self.spec.read_only)
+                        .readonly(self.spec.read_only)
+                        .when(self.spec.read_only, |input| {
+                            input.text_color(theme::color(cx, "mutedForeground"))
+                        })
                         .on_paste(move |item, _, cx| {
                             paste_entity.update(cx, |this, cx| this.paste(item, cx))
                         }),

@@ -15,7 +15,7 @@ use verre_client::{
     format::{RelativeTime, relative_time},
     keyboard::Command,
     prefs::{SidebarScope, THREAD_SOURCES, source_name},
-    sidebar::{self, Group, Heading, Note, Row, ViewState},
+    sidebar::{self, Group, Heading, Hint, Note, Row, ViewState},
     store::{Route, SettingsSection},
     thread_state::{self, Attention},
 };
@@ -186,7 +186,19 @@ impl SidebarView {
                 context,
                 children_open,
                 parent,
-            } => self.thread_row(&id, in_project, context, children_open, parent, cx),
+                slot,
+                echo,
+                in_pinned,
+            } => {
+                let place = Place {
+                    in_project,
+                    slot,
+                    echo,
+                    in_pinned,
+                };
+                self.thread_row(&id, place, context, children_open, parent, cx)
+            }
+            Row::Hint(hint) => self.hint(hint, cx),
             Row::More {
                 path,
                 hidden,
@@ -314,6 +326,7 @@ impl SidebarView {
             hidden,
             count,
             archivable,
+            nothing_to_archive,
             collapsed,
             attention,
         } = row
@@ -463,16 +476,64 @@ impl SidebarView {
         let model = self.model.clone();
         wrapper
             .child(header.context_menu(move |menu, _, cx| {
-                project_items(menu, model.clone(), &path, archivable, cx)
+                let archive = (!nothing_to_archive).then_some(archivable);
+                project_items(menu, model.clone(), &path, archive, cx)
             }))
             .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
+    fn hint(&mut self, hint: Hint, cx: &mut Context<Self>) -> AnyElement {
+        let store = &self.model.read(cx).store;
+        let (text, action) = match hint {
+            Hint::Hidden => ("sidebar.hiddenEmpty", "sidebar.showHidden"),
+            Hint::Disabled => ("sidebar.disabledEmpty", "sidebar.showDisabled"),
+        };
+        let (text, action) = (store.tr(text), store.tr(action));
+        let model = self.model.clone();
+        div()
+            .h(dp(56.))
+            .flex()
+            .flex_col()
+            .justify_center()
+            .items_start()
+            .pl(dp(12.))
+            .pr(dp(8.))
+            .text_xs()
+            .text_color(theme::color(cx, "sidebarMutedForeground"))
+            .child(div().line_clamp(2).child(text))
+            .child(
+                div()
+                    .id(ElementId::Name(format!("hint:{hint:?}").into()))
+                    .role(Role::Button)
+                    .aria_label(action)
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::color(cx, "primary"))
+                    .hover(|s| s.underline())
+                    .child(action)
+                    .on_click(move |_, _, cx| {
+                        model.update(cx, |model, cx| {
+                            model.act(cx, |store| match hint {
+                                Hint::Hidden => {
+                                    let mut filters = store.filters.clone();
+                                    filters.show_hidden = true;
+                                    store.set_filters(filters);
+                                }
+                                Hint::Disabled => {
+                                    store.save_pref("hideDisabledAgentHistory", false.into(), false)
+                                }
+                            })
+                        });
+                    }),
+            )
+            .into_any_element()
+    }
+
     fn thread_row(
         &mut self,
         id: &str,
-        in_project: bool,
+        place: Place,
         context: Option<String>,
         children_open: bool,
         parent: Option<String>,
@@ -483,7 +544,13 @@ impl SidebarView {
             return div().h(dp(37.)).into_any_element();
         };
         let store = &model.store;
-        let active = store.route.thread() == Some(id);
+        let Place {
+            in_project,
+            slot,
+            echo,
+            in_pinned,
+        } = place;
+        let active = store.route.thread() == Some(id) && !echo;
         let busy = thread_state::needs_attention(thread);
         let unread = store.unread.contains_key(id);
         let attaching = store.attaching.contains(id);
@@ -600,7 +667,8 @@ impl SidebarView {
                         .child(context),
                 )
             })
-            .when(pinned, |d| {
+            // Under the Pinned heading the pin mark would only repeat it.
+            .when(pinned && !in_pinned, |d| {
                 d.child(widgets::icon("pin", 12., muted.opacity(0.8)))
             });
         if children > 0 && parent.is_none() {
@@ -714,6 +782,9 @@ impl SidebarView {
         row = row.on_click(cx.listener(move |this, _, _, cx| {
             let id = click_id.clone();
             let parent = parent_owned.clone();
+            if let Some(slot) = slot {
+                this.view.held = Some((id.clone(), slot));
+            }
             this.model.update(cx, |model, cx| {
                 model.act(cx, |store| match parent {
                     None => store.navigate(Route::Thread(id), false),
@@ -959,6 +1030,14 @@ impl SidebarView {
     }
 }
 
+/// Where a thread row is listed.
+struct Place {
+    in_project: bool,
+    slot: Option<usize>,
+    echo: bool,
+    in_pinned: bool,
+}
+
 /// The list the last "load more" belonged to, which stays expanded as it grows.
 fn path_for(rows: &[Row], remote: usize) -> String {
     rows.iter()
@@ -1158,7 +1237,8 @@ fn project_items(
     menu: PopupMenu,
     model: Entity<Model>,
     path: &str,
-    archivable: usize,
+    // `None` when there is nothing to archive.
+    archivable: Option<usize>,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let store = &model.read(cx).store;
@@ -1230,8 +1310,16 @@ fn project_items(
         menu = menu.item(
             PopupMenuItem::new(labels.3)
                 .icon(widgets::lucide("archive"))
-                .on_click(move |_, window, cx| {
-                    dialogs::archive_project(model.clone(), &path, &name, archivable, window, cx)
+                .on_click(move |_, window, cx| match archivable {
+                    Some(count) => {
+                        dialogs::archive_project(model.clone(), &path, &name, count, window, cx)
+                    }
+                    None => model.update(cx, |model, cx| {
+                        model.act(cx, |store| {
+                            let message = store.tr("sidebar.archiveProjectEmpty");
+                            store.toast_info(message);
+                        })
+                    }),
                 }),
         );
     }

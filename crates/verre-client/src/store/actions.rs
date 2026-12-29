@@ -12,7 +12,7 @@ use verre_proto::{
     AgentCapabilities, ContentBlock, RequestResolution, SideAnswer,
 };
 
-use super::{RightDrawer, Route, Store, VoiceProgress};
+use super::{DetachPrompt, RightDrawer, Route, Store, VoiceProgress};
 use crate::{
     notify::{self, Badge},
     transport::RequestError,
@@ -298,7 +298,11 @@ impl Store {
                 Ok(_) => then(store, true),
                 Err(error) => {
                     if !force && error.is(ErrorCode::BackgroundWork) {
-                        store.detach_prompt = Some((thread_id, error.message));
+                        store.detach_prompt = Some(DetachPrompt {
+                            thread_id,
+                            ends_conversation: false,
+                            message: error.message,
+                        });
                     } else {
                         store.toast_error(error.message);
                     }
@@ -308,6 +312,47 @@ impl Store {
         );
     }
 
+    /// Whether releasing the thread's process ends its conversation: the agent cannot resume it.
+    pub fn release_ends_conversation(&self, thread_id: &str) -> bool {
+        let summary = self
+            .threads
+            .get(thread_id)
+            .or_else(|| self.open.get(thread_id).map(|open| &open.summary));
+        summary.is_some_and(|summary| {
+            self.agents
+                .iter()
+                .any(|agent| agent.id == summary.agent_id && !agent.capabilities.resume)
+        })
+    }
+
+    /// The user's own release, which asks first when the agent cannot resume what it lets go of.
+    pub fn request_release(&mut self, thread_id: &str) {
+        if self.release_ends_conversation(thread_id) {
+            self.detach_prompt = Some(DetachPrompt {
+                thread_id: thread_id.to_owned(),
+                ends_conversation: true,
+                message: String::new(),
+            });
+            self.touch();
+        } else {
+            self.release_thread(thread_id, false);
+        }
+    }
+
+    /// Releases the thread's process and says what that means for the conversation.
+    pub fn release_thread(&mut self, thread_id: &str, force: bool) {
+        let ends = self.release_ends_conversation(thread_id);
+        self.detach(thread_id, force, move |store, released| {
+            if released {
+                let message = store.tr(if ends {
+                    "thread.detachedFinal"
+                } else {
+                    "thread.detached"
+                });
+                store.toast_info(message);
+            }
+        });
+    }
     pub fn dismiss_detach_prompt(&mut self) {
         self.detach_prompt = None;
         self.touch();

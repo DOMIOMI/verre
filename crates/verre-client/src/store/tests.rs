@@ -139,6 +139,18 @@ impl Harness {
         self.drain();
     }
 
+    fn fail_saying(&mut self, request: &Request, code: &str, message: &str) {
+        self.store.handle(
+            request.conn,
+            Frame::Response(
+                serde_json::from_value(
+                    json!({"id": request.id, "error": {"code": code, "message": message}}),
+                )
+                .unwrap(),
+            ),
+        );
+        self.drain();
+    }
     fn answer(&mut self, method: &str, result: Value) {
         let request = self.next(method);
         self.reply(&request, result);
@@ -1001,4 +1013,65 @@ fn a_setting_of_this_computer_shows_while_the_shown_host_is_away() {
     harness.answer_on(Conn::Device, "settings.update", changed.clone());
     harness.answer_on(Conn::Device, "settings.get", changed);
     assert!(harness.store.settings.as_ref().unwrap().close_to_tray);
+}
+
+#[test]
+fn words_background_work_and_drops_protocol_framing() {
+    let mut h = Harness::new();
+    h.store.detach("claude:a", false, |_, _| {});
+    let request = h.next("threads.detach");
+    h.fail_saying(
+        &request,
+        "background_work",
+        "2 background process(es) in this agent runtime are still running",
+    );
+    let prompt = h.store.detach_prompt.clone().unwrap();
+    assert_eq!(
+        (prompt.thread_id.as_str(), prompt.ends_conversation),
+        ("claude:a", false)
+    );
+    assert!(prompt
+        .message
+        .starts_with("2 background processes are still running"));
+    h.store.dismiss_detach_prompt();
+    h.store.attach("claude:a");
+    let request = h.next("threads.attach");
+    h.fail_saying(
+        &request,
+        "internal",
+        "JSON-RPC error -32603: out of credits",
+    );
+    assert_eq!(h.store.toasts.last().unwrap().text, "out of credits");
+}
+#[test]
+fn releasing_an_unresumable_session_asks_first() {
+    let mut h = Harness::new();
+    h.store.agents = vec![serde_json::from_value(json!({
+        "id": "claude", "name": "Claude", "kind": "acp", "installed": true,
+        "path": null, "version": null, "error": null,
+        "auth": {"state": "unknown", "methods": [], "account": null},
+        "capabilities": {"imageInput": false, "midTurnInput": false, "resume": false,
+            "listSessions": false},
+    }))
+    .unwrap()];
+    h.open_thread("claude:a", 1, vec![]);
+    assert!(h.store.release_ends_conversation("claude:a"));
+    h.store.request_release("claude:a");
+    h.drain();
+    assert_eq!(h.pending("threads.detach"), 0);
+    assert!(h.store.detach_prompt.as_ref().unwrap().ends_conversation);
+    h.store.release_thread("claude:a", false);
+    h.answer("threads.detach", json!(null));
+    assert!(h.store.toasts.last().unwrap().text.contains("read-only"));
+}
+#[test]
+fn the_archived_notice_leaves_once_the_thread_is_back() {
+    let mut h = Harness::new();
+    let mut archived = summary("claude:a");
+    archived["archived"] = true.into();
+    h.event(json!({"event": "threads.upserted", "data": {"threads": [archived]}}));
+    let text = "Archived".to_owned();
+    h.store.toast_undo(text, "claude:a".into(), false);
+    h.event(json!({"event": "threads.upserted", "data": {"threads": [summary("claude:a")]}}));
+    assert!(h.store.toasts.is_empty());
 }
