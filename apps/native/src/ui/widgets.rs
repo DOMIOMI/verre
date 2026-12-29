@@ -1,8 +1,8 @@
 //! Small pieces shared by the views.
 
 use gpui_kit::component::{
-    Icon, Sizable as _, Size,
-    button::{Button, ButtonVariants as _},
+    ActiveTheme as _, Icon, Sizable as _, Size,
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
     spinner::Spinner,
     tooltip::Tooltip,
 };
@@ -163,16 +163,27 @@ pub fn icon_button_xs(
     ghost_icon(id, name, label, cx).small()
 }
 
+/// The web's ghost icon button. Its colours are a variant of their own: a colour set on the
+/// button itself would also be kept while it is disabled.
 fn ghost_icon(
     id: impl Into<ElementId>,
     name: &str,
     label: impl Into<SharedString>,
     cx: &App,
 ) -> Button {
+    let accent = cx.theme().accent;
+    let ghost = ButtonCustomVariant::new(cx)
+        .foreground(theme::color(cx, "mutedForeground"))
+        .hover_foreground(cx.theme().accent_foreground)
+        .hover(if cx.theme().mode.is_dark() {
+            accent.opacity(0.5)
+        } else {
+            accent
+        })
+        .active(cx.theme().secondary_active);
     Button::new(id.into())
-        .ghost()
+        .custom(ghost)
         .icon(lucide(name))
-        .text_color(theme::color(cx, "mutedForeground"))
         .tooltip(label.into())
 }
 
