@@ -101,6 +101,11 @@ fn kiro_subagent(session: &Value) {
         update(session, value);
     };
     chunk(session, "agent_message_chunk", "Delegating.");
+    update(
+        session,
+        json!({"sessionUpdate": "session_info_update", "_meta": {"kiro": {"agentSubtaskId": "s1",
+            "kind": "context_usage", "contextUsage": {"usagePercentage": 99}}}}),
+    );
     step("agent_thought_chunk", "Looking ");
     step("agent_thought_chunk", "around.");
     card("in_progress", json!({}));
@@ -137,6 +142,9 @@ async fn kiro_subagent_steps_stay_in_their_card() {
         .unwrap();
     let (reason, events) = until_end(&mut events).await;
     assert_eq!(reason, StopReason::EndTurn);
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, SessionEvent::Usage(_))));
 
     let mut items: Vec<verre_agent_api::ItemDraft> = Vec::new();
     for event in events {
