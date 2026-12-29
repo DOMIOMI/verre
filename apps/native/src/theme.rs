@@ -5,8 +5,7 @@ use std::sync::OnceLock;
 use gpui_kit::base::Root;
 use gpui_kit::component::{Theme, ThemeMode, scroll::ScrollbarMode};
 use gpui_kit::{
-    App, Entity, FontFallbacks, FontFeatureTag, FontFeatures, Global, Hsla, Rgba, SharedString,
-    Styled as _, Window, relative,
+    App, Entity, FontFallbacks, Global, Hsla, Rgba, SharedString, Styled as _, Window, relative,
 };
 use verre_client::theme::{self, Mode, Palette};
 
@@ -64,16 +63,14 @@ fn find_defaults(cx: &App) -> Defaults {
 /// Where Inter and the code font leave CJK, in the web's order.
 const CJK: [&str; 2] = ["Microsoft YaHei UI", "PingFang SC"];
 
-/// What all of a window's text inherits: the web's line height, the Inter alternates it turns
-/// on and where CJK goes.
+/// What all of a window's text inherits: the web's line height and where CJK goes.
+///
+/// The web's CSS asks for Inter's cv11 and ss01 too, but the Inter it ships lacks them, so it
+/// draws the default glyphs and so does this.
 pub fn style_root(window: &mut Window, cx: &mut App) {
     Root::update(window, cx, |root, _, cx| {
         let text = &mut root.style().text;
         text.line_height = Some(relative(10. / 7.));
-        text.font_features = Some(FontFeatures::new([
-            (FontFeatureTag::expect_valid(*b"cv11"), 1),
-            (FontFeatureTag::expect_valid(*b"ss01"), 1),
-        ]));
         text.font_fallbacks = Some(FontFallbacks::from_fonts(CJK.map(str::to_owned).to_vec()));
         cx.notify();
     });

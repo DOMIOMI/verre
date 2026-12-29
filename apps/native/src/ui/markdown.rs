@@ -10,12 +10,13 @@ use std::{
     },
 };
 
+use gpui_kit::base::text::{TextView, TextViewStyle};
 use gpui_kit::component::{
-    Sizable as _,
+    ActiveTheme as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     clipboard::Clipboard,
     menu::{PopupMenu, PopupMenuItem},
-    text::{MarkdownExtensions, SelectionFormat, TextView, TextViewState, TextViewStyle},
+    text::{MarkdownExtensions, SelectionFormat, TextViewState},
     tooltip::Tooltip,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -380,33 +381,61 @@ pub fn view(parsed: &Parsed, links: &Links, cx: &App) -> TextView {
         .text_size(px(chat * 0.9));
     table.overflow.x = Some(Overflow::Scroll);
     let table_owner = links.model.clone();
+    // The kit's own style, on its public base view: the component wrapper cannot set the muted
+    // colour, which the kit also gives checked task items, and the web keeps those in text colour.
+    let kit = cx.theme();
+    let tasks_text = if parsed.tasks {
+        kit.foreground
+    } else {
+        kit.muted_foreground
+    };
     let style = TextViewStyle::default()
-        .table(table)
-        .table_head(
+        .with_foreground(kit.foreground)
+        .with_muted_foreground(tasks_text)
+        .with_link(kit.link)
+        .with_link_hover(kit.link_hover)
+        .with_selection(kit.selection)
+        .with_code_background(kit.muted)
+        .with_border(kit.border)
+        .with_table(table)
+        .with_table_head(
             StyleRefinement::default()
+                .text_color(kit.table_head_foreground)
                 .font_weight(FontWeight::SEMIBOLD)
                 .bg(transparent_black())
                 .py(dp(1.6))
                 .border_color(border),
         )
         // Cells start at the top of their row, with no lines between columns.
-        .table_cell(
+        .with_table_cell(
             StyleRefinement::default()
                 .justify_start()
                 .py(dp(7.2))
                 .border_color(transparent_black()),
         )
-        .code_block(code_block)
-        .paragraph_gap(rems(0.65))
-        .heading_font_size(move |level, _| {
-            px(chat
+        .with_table_row_hover(kit.table_hover)
+        .with_code_block(code_block)
+        .with_inline_code(HighlightStyle {
+            background_color: Some(kit.accent),
+            ..Default::default()
+        })
+        .with_paragraph_gap(rems(0.65))
+        .with_heading(move |level| {
+            let size = px(chat
                 * match level {
                     1 => 1.43,
                     2 => 1.29,
                     3 => 1.14,
                     _ => 1.,
-                })
-        });
+                });
+            let heading = StyleRefinement::default().text_size(size);
+            if level >= 6 {
+                heading.text_color(muted)
+            } else {
+                heading
+            }
+        })
+        .with_dark(kit.is_dark());
     let markers = if parsed.tasks {
         muted
     } else {
@@ -431,6 +460,7 @@ pub fn view(parsed: &Parsed, links: &Links, cx: &App) -> TextView {
         .image_source(|_| ImageSource::Resource(Resource::Embedded(SharedString::default())))
         .style(style)
         .list_style(StyleRefinement::default().text_color(markers))
+        .blockquote_style(StyleRefinement::default().text_color(muted))
         .inline_code_style(
             StyleRefinement::default()
                 .bg(foreground.opacity(0.09))

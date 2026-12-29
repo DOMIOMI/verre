@@ -5,7 +5,6 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     input::{Escape, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
-    spinner::Spinner,
     tooltip::Tooltip,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -298,7 +297,7 @@ impl ThreadView {
             return body
                 .flex_row()
                 .gap(dp(8.))
-                .child(Spinner::new().xsmall())
+                .child(widgets::spinner().small())
                 .child(store.tr("thread.reconnecting"))
                 .into_any_element();
         }
@@ -355,7 +354,13 @@ impl ThreadView {
                 .pr(dp(chrome::end_inset(chrome::Slot::Main, model))),
         )
         .children(chrome::expand_button(&self.model, cx))
-        .when(loading, |d| d.child(Spinner::new().xsmall()))
+        .when(loading, |d| {
+            d.child(
+                widgets::spinner()
+                    .small()
+                    .color(theme::color(cx, "mutedForeground")),
+            )
+        })
         .into_any_element()
     }
 
@@ -515,7 +520,7 @@ impl ThreadView {
                 .gap(dp(6.))
                 .text_color(muted)
                 .child(widgets::agent_icon(&summary.agent_id, 14., cx))
-                .when(attaching, |d| d.child(Spinner::new().xsmall()))
+                .when(attaching, |d| d.child(widgets::spinner().xsmall()))
                 .when(!attaching && summary.live, |d| {
                     d.child(
                         div()
@@ -843,7 +848,11 @@ impl ThreadView {
                     .text_xs()
                     .map(|d| {
                         if busy {
-                            d.child(Spinner::new().xsmall())
+                            d.child(
+                                widgets::spinner()
+                                    .xsmall()
+                                    .color(theme::color(cx, "infoForeground")),
+                            )
                         } else {
                             d.child(widgets::icon(icon, 14., muted))
                         }

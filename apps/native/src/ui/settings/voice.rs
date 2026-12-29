@@ -6,7 +6,6 @@ use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
-    spinner::Spinner,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -393,8 +392,8 @@ impl SettingsView {
                     .items_center()
                     .gap(dp(6.))
                     .child(
-                        Spinner::new()
-                            .xsmall()
+                        widgets::spinner()
+                            .small()
                             .color(theme::color(cx, "mutedForeground")),
                     )
                     .child(format!("{percent}%")),

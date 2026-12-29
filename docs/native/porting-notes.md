@@ -30,10 +30,16 @@ behaviour to reproduce, with web source lines.
   kit's default bundle must be listed in `assets.rs` (`icon_assets!`); a test checks this. Every
   lucide icon is served with the web's 1.75 stroke. Icon buttons are `widgets::icon_button` (the
   web's `icon-sm`, 28px) and `icon_button_xs` (`icon-xs`, 24px), both muted like `ghost-muted`.
-- Type: Inter is bundled (`assets/fonts`). `theme::style_root` sets the web's line height, Inter's
-  `cv11`/`ss01` and the CJK fallbacks on the window root; views should not set their own line
-  height for UI text. The Markdown view ignores its container's text colour: muted replies are
-  faded with `opacity` instead.
+  Spinners are `widgets::spinner()`, the web's ring arc turning evenly; the kit's own spinners get
+  the same arc, since its `loader` icon is served as `loader-circle`.
+- Type: Inter is bundled (`assets/fonts`). `theme::style_root` sets the web's line height and the
+  CJK fallbacks on the window root; views should not set their own line height for UI text. No
+  OpenType features are turned on: the web's CSS asks for Inter's `cv11`/`ss01`, but the Inter it
+  ships lacks them, so it draws the default glyphs. The Markdown view ignores its container's text
+  colour: muted replies are faded with `opacity` instead.
+- Markdown: `ui/markdown.rs` uses the kit's public base `TextView` with a complete style, because
+  the component wrapper cannot set the muted colour, which the kit also paints checked task items
+  with. On a kit upgrade, compare that style with the kit's `base_text_view_style`.
 - Agent marks of one colour are tinted SVG masks (the generator records the colour); GPUI's
   `img()` shrinks without mipmaps, so give any picture mark a small intrinsic size.
 - GPUI draws a shadow under the whole box, so a see-through surface with one turns grey:

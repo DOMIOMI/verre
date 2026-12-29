@@ -12,7 +12,6 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     input::TextareaState,
     popover::Popover,
-    spinner::Spinner,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -610,7 +609,7 @@ impl VoiceControl {
                 self.elapsed % 60
             )))
             .when(self.busy || !self.queue.is_empty(), |d| {
-                d.child(Spinner::new().xsmall().color(text))
+                d.child(widgets::spinner().xsmall().color(text))
             })
             .child(widgets::with_tooltip(
                 round("voice-finish")
@@ -649,7 +648,7 @@ impl VoiceControl {
             .px(dp(8.))
             .text_xs()
             .text_color(muted)
-            .child(Spinner::new().small().color(muted))
+            .child(widgets::spinner().small().color(muted))
             .when(wide, |d| d.child(label))
             .into_any_element()
     }
@@ -685,7 +684,7 @@ impl VoiceControl {
             .cursor_pointer()
             .hover(move |style| style.bg(accent))
             .child(if starting {
-                Spinner::new().small().color(muted).into_any_element()
+                widgets::spinner().small().color(muted).into_any_element()
             } else {
                 widgets::icon("mic", 16., muted).into_any_element()
             })
@@ -736,7 +735,7 @@ impl VoiceControl {
             .size(dp(28.))
             .tooltip(tooltip)
             .child(if busy {
-                Spinner::new().small().color(muted).into_any_element()
+                widgets::spinner().small().color(muted).into_any_element()
             } else {
                 widgets::icon("mic", 16., muted).into_any_element()
             });

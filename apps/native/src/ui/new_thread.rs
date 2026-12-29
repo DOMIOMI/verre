@@ -5,7 +5,6 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenuItem},
     popover::Popover,
-    spinner::Spinner,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -547,7 +546,7 @@ impl NewThreadView {
         let loading = store.new_thread.loading;
         let muted = theme::color(cx, "mutedForeground");
         if loading || store.agents_loading {
-            controls.push(Spinner::new().xsmall().color(muted).into_any_element());
+            controls.push(widgets::spinner().small().color(muted).into_any_element());
         }
         if let Some(error) = store.new_thread.error.clone().filter(|_| !loading) {
             let model = self.model.clone();

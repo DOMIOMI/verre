@@ -3,14 +3,15 @@
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
+    rc::Rc,
     sync::Arc,
 };
 
 use gpui_kit::component::{
-    Disableable as _, Sizable as _,
+    Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     input::{Editor, EditorState, InputEvent, Textarea, TextareaState},
-    spinner::Spinner,
+    menu::{DropdownMenu as _, PopupMenuItem},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -44,6 +45,46 @@ pub struct EditedFile {
     pub path: String,
     pub added: u64,
     pub removed: u64,
+}
+
+/// One thing to do with a previewed file: its id, icon, name and what it does.
+type FileAction = (
+    &'static str,
+    &'static str,
+    SharedString,
+    Rc<dyn Fn(&mut App)>,
+);
+
+/// A drawer title after its icon, as the web draws it.
+fn heading(icon: &str, title: impl IntoElement, cx: &App) -> Div {
+    div()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(dp(8.))
+        .child(widgets::icon(
+            icon,
+            16.,
+            theme::color(cx, "mutedForeground"),
+        ))
+        .child(div().min_w_0().truncate().child(title))
+}
+
+/// The web's centred spinner while a panel loads.
+fn loading_block(cx: &App) -> Div {
+    div()
+        .flex()
+        .justify_center()
+        .py(dp(40.))
+        .child(widgets::spinner().color(theme::color(cx, "mutedForeground")))
+}
+
+/// The mark of a linked session still running.
+fn running_mark(cx: &App) -> AnyElement {
+    widgets::spinner()
+        .small()
+        .color(theme::color(cx, "infoForeground"))
+        .into_any_element()
 }
 
 /// Files this thread's own edit calls changed, aggregated by path.
@@ -591,6 +632,16 @@ impl Drawer {
 
     // --- views ----------------------------------------------------------------------------------
 
+    /// The room a header has for its title and buttons, which the web's narrow-drawer rules
+    /// measure. A narrow window's drawer is as wide as the window allows.
+    fn header_room(&self, controls: f32, cx: &App) -> f32 {
+        let model = self.model.read(cx);
+        if model.narrow {
+            return f32::MAX;
+        }
+        model.store.ui.drawer_width as f32 - controls - 24.
+    }
+
     fn frame(
         &self,
         title: AnyElement,
@@ -600,11 +651,21 @@ impl Drawer {
     ) -> Div {
         let close = self.model.read(cx).store.tr("common.close");
         let model = self.model.clone();
+        // As on the web: changes and preview pack their buttons close, a linked session starts
+        // nearer the edge for its back button, and the raw log's filter row carries the
+        // divider instead of its header.
+        let (gap, start, divided) = match self.drawer {
+            Some(RightDrawer::Changes | RightDrawer::Preview { .. }) => (2., 16., true),
+            Some(RightDrawer::Child { .. }) => (8., 8., true),
+            Some(RightDrawer::Raw) => (8., 16., false),
+            _ => (8., 16., true),
+        };
+        let border = theme::color(cx, "border");
         let buttons = div()
             .flex_none()
             .flex()
             .items_center()
-            .gap(dp(6.))
+            .gap(dp(gap))
             .occlude()
             .children(actions)
             .child(
@@ -619,11 +680,10 @@ impl Drawer {
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap(dp(6.))
-                    .pl(dp(12.))
+                    .gap(dp(8.))
+                    .pl(dp(start))
                     .pr(dp(8. + controls))
-                    .border_b_1()
-                    .border_color(theme::color(cx, "border")),
+                    .when(divided, |d| d.border_b_1().border_color(border)),
             )
             .child(
                 div()
@@ -707,37 +767,61 @@ impl Drawer {
                 .on_click(cx.listener(|this, _, _, cx| this.refresh_status(cx)))
                 .into_any_element(),
         );
-        let branch = status.as_ref().and_then(|s| s.branch.clone());
-        let title = div()
-            .flex()
-            .gap(dp(8.))
-            .child(title)
-            .when_some(branch, |d, b| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(muted)
-                        .font_family(rows::mono(cx))
-                        .child(b),
-                )
-            })
-            .into_any_element();
-        let mut body = div().flex().flex_col().gap(dp(2.)).p(dp(8.));
-        let note = |text: String| div().p(dp(8.)).text_sm().text_color(muted).child(text);
-        if let Some(error) = error {
-            body = body.child(
+        let room = self.header_room(controls, cx);
+        let branch = status
+            .as_ref()
+            .and_then(|s| s.branch.clone())
+            .filter(|_| room >= 256.);
+        let title = heading("file-diff", title, cx).when_some(branch, |d, b| {
+            d.child(
                 div()
-                    .p(dp(8.))
-                    .text_sm()
-                    .text_color(theme::color(cx, "errorForeground"))
-                    .child(error),
-            );
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(dp(4.))
+                    .text_xs()
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(muted)
+                    .child(widgets::icon("git-branch", 12., muted))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(rows::mono(cx))
+                            .child(b),
+                    ),
+            )
+        });
+        let title = title.into_any_element();
+        let mut body = div().flex().flex_col().p(dp(8.));
+        let label = |text: String| {
+            div()
+                .mb(dp(4.))
+                .px(dp(8.))
+                .pt(dp(4.))
+                .pb(dp(6.))
+                .text_xs()
+                .text_color(muted)
+                .child(text)
+        };
+        let blank = |text: String| {
+            div()
+                .px(dp(8.))
+                .py(dp(24.))
+                .text_center()
+                .text_sm()
+                .text_color(muted)
+                .child(text)
+        };
+        let failed = error.is_some();
+        if let Some(error) = error {
+            body = body.child(label(error).text_color(theme::color(cx, "errorForeground")));
         }
         if cwd.is_empty() {
-            body = body.child(note(texts.0.into()));
+            body = body.child(blank(texts.0.into()));
         } else if let Some(status) = &status {
             if status.is_repo && !status.files.is_empty() {
-                body = body.child(note(texts.3.clone()));
+                body = body.child(label(texts.3.clone()));
                 for file in &status.files {
                     let letter = match file.status.as_str() {
                         "modified" => ("M", "warningForeground"),
@@ -767,20 +851,9 @@ impl Drawer {
                         cx,
                     ));
                 }
-            } else {
-                body = body.child(note(
-                    if !status.is_repo {
-                        texts.4
-                    } else if edited.is_empty() {
-                        texts.1
-                    } else {
-                        texts.2
-                    }
-                    .into(),
-                ));
-                if !status.is_repo && edited.is_empty() {
-                    body = body.child(note(texts.5.into()));
-                }
+            } else if !edited.is_empty() {
+                let note = if status.is_repo { texts.2 } else { texts.4 };
+                body = body.child(label(note.into()));
                 for file in &edited {
                     body = body.child(self.file_row(
                         &file.path,
@@ -793,9 +866,12 @@ impl Drawer {
                         cx,
                     ));
                 }
+            } else if !failed {
+                let note = if status.is_repo { texts.1 } else { texts.5 };
+                body = body.child(blank(note.into()));
             }
         } else {
-            body = body.child(div().p(dp(16.)).child(Spinner::new()));
+            body = body.child(loading_block(cx));
         }
         self.frame(title, actions, controls, cx)
             .child(
@@ -851,11 +927,11 @@ impl Drawer {
         let row = div()
             .id(ElementId::Name(format!("file:{path}").into()))
             .group(group.clone())
+            .h(dp(32.))
             .flex()
             .items_center()
-            .gap(dp(6.))
-            .px(dp(6.))
-            .py(dp(4.))
+            .gap(dp(8.))
+            .px(dp(8.))
             .rounded(dp(6.))
             .text_xs()
             .hover(|s| s.bg(theme::color(cx, "accent")))
@@ -866,7 +942,7 @@ impl Drawer {
                     } else {
                         "chevron-right"
                     },
-                    12.,
+                    14.,
                     muted,
                 ))
             })
@@ -874,7 +950,11 @@ impl Drawer {
                 d.child(
                     div()
                         .w(dp(12.))
-                        .font_weight(FontWeight::BOLD)
+                        .flex_none()
+                        .text_center()
+                        .font_family(rows::mono(cx))
+                        .text_size(rems(11. / 16.))
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::color(cx, role))
                         .child(letter),
                 )
@@ -886,6 +966,7 @@ impl Drawer {
                     .flex()
                     .overflow_hidden()
                     .whitespace_nowrap()
+                    .font_family(rows::mono(cx))
                     .child(
                         div()
                             .min_w_0()
@@ -895,6 +976,13 @@ impl Drawer {
                     )
                     .child(div().flex_none().child(name)),
             )
+            .when(added.is_some() || removed.is_some(), |d| {
+                d.child(rows::diff_counts(
+                    added.unwrap_or(0),
+                    removed.unwrap_or(0),
+                    cx,
+                ))
+            })
             .child(
                 div()
                     .flex()
@@ -973,13 +1061,6 @@ impl Drawer {
                         }),
                     ),
             )
-            .when(added.is_some() || removed.is_some(), |d| {
-                d.child(rows::diff_counts(
-                    added.unwrap_or(0),
-                    removed.unwrap_or(0),
-                    cx,
-                ))
-            })
             .when(diffable, |d| {
                 d.on_click(cx.listener(move |this, _, _, cx| this.toggle_file(toggle.clone(), cx)))
             });
@@ -1032,8 +1113,10 @@ impl Drawer {
                 .child(error.clone())
                 .into_any_element(),
             _ => div()
-                .p(dp(8.))
-                .child(Spinner::new().small())
+                .flex()
+                .justify_center()
+                .py(dp(12.))
+                .child(widgets::spinner().small().color(muted))
                 .into_any_element(),
         });
         div()
@@ -1111,11 +1194,9 @@ impl Drawer {
                     (Some((ToolStatus::Cancelled, _)), _) => {
                         Some(mark("circle-dashed", "mutedForeground"))
                     }
-                    (_, status) if thread_state::is_busy(status) => {
-                        Some(Spinner::new().xsmall().into_any_element())
-                    }
+                    (_, status) if thread_state::is_busy(status) => Some(running_mark(cx)),
                     (Some((ToolStatus::InProgress | ToolStatus::Pending, _)), _) => {
-                        Some(Spinner::new().xsmall().into_any_element())
+                        Some(running_mark(cx))
                     }
                     (Some((ToolStatus::Completed, _)), _) => Some(mark("circle-check", "success")),
                     _ => None,
@@ -1161,9 +1242,16 @@ impl Drawer {
                     .into_any_element()
             })
             .collect();
-        let empty_row = rows
-            .is_empty()
-            .then(|| div().p(dp(8.)).text_sm().text_color(muted).child(empty));
+        let empty_row = rows.is_empty().then(|| {
+            div()
+                .px(dp(8.))
+                .py(dp(24.))
+                .text_center()
+                .text_sm()
+                .text_color(muted)
+                .child(empty)
+        });
+        let title = heading("corner-down-right", title, cx);
         self.frame(title.into_any_element(), Vec::new(), controls, cx)
             .child(
                 div()
@@ -1194,15 +1282,36 @@ impl Drawer {
         let back = store.tr("drawer.backToList");
         let full = store.tr("drawer.openFull");
         let fallback = store.tr("drawer.child");
+        // The web drops the words beside the icon when the header is under 17rem.
+        let labelled = self.header_room(controls, cx) >= 272.;
+        let back = match from_parent {
+            Some(parent) => {
+                let (model, parent) = (self.model.clone(), parent.to_owned());
+                div().flex_none().occlude().child(
+                    widgets::icon_button("back-children", "arrow-left", back, cx).on_click(
+                        move |_, _, cx| {
+                            let parent = parent.clone();
+                            model.update(cx, |model, cx| {
+                                model.act(cx, |store| {
+                                    store.open_drawer(RightDrawer::Children { parent })
+                                })
+                            });
+                        },
+                    ),
+                )
+            }
+            None => div().flex_none().w(dp(8.)),
+        };
         let title = div()
             .flex()
             .items_center()
-            .gap(dp(6.))
+            .gap(dp(8.))
+            .child(back)
             .when_some(summary.as_ref(), |d, s| {
-                d.child(widgets::agent_icon(&s.agent_id, 14., cx))
+                d.child(widgets::agent_icon(&s.agent_id, 16., cx))
             })
             .child(
-                div().truncate().child(
+                div().min_w_0().flex_1().truncate().child(
                     summary
                         .as_ref()
                         .map_or_else(|| fallback.to_owned(), |s| s.title.clone()),
@@ -1212,31 +1321,24 @@ impl Drawer {
                 summary
                     .as_ref()
                     .is_some_and(|s| thread_state::is_busy(s.status)),
-                |d| d.child(Spinner::new().xsmall()),
+                |d| d.child(running_mark(cx)),
             )
             .into_any_element();
-        let mut actions = Vec::new();
-        if let Some(parent) = from_parent {
-            let (model, parent) = (self.model.clone(), parent.to_owned());
-            actions.push(
-                widgets::icon_button("back-children", "arrow-left", back, cx)
-                    .on_click(move |_, _, cx| {
-                        let parent = parent.clone();
-                        model.update(cx, |model, cx| {
-                            model.act(cx, |store| {
-                                store.open_drawer(RightDrawer::Children { parent })
-                            })
-                        });
-                    })
-                    .into_any_element(),
-            );
-        }
         let (model, id) = (self.model.clone(), thread.to_owned());
-        actions.push(
+        let actions = vec![
             Button::new("open-full")
                 .ghost()
-                .small()
-                .label(full)
+                .xsmall()
+                .h(dp(24.))
+                .text_color(theme::color(cx, "mutedForeground"))
+                .icon(widgets::lucide("external-link"))
+                .map(|b| {
+                    if labelled {
+                        b.label(full)
+                    } else {
+                        b.tooltip(full)
+                    }
+                })
                 .on_click(move |_, _, cx| {
                     let id = id.clone();
                     model.update(cx, |model, cx| {
@@ -1247,7 +1349,7 @@ impl Drawer {
                     });
                 })
                 .into_any_element(),
-        );
+        ];
         self.frame(title, actions, controls, cx)
             .child(div().flex_1().min_h_0().children(self.child.clone()))
             .child(
@@ -1323,7 +1425,7 @@ impl Drawer {
                     .text_color(theme::color(cx, "errorForeground"))
                     .child(error.clone())
                     .into_any_element(),
-                None => Spinner::new().small().into_any_element(),
+                None => widgets::spinner().small().color(muted).into_any_element(),
             });
         }
         if let Some(separate) = separate.filter(|_| !answers.is_empty()) {
@@ -1334,10 +1436,7 @@ impl Drawer {
         if has_content {
             let (model, id) = (self.model.clone(), id.clone());
             actions.push(
-                Button::new("clear-side")
-                    .ghost()
-                    .small()
-                    .label(clear)
+                widgets::icon_button("clear-side", "trash-2", clear, cx)
                     .disabled(pending)
                     .on_click(move |_, _, cx| {
                         let id = id.clone();
@@ -1393,26 +1492,27 @@ impl Drawer {
         let all = store.tr("raw.filterAll");
         let empty = store.tr("raw.empty");
         let dropped = store.tr("raw.dropped");
+        // Each direction's badge: its tint, how strong, and its text.
         let directions = [
             (
                 RawDirection::Spawn,
                 store.tr("raw.dir.spawn"),
-                "infoForeground",
+                ("foreground", 0.08, "foreground"),
             ),
             (
                 RawDirection::Sent,
                 store.tr("raw.dir.sent"),
-                "successForeground",
+                ("info", 0.1, "infoForeground"),
             ),
             (
                 RawDirection::Received,
                 store.tr("raw.dir.received"),
-                "foreground",
+                ("success", 0.1, "successForeground"),
             ),
             (
                 RawDirection::Stderr,
                 store.tr("raw.dir.stderr"),
-                "warningForeground",
+                ("warning", 0.1, "warningForeground"),
             ),
         ];
         let filter = self.raw.as_ref().and_then(|r| r.filter);
@@ -1430,39 +1530,56 @@ impl Drawer {
             .collect();
         let count = store.trv("raw.entries", &[("n", &filtered.len().to_string())]);
         let muted = theme::color(cx, "mutedForeground");
+        let border = theme::color(cx, "border");
         let export: Vec<String> = filtered
             .iter()
             .filter_map(|e| serde_json::to_string(e).ok())
             .collect();
         let (copy_model, export) = (self.model.clone(), export.join("\n"));
+        // The web drops the copy button's words when the header is under 17rem.
+        let labelled = self.header_room(controls, cx) >= 272.;
         let actions = vec![
             widgets::icon_button("raw-refresh", "refresh-cw", refresh, cx)
                 .on_click(cx.listener(|this, _, _, cx| this.load_raw(cx)))
                 .into_any_element(),
-            widgets::icon_button("raw-copy", "copy", copy_all, cx)
+            Button::new("raw-copy")
+                .outline()
+                .xsmall()
+                .h(dp(24.))
+                .icon(widgets::lucide("copy"))
+                .map(|b| {
+                    if labelled {
+                        b.label(copy_all)
+                    } else {
+                        b.tooltip(copy_all)
+                    }
+                })
                 .disabled(filtered.is_empty())
                 .on_click(move |_, _, cx| app_actions::copy(&copy_model, &export, cx))
                 .into_any_element(),
         ];
         let mut chips = div()
+            .flex_none()
             .flex()
             .items_center()
             .gap(dp(4.))
-            .px(dp(8.))
-            .py(dp(4.));
+            .px(dp(12.))
+            .pb(dp(8.))
+            .border_b_1()
+            .border_color(border);
         for (value, label) in
             std::iter::once((None, all)).chain(directions.iter().map(|(d, l, _)| (Some(*d), *l)))
         {
+            let selected = filter == value;
             chips = chips.child(
                 Button::new(SharedString::from(format!("raw-filter:{label}")))
+                    .ghost()
                     .xsmall()
-                    .map(|b| {
-                        if filter == value {
-                            b.secondary()
-                        } else {
-                            b.ghost()
-                        }
-                    })
+                    .h(dp(24.))
+                    .px(dp(8.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .selected(selected)
+                    .when(!selected, |b| b.text_color(muted))
                     .label(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(raw) = &mut this.raw {
@@ -1482,11 +1599,11 @@ impl Drawer {
             .rev()
             .enumerate()
             .map(|(index, entry)| {
-                let (_, label, role) = directions
+                let (_, label, (tint, share, text)) = directions
                     .iter()
                     .find(|(d, _, _)| *d == entry.direction)
                     .copied()
-                    .unwrap_or((RawDirection::Sent, "", "foreground"));
+                    .unwrap_or((RawDirection::Sent, "", ("info", 0.1, "infoForeground")));
                 let time = chrono::DateTime::from_timestamp_millis(entry.ts)
                     .map(|d| {
                         d.with_timezone(&chrono::Local)
@@ -1496,28 +1613,44 @@ impl Drawer {
                     .unwrap_or_default();
                 let (model, line) = (self.model.clone(), entry.text.clone());
                 let group = SharedString::from(format!("raw-row:{index}"));
+                let badge = div()
+                    .rounded(dp(4.))
+                    .px(dp(4.))
+                    .py(dp(1.))
+                    .text_size(rems(10. / 16.))
+                    .line_height(rems(14. / 16.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .bg(theme::color(cx, tint).opacity(share))
+                    .text_color(theme::color(cx, text))
+                    .child(label.to_uppercase());
                 div()
                     .group(group.clone())
-                    .relative()
                     .flex()
-                    .gap(dp(6.))
-                    .px(dp(8.))
-                    .py(dp(2.))
-                    .hover(|s| s.bg(theme::color(cx, "accent")))
-                    .text_size(rems(11. / 16.))
+                    .gap(dp(8.))
+                    .px(dp(12.))
+                    .py(dp(6.))
+                    .border_b_1()
+                    .border_color(border.opacity(0.6))
+                    .hover(|s| s.bg(theme::color(cx, "accent").opacity(0.5)))
+                    .text_size(rems(11.5 / 16.))
+                    .line_height(relative(1.625))
                     .font_family(rows::mono(cx))
-                    .child(div().flex_none().text_color(muted).child(time))
                     .child(
                         div()
+                            .w(dp(92.))
                             .flex_none()
-                            .w(dp(44.))
-                            .text_color(theme::color(cx, role))
-                            .child(label),
+                            .flex()
+                            .flex_col()
+                            .items_start()
+                            .gap(dp(4.))
+                            .child(div().text_color(muted).child(time))
+                            .child(badge),
                     )
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
+                            .text_color(theme::color(cx, "foreground").opacity(0.9))
                             .child(gpui_kit::base::SelectableText::new(
                                 ("raw-line", index),
                                 entry.text.clone(),
@@ -1525,9 +1658,7 @@ impl Drawer {
                     )
                     .child(
                         div()
-                            .absolute()
-                            .top_0()
-                            .right(dp(4.))
+                            .flex_none()
                             .invisible()
                             .group_hover(group, |s| s.visible())
                             .child(
@@ -1537,6 +1668,7 @@ impl Drawer {
                                     copy_line,
                                     cx,
                                 )
+                                .size(dp(20.))
                                 .on_click(move |_, _, cx| app_actions::copy(&model, &line, cx)),
                             ),
                     )
@@ -1548,31 +1680,51 @@ impl Drawer {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .when(loading, |d| d.child(div().p(dp(16.)).child(Spinner::new())))
+            .when(loading, |d| d.child(loading_block(cx)))
             .when_some(error, |d, e| {
                 d.child(
                     div()
-                        .p(dp(8.))
+                        .px(dp(16.))
+                        .py(dp(8.))
                         .text_sm()
                         .text_color(theme::color(cx, "errorForeground"))
                         .child(e),
                 )
             })
             .when(!loading && lines.is_empty(), |d| {
-                d.child(div().p(dp(8.)).text_sm().text_color(muted).child(empty))
+                d.child(
+                    div()
+                        .px(dp(16.))
+                        .py(dp(40.))
+                        .text_center()
+                        .text_sm()
+                        .text_color(muted)
+                        .child(empty),
+                )
             })
             .when(truncated, |d| {
-                d.child(div().p(dp(8.)).text_xs().text_color(muted).child(dropped))
+                d.child(
+                    div()
+                        .px(dp(16.))
+                        .py(dp(8.))
+                        .border_b_1()
+                        .border_color(border)
+                        .text_xs()
+                        .text_color(muted)
+                        .child(dropped),
+                )
             })
             .children(lines);
         let title = div()
             .flex()
             .flex_col()
-            .child(div().truncate().child(title))
+            .child(div().line_height(rems(1.25)).truncate().child(title))
             .child(
                 div()
-                    .truncate()
+                    .whitespace_normal()
+                    .line_clamp(2)
                     .text_xs()
+                    .line_height(rems(1.))
                     .font_weight(FontWeight::NORMAL)
                     .text_color(muted)
                     .child(subtitle),
@@ -1622,10 +1774,11 @@ impl Drawer {
         };
         let picture = preview.picture.clone();
         let store = &self.model.read(cx).store;
-        let open = store.tr("open.editor");
-        let reveal = store.tr("open.reveal");
+        let open: SharedString = store.tr("open.editor").into();
+        let reveal: SharedString = store.tr("open.reveal").into();
         let local = store.host.is_none();
-        let copy = store.tr("open.copyPath");
+        let copy: SharedString = store.tr("open.copyFilePath").into();
+        let more = store.tr("thread.more");
         let truncated_note = store.tr("preview.truncated");
         let failed = store.tr("preview.loadFailed");
         let retry = store.tr("common.retry");
@@ -1644,27 +1797,33 @@ impl Drawer {
             .map(|(editor, _)| editor.clone());
         let fills = source_view.is_some();
         let body = match &preview.result {
-            Loaded::Loading => div().p(dp(16.)).child(Spinner::new()).into_any_element(),
+            Loaded::Loading => loading_block(cx).into_any_element(),
             Loaded::Failed(error) => {
                 let (cwd, path) = (cwd.clone(), path.clone());
                 div()
-                    .p(dp(16.))
+                    .px(dp(24.))
+                    .py(dp(40.))
                     .flex()
                     .flex_col()
-                    .gap(dp(8.))
-                    .text_sm()
-                    .child(failed)
-                    .child(div().text_color(muted).child(error.clone()))
+                    .items_center()
+                    .gap(dp(12.))
+                    .text_center()
+                    .child(div().text_sm().text_color(muted).child(failed))
                     .child(
-                        div().child(
-                            Button::new("retry")
-                                .outline()
-                                .small()
-                                .label(retry)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.load_preview(cwd.clone(), path.clone(), source, cx)
-                                })),
-                        ),
+                        div()
+                            .text_xs()
+                            .text_color(theme::color(cx, "errorForeground"))
+                            .child(error.clone()),
+                    )
+                    .child(
+                        Button::new("retry")
+                            .outline()
+                            .small()
+                            .icon(widgets::lucide("refresh-cw"))
+                            .label(retry)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.load_preview(cwd.clone(), path.clone(), source, cx)
+                            })),
                     )
                     .into_any_element()
             }
@@ -1711,6 +1870,8 @@ impl Drawer {
                                 self.markdown
                                     .parsed(&format!("preview:{path}"), &text, kind, cx);
                             column = column
+                                .px(dp(20.))
+                                .py(dp(16.))
                                 .text_sm()
                                 .child(super::markdown::view(&parsed, &links, cx));
                         }
@@ -1753,84 +1914,108 @@ impl Drawer {
                         let (model, cwd, path) = (self.model.clone(), cwd.clone(), path.clone());
                         div()
                             .p(dp(16.))
-                            .child(Button::new("open-pdf").outline().label(open).on_click(
-                                move |_, _, cx| {
-                                    let (cwd, path) = (cwd.clone(), path.clone());
-                                    model.update(cx, |model, cx| {
-                                        model.act(cx, |store| {
-                                            store.open_external(
-                                                &cwd,
-                                                OpenTarget::Editor,
-                                                Some(&path),
-                                                None,
-                                            )
-                                        })
-                                    });
-                                },
-                            ))
+                            .child(
+                                Button::new("open-pdf")
+                                    .outline()
+                                    .label(open.clone())
+                                    .on_click(move |_, _, cx| {
+                                        let (cwd, path) = (cwd.clone(), path.clone());
+                                        model.update(cx, |model, cx| {
+                                            model.act(cx, |store| {
+                                                store.open_external(
+                                                    &cwd,
+                                                    OpenTarget::Editor,
+                                                    Some(&path),
+                                                    None,
+                                                )
+                                            })
+                                        });
+                                    }),
+                            )
                             .into_any_element()
                     }
                 }
             }
         };
+        let room = self.header_room(controls, cx);
         let mut actions = Vec::new();
         if rendered_view {
             actions.push(
-                widgets::icon_button(
-                    "toggle-source",
-                    if source { "eye" } else { "code" },
-                    source_label,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(preview) = &mut this.preview {
-                        preview.source = !preview.source;
-                        cx.notify();
-                    }
-                }))
-                .into_any_element(),
-            );
-        }
-        let (model_a, cwd_a, path_a) = (self.model.clone(), cwd.clone(), path.clone());
-        actions.push(
-            widgets::icon_button("open-editor", "square-arrow-out-up-right", open, cx)
-                .on_click(move |_, _, cx| {
-                    let (cwd, path) = (cwd_a.clone(), path_a.clone());
-                    model_a.update(cx, |model, cx| {
-                        model.act(cx, |store| {
-                            store.open_external(&cwd, OpenTarget::Editor, Some(&path), line)
-                        })
-                    });
-                })
-                .into_any_element(),
-        );
-        if local {
-            let (model, cwd, path) = (self.model.clone(), cwd.clone(), path.clone());
-            actions.push(
-                widgets::icon_button("reveal-preview", "folder-open", reveal, cx)
-                    .on_click(move |_, _, cx| {
-                        let (cwd, path) = (cwd.clone(), path.clone());
-                        model.update(cx, |model, cx| {
-                            model.act(cx, |store| {
-                                store.open_external(&cwd, OpenTarget::Folder, Some(&path), None)
-                            })
-                        });
-                    })
+                widgets::icon_button("toggle-source", "eye", source_label, cx)
+                    .selected(!source)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(preview) = &mut this.preview {
+                            preview.source = !preview.source;
+                            cx.notify();
+                        }
+                    }))
                     .into_any_element(),
             );
         }
+        let mut files: Vec<FileAction> = Vec::new();
+        if local {
+            let (model, cwd, path) = (self.model.clone(), cwd.clone(), path.clone());
+            let run = move |cx: &mut App| {
+                model.update(cx, |model, cx| {
+                    model.act(cx, |store| {
+                        store.open_external(&cwd, OpenTarget::Folder, Some(&path), None)
+                    })
+                });
+            };
+            files.push(("reveal-preview", "folder-open", reveal, Rc::new(run)));
+        }
+        let (model_a, cwd_a, path_a) = (self.model.clone(), cwd.clone(), path.clone());
+        let run = move |cx: &mut App| {
+            model_a.update(cx, |model, cx| {
+                model.act(cx, |store| {
+                    store.open_external(&cwd_a, OpenTarget::Editor, Some(&path_a), line)
+                })
+            });
+        };
+        files.push(("open-editor", "code", open, Rc::new(run)));
         let (model_b, full) = (self.model.clone(), resolved.clone().unwrap_or(path.clone()));
-        actions.push(
-            widgets::icon_button("copy-preview-path", "copy", copy, cx)
-                .on_click(move |_, _, cx| app_actions::copy(&model_b, &full, cx))
-                .into_any_element(),
-        );
-        let title = div()
-            .flex()
-            .gap(dp(8.))
-            .child(div().truncate().child(name))
-            .when_some(size, |d, size| {
-                d.child(div().text_xs().text_color(muted).child(size))
+        let run = move |cx: &mut App| app_actions::copy(&model_b, &full, cx);
+        files.push(("copy-preview-path", "copy", copy, Rc::new(run)));
+        // In a narrow drawer the file actions fold into one menu, as on the web.
+        if room < 256. {
+            actions.push(
+                widgets::invocable(widgets::icon_button("preview-more", "ellipsis", more, cx))
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                        files.iter().fold(menu, |menu, (_, icon, label, run)| {
+                            let run = run.clone();
+                            menu.item(
+                                PopupMenuItem::new(label.clone())
+                                    .icon(widgets::lucide(icon))
+                                    .on_click(move |_, _, cx| run(cx)),
+                            )
+                        })
+                    })
+                    .into_any_element(),
+            );
+        } else {
+            for (id, icon, label, run) in files {
+                actions.push(
+                    widgets::icon_button(id, icon, label, cx)
+                        .on_click(move |_, _, cx| run(cx))
+                        .into_any_element(),
+                );
+            }
+        }
+        let title = heading("file", name, cx)
+            .when_some(size.filter(|_| room >= 320.), |d, size| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .rounded(dp(6.))
+                        .bg(theme::color(cx, "muted"))
+                        .px(dp(6.))
+                        .py(dp(2.))
+                        .text_size(rems(11. / 16.))
+                        .line_height(rems(1.))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(muted)
+                        .child(size),
+                )
             })
             .into_any_element();
         self.frame(title, actions, controls, cx)

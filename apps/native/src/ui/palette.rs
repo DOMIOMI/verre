@@ -5,10 +5,9 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::base::input::{Enter, MoveDown, MoveUp};
 use gpui_kit::component::{
-    Sizable as _, WindowExt as _,
+    WindowExt as _,
     dialog::DialogId,
     input::{Input, InputEvent, InputState},
-    spinner::Spinner,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -926,7 +925,7 @@ impl Render for PaletteView {
                     .border_b_1()
                     .border_color(border)
                     .child(if searching {
-                        Spinner::new().small().into_any_element()
+                        widgets::spinner().color(muted).into_any_element()
                     } else {
                         widgets::icon("search", 16., muted).into_any_element()
                     })

@@ -1,7 +1,7 @@
 //! Storage: where Verre keeps what it keeps, how much that is, and the folders the user may
 //! move.
 
-use gpui_kit::component::{Disableable as _, Sizable as _, button::Button, spinner::Spinner};
+use gpui_kit::component::{Disableable as _, Sizable as _, button::Button};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
@@ -288,7 +288,7 @@ impl SettingsView {
                     .my(dp(40.))
                     .flex()
                     .justify_center()
-                    .child(Spinner::new().color(muted))
+                    .child(widgets::spinner().color(muted))
                     .into_any_element(),
             };
         };

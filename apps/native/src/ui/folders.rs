@@ -7,7 +7,6 @@ use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     input::{Input, InputEvent, InputState},
-    spinner::Spinner,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -200,7 +199,9 @@ impl Render for FolderBrowser {
                 .text_color(muted)
         };
         let list: AnyElement = if self.loading {
-            centred().child(Spinner::new()).into_any_element()
+            centred()
+                .child(widgets::spinner().color(theme::color(cx, "mutedForeground")))
+                .into_any_element()
         } else {
             match &self.listing {
                 Some(listing) if listing.entries.is_empty() => {

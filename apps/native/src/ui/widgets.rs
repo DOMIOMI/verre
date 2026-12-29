@@ -3,6 +3,7 @@
 use gpui_kit::component::{
     Icon, Sizable as _, Size,
     button::{Button, ButtonVariants as _},
+    spinner::Spinner,
     tooltip::Tooltip,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -26,6 +27,11 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
         .size(rems(size / 16.0))
         .flex_none()
         .text_color(color)
+}
+
+/// The web's spinner: the ring arc (see `assets`), turning evenly.
+pub fn spinner() -> Spinner {
+    Spinner::new().ease(linear)
 }
 
 /// A translucent surface as it looks over the window. GPUI draws a shadow under the whole box,

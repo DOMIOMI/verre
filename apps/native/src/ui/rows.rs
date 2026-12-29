@@ -3,7 +3,7 @@
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 use base64::Engine as _;
-use gpui_kit::component::{Sizable as _, clipboard::Clipboard, spinner::Spinner};
+use gpui_kit::component::{Sizable as _, clipboard::Clipboard};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
@@ -395,7 +395,7 @@ pub fn outgoing(
                 .gap(dp(6.))
                 .text_xs()
                 .text_color(muted)
-                .child(Spinner::new().xsmall().color(muted))
+                .child(widgets::spinner().small().color(muted))
                 .child(super::motion::shine(
                     "outgoing".into(),
                     status,

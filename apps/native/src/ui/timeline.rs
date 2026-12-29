@@ -13,7 +13,6 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     menu::PopupMenuItem,
     scroll::Scrollbar,
-    spinner::Spinner,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -1312,10 +1311,7 @@ impl TimelineView {
             ToolKind::Other => "wrench",
         };
         let icon = if running {
-            Spinner::new()
-                .xsmall()
-                .color(theme::color(cx, "infoForeground"))
-                .into_any_element()
+            widgets::spinner().small().color(muted).into_any_element()
         } else {
             widgets::icon(icon, 16., if failed { error } else { muted }).into_any_element()
         };
@@ -1504,7 +1500,12 @@ impl TimelineView {
                             .into_any_element(),
                     )
                 } else if running {
-                    Some(Spinner::new().xsmall().into_any_element())
+                    Some(
+                        widgets::spinner()
+                            .small()
+                            .color(theme::color(cx, "infoForeground"))
+                            .into_any_element(),
+                    )
                 } else if call.status == ToolStatus::Completed {
                     Some(
                         widgets::icon("check", 14., theme::color(cx, "success")).into_any_element(),
@@ -1620,7 +1621,7 @@ impl TimelineView {
                     });
                 });
             }
-            return body.child(Spinner::new().small()).into_any_element();
+            return body.child(widgets::spinner().small()).into_any_element();
         }
         if let Some(steps) = &nested
             && !steps.is_empty()
@@ -2047,7 +2048,7 @@ impl TimelineView {
             .h(dp(32.))
             .text_sm()
             .text_color(muted)
-            .child(rows::icon_box(Spinner::new().xsmall().color(muted)))
+            .child(rows::icon_box(widgets::spinner().small().color(muted)))
             .child(motion::shine(
                 "working".into(),
                 label,
@@ -2073,9 +2074,9 @@ impl TimelineView {
             .text_sm()
             .text_color(muted);
         Some(match thread {
-            None => center.child(Spinner::new()).into_any_element(),
+            None => center.child(widgets::spinner()).into_any_element(),
             Some(thread) if thread.summary.status == ThreadStatus::Running => {
-                center.child(Spinner::new()).into_any_element()
+                center.child(widgets::spinner()).into_any_element()
             }
             Some(thread) if is_catalog_stub(&thread.summary) => {
                 let remote =

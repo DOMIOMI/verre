@@ -15,7 +15,6 @@ use gpui_kit::component::{
     input::{InputEvent, Textarea, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
     popover::Popover,
-    spinner::Spinner,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -1458,7 +1457,7 @@ impl Composer {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(Spinner::new().small()),
+                                .child(widgets::spinner().small()),
                         )
                     })
                     .child(div().absolute().top(dp(4.)).right(dp(4.)).child(

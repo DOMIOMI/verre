@@ -4,7 +4,6 @@
 use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
-    spinner::Spinner,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -16,7 +15,7 @@ use verre_client::{
 };
 use verre_proto::{ContentBlock, rpc::RewindFilesResult};
 
-use super::{dialogs, rows, widgets::dp};
+use super::{dialogs, rows, widgets, widgets::dp};
 use crate::{
     model::{Model, ModelEvent},
     theme,
@@ -443,7 +442,7 @@ impl Render for RewindDialog {
                 .items_center()
                 .gap(dp(8.))
                 .text_color(muted)
-                .child(Spinner::new().xsmall())
+                .child(widgets::spinner().small())
                 .child(store.tr("history.checking"))
                 .into_any_element(),
             _ => match (&failure, &self.state) {

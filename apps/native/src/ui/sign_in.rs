@@ -7,7 +7,6 @@ use std::time::Duration;
 use gpui_kit::component::{
     Disableable as _, Sizable as _, Size,
     button::{Button, ButtonVariants as _},
-    spinner::Spinner,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -349,7 +348,7 @@ impl SignIn {
                     .gap(dp(8.))
                     .text_xs()
                     .text_color(muted)
-                    .child(Spinner::new().xsmall().color(muted))
+                    .child(widgets::spinner().xsmall().color(muted))
                     .child(div().flex_1().child(waiting))
                     .child(
                         self.check_button("check-waiting", false, cx)

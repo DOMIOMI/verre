@@ -7,7 +7,6 @@ use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::Button,
     input::{Input, InputEvent, InputState},
-    spinner::Spinner,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -546,7 +545,7 @@ impl SettingsView {
                     .py(dp(40.))
                     .flex()
                     .justify_center()
-                    .child(Spinner::new())
+                    .child(widgets::spinner().color(theme::color(cx, "mutedForeground")))
                     .into_any_element(),
             };
         };
@@ -1276,7 +1275,10 @@ impl SettingsView {
                 .child(div().min_w_0().truncate().child(host.name.clone()))
                 .child(match status {
                     Some((tone, text)) => badge(tone, cx).child(text).into_any_element(),
-                    None => Spinner::new().xsmall().into_any_element(),
+                    None => widgets::spinner()
+                        .small()
+                        .color(muted_color)
+                        .into_any_element(),
                 }),
         };
         let hint = div()

@@ -191,6 +191,12 @@ impl AssetSource for Assets {
         if let Some((_, bytes)) = AGENTS.iter().find(|(name, _)| *name == path) {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
+        // The kit's spinners draw lucide's spokes; the web spins its ring arc.
+        let path = if path == "icons/loader.svg" {
+            "icons/loader-circle.svg"
+        } else {
+            path
+        };
         if let Some(icon) = Lucide.load(path)? {
             return Ok(Some(thinned(icon)));
         }
@@ -284,6 +290,13 @@ mod tests {
         let icon = Assets.load("icons/check.svg").unwrap().unwrap();
         let icon = std::str::from_utf8(&icon).unwrap();
         assert!(icon.contains("stroke-width=\"1.75\""), "{icon}");
+    }
+
+    #[test]
+    fn spinners_draw_the_webs_ring() {
+        let spinner = Assets.load("icons/loader.svg").unwrap().unwrap();
+        let ring = Assets.load("icons/loader-circle.svg").unwrap().unwrap();
+        assert_eq!(spinner, ring);
     }
 
     /// Words the views use that happen to be lucide names too.

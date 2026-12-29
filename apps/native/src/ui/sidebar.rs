@@ -7,7 +7,6 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
     popover::Popover,
-    spinner::Spinner,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -737,11 +736,11 @@ impl SidebarView {
             .text_xs()
             .text_color(muted);
         let trailing = if attaching {
-            trailing.child(Spinner::new().xsmall().color(muted))
+            trailing.child(widgets::spinner().small().color(muted))
         } else if let Some((label, icon, role)) = status {
             let color = theme::color(cx, role);
             let mark = if label == "status.running" {
-                Spinner::new().xsmall().color(color).into_any_element()
+                widgets::spinner().small().color(color).into_any_element()
             } else {
                 widgets::icon(icon, 14., color).into_any_element()
             };
@@ -875,7 +874,7 @@ impl SidebarView {
             .text_color(muted)
             .cursor_pointer()
             .hover(|s| s.bg(hover))
-            .when(load && loading, |d| d.child(Spinner::new().xsmall()))
+            .when(load && loading, |d| d.child(widgets::spinner().xsmall()))
             .role(Role::Button)
             .aria_label(label.clone())
             .child(label)
@@ -1435,7 +1434,7 @@ impl Render for SidebarView {
                 .text_color(foreground)
                 .map(|d| {
                     if installing {
-                        d.child(Spinner::new().xsmall().color(foreground))
+                        d.child(widgets::spinner().xsmall().color(foreground))
                     } else {
                         d.child(widgets::icon(
                             "circle-arrow-up",
