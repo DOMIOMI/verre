@@ -451,6 +451,7 @@ impl Timeline {
                         ItemKind::AgentMessage {
                             text: answer,
                             streaming: false,
+                            phase: None,
                         },
                     );
                 }

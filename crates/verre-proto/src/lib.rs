@@ -676,6 +676,18 @@ pub struct TokenUsage {
     pub context_percent: Option<u8>,
 }
 
+/// Where an agent message falls within its turn, when the agent says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum MessagePhase {
+    /// Progress narration ahead of more work.
+    Commentary,
+    /// Answer text that may be followed by more output or tool calls.
+    PartialAnswer,
+    FinalAnswer,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "type",
@@ -691,6 +703,9 @@ pub enum ItemKind {
         /// Markdown.
         text: String,
         streaming: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        phase: Option<MessagePhase>,
     },
     Reasoning {
         text: String,

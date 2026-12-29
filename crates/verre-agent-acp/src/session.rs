@@ -1535,6 +1535,7 @@ impl State {
                 Role::Agent => ItemKind::AgentMessage {
                     text: String::new(),
                     streaming: true,
+                    phase: None,
                 },
                 Role::Thought => ItemKind::Reasoning {
                     text: String::new(),
@@ -1712,7 +1713,9 @@ fn replay_turns(
                 answered = false;
                 pending = false;
             }
-            ItemKind::AgentMessage { text, streaming } => {
+            ItemKind::AgentMessage {
+                text, streaming, ..
+            } => {
                 answered = !streaming && !text.trim().is_empty();
             }
             ItemKind::Reasoning { .. } => answered = false,
@@ -1854,7 +1857,7 @@ mod tests {
             .any(|event| matches!(event, SessionEvent::TurnConfirmed { .. })));
         assert!(drained.iter().any(|event| matches!(
             event,
-            SessionEvent::Item(item) if matches!(&item.kind, ItemKind::AgentMessage { text, streaming: false } if text == "Final.")
+            SessionEvent::Item(item) if matches!(&item.kind, ItemKind::AgentMessage { text, streaming: false, .. } if text == "Final.")
         )));
         assert!(drained.iter().any(|event| matches!(
             event,
@@ -1895,7 +1898,7 @@ mod tests {
             matches!(&thought.kind, ItemKind::Reasoning { text, streaming: false } if text == "Thinking again")
         );
         assert!(
-            matches!(&answer.kind, ItemKind::AgentMessage { text, streaming: false } if text == "First answer")
+            matches!(&answer.kind, ItemKind::AgentMessage { text, streaming: false, .. } if text == "First answer")
         );
         let emitted: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
         assert!(emitted.iter().any(|event| matches!(event,

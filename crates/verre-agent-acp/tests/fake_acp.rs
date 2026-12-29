@@ -1033,7 +1033,7 @@ async fn devin_history_replay() {
         ItemKind::UserMessage { content } if *content == [text("old prompt")]
     ));
     assert!(transcript.items.iter().any(|item| {
-        matches!(&item.kind, ItemKind::AgentMessage { text, streaming: false }
+        matches!(&item.kind, ItemKind::AgentMessage { text, streaming: false, .. }
             if text == &DEVIN_CHUNKS.concat())
     }));
 
@@ -1183,7 +1183,7 @@ async fn devin_history_replay() {
                 && tool.content == [verre_proto::ToolContent::Text { text: "session_id=sess_child".into() }]
         ));
         assert!(
-            matches!(&answer.kind, ItemKind::AgentMessage { text, streaming: false }
+            matches!(&answer.kind, ItemKind::AgentMessage { text, streaming: false, .. }
             if text == "saved response")
         );
         assert_eq!(end.ts, answer.ts);
@@ -1783,6 +1783,7 @@ async fn replay_while_resuming_starts_no_turn() {
                 ItemKind::AgentMessage {
                     text: reply,
                     streaming: false,
+                    ..
                 } => Some(vec![text(reply)]),
                 ItemKind::AgentMessage { .. } => None,
                 other => panic!("unexpected item {other:?}"),
@@ -1916,7 +1917,9 @@ async fn suites() {
         .items
         .iter()
         .filter_map(|item| match &item.kind {
-            ItemKind::AgentMessage { text, streaming } => {
+            ItemKind::AgentMessage {
+                text, streaming, ..
+            } => {
                 assert!(!streaming);
                 Some(text.as_str())
             }
@@ -1947,6 +1950,7 @@ async fn suites() {
                 ItemKind::AgentMessage {
                     text,
                     streaming: false,
+                    ..
                 } => Some(text.as_str()),
                 _ => None,
             },
@@ -2025,7 +2029,7 @@ async fn suites() {
     assert!(seen
         .iter()
         .any(|event| matches!(event, SessionEvent::Title(title) if title == "New title")));
-    assert!(seen.iter().any(|event| matches!(event, SessionEvent::Item(item) if matches!(&item.kind, ItemKind::AgentMessage { text, streaming: false } if text == "OK"))));
+    assert!(seen.iter().any(|event| matches!(event, SessionEvent::Item(item) if matches!(&item.kind, ItemKind::AgentMessage { text, streaming: false, .. } if text == "OK"))));
     assert_eq!(
         session.set_option("model", "other").await.unwrap()[0].current_value,
         "other"
@@ -2086,7 +2090,7 @@ async fn suites() {
     let transcript = agent.read("stored", None).await.unwrap();
     assert_eq!(transcript.items.len(), 2);
     assert!(
-        matches!(&transcript.items[1].kind, ItemKind::AgentMessage { text, streaming: false } if text == "old answer")
+        matches!(&transcript.items[1].kind, ItemKind::AgentMessage { text, streaming: false, .. } if text == "old answer")
     );
     let (other_sink, mut other_events) = mpsc::unbounded_channel();
     let attached = agent.attach("stored", None, other_sink).await.unwrap();
@@ -2287,7 +2291,7 @@ async fn suites() {
     assert!(seen.iter().any(|event| matches!(
         event,
         SessionEvent::Item(item)
-            if matches!(&item.kind, ItemKind::AgentMessage { text, streaming: false } if text == "1. First item\n2. Second item")
+            if matches!(&item.kind, ItemKind::AgentMessage { text, streaming: false, .. } if text == "1. First item\n2. Second item")
     )));
     let follow = wake_session.send(vec![text("follow-up")]).await;
     assert!(
@@ -2312,7 +2316,7 @@ async fn suites() {
     assert!(banner_seen.iter().any(|event| matches!(
         event,
         SessionEvent::Item(item)
-            if matches!(&item.kind, ItemKind::AgentMessage { text, streaming: false } if text == "Real pi answer.")
+            if matches!(&item.kind, ItemKind::AgentMessage { text, streaming: false, .. } if text == "Real pi answer.")
     )));
     assert!(!banner_seen.iter().any(|event| matches!(
         event,
@@ -2385,6 +2389,7 @@ async fn per_workspace_runtime_isolation() {
                     ItemKind::AgentMessage {
                         text,
                         streaming: false,
+                        ..
                     } => Some(text.clone()),
                     _ => None,
                 },

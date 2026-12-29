@@ -451,6 +451,7 @@ impl Builder {
                 ItemKind::AgentMessage {
                     text: text.to_owned(),
                     streaming: false,
+                    phase: None,
                 },
             );
         }

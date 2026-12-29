@@ -49,7 +49,8 @@ import { RequestItem } from "./Items";
 import { SignInCard } from "./NewThread";
 import { prepare, recordedLabel } from "./optionChoices";
 import { sourceLabel } from "./sourceLabel";
-import { Timeline, isPendingRequest } from "./Timeline";
+import { Timeline } from "./Timeline";
+import { isPendingRequest } from "./turnFold";
 
 let expandChildrenOnLoad = new URLSearchParams(location.search).get("expand") === "children";
 

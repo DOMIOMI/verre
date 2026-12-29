@@ -212,11 +212,11 @@ export const UserMessage = memo(function UserMessage({
   );
 });
 
-export const AgentMessage = memo(function AgentMessage({ item }: { item: ItemOf<"agent_message"> }) {
+export const AgentMessage = memo(function AgentMessage({ item, muted }: { item: ItemOf<"agent_message">; muted?: boolean }) {
   // A streaming reply is parsed again on each delta; deferring lets React skip stale text when busy.
   const text = useDeferredValue(item.text);
   return (
-    <div data-find-text data-quote-source className="min-w-0 px-0.5 text-sm leading-relaxed text-foreground">
+    <div data-find-text data-quote-source className={cn("min-w-0 px-0.5 text-sm leading-relaxed", muted ? "text-muted-foreground" : "text-foreground")}>
       {text ? <Markdown text={text} agentMessage streaming={item.streaming || text !== item.text} className={item.streaming ? "streaming" : undefined} /> : null}
       {item.streaming && !item.text ? <span className="inline-block h-3.5 w-1.5 animate-pulse rounded-[1px] bg-foreground/55" /> : null}
     </div>
@@ -245,13 +245,17 @@ function reasoningPreview(text: string, streaming: boolean) {
 
 export const Reasoning = memo(function Reasoning({ item }: { item: ItemOf<"reasoning"> }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  // Until the reader chooses, thinking shows while it streams and folds to its preview line after.
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const open = chosen ?? item.streaming;
   const detailsRef = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const preview = reasoningPreview(item.text, item.streaming);
   useLayoutEffect(() => {
     const details = detailsRef.current;
-    if (details && item.streaming && following.current) details.scrollTop = details.scrollHeight;
+    if (!details) return;
+    if (item.streaming && following.current) details.scrollTop = details.scrollHeight;
+    details.toggleAttribute("data-scrolled", item.streaming && details.scrollTop > 0);
   }, [item.text, item.streaming, open]);
   return (
     <WorkLogRow
@@ -261,7 +265,7 @@ export const Reasoning = memo(function Reasoning({ item }: { item: ItemOf<"reaso
         preview
           ? () => {
               following.current = true;
-              setOpen(!open);
+              setChosen(!open);
             }
           : undefined
       }
@@ -281,8 +285,12 @@ export const Reasoning = memo(function Reasoning({ item }: { item: ItemOf<"reaso
           onScroll={(event) => {
             const details = event.currentTarget;
             following.current = details.scrollHeight - details.scrollTop - details.clientHeight < 24;
+            details.toggleAttribute("data-scrolled", item.streaming && details.scrollTop > 0);
           }}
-          className="max-h-96 overflow-auto text-sm text-muted-foreground"
+          className={cn(
+            "overflow-auto text-sm leading-relaxed text-muted-foreground data-scrolled:[mask-image:linear-gradient(to_bottom,transparent,black_1.5rem)]",
+            item.streaming ? "h-[5lh]" : "max-h-96",
+          )}
         >
           <Markdown text={item.text} />
         </WorkLogDetails>
@@ -695,7 +703,7 @@ export const TurnEnd = memo(function TurnEnd({
   const lang = useLang();
   const forkText = forkLabel ?? t("item.forkFromHere");
   const stopLabel = item.stopReason !== "end_turn" ? t(`item.stop.${item.stopReason}`) : null;
-  const duration = item.durationMs != null ? t("item.turnEnd", { duration: formatDuration(item.durationMs) }) : null;
+  const duration = item.durationMs != null ? t("item.turnEnd", { duration: formatDuration(item.durationMs, t) }) : null;
   const tokens =
     item.usage && (item.usage.input != null || item.usage.output != null)
       ? t("item.turnTokens", { input: formatTokens(item.usage.input), output: formatTokens(item.usage.output) })
@@ -708,7 +716,7 @@ export const TurnEnd = memo(function TurnEnd({
   const started = turn?.startedAt != null ? t("item.turnStarted", { time: startTime(turn.startedAt, htmlLangTag(lang)) }) : null;
   const details = [
     [started, duration && t("item.turnTook", { duration })].filter(Boolean).join(" · "),
-    thinkingMs ? t("item.turnThinking", { duration: formatDuration(Math.max(1000, thinkingMs)) }) : "",
+    thinkingMs ? t("item.turnThinking", { duration: formatDuration(Math.max(1000, thinkingMs), t) }) : "",
     tokens ?? "",
   ].filter(Boolean);
   const hasCopy = !!answerText?.trim();

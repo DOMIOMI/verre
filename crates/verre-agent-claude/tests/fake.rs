@@ -209,6 +209,7 @@ async fn test() {
                     ItemKind::AgentMessage {
                         text,
                         streaming: false,
+                        ..
                     } if text == "hello" => final_id = Some(item.id),
                     ItemKind::ToolCall(call)
                         if call.kind == ToolKind::Agent && call.status == ToolStatus::Completed =>

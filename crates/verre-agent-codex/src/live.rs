@@ -152,6 +152,7 @@ async fn installed_app_server() {
                     ItemKind::AgentMessage {
                         text,
                         streaming: false,
+                        ..
                     } => answer = text,
                     ItemKind::TurnEnd { stop_reason, .. } => break stop_reason,
                     ItemKind::Notice { text, .. } => println!("Live turn notice: {text}"),

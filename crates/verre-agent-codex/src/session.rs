@@ -10,8 +10,8 @@ use verre_agent_api::{
     WireLog,
 };
 use verre_proto::{
-    rpc::ErrorCode, ConfigOption, ContentBlock, ItemKind, RateLimit, RequestResolution, SideAnswer,
-    ThreadStatus, ThreadUsage, ToolContent,
+    rpc::ErrorCode, ConfigOption, ContentBlock, ItemKind, MessagePhase, RateLimit,
+    RequestResolution, SideAnswer, ThreadStatus, ThreadUsage, ToolContent,
 };
 
 use crate::{
@@ -50,6 +50,8 @@ struct State {
     selected: BTreeMap<String, String>,
     items: HashMap<String, ItemDraft>,
     reasoning: HashMap<String, BTreeMap<(bool, u64), String>>,
+    /// Phases of messages that started before their first text.
+    phases: HashMap<String, MessagePhase>,
     pending: HashMap<String, Pending>,
     pending_users: VecDeque<String>,
     user_aliases: HashMap<String, String>,
@@ -295,6 +297,7 @@ impl Live {
             }
             state.items.clear();
             state.reasoning.clear();
+            state.phases.clear();
             self.emit(SessionEvent::Closed { error });
         }
     }
@@ -390,6 +393,7 @@ impl Live {
                     items, reasoning, ..
                 } = &mut *state;
                 reasoning.retain(|id, _| items.contains_key(id));
+                state.phases.clear();
                 if !state.pending.is_empty() || state.active.is_some() {
                     self.emit(SessionEvent::Status(status(&state, &Value::Null)));
                 } else {
@@ -533,10 +537,24 @@ impl Live {
 
     fn item_update(&self, state: &mut State, raw: &Value, turn: Option<&str>, started: bool) {
         let Some(mut item) = mapping::item(raw, turn, started) else {
-            if !started && raw["type"] == "agentMessage" {
-                if let Some(mut item) = raw["id"].as_str().and_then(|id| state.items.remove(id)) {
-                    if let ItemKind::AgentMessage { streaming, .. } = &mut item.kind {
+            if raw["type"] == "agentMessage" {
+                let Some(id) = raw["id"].as_str() else {
+                    return;
+                };
+                if started {
+                    if let Some(phase) = mapping::phase(raw) {
+                        state.phases.insert(id.into(), phase);
+                    }
+                    return;
+                }
+                state.phases.remove(id);
+                if let Some(mut item) = state.items.remove(id) {
+                    if let ItemKind::AgentMessage {
+                        streaming, phase, ..
+                    } = &mut item.kind
+                    {
                         *streaming = false;
+                        *phase = mapping::phase(raw).or(*phase);
                         self.emit(SessionEvent::Item(item));
                     }
                 }
@@ -581,6 +599,7 @@ impl Live {
                 reconcile(&mut item, previous);
             }
             state.reasoning.remove(&item.id);
+            state.phases.remove(&item.id);
         }
         self.emit(SessionEvent::Item(item));
     }
@@ -601,12 +620,14 @@ impl Live {
                 });
             }
         } else {
+            let phase = state.phases.remove(id);
             let item = draft(
                 id,
                 turn,
                 ItemKind::AgentMessage {
                     text: delta.into(),
                     streaming: true,
+                    phase,
                 },
             );
             state.items.insert(id.into(), item.clone());
@@ -674,6 +695,7 @@ impl Live {
                 ItemKind::AgentMessage {
                     text: String::new(),
                     streaming: true,
+                    phase: None,
                 }
             };
             let item = draft(id, turn, kind);
@@ -1037,8 +1059,20 @@ fn reconcile(item: &mut ItemDraft, previous: ItemDraft) {
     item.ts = item.ts.or(previous.ts);
     item.turn_id = item.turn_id.take().or(previous.turn_id);
     match (&mut item.kind, previous.kind) {
-        (ItemKind::AgentMessage { text, .. }, ItemKind::AgentMessage { text: previous, .. })
-        | (ItemKind::Reasoning { text, .. }, ItemKind::Reasoning { text: previous, .. })
+        (
+            ItemKind::AgentMessage { text, phase, .. },
+            ItemKind::AgentMessage {
+                text: previous,
+                phase: previous_phase,
+                ..
+            },
+        ) => {
+            *phase = phase.or(previous_phase);
+            if text.is_empty() {
+                *text = previous;
+            }
+        }
+        (ItemKind::Reasoning { text, .. }, ItemKind::Reasoning { text: previous, .. })
             if text.is_empty() =>
         {
             *text = previous;

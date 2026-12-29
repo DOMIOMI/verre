@@ -125,6 +125,7 @@ async fn turn(
                     ItemKind::AgentMessage {
                         text,
                         streaming: false,
+                        ..
                     } => output.push_str(&text),
                     ItemKind::ToolCall(_) => tool = true,
                     ItemKind::Request(request) if request.resolution.is_none() => {

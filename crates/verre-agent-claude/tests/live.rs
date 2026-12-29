@@ -444,6 +444,7 @@ async fn native_bypass_wide_removal_auto_deny() {
                 ItemKind::AgentMessage {
                     text,
                     streaming: false,
+                    ..
                 } => reply_text.push_str(&text),
                 ItemKind::TurnEnd { stop_reason, .. } => {
                     final_stop = Some(stop_reason);
@@ -510,6 +511,7 @@ async fn turn(events: &mut UnboundedReceiver<SessionEvent>) -> Turn {
                 ItemKind::AgentMessage {
                     text,
                     streaming: false,
+                    ..
                 } if !text.is_empty() => {
                     turn.item_id.get_or_insert(item.id);
                     turn.text.push(text);

@@ -2901,6 +2901,13 @@ impl Timeline {
                     }
                 }
                 if let (
+                    ItemKind::AgentMessage { phase, .. },
+                    ItemKind::AgentMessage { phase: old, .. },
+                ) = (&mut draft.kind, &existing.kind)
+                {
+                    *phase = phase.or(*old);
+                }
+                if let (
                     ItemKind::TurnEnd {
                         usage,
                         duration_ms,
@@ -4114,6 +4121,7 @@ mod tests {
                             kind: ItemKind::AgentMessage {
                                 text: "Done".into(),
                                 streaming: false,
+                                phase: None,
                             },
                         },
                         ItemDraft::turn_end(&turn, StopReason::EndTurn, None, duration_ms, None),
@@ -4153,6 +4161,7 @@ mod tests {
             kind: ItemKind::AgentMessage {
                 text: text.into(),
                 streaming: false,
+                phase: None,
             },
         }
     }
@@ -4411,6 +4420,7 @@ mod tests {
                 kind: ItemKind::AgentMessage {
                     text: chunk.clone(),
                     streaming: false,
+                    phase: None,
                 },
             });
         }
@@ -4421,6 +4431,7 @@ mod tests {
             kind: ItemKind::AgentMessage {
                 text: giant,
                 streaming: false,
+                phase: None,
             },
         });
         let thread = Thread::new(&core, state);
@@ -5718,6 +5729,7 @@ mod tests {
             kind: ItemKind::AgentMessage {
                 text: "hi".into(),
                 streaming: false,
+                phase: None,
             },
         });
         // Live turn fell back to the agent message ID, while enriched replay supplies the canonical turn-end ID.
@@ -5751,6 +5763,7 @@ mod tests {
                 kind: ItemKind::AgentMessage {
                     text: "hi".into(),
                     streaming: false,
+                    phase: None,
                 },
             },
             ItemDraft::turn_end(
@@ -5791,6 +5804,7 @@ mod tests {
                 kind: ItemKind::AgentMessage {
                     text: "hi".into(),
                     streaming: false,
+                    phase: None,
                 },
             },
             ItemDraft::turn_end(
@@ -5831,6 +5845,7 @@ mod tests {
             kind: ItemKind::AgentMessage {
                 text: "working".into(),
                 streaming: false,
+                phase: None,
             },
         });
         timeline.item(ItemDraft {
@@ -5850,6 +5865,7 @@ mod tests {
             kind: ItemKind::AgentMessage {
                 text: "final".into(),
                 streaming: false,
+                phase: None,
             },
         });
         timeline.item(ItemDraft::turn_end(
@@ -5879,6 +5895,7 @@ mod tests {
                 kind: ItemKind::AgentMessage {
                     text: "working".into(),
                     streaming: false,
+                    phase: None,
                 },
             },
             ItemDraft::turn_end("step-1", StopReason::EndTurn, None, None, None),
@@ -5899,6 +5916,7 @@ mod tests {
                 kind: ItemKind::AgentMessage {
                     text: "final".into(),
                     streaming: false,
+                    phase: None,
                 },
             },
             ItemDraft::turn_end("step-4", StopReason::EndTurn, Some(180), Some(80), None),
@@ -5938,6 +5956,7 @@ mod tests {
             kind: ItemKind::AgentMessage {
                 text: "working".into(),
                 streaming: false,
+                phase: None,
             },
         });
         timeline.item(ItemDraft {
@@ -5957,6 +5976,7 @@ mod tests {
             kind: ItemKind::AgentMessage {
                 text: "final".into(),
                 streaming: false,
+                phase: None,
             },
         });
         timeline.item(ItemDraft::turn_end(
@@ -5985,6 +6005,7 @@ mod tests {
                 kind: ItemKind::AgentMessage {
                     text: "working".into(),
                     streaming: false,
+                    phase: None,
                 },
             },
             ItemDraft::turn_end("msg-1", StopReason::EndTurn, None, None, None),
@@ -6005,6 +6026,7 @@ mod tests {
                 kind: ItemKind::AgentMessage {
                     text: "final".into(),
                     streaming: false,
+                    phase: None,
                 },
             },
         ];
@@ -6036,6 +6058,7 @@ mod tests {
             kind: ItemKind::AgentMessage {
                 text: "partial".into(),
                 streaming: false,
+                phase: None,
             },
         });
         cancelled.item(ItemDraft {
@@ -6065,6 +6088,7 @@ mod tests {
                 kind: ItemKind::AgentMessage {
                     text: "partial".into(),
                     streaming: false,
+                    phase: None,
                 },
             },
             ItemDraft::turn_end("step-2", StopReason::EndTurn, None, None, None),

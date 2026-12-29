@@ -189,6 +189,7 @@ fn read_session(db: &Connection, id: &str) -> rusqlite::Result<Option<Transcript
                         ItemKind::AgentMessage {
                             text,
                             streaming: false,
+                            phase: None,
                         },
                     ));
                 }

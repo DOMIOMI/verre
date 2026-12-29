@@ -293,7 +293,9 @@ fn copy_per_answer(items: &[verre_agent_api::ItemDraft], running: bool) -> Vec<b
                 has_answer = false;
                 unsettled = false;
             }
-            ItemKind::AgentMessage { text, streaming } => {
+            ItemKind::AgentMessage {
+                text, streaming, ..
+            } => {
                 unsettled |= *streaming;
                 has_answer |= !streaming && !text.trim().is_empty();
             }

@@ -44,13 +44,13 @@ export function startTime(ts: number, locale?: string, now = new Date()) {
   return date.toLocaleString(activeLocale(locale), { month: "short", day: "numeric", ...year, ...time });
 }
 
-export function formatDuration(ms: number | null | undefined) {
+export function formatDuration(ms: number | null | undefined, t: Translate) {
   if (ms == null) return "";
   const seconds = Math.round(ms / 1000);
-  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 60) return t("duration.seconds", { s: seconds });
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  if (minutes < 60) return t("duration.minutes", { m: minutes, s: seconds % 60 });
+  return t("duration.hours", { h: Math.floor(minutes / 60), m: minutes % 60 });
 }
 
 export function formatCountdown(ms: number) {
