@@ -11,7 +11,7 @@ import { errorMessage, toast } from "~/state/toast";
 import { useNow } from "../hooks";
 import { isQuickChatFolder } from "~/lib/quickChats";
 import { Button } from "../ui/button";
-import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "../ui/overlay";
+import { Dialog, DialogDescription, DialogFooter, DialogPopup, DialogTitle } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
 import { focusComposer } from "./Composer";
 import { isNativeForkTurnId, resolveMessageEditActions } from "./historyEdit";
@@ -607,7 +607,7 @@ function EditDialog({ threadId, edit, onClose }: { threadId: string; edit: EditT
             ) : null}
             <DialogDescription>{body}</DialogDescription>
           </div>
-          <div className="flex justify-end gap-2">
+          <DialogFooter>
             <Button variant="ghost" disabled={busy} onClick={onClose}>
               {t("common.cancel")}
             </Button>
@@ -620,7 +620,7 @@ function EditDialog({ threadId, edit, onClose }: { threadId: string; edit: EditT
               {busy ? <Spinner className="size-3.5" /> : null}
               {confirmLabel}
             </Button>
-          </div>
+          </DialogFooter>
         </div>
       </DialogPopup>
     </Dialog>
@@ -703,7 +703,7 @@ function RewindFilesDialog({
           ) : preview ? (
             <RewindPreview result={preview} />
           ) : null}
-          <div className="flex justify-end gap-2">
+          <DialogFooter>
             {ready ? (
               <>
                 <Button variant="ghost" disabled={busy} onClick={onClose}>
@@ -719,7 +719,7 @@ function RewindFilesDialog({
                 {t("common.close")}
               </Button>
             )}
-          </div>
+          </DialogFooter>
         </div>
       </DialogPopup>
     </Dialog>
@@ -1872,8 +1872,8 @@ function ScrollingTimeline({
         <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
           <Button
             size="xs"
-            variant="outline"
-            className="pointer-events-auto rounded-full shadow-md"
+            variant="glass"
+            className="pointer-events-auto"
             onClick={() => {
               revealSeqRef.current += 1;
               latestPrefillPagesRef.current = MAX_LATEST_PREFILL_PAGES;

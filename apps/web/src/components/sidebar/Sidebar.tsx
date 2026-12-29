@@ -55,6 +55,7 @@ import {
   ContextMenu,
   Dialog,
   DialogDescription,
+  DialogFooter,
   DialogPopup,
   DialogTitle,
   Menu,
@@ -578,7 +579,7 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
                   : t("sidebar.archiveProjectDescription")}
               </DialogDescription>
             </div>
-            <div className="flex justify-end gap-2">
+            <DialogFooter>
               <Button variant="ghost" disabled={archiving} onClick={() => setArchiveOpen(false)}>
                 {t("common.cancel")}
               </Button>
@@ -586,7 +587,7 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
                 <ArchiveIcon />
                 {t("thread.archive")}
               </Button>
-            </div>
+            </DialogFooter>
           </div>
         </DialogPopup>
       </Dialog>
@@ -597,7 +598,7 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
               <DialogTitle>{t("sidebar.removeRefusedTitle", { name: project.name })}</DialogTitle>
               <DialogDescription>{refusal}</DialogDescription>
             </div>
-            <div className="flex justify-end gap-2">
+            <DialogFooter>
               <Button variant="ghost" onClick={() => setRefusal(null)}>
                 {t("common.cancel")}
               </Button>
@@ -610,7 +611,7 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
                 <EyeOffIcon />
                 {t("sidebar.hide")}
               </Button>
-            </div>
+            </DialogFooter>
           </div>
         </DialogPopup>
       </Dialog>

@@ -29,7 +29,7 @@ import {
   withSeedColor,
 } from "~/styles/themes";
 import { Button } from "../ui/button";
-import { Dialog, DialogDescription, DialogPopup, DialogTitle, Tip } from "../ui/overlay";
+import { Dialog, DialogDescription, DialogFooter, DialogPopup, DialogTitle, Tip } from "../ui/overlay";
 import { Input, Textarea } from "../ui/primitives";
 import { Segmented } from "../ui/segmented";
 
@@ -170,7 +170,7 @@ export function ThemeGallery() {
 
   return (
     <>
-      <div className="mt-6 mb-2 flex items-center justify-between gap-3">
+      <div className="mt-6 mb-2 flex items-center justify-between gap-3 ps-4">
         <h3 className="text-sm font-medium text-muted-foreground">{t("settings.themes")}</h3>
         <div className="flex items-center gap-1.5">
           <Button size="xs" variant="ghost-muted" onClick={() => setImportOpen(true)}>
@@ -183,7 +183,7 @@ export function ThemeGallery() {
           </Button>
         </div>
       </div>
-      <div className="flex flex-col gap-5 rounded-xl border bg-card/80 p-4">
+      <div className="flex flex-col gap-5 rounded-xl border border-border/60 bg-card/40 p-4 shadow-xs/5">
         <GalleryGroup title={t("theme.category.paper")}>
           {paper.map((theme) => (
             <ThemeCard key={theme.id} theme={theme} active={activeId === theme.id} mode={mode} actions={builtInActions(theme)} />
@@ -432,7 +432,7 @@ export function ThemeEditorDialog({ initial, onClose }: { initial: CustomTheme; 
               {ratio !== null ? <ThemeWarning>{t("theme.editor.lowContrast", { ratio: ratio.toFixed(1) })}</ThemeWarning> : null}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2 border-t px-4 py-3">
+          <div className="flex shrink-0 items-center gap-2 border-t bg-muted/72 px-4 py-3">
             <Button size="sm" variant="ghost-muted" onClick={() => void copyText(exportThemeJson(finalTheme(draft, name))).then(() => toast.success(t("theme.exported")))}>
               <CopyIcon />
               {t("theme.editor.copyJson")}
@@ -526,19 +526,18 @@ export function ThemeImportDialog({ open, onOpenChange }: { open: boolean; onOpe
               if (file) void file.text().then(setText);
             }}
           />
-          <div className="flex items-center gap-2">
-            <Button type="button" size="sm" variant="outline" onClick={() => fileRef.current?.click()}>
+          <DialogFooter className="sm:items-center">
+            <Button type="button" size="sm" variant="outline" className="sm:me-auto" onClick={() => fileRef.current?.click()}>
               <FileUpIcon />
               {t("theme.importFile")}
             </Button>
-            <span className="flex-1" />
             <Button type="button" size="sm" variant="ghost" onClick={() => onOpenChange(false)}>
               {t("common.cancel")}
             </Button>
             <Button type="submit" size="sm" disabled={!result?.ok}>
               {t("theme.importSubmit")}
             </Button>
-          </div>
+          </DialogFooter>
         </form>
       </DialogPopup>
     </Dialog>

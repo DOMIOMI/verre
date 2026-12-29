@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { CustomAcpAgent, Settings } from "~/api/types";
 import { useT } from "~/i18n";
 import { Button } from "../ui/button";
-import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "../ui/overlay";
+import { Dialog, DialogDescription, DialogFooter, DialogPopup, DialogTitle } from "../ui/overlay";
 import { Badge, Input, Label, Textarea } from "../ui/primitives";
 import { badEnvLines, customAgentId, envText, parseEnv } from "./agentDraft";
 import { EnvField } from "./EnvField";
@@ -56,7 +56,7 @@ export function CustomAgents({
 
   return (
     <div className="mt-6">
-      <div className="mb-3 flex items-center justify-between gap-3">
+      <div className="mb-3 flex items-center justify-between gap-3 ps-4">
         <div>
           <h3 className="text-sm font-semibold">{t("custom.title")}</h3>
           <p className="text-xs text-muted-foreground">{t("custom.hint")}</p>
@@ -68,7 +68,7 @@ export function CustomAgents({
           </Button>
         )}
       </div>
-      <div className="divide-y overflow-hidden rounded-xl border bg-card/70 dark:bg-white/[0.015]">
+      <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-card/40 shadow-xs/5">
         {list.length === 0 && !editing ? <div className="px-4 py-3 text-sm text-muted-foreground">{t("custom.none")}</div> : null}
         {list.map((agent) =>
           editing?.original === agent.id ? null : (
@@ -163,7 +163,7 @@ export function CustomAgents({
               <DialogTitle>{t("custom.removeTitle", { name: removing?.name ?? "" })}</DialogTitle>
               <DialogDescription>{t("custom.removeBody")}</DialogDescription>
             </div>
-            <div className="flex justify-end gap-2">
+            <DialogFooter>
               <Button variant="ghost" onClick={() => setRemoving(null)}>
                 {t("common.cancel")}
               </Button>
@@ -178,7 +178,7 @@ export function CustomAgents({
                 <Trash2Icon />
                 {t("custom.remove")}
               </Button>
-            </div>
+            </DialogFooter>
           </div>
         </DialogPopup>
       </Dialog>

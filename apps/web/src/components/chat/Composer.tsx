@@ -786,19 +786,19 @@ export function Composer(props: ComposerProps) {
         {attachments.length > 0 ? (
           <div className="flex flex-wrap gap-2 px-3 pt-3">
             {attachments.map((attachment) => (
-              <div key={attachment.id} className="group/attachment relative">
+              <div key={attachment.id} className="relative size-16 overflow-hidden rounded-lg border border-border/80 bg-background">
                 {attachment.url ? (
                   <button
                     type="button"
                     aria-label={t("image.expand")}
                     aria-busy={!attachment.ref}
                     onClick={() => actions.openLightbox({ src: attachment.url, alt: t("item.image") })}
-                    className="block cursor-zoom-in rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="block size-full cursor-zoom-in rounded-[inherit] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   >
-                    <img src={attachment.url} alt="" className={cn("size-14 rounded-lg border object-cover", !attachment.ref && "opacity-60")} />
+                    <img src={attachment.url} alt="" className={cn("size-full object-cover", !attachment.ref && "opacity-60")} />
                   </button>
                 ) : (
-                  <div role="img" aria-label={t("item.image")} className="size-14 rounded-lg border bg-muted" />
+                  <div role="img" aria-label={t("item.image")} className="size-full bg-muted" />
                 )}
                 <button
                   type="button"
@@ -807,7 +807,7 @@ export function Composer(props: ComposerProps) {
                     ...current,
                     attachments: current.attachments.filter((item) => item.id !== attachment.id),
                   }))}
-                  className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full border bg-popover text-muted-foreground shadow-sm hover:text-foreground"
+                  className="absolute top-1 right-1 flex size-5 cursor-pointer items-center justify-center rounded-md bg-black/65 text-white shadow-sm ring-1 ring-white/20 outline-none hover:bg-black/80 focus-visible:ring-white pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-9 pointer-coarse:after:min-w-9"
                 >
                   <XIcon className="size-3" />
                 </button>

@@ -594,7 +594,7 @@ export const RequestItem = memo(function RequestItem({ item, threadId }: { item:
   const primary = body.options.findIndex((option) => option.kind === "allow_once");
   const select = (optionId: string) => void actions.respond(threadId, item.requestId, { type: "selected", optionId });
   return (
-    <div className="overflow-hidden rounded-xl border border-warning/40 bg-warning-surface/60 shadow-composer">
+    <div className="overflow-hidden rounded-2xl border border-warning/40 bg-warning-surface/60 shadow-composer">
       <div className="flex items-start gap-2.5 px-3.5 pt-3">
         <ShieldQuestionIcon className="mt-0.5 size-4 shrink-0 text-warning-foreground" />
         <div className="min-w-0 flex-1">

@@ -3,7 +3,7 @@ import { useT } from "~/i18n";
 import { managementOf } from "~/lib/sessionManagement";
 import { actions, useStore } from "~/state/store";
 import { Button } from "./ui/button";
-import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "./ui/overlay";
+import { Dialog, DialogDescription, DialogFooter, DialogPopup, DialogTitle } from "./ui/overlay";
 import { Input } from "./ui/primitives";
 
 export function RenameDialog({
@@ -43,12 +43,12 @@ export function RenameDialog({
             <DialogDescription>{t(native ? "thread.renameNative" : "thread.renameLocal", { agent })}</DialogDescription>
           </div>
           <Input autoFocus value={value} onChange={(event) => setValue(event.target.value)} />
-          <div className="flex justify-end gap-2">
+          <DialogFooter>
             <Button variant="ghost" onClick={() => onOpenChange(false)}>
               {t("common.cancel")}
             </Button>
             <Button type="submit">{t("common.save")}</Button>
-          </div>
+          </DialogFooter>
         </form>
       </DialogPopup>
     </Dialog>

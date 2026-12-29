@@ -23,7 +23,7 @@ import { stepTurn } from "./chat/TurnRail";
 import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
 import { SidebarContent } from "./sidebar/Sidebar";
 import { Button } from "./ui/button";
-import { Dialog, DialogDescription, DialogPopup, DialogTitle, Tip } from "./ui/overlay";
+import { Dialog, DialogDescription, DialogFooter, DialogPopup, DialogTitle, Tip } from "./ui/overlay";
 import { WindowControls } from "./WindowChrome";
 
 /** Whether page headers need to show on desktop to hold the expand-sidebar button. */
@@ -122,14 +122,14 @@ function DetachConfirm() {
               {final ? t("thread.releaseFinalBody", { agent: agentName }) : ` ${t("thread.detachBackgroundBody")}`}
             </DialogDescription>
           </div>
-          <div className="flex justify-end gap-2">
+          <DialogFooter>
             <Button variant="ghost" onClick={() => actions.dismissDetachPrompt()}>
               {t("common.cancel")}
             </Button>
             <Button variant="destructive" onClick={release}>
               {t(final ? "thread.releaseFinalConfirm" : "thread.detachBackgroundConfirm")}
             </Button>
-          </div>
+          </DialogFooter>
         </div>
       </DialogPopup>
     </Dialog>
@@ -144,8 +144,8 @@ function Toasts() {
       {toasts.map((toast) => {
         const Icon = toast.kind === "error" ? CircleAlertIcon : toast.kind === "success" ? CircleCheckIcon : InfoIcon;
         return (
-          <div key={toast.id} className="dropdown-glass pointer-events-auto flex max-w-sm items-center gap-2 rounded-xl px-3 py-2.5 text-sm shadow-lg">
-            <Icon className={cn("size-4 shrink-0", toast.kind === "error" ? "text-error" : toast.kind === "success" ? "text-success" : "text-info")} />
+          <div key={toast.id} className="dropdown-glass pointer-events-auto flex max-w-sm items-start gap-2 rounded-lg py-3 pe-2.5 ps-3.5 text-sm shadow-xl shadow-black/15">
+            <Icon className={cn("mt-0.5 size-4 shrink-0", toast.kind === "error" ? "text-error" : toast.kind === "success" ? "text-success" : "text-info")} />
             <span className="min-w-0 flex-1">{toast.text}</span>
             {toast.action ? (
               <button
@@ -154,12 +154,12 @@ function Toasts() {
                   toast.action?.onClick();
                   dismiss(toast.id);
                 }}
-                className="shrink-0 rounded-md px-2 py-0.5 text-xs font-medium text-primary hover:bg-accent"
+                className="-my-px shrink-0 rounded-md px-2 py-0.5 text-xs font-medium text-primary hover:bg-accent"
               >
                 {toast.action.label}
               </button>
             ) : null}
-            <button type="button" onClick={() => dismiss(toast.id)} className="shrink-0 text-muted-foreground hover:text-foreground">
+            <button type="button" onClick={() => dismiss(toast.id)} className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground">
               <XIcon className="size-3.5" />
             </button>
           </div>

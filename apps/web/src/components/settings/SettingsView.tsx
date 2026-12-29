@@ -139,6 +139,7 @@ import { Button } from "../ui/button";
 import {
   Dialog,
   DialogDescription,
+  DialogFooter,
   DialogPopup,
   DialogTitle,
   Menu,
@@ -240,7 +241,7 @@ export function SettingsView({ section }: { section: SettingsSection }) {
 
 function SectionTitle({ title, action }: { title: string; action?: ReactNode }) {
   return (
-    <div className="mb-3 flex items-center justify-between gap-3">
+    <div className="mb-2.5 flex min-h-7 items-center justify-between gap-3 px-4">
       <h2 className="text-base font-semibold">{title}</h2>
       {action}
     </div>
@@ -333,7 +334,7 @@ function AgentsSection() {
           </Button>
         }
       />
-      {!canManage ? <p className="mb-3 text-xs text-muted-foreground">{t("settings.remoteReadOnly")}</p> : null}
+      {!canManage ? <p className="mb-3 px-4 text-xs text-muted-foreground">{t("settings.remoteReadOnly")}</p> : null}
       <div className="flex flex-col gap-3">
         {installedAgents.map((agent) => (
           <AgentCard key={agent.id} agent={agent} settings={settings?.agents[agent.id]} custom={isCustom(agent.id)} onSave={update} readOnly={remoteClient} />
@@ -607,7 +608,7 @@ function VoiceSection() {
     <section className="flex flex-col gap-6">
       <div>
         <SectionTitle title={t("settings.voice")} action={voice?.mode === "endpoint" ? <Badge variant="info">{t("voice.endpointActive")}</Badge> : undefined} />
-        {remoteClient ? <p className="mb-3 text-xs text-muted-foreground">{t("settings.hostOnly")}</p> : null}
+        {remoteClient ? <p className="mb-3 px-4 text-xs text-muted-foreground">{t("settings.hostOnly")}</p> : null}
         <SubTitle first>{t("voice.models")}</SubTitle>
         <Group>
           {voice ? (
@@ -1419,13 +1420,13 @@ function SavedHostRow({ host, onPair }: { host: SavedHost; onPair: () => void })
               <DialogTitle>{t("settings.hostRemoveTitle", { host: host.name })}</DialogTitle>
               <DialogDescription>{t("settings.hostRemoveBody", { host: host.name })}</DialogDescription>
             </div>
-            <div className="flex justify-end gap-2">
+            <DialogFooter>
               <Button variant="ghost" disabled={busy} onClick={() => setRemoving(false)}>{t("common.cancel")}</Button>
               <Button variant="destructive" disabled={busy} onClick={() => void remove()}>
                 {busy ? <Spinner className="size-3.5" /> : null}
                 {t("settings.hostRemove")}
               </Button>
-            </div>
+            </DialogFooter>
           </div>
         </DialogPopup>
       </Dialog>
@@ -1965,7 +1966,7 @@ function GeneralSection() {
           <LanguageSelect value={language} labelledBy={languageLabelId} onChange={setLanguage} />
         </Row>
       </Group>
-      {!canManage ? <p className="mt-4 mb-2 text-xs text-muted-foreground">{t("settings.hostOnly")}</p> : null}
+      {!canManage ? <p className="mt-4 mb-2 px-4 text-xs text-muted-foreground">{t("settings.hostOnly")}</p> : null}
       <Group className={canManage ? "mt-4" : undefined}>
         <Row label={t("settings.externalEditor")} hint={t("settings.externalEditorHint")}>
           <EditorSelect value={settings?.externalEditor ?? null} disabled={remoteClient || !settings} onChange={(externalEditor) => void update({ externalEditor })} />
@@ -1995,7 +1996,7 @@ function GeneralSection() {
 }
 
 function SubTitle({ children, first }: { children: ReactNode; first?: boolean }) {
-  return <h3 className={cn("mb-2 text-sm font-medium text-muted-foreground", !first && "mt-6")}>{children}</h3>;
+  return <h3 className={cn("mb-2 px-4 text-sm font-medium text-muted-foreground", !first && "mt-6")}>{children}</h3>;
 }
 
 function ThreadsSection() {
@@ -2304,7 +2305,7 @@ function KeyboardSection() {
         </Row>
       </Group>
       <SubTitle>{t("settings.shortcuts")}</SubTitle>
-      <p className="-mt-1 mb-2 text-xs text-muted-foreground">{t("settings.shortcutsHint")}</p>
+      <p className="-mt-1 mb-2 px-4 text-xs text-muted-foreground">{t("settings.shortcutsHint")}</p>
       <Group>
         {COMMANDS.map((command) => (
           <ShortcutRow key={command.id} id={command.id} label={t(command.label)} />
@@ -2518,7 +2519,7 @@ function NotificationsSection() {
       {remoteClient ? (
         <>
           <DevicePush />
-          {!canManage ? <p className="mt-4 mb-2 text-xs text-muted-foreground">{t("settings.hostOnly")}</p> : null}
+          {!canManage ? <p className="mt-4 mb-2 px-4 text-xs text-muted-foreground">{t("settings.hostOnly")}</p> : null}
         </>
       ) : null}
       <Group className={remoteClient && canManage ? "mt-4" : undefined}>
@@ -2727,7 +2728,7 @@ function StorageSection() {
   return (
     <section>
       <SectionTitle title={t("settings.storage")} />
-      {remoteClient ? <p className="mb-3 text-xs text-muted-foreground">{t("settings.hostOnly")}</p> : null}
+      {remoteClient ? <p className="mb-3 px-4 text-xs text-muted-foreground">{t("settings.hostOnly")}</p> : null}
       <Group>
         <StorageRow label={t("storage.quickChats")} note={t("storage.quickChatsHint")} folder={status.quickChats} open={local} {...chosen("quick_chats", status.quickChats)} />
         {status.earlierQuickChats
@@ -3004,7 +3005,7 @@ function MachineUpdates({ machine, info }: { machine: Machine; info: AppInfo | n
                 <DialogTitle>{t("update.betaTitle")}</DialogTitle>
                 <DialogDescription>{t("update.betaBody")}</DialogDescription>
               </div>
-              <div className="flex flex-wrap justify-end gap-2">
+              <DialogFooter>
                 <Button variant="ghost" onClick={() => setConfirmBeta(false)}>{t("common.cancel")}</Button>
                 <Button
                   disabled={checking || installing}
@@ -3015,7 +3016,7 @@ function MachineUpdates({ machine, info }: { machine: Machine; info: AppInfo | n
                 >
                   {t("update.betaConfirm")}
                 </Button>
-              </div>
+              </DialogFooter>
             </div>
           </DialogPopup>
         </Dialog>
@@ -3028,14 +3029,14 @@ function MachineUpdates({ machine, info }: { machine: Machine; info: AppInfo | n
                 <DialogTitle>{t("update.activeWorkTitle")}</DialogTitle>
                 <DialogDescription>{t("update.activeWorkBody")}</DialogDescription>
               </div>
-              <div className="flex justify-end gap-2">
+              <DialogFooter>
                 <Button variant="ghost" onClick={() => dismissUpdateConfirm(machine)}>
                   {t("common.cancel")}
                 </Button>
                 <Button variant="destructive" onClick={() => void installUpdate(machine, true)}>
                   {t("update.activeWorkConfirm")}
                 </Button>
-              </div>
+              </DialogFooter>
             </div>
           </DialogPopup>
         </Dialog>

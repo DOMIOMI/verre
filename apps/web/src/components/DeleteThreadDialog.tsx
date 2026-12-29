@@ -5,7 +5,7 @@ import { useT } from "~/i18n";
 import { actions, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { Button } from "./ui/button";
-import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "./ui/overlay";
+import { Dialog, DialogDescription, DialogFooter, DialogPopup, DialogTitle } from "./ui/overlay";
 
 /** Asks before a session is deleted through its agent, naming what goes and what stays. */
 export function DeleteThreadDialog({ thread, onOpenChange }: { thread: ThreadSummary; onOpenChange: (open: boolean) => void }) {
@@ -46,7 +46,7 @@ export function DeleteThreadDialog({ thread, onOpenChange }: { thread: ThreadSum
             {children?.length ? <DialogDescription>{t("thread.deleteChildren", { count: children.length })}</DialogDescription> : null}
             {error ? <DialogDescription role="alert">{error}</DialogDescription> : null}
           </div>
-          <div className="flex justify-end gap-2">
+          <DialogFooter>
             <Button variant="ghost" disabled={deleting} onClick={() => onOpenChange(false)}>
               {t("common.cancel")}
             </Button>
@@ -57,7 +57,7 @@ export function DeleteThreadDialog({ thread, onOpenChange }: { thread: ThreadSum
                 {children ? t("thread.deleteConfirm") : t("common.loading")}
               </Button>
             )}
-          </div>
+          </DialogFooter>
         </div>
       </DialogPopup>
     </Dialog>
