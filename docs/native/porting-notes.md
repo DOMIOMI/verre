@@ -27,7 +27,20 @@ behaviour to reproduce, with web source lines.
   `crates/verre-client/assets/i18n.json` (generated from the web; never invent one). A missing key
   panics in debug. Native-only strings go in `assets/native-i18n.json`, all 8 locales.
 - Icons: `widgets::icon(name, size, color)` / `widgets::lucide(name)`. Lucide icons outside the
-  kit's default bundle must be listed in `assets.rs` (`icon_assets!`); a test checks this.
+  kit's default bundle must be listed in `assets.rs` (`icon_assets!`); a test checks this. Every
+  lucide icon is served with the web's 1.75 stroke. Icon buttons are `widgets::icon_button` (the
+  web's `icon-sm`, 28px) and `icon_button_xs` (`icon-xs`, 24px), both muted like `ghost-muted`.
+- Type: Inter is bundled (`assets/fonts`). `theme::style_root` sets the web's line height, Inter's
+  `cv11`/`ss01` and the CJK fallbacks on the window root; views should not set their own line
+  height for UI text. The Markdown view ignores its container's text colour: muted replies are
+  faded with `opacity` instead.
+- Agent marks of one colour are tinted SVG masks (the generator records the colour); GPUI's
+  `img()` shrinks without mipmaps, so give any picture mark a small intrinsic size.
+- GPUI draws a shadow under the whole box, so a see-through surface with one turns grey:
+  blend it over the window first (`widgets::over_background`). Settings cards are
+  `parts::card_surface`; dialogs are `dialogs::frame` with their buttons in `dialogs::footer`.
+- Hover styles cannot change layout. A control that should take room only under the pointer is
+  drawn from hover state (see the sidebar's thread rows), not hidden with `invisible`.
 - Wheel: views only see pixel scroll events. `ui/wheel.rs` eases a mouse notch into one event per
   frame, so a scroll listener must not count events.
 - Keys: shortcuts are matched in `ui/shell.rs` against saved bindings

@@ -6,11 +6,19 @@
   },
   {
    "id": "claude",
-   "colored": true
+   "colored": true,
+   "tint": [
+    "#d97757",
+    "#d97757"
+   ]
   },
   {
    "id": "devin",
-   "colored": true
+   "colored": true,
+   "tint": [
+    "#3b82f6",
+    "#60a5fa"
+   ]
   },
   {
    "id": "kiro",
@@ -18,7 +26,11 @@
   },
   {
    "id": "gemini",
-   "colored": true
+   "colored": true,
+   "tint": [
+    "#4285f4",
+    "#669df6"
+   ]
   },
   {
    "id": "opencode",
@@ -46,7 +58,11 @@
   },
   {
    "id": "qwen-code",
-   "colored": true
+   "colored": true,
+   "tint": [
+    "#6d5dfc",
+    "#8b7eff"
+   ]
   },
   {
    "id": "droid",
@@ -54,7 +70,11 @@
   },
   {
    "id": "amp",
-   "colored": true
+   "colored": true,
+   "tint": [
+    "#ea580c",
+    "#fb923c"
+   ]
   },
   {
    "id": "auggie",
@@ -62,7 +82,11 @@
   },
   {
    "id": "vibe",
-   "colored": true
+   "colored": true,
+   "tint": [
+    "#f59e0b",
+    "#fbbf24"
+   ]
   },
   {
    "id": "kilo",
@@ -74,11 +98,19 @@
   },
   {
    "id": "deepseek",
-   "colored": true
+   "colored": true,
+   "tint": [
+    "#4d6bfe",
+    "#6b87ff"
+   ]
   },
   {
    "id": "codebuddy",
-   "colored": true
+   "colored": true,
+   "tint": [
+    "#10b981",
+    "#34d399"
+   ]
   },
   {
    "id": "pi",
@@ -86,7 +118,11 @@
   },
   {
    "id": "trae",
-   "colored": true
+   "colored": true,
+   "tint": [
+    "#ef4444",
+    "#f87171"
+   ]
   },
   {
    "id": "rovo",

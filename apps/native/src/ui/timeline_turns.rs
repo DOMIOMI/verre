@@ -4,7 +4,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::base::ElementExt as _;
-use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
@@ -314,8 +314,7 @@ impl TimelineView {
                     at: f32,
                     target: Option<ThreadTurn>,
                     cx: &mut Context<Self>| {
-            let button = widgets::icon_button(id, icon, label)
-                .xsmall()
+            let button = widgets::icon_button_xs(id, icon, label, cx)
                 .disabled(target.is_none())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if let Some(turn) = target.clone() {

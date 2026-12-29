@@ -294,7 +294,7 @@ impl Render for FindBar {
         let next = format!("{} ({enter})", store.tr("find.next"));
         let close = format!("{} (Esc)", store.tr("find.close"));
         let button = |id: &'static str, icon: &str, label: String, off: bool| -> Button {
-            widgets::icon_button(id, icon, label).xsmall().disabled(off)
+            widgets::icon_button_xs(id, icon, label, cx).disabled(off)
         };
         div()
             .occlude()

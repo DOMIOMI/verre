@@ -22,9 +22,10 @@ use verre_client::{
     },
 };
 
+use super::super::dialogs;
 use super::{
     SettingsView,
-    parts::{group, row, section_title, segmented, subtitle, switch},
+    parts::{card_surface, group, row, section_title, segmented, subtitle, switch},
 };
 use crate::{
     model::now_ms,
@@ -519,7 +520,7 @@ impl SettingsView {
             let failed = theme::color(cx, "errorForeground");
             let file_target = text.clone();
             let model_after = model.clone();
-            dialog.title(title).w(px(512.)).child(
+            dialogs::frame(dialog).title(title).w(px(512.)).child(
                 div()
                     .flex()
                     .flex_col()
@@ -543,10 +544,8 @@ impl SettingsView {
                             .child(div().flex_1().min_w_0().child(warning))
                     }))
                     .child(
-                        div()
-                            .flex()
+                        dialogs::footer(cx)
                             .items_center()
-                            .gap(px(8.))
                             .child(
                                 Button::new("import-file")
                                     .outline()
@@ -984,6 +983,7 @@ impl SettingsView {
         let heading = div()
             .mt(dp(24.))
             .mb(dp(8.))
+            .px(dp(16.))
             .flex()
             .items_center()
             .justify_between()
@@ -1153,15 +1153,11 @@ impl SettingsView {
             sections.push(grid(mine, cards));
         }
         div().flex().flex_col().child(heading).child(
-            div()
+            card_surface(cx)
                 .flex()
                 .flex_col()
                 .gap(dp(20.))
                 .p(dp(16.))
-                .rounded(dp(12.))
-                .border_1()
-                .border_color(theme::color(cx, "border"))
-                .bg(theme::color(cx, "card").opacity(0.8))
                 .children(sections),
         )
     }
@@ -1563,8 +1559,7 @@ impl SettingsView {
                                 .child(div().mt(dp(2.)).text_xs().text_color(muted).child(hint)),
                         )
                         .child(
-                            widgets::icon_button("editor-close", "x", cancel.clone())
-                                .xsmall()
+                            widgets::icon_button_xs("editor-close", "x", cancel.clone(), cx)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.close_editor(Some(window), cx)
                                 })),

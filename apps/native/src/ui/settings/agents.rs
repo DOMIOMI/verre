@@ -973,6 +973,7 @@ impl SettingsView {
                             ElementId::Name(format!("custom-edit:{}", agent.id).into()),
                             "pencil",
                             rename.clone(),
+                            cx,
                         )
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
@@ -985,6 +986,7 @@ impl SettingsView {
                             ElementId::Name(format!("custom-remove:{}", agent.id).into()),
                             "trash",
                             remove.clone(),
+                            cx,
                         )
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
@@ -1046,6 +1048,7 @@ impl SettingsView {
             .child(
                 div()
                     .mb(dp(12.))
+                    .px(dp(16.))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -1115,7 +1118,7 @@ impl SettingsView {
             .flex_col()
             .child(section_title(title, Some(detect)));
         if !manage {
-            page = page.child(small_hint(read_only_note, cx).mb(dp(12.)));
+            page = page.child(small_hint(read_only_note, cx).mb(dp(12.)).px(dp(16.)));
         }
         page = page.child(cards);
         if !more.is_empty() {

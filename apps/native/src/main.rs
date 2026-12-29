@@ -50,6 +50,9 @@ fn main() {
     app.on_reopen(desktop::restore);
     app.run(move |cx| {
         gpui_kit::init(cx);
+        if let Err(error) = cx.text_system().add_fonts(assets::fonts()) {
+            eprintln!("Could not load Inter: {error:#}");
+        }
         ui::open_main_window(backend, hidden, launches, updating, cx);
     });
 }

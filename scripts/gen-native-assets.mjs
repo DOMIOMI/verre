@@ -70,6 +70,13 @@ function svg(source, dark) {
   return `${body}\n`;
 }
 
+/** The only colour of a mark. Black stands for the text colour, which other colours override. */
+function oneColor(text) {
+  const colors = new Set(text.match(/#[0-9a-fA-F]{3,6}\b/g)?.map((color) => color.toLowerCase()));
+  colors.delete("#000000");
+  return colors.size === 1 ? [...colors][0] : undefined;
+}
+
 const marks = new Map(
   [...tsx.matchAll(/function (\w+Mark)\([^)]*\) \{\n\s*return \(\n\s*(<svg[\s\S]*?<\/svg>)\n\s*\);/g)].map((m) => [m[1], m[2]]),
 );
@@ -82,9 +89,22 @@ for (const [, quoted, bare, mark] of table.matchAll(/(?:"([^"]+)"|(\w+)):\s*(\w+
   // The Antigravity mark wraps a bitmap, which the native app loads directly.
   if (source.includes("<image")) continue;
   const colored = /#[0-9a-fA-F]{3,6}/.test(source);
-  agentIcons.push({ id, colored });
-  outputs[`apps/native/assets/agents/${id}.svg`] = svg(source, false);
-  if (colored) outputs[`apps/native/assets/agents/${id}.dark.svg`] = svg(source, true);
+  const [light, dark] = [svg(source, false), svg(source, true)];
+  const tint = colored ? [oneColor(light), oneColor(dark)] : [];
+  if (tint.length && tint.every(Boolean)) {
+    // Drawn as a mask in its colour, which stays sharp at any size.
+    agentIcons.push({ id, colored, tint });
+    outputs[`apps/native/assets/agents/${id}.svg`] = light;
+  } else if (colored) {
+    agentIcons.push({ id, colored });
+    // GPUI rasterizes a picture at twice its own size and shrinks it without mipmaps, so a
+    // large viewBox would come out jagged.
+    outputs[`apps/native/assets/agents/${id}.svg`] = light.replace("<svg", '<svg width="16" height="16"');
+    outputs[`apps/native/assets/agents/${id}.dark.svg`] = dark.replace("<svg", '<svg width="16" height="16"');
+  } else {
+    agentIcons.push({ id, colored });
+    outputs[`apps/native/assets/agents/${id}.svg`] = light;
+  }
 }
 outputs["apps/native/assets/agents/index.json"] = { agents: agentIcons };
 

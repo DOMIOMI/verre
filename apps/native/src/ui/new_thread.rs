@@ -80,6 +80,16 @@ impl NewThreadView {
         });
         let initial = spec(model.read(cx));
         let composer = cx.new(|cx| Composer::new(model.clone(), initial, window, cx));
+        let weak = cx.weak_entity();
+        composer.update(cx, |composer, _| {
+            composer.leading = Some(std::rc::Rc::new(move |_, cx| {
+                weak.update(cx, |this, cx| this.leading(cx))
+                    .unwrap_or_default()
+            }));
+        });
+        // The box draws what `leading` returns, so it redraws whenever this view does.
+        cx.observe_self(|this, cx| this.composer.update(cx, |_, cx| cx.notify()))
+            .detach();
         let subscriptions = vec![
             cx.observe_in(&model, window, |this, _, window, cx| this.sync(window, cx)),
             cx.subscribe(&composer, |this, _, event: &ComposerEvent, cx| {
@@ -529,9 +539,84 @@ impl NewThreadView {
     }
 }
 
+impl NewThreadView {
+    /// The agent and what became of loading its settings, drawn in the box's toolbar.
+    fn leading(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut controls = vec![self.agent_picker(cx)];
+        let store = &self.model.read(cx).store;
+        let loading = store.new_thread.loading;
+        let muted = theme::color(cx, "mutedForeground");
+        if loading || store.agents_loading {
+            controls.push(Spinner::new().xsmall().color(muted).into_any_element());
+        }
+        if let Some(error) = store.new_thread.error.clone().filter(|_| !loading) {
+            let model = self.model.clone();
+            controls.push(
+                Button::new("options-error")
+                    .ghost()
+                    .small()
+                    .h(dp(28.))
+                    .text_color(theme::color(cx, "errorForeground"))
+                    .icon(widgets::lucide("refresh-cw"))
+                    .label(store.tr("composer.optionsFailed"))
+                    .tooltip(error)
+                    .on_click(move |_, _, cx| {
+                        model.update(cx, |model, cx| model.act(cx, |store| store.retry_options()));
+                    })
+                    .into_any_element(),
+            );
+        }
+        if store.new_thread.needs_session && !loading {
+            if store.can_load_options() {
+                let model = self.model.clone();
+                controls.push(
+                    Button::new("load-options")
+                        .ghost()
+                        .small()
+                        .h(dp(28.))
+                        .icon(widgets::lucide("sliders-horizontal"))
+                        .label(store.tr("composer.loadOptions"))
+                        .on_click(move |_, _, cx| {
+                            model.update(cx, |model, cx| {
+                                model.act(cx, |store| store.prepare_options())
+                            });
+                        })
+                        .into_any_element(),
+                );
+            } else {
+                controls.push(
+                    div()
+                        .px(dp(6.))
+                        .text_xs()
+                        .text_color(muted)
+                        .child(store.tr("composer.optionsAfterSend"))
+                        .into_any_element(),
+                );
+            }
+        }
+        if let Some(message) = store.missing_model().filter(|_| !loading) {
+            let model = self.model.clone();
+            controls.push(
+                Button::new("default-model")
+                    .ghost()
+                    .small()
+                    .h(dp(28.))
+                    .label(store.tr("composer.useDefaultModel"))
+                    .tooltip(message)
+                    .on_click(move |_, _, cx| {
+                        model.update(cx, |model, cx| {
+                            model.act(cx, |store| store.use_default_model())
+                        });
+                    })
+                    .into_any_element(),
+            );
+        }
+        controls
+    }
+}
+
 impl Render for NewThreadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let agent_picker = self.agent_picker(cx);
         let project_picker = self.project_picker(window, cx);
         let worktree_picker = self.worktree_picker(cx);
         let model = self.model.read(cx);
@@ -554,16 +639,6 @@ impl Render for NewThreadView {
         });
         let key = compose_key(cwd.as_deref());
         let outgoing = store.shown_outgoing(&key).cloned();
-        let loading = store.new_thread.loading;
-        let agents_loading = store.agents_loading;
-        let needs_session = store.new_thread.needs_session;
-        let error = store.new_thread.error.clone();
-        let failed_label = store.tr("composer.optionsFailed");
-        let missing_model = store.missing_model();
-        let use_default = store.tr("composer.useDefaultModel");
-        let more_later = store.tr("composer.optionsAfterSend");
-        let load_options = store.tr("composer.loadOptions");
-        let can_load = store.can_load_options();
         let title = store.tr("new.title");
         let muted = theme::color(cx, "mutedForeground");
         let agent_name = store
@@ -609,74 +684,16 @@ impl Render for NewThreadView {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title),
         };
+        // Where the thread will run sits under the box; the agent is picked inside it.
         let status = div()
             .flex()
             .items_center()
-            .gap(dp(8.))
+            .gap(dp(4.))
             .flex_wrap()
-            .child(agent_picker)
+            .px(dp(4.))
             .children(hosts::tag(&self.model.read(cx).store, cx))
             .child(project_picker)
-            .children(worktree_picker)
-            .when(loading || agents_loading, |d| {
-                d.child(Spinner::new().xsmall())
-            })
-            .when_some(error, |d, error| {
-                let model = self.model.clone();
-                d.child(widgets::with_tooltip(
-                    div()
-                        .id("options-error")
-                        .text_xs()
-                        .text_color(theme::color(cx, "errorForeground"))
-                        .cursor_pointer()
-                        .tab_index(0)
-                        .child(failed_label)
-                        .on_click(move |_, _, cx| {
-                            model.update(cx, |model, cx| {
-                                model.act(cx, |store| store.retry_options())
-                            });
-                        }),
-                    error,
-                ))
-            })
-            .when(needs_session && !loading, |d| match can_load {
-                false => d.child(div().text_xs().text_color(muted).child(more_later)),
-                true => {
-                    let model = self.model.clone();
-                    d.child(
-                        Button::new("load-options")
-                            .ghost()
-                            .small()
-                            .icon(widgets::lucide("sliders-horizontal"))
-                            .label(load_options)
-                            .on_click(move |_, _, cx| {
-                                model.update(cx, |model, cx| {
-                                    model.act(cx, |store| store.prepare_options())
-                                });
-                            }),
-                    )
-                }
-            })
-            .when_some(missing_model, |d, message| {
-                let model = self.model.clone();
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::color(cx, "warningForeground"))
-                        .child(message),
-                )
-                .child(
-                    Button::new("default-model")
-                        .outline()
-                        .xsmall()
-                        .label(use_default)
-                        .on_click(move |_, _, cx| {
-                            model.update(cx, |model, cx| {
-                                model.act(cx, |store| store.use_default_model())
-                            });
-                        }),
-                )
-            });
+            .children(worktree_picker);
         let chips = store
             .new_thread_agent()
             .and_then(|agent| usage::chips(model, None, &agent.id, cx));
@@ -765,16 +782,27 @@ impl Render for NewThreadView {
                 .child(status)
                 .into_any_element(),
         ));
+        // Over the page rather than above it, so the content centres in the whole window as on
+        // the web.
         let top = chrome::drag_region(
             div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
                 .h(dp(48.))
-                .flex_none()
                 .flex()
                 .items_center()
                 .pl(dp(8. + chrome::start_inset(model, window)))
                 .pr(dp(chrome::end_inset(chrome::Slot::Main, model))),
         )
         .children(chrome::expand_button(&self.model, cx));
-        div().size_full().flex().flex_col().child(top).child(body)
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(body)
+            .child(top)
     }
 }

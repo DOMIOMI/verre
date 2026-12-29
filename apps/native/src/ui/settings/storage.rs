@@ -138,6 +138,7 @@ impl SettingsView {
                     ElementId::Name(format!("open:{key}").into()),
                     "folder-open",
                     open_label,
+                    cx,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.act(cx, |store| {
@@ -154,6 +155,7 @@ impl SettingsView {
                         ElementId::Name(format!("default:{key}").into()),
                         "rotate-ccw",
                         default_label,
+                        cx,
                     )
                     .disabled(locked)
                     .on_click(cx.listener(move |this, _, _, cx| this.move_folder(kind, None, cx)))

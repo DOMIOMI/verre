@@ -146,13 +146,13 @@ fn config(palette: &Palette) -> MermaidConfig {
         ),
         (
             &p.muted_foreground,
-            "lineColor actorLineColor signalColor activationBorderColor taskBorderColor",
+            "lineColor signalColor activationBorderColor taskBorderColor",
         ),
         (
             &p.border,
             "primaryBorderColor secondaryBorderColor tertiaryBorderColor nodeBorder clusterBorder \
-             actorBorder labelBoxBorderColor noteBorderColor gridColor doneTaskBorderColor \
-             pieOuterStrokeColor",
+             actorBorder actorLineColor labelBoxBorderColor noteBorderColor gridColor \
+             doneTaskBorderColor pieOuterStrokeColor",
         ),
         (&p.primary, "activeTaskBorderColor"),
         (
@@ -178,7 +178,14 @@ fn config(palette: &Palette) -> MermaidConfig {
         "theme": "base",
         "darkMode": p.dark,
         "htmlLabels": false,
-        "flowchart": { "htmlLabels": false },
+        // Flat and compact, closer to how the web draws them.
+        "look": "classic",
+        "flowchart": { "htmlLabels": false, "padding": 10, "nodeSpacing": 40, "rankSpacing": 40 },
+        "sequence": {
+            "width": 80, "height": 44, "actorMargin": 40, "messageMargin": 32, "boxMargin": 8,
+            "noteMargin": 8, "diagramMarginX": 8, "diagramMarginY": 8, "actorFontSize": 14,
+            "noteFontSize": 13, "messageFontSize": 13,
+        },
         "securityLevel": "strict",
         // The diagram follows the app, not its own directives.
         "secure": [
@@ -216,12 +223,17 @@ fn lay_out(source: &str, palette: &Palette) -> Result<Diagram, String> {
     let output = renderer
         .render_svg_with(source, request, OperationControl::new())
         .map_err(|error| error.to_string())?;
-    // Label boxes are opaque, or edges run through the text. merman refuses `themeCSS`.
+    // Label boxes are opaque, or edges run through the text, and lifelines a hairline.
+    // merman refuses `themeCSS`.
     let svg = output
         .svg()
-        .replace(HALF_LABEL, ".edgeLabel rect{opacity:1;");
+        .replace(HALF_LABEL, ".edgeLabel rect{opacity:1;")
+        .replace("</style>", THIN_LINES);
     sanitize(&svg, None)
 }
+
+/// Mermaid draws sequence lifelines twice as heavy as the other borders.
+const THIN_LINES: &str = "#verre line{stroke-width:1px;}</style>";
 
 /// Mermaid's edge label boxes, half transparent.
 const HALF_LABEL: &str = ".edgeLabel rect{opacity:0.5;";

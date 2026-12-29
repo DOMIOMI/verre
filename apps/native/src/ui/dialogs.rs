@@ -3,6 +3,7 @@
 use gpui_kit::component::{
     Disableable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
+    dialog::Dialog,
     input::{Input, InputEvent, InputState},
 };
 use gpui_kit::*;
@@ -12,6 +13,27 @@ use verre_proto::ThreadSummary;
 
 use super::{folders, widgets::dp};
 use crate::{model::Model, theme};
+
+/// The web's dialog, 20px inside and 16px corners, with its buttons in `footer`.
+pub fn frame(dialog: Dialog) -> Dialog {
+    dialog.p(dp(20.)).pb_0().rounded(dp(16.))
+}
+
+/// The bar across the bottom of a dialog; it has to be the last thing in the dialog.
+pub fn footer(cx: &App) -> Div {
+    div()
+        .flex()
+        .justify_end()
+        .gap(dp(8.))
+        .mx(dp(-20.))
+        .px(dp(20.))
+        .py(dp(16.))
+        .rounded_b(dp(15.))
+        .border_t_1()
+        .border_color(theme::color(cx, "border"))
+        .bg(theme::color(cx, "muted").opacity(0.72))
+        .text_color(theme::color(cx, "foreground"))
+}
 
 /// Title, explanation and two buttons; the confirm button runs `confirm`.
 #[allow(clippy::too_many_arguments)]
@@ -72,9 +94,9 @@ pub fn confirm_closing(
             button.primary()
         };
         let cancelled = closed.clone();
-        dialog
+        frame(dialog)
             .title(title.clone())
-            .w(px(420.))
+            .w(px(448.))
             .on_close(move |_, _, cx| closed(cx))
             .child(
                 div()
@@ -91,10 +113,7 @@ pub fn confirm_closing(
                             .child(description.clone()),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap(dp(8.))
+                        footer(cx)
                             .child(Button::new("cancel").ghost().label(cancel).on_click(
                                 move |_, window, cx| {
                                     window.close_dialog(cx);
@@ -122,18 +141,19 @@ pub fn rename(model: Entity<Model>, id: &str, window: &mut Window, cx: &mut App)
     };
     let id = id.to_owned();
     let store = &model.read(cx).store;
-    let native = store
-        .agents
-        .iter()
-        .find(|a| a.id == thread.agent_id)
-        .is_some_and(|a| a.capabilities.session_management.rename);
+    let agent = store.agents.iter().find(|a| a.id == thread.agent_id);
+    let native = agent.is_some_and(|a| a.capabilities.session_management.rename);
+    let name = agent.map_or(thread.agent_id.as_str(), |a| a.name.as_str());
     let (title, hint, cancel, save) = (
         store.tr("thread.rename"),
-        store.tr(if native {
-            "thread.renameNative"
-        } else {
-            "thread.renameLocal"
-        }),
+        store.trv(
+            if native {
+                "thread.renameNative"
+            } else {
+                "thread.renameLocal"
+            },
+            &[("agent", name)],
+        ),
         store.tr("common.cancel"),
         store.tr("common.save"),
     );
@@ -169,7 +189,7 @@ pub fn rename(model: Entity<Model>, id: &str, window: &mut Window, cx: &mut App)
     window.open_dialog(cx, move |dialog, _, cx| {
         let commit = commit.clone();
         let _keep = subscription.clone();
-        dialog.title(title).w(px(420.)).child(
+        frame(dialog).title(title).w(px(448.)).child(
             div()
                 .flex()
                 .flex_col()
@@ -179,13 +199,11 @@ pub fn rename(model: Entity<Model>, id: &str, window: &mut Window, cx: &mut App)
                     div()
                         .text_xs()
                         .text_color(theme::color(cx, "mutedForeground"))
-                        .child(hint),
+                        .child(hint.clone()),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap(dp(8.))
+                    footer(cx)
+                        .mt(dp(4.))
                         .child(
                             Button::new("cancel")
                                 .ghost()
@@ -298,10 +316,7 @@ impl Render for DeleteDialog {
         });
         let muted = theme::color(cx, "mutedForeground");
         let line = |text: String| div().child(text);
-        let buttons = div()
-            .flex()
-            .justify_end()
-            .gap(dp(8.))
+        let buttons = footer(cx)
             .child(
                 Button::new("cancel-delete")
                     .ghost()
@@ -330,11 +345,7 @@ impl Render for DeleteDialog {
             .child(line(body))
             .children(children.map(line))
             .children(self.error.clone().map(line))
-            .child(
-                buttons
-                    .mt(dp(8.))
-                    .text_color(theme::color(cx, "foreground")),
-            )
+            .child(buttons.mt(dp(8.)))
     }
 }
 
@@ -357,7 +368,7 @@ pub fn delete(model: Entity<Model>, id: &str, window: &mut Window, cx: &mut App)
     window.open_dialog(cx, move |dialog, _, cx| {
         // It stays until the agent has answered.
         let closable = !view.read(cx).deleting;
-        dialog
+        frame(dialog)
             .title(title)
             .w(px(448.))
             .keyboard(closable)

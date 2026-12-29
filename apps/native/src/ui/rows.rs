@@ -26,21 +26,35 @@ pub fn column_width(model: &Model) -> Option<f32> {
     }
 }
 
-/// The centred chat column, as wide as the width preference says.
+/// The centred chat column, as wide as the width preference says, for the boxes under the
+/// conversation and on the new thread page.
 pub fn column(model: &Model, content: AnyElement) -> Div {
-    let inner = div()
-        .w_full()
-        .when_some(column_width(model), |d, width| d.max_w(rems(width / 16.)))
-        .text_size(rems(model.store.ui.chat_font_size as f32 / 16.))
-        .line_height(relative(1.6))
-        .font_family(theme::chat_font(model))
-        .child(content);
     div()
         .w_full()
         .flex()
         .justify_center()
         .px(dp(20.))
-        .child(inner)
+        .child(chat(model, content))
+}
+
+/// A row of the conversation. As on the web its margins are inside the column, so text sits
+/// 20px in from the edges of the box below.
+pub fn message_column(model: &Model, content: AnyElement) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .justify_center()
+        .child(chat(model, content).px(dp(20.)))
+}
+
+fn chat(model: &Model, content: AnyElement) -> Div {
+    div()
+        .w_full()
+        .when_some(column_width(model), |d, width| d.max_w(rems(width / 16.)))
+        .text_size(rems(model.store.ui.chat_font_size as f32 / 16.))
+        .line_height(relative(1.6))
+        .font_family(theme::chat_font(model))
+        .child(content)
 }
 
 pub fn icon_box(icon: impl IntoElement) -> Div {
@@ -101,17 +115,19 @@ pub fn log_header(
         })
         .child(icon_box(icon))
         .child(div().flex_1().min_w_0().overflow_hidden().child(label))
-        .when_some(open, |d, open| {
-            d.child(widgets::icon(
-                if open {
-                    "chevron-down"
-                } else {
-                    "chevron-right"
-                },
-                14.,
-                muted,
-            ))
-        })
+}
+
+/// Goes after a work row's trailing text, as on the web; rows that cannot expand have none.
+pub fn log_chevron(open: Option<bool>, cx: &App) -> Option<Div> {
+    let faint = theme::color(cx, "mutedForeground").opacity(0.6);
+    open.map(|open| {
+        let name = if open {
+            "chevron-down"
+        } else {
+            "chevron-right"
+        };
+        icon_box(widgets::icon(name, 12., faint)).size(dp(16.))
+    })
 }
 
 pub fn diff_counts(added: u64, removed: u64, cx: &App) -> Div {

@@ -70,7 +70,7 @@ were re-checked against the code, not against a live second core, a microphone o
 - [x] RENDER-168 done: web heading sizes.
 - [x] RENDER-174 done: raw HTML shows as text.
 - [x] RENDER-175 done: images are named, never fetched.
-- [ ] RENDER-179 partial: citations read `[n]` with their sources as a tooltip; the kit's Markdown view has no superscript.
+- [ ] RENDER-179 partial: citations read `[n]` with their sources as a tooltip; the kit draws superscript only for HTML `<sup>` (raw HTML stays off) and footnotes, which would add a list under the message.
 - [x] RENDER-181 done: URL tooltip.
 - [x] RENDER-182 done: web link context menu.
 - [x] RENDER-183 done: bare URLs stop before CJK prose.
@@ -82,12 +82,12 @@ were re-checked against the code, not against a live second core, a microphone o
 - [x] RENDER-189 done: click to preview, editor or reveal.
 - [x] RENDER-190 done: network paths are copied.
 - [x] RENDER-191 done: file link context menu.
-- [ ] RENDER-193 partial: file links are link-coloured with a tooltip; the kit offers no hover highlight for one link.
+- [x] RENDER-193 done differently: a hovered link takes its own shade and shows its tooltip; the kit underlines every link and fills no background behind one.
 - [ ] RENDER-196 partial: the wrap toggle applies to every block of its message; the kit styles code blocks per text view.
 - [x] RENDER-197 done: Markdown code, the source preview (a fenced block) and diffs follow the setting.
 - [ ] RENDER-198 partial: syntect (two-face grammars) in Markdown also colours languages outside the list and has no 60k limit, as the kit highlights inside its Markdown view with no per-block switch; diffs and JSON follow the web's list and limit.
-- [x] RENDER-201 done: rounded bordered table filling the width, shaded header, GFM alignment, top-aligned cells, horizontal scroll when too wide.
-- [ ] RENDER-202 partial: columns keep a readable floor (the kit's, at least 160px or the content) so CJK never collapses; inline code in a long cell can still wrap.
+- [x] RENDER-201 done: rows divided by hairlines with no frame or header fill (the web's look), GFM alignment, top-aligned cells, horizontal scroll when too wide. The first column's padding hangs into the margin, as the kit pads every cell alike.
+- [ ] RENDER-202 partial: columns keep a readable floor (the kit's, at least 160px or the content) so CJK never collapses; inline code in a long cell can still wrap, as the kit has no per-run wrapping rule.
 - [x] RENDER-203 done: Markdown, CSV and rich table menu under each table, check for 1.2s.
 - [x] RENDER-204 done: serializers in `verre_client::markdown::Table`, unit-tested.
 - [x] RENDER-205 done: Windows writes CF_HTML plus Markdown text; elsewhere the HTML source goes as text (the web's fallback). The Windows write was not exercised, to leave the clipboard alone.

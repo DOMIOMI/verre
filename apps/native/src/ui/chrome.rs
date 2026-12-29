@@ -89,7 +89,7 @@ pub fn expand_button(model: &Entity<Model>, cx: &App) -> Option<Div> {
             .items_center()
             .gap(widgets::dp(8.))
             .child(
-                widgets::icon_button("expand-sidebar", icon, label)
+                widgets::icon_button("expand-sidebar", icon, label, cx)
                     .on_click(move |_, _, cx| app_actions::toggle_sidebar(&model, cx)),
             )
             .children(tag),

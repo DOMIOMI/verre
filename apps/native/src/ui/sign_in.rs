@@ -226,8 +226,7 @@ impl SignIn {
     fn copy_button(&self, id: &'static str, text: String, cx: &mut Context<Self>) -> Button {
         let label = self.model.read(cx).store.tr("common.copy");
         let icon = if self.copied { "check" } else { "copy" };
-        widgets::icon_button(id, icon, label)
-            .xsmall()
+        widgets::icon_button_xs(id, icon, label, cx)
             .on_click(cx.listener(move |this, _, _, cx| this.copy(text.clone(), cx)))
     }
 

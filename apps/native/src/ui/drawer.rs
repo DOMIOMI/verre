@@ -608,7 +608,7 @@ impl Drawer {
             .occlude()
             .children(actions)
             .child(
-                widgets::icon_button("close-drawer", "x", close).on_click(move |_, _, cx| {
+                widgets::icon_button("close-drawer", "x", close, cx).on_click(move |_, _, cx| {
                     model.update(cx, |model, cx| model.act(cx, |store| store.close_drawer()));
                 }),
             );
@@ -684,7 +684,7 @@ impl Drawer {
                 ("chevrons-up-down", store.tr("changes.expandAll"))
             };
             actions.push(
-                widgets::icon_button("expand-changes", icon, label)
+                widgets::icon_button("expand-changes", icon, label, cx)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if all_open {
                             this.changes.expanded.clear();
@@ -701,7 +701,7 @@ impl Drawer {
             );
         }
         actions.push(
-            widgets::icon_button("refresh-changes", "refresh-cw", refresh)
+            widgets::icon_button("refresh-changes", "refresh-cw", refresh, cx)
                 .loading(store.git_status_loading(&cwd))
                 .disabled(cwd.is_empty())
                 .on_click(cx.listener(|this, _, _, cx| this.refresh_status(cx)))
@@ -903,12 +903,12 @@ impl Drawer {
                     .group_hover(group, |s| s.visible())
                     .when(resumable, |d| {
                         d.child(
-                            widgets::icon_button(
+                            widgets::icon_button_xs(
                                 SharedString::from(format!("mention:{path}")),
                                 "at-sign",
                                 mention,
+                                cx,
                             )
-                            .xsmall()
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
                                 let Some(id) = thread.clone() else { return };
@@ -933,19 +933,19 @@ impl Drawer {
                         )
                     })
                     .child(
-                        widgets::icon_button(
+                        widgets::icon_button_xs(
                             SharedString::from(format!("copy-path:{path}")),
                             "copy",
                             copy,
+                            cx,
                         )
-                        .xsmall()
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             app_actions::copy(&copy_model, &copy_path, cx)
                         }),
                     )
                     .child(
-                        widgets::icon_button(
+                        widgets::icon_button_xs(
                             SharedString::from(format!("open:{path}")),
                             if local {
                                 "square-arrow-out-up-right"
@@ -953,8 +953,8 @@ impl Drawer {
                                 "copy"
                             },
                             open_label,
+                            cx,
                         )
-                        .xsmall()
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             if !local {
@@ -1219,7 +1219,7 @@ impl Drawer {
         if let Some(parent) = from_parent {
             let (model, parent) = (self.model.clone(), parent.to_owned());
             actions.push(
-                widgets::icon_button("back-children", "arrow-left", back)
+                widgets::icon_button("back-children", "arrow-left", back, cx)
                     .on_click(move |_, _, cx| {
                         let parent = parent.clone();
                         model.update(cx, |model, cx| {
@@ -1267,7 +1267,6 @@ impl Drawer {
         let title = store.tr("side.title").to_owned();
         let clear = store.tr("side.clear");
         let empty = store.tr("side.empty");
-        let separate = store.tr("side.separate");
         let ask = store.tr("side.ask");
         let answers = store
             .open
@@ -1281,7 +1280,9 @@ impl Drawer {
             .threads
             .get(&id)
             .and_then(|t| store.agents.iter().find(|a| a.id == t.agent_id));
-        let independent = agent.is_some_and(|a| !a.capabilities.side_question_history);
+        let separate = agent
+            .filter(|a| !a.capabilities.side_question_history)
+            .map(|a| store.trv("side.separate", &[("agent", &a.name)]));
         let muted = theme::color(cx, "mutedForeground");
         let surface = theme::color(cx, "messageSurface");
         let bubble = |text: String| {
@@ -1325,7 +1326,7 @@ impl Drawer {
                 None => Spinner::new().small().into_any_element(),
             });
         }
-        if independent && !answers.is_empty() {
+        if let Some(separate) = separate.filter(|_| !answers.is_empty()) {
             body = body.child(div().text_xs().text_color(muted).child(separate));
         }
         let has_content = !answers.is_empty() || !questions.is_empty();
@@ -1435,10 +1436,10 @@ impl Drawer {
             .collect();
         let (copy_model, export) = (self.model.clone(), export.join("\n"));
         let actions = vec![
-            widgets::icon_button("raw-refresh", "refresh-cw", refresh)
+            widgets::icon_button("raw-refresh", "refresh-cw", refresh, cx)
                 .on_click(cx.listener(|this, _, _, cx| this.load_raw(cx)))
                 .into_any_element(),
-            widgets::icon_button("raw-copy", "copy", copy_all)
+            widgets::icon_button("raw-copy", "copy", copy_all, cx)
                 .disabled(filtered.is_empty())
                 .on_click(move |_, _, cx| app_actions::copy(&copy_model, &export, cx))
                 .into_any_element(),
@@ -1530,9 +1531,13 @@ impl Drawer {
                             .invisible()
                             .group_hover(group, |s| s.visible())
                             .child(
-                                widgets::icon_button(("raw-copy-line", index), "copy", copy_line)
-                                    .xsmall()
-                                    .on_click(move |_, _, cx| app_actions::copy(&model, &line, cx)),
+                                widgets::icon_button_xs(
+                                    ("raw-copy-line", index),
+                                    "copy",
+                                    copy_line,
+                                    cx,
+                                )
+                                .on_click(move |_, _, cx| app_actions::copy(&model, &line, cx)),
                             ),
                     )
                     .into_any_element()
@@ -1562,10 +1567,11 @@ impl Drawer {
             .children(lines);
         let title = div()
             .flex()
-            .gap(dp(8.))
-            .child(title)
+            .flex_col()
+            .child(div().truncate().child(title))
             .child(
                 div()
+                    .truncate()
                     .text_xs()
                     .font_weight(FontWeight::NORMAL)
                     .text_color(muted)
@@ -1774,6 +1780,7 @@ impl Drawer {
                     "toggle-source",
                     if source { "eye" } else { "code" },
                     source_label,
+                    cx,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     if let Some(preview) = &mut this.preview {
@@ -1786,7 +1793,7 @@ impl Drawer {
         }
         let (model_a, cwd_a, path_a) = (self.model.clone(), cwd.clone(), path.clone());
         actions.push(
-            widgets::icon_button("open-editor", "square-arrow-out-up-right", open)
+            widgets::icon_button("open-editor", "square-arrow-out-up-right", open, cx)
                 .on_click(move |_, _, cx| {
                     let (cwd, path) = (cwd_a.clone(), path_a.clone());
                     model_a.update(cx, |model, cx| {
@@ -1800,7 +1807,7 @@ impl Drawer {
         if local {
             let (model, cwd, path) = (self.model.clone(), cwd.clone(), path.clone());
             actions.push(
-                widgets::icon_button("reveal-preview", "folder-open", reveal)
+                widgets::icon_button("reveal-preview", "folder-open", reveal, cx)
                     .on_click(move |_, _, cx| {
                         let (cwd, path) = (cwd.clone(), path.clone());
                         model.update(cx, |model, cx| {
@@ -1814,7 +1821,7 @@ impl Drawer {
         }
         let (model_b, full) = (self.model.clone(), resolved.clone().unwrap_or(path.clone()));
         actions.push(
-            widgets::icon_button("copy-preview-path", "copy", copy)
+            widgets::icon_button("copy-preview-path", "copy", copy, cx)
                 .on_click(move |_, _, cx| app_actions::copy(&model_b, &full, cx))
                 .into_any_element(),
         );

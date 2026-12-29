@@ -359,7 +359,6 @@ impl RequestDock {
         let remaining = request
             .expires_at
             .map(|at| store.trv("request.autoDenyIn", &[("time", &countdown(at - now_ms()))]));
-        let muted = theme::color(cx, "mutedForeground");
         let warning = theme::color(cx, "warning");
         let mut primary_given = false;
         let buttons: Vec<AnyElement> = options
@@ -374,6 +373,9 @@ impl RequestDock {
                     request.request_id, option.id
                 )))
                 .small()
+                .h(dp(28.))
+                .px(dp(10.))
+                .font_weight(FontWeight::MEDIUM)
                 .label(option.label.clone())
                 .when(numbered && index < 9, |b| b.child(badge(index, cx)))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -392,48 +394,84 @@ impl RequestDock {
                 }
             })
             .collect();
-        card_frame(warning.opacity(0.5), cx)
+        let caution = theme::color(cx, "warningForeground");
+        let surface = theme::color(cx, "warningSurface").opacity(0.6);
+        let head = div()
+            .flex()
+            .items_start()
+            .gap(dp(10.))
             .child(
                 div()
+                    .pt(dp(2.))
+                    .child(widgets::icon("shield-question-mark", 16., caution)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
-                    .justify_between()
-                    .text_xs()
+                    .flex_col()
                     .child(
                         div()
-                            .text_color(theme::color(cx, "warningForeground"))
-                            .child(waiting),
+                            .flex()
+                            .flex_wrap()
+                            .justify_between()
+                            .gap(dp(8.))
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(caution)
+                            .child(waiting)
+                            .when_some(remaining, |d, r| {
+                                d.child(
+                                    div()
+                                        .font_weight(FontWeight::NORMAL)
+                                        .text_color(caution.opacity(0.8))
+                                        .child(r),
+                                )
+                            }),
                     )
-                    .when_some(remaining, |d, r| d.child(div().text_color(muted).child(r))),
-            )
-            .child(
-                div()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(request.title.clone()),
-            )
-            .when_some(request.detail.clone(), |d, detail| {
-                d.child(
-                    div()
-                        .id(ElementId::Name(
-                            format!("detail:{}", request.request_id).into(),
-                        ))
-                        .max_h(dp(160.))
-                        .overflow_y_scroll()
-                        .p(dp(8.))
-                        .rounded(dp(8.))
-                        .bg(theme::color(cx, "codeBackground"))
-                        .font_family(rows::mono(cx))
-                        .text_xs()
-                        .child(gpui_kit::base::SelectableText::new(
-                            ElementId::Name(format!("detail-text:{}", request.request_id).into()),
-                            detail,
-                        )),
-                )
-            })
+                    .child(
+                        div()
+                            .mt(dp(2.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(request.title.clone()),
+                    )
+                    .when_some(request.detail.clone(), |d, detail| {
+                        d.child(
+                            div()
+                                .id(ElementId::Name(
+                                    format!("detail:{}", request.request_id).into(),
+                                ))
+                                .mt(dp(8.))
+                                .max_h(dp(160.))
+                                .overflow_y_scroll()
+                                .px(dp(10.))
+                                .py(dp(6.))
+                                .rounded(dp(8.))
+                                .border_1()
+                                .border_color(theme::color(cx, "border"))
+                                .bg(theme::color(cx, "background").opacity(0.7))
+                                .font_family(rows::mono(cx))
+                                .text_xs()
+                                .text_color(theme::color(cx, "foreground").opacity(0.9))
+                                .child(gpui_kit::base::SelectableText::new(
+                                    ElementId::Name(
+                                        format!("detail-text:{}", request.request_id).into(),
+                                    ),
+                                    detail,
+                                )),
+                        )
+                    }),
+            );
+        card_frame(warning.opacity(0.4), surface, cx)
+            .child(head)
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .gap(dp(8.))
+                    .pl(dp(26.))
+                    .pt(dp(4.))
                     // The options take the focus for the number keys.
                     .id(ElementId::Name(
                         format!("options:{}", request.request_id).into(),
@@ -576,19 +614,22 @@ impl RequestDock {
                 )))
             })
             .child(
-                widgets::icon_button(
+                widgets::icon_button_xs(
                     SharedString::from(format!("dismiss:{request_id}")),
                     "x",
                     labels.4,
+                    cx,
                 )
-                .xsmall()
                 .disabled(submitting)
                 .on_click(cx.listener({
                     let id = request_id.clone();
                     move |this, _, _, cx| this.respond(&id, RequestResolution::Cancelled, cx)
                 })),
             );
-        let frame = card_frame(theme::color(cx, "border"), cx)
+        let dark = theme::is_dark(cx);
+        let outline = theme::color(cx, "foreground").opacity(if dark { 0.06 } else { 0.08 });
+        let surface = theme::color(cx, if dark { "surfaceRaised" } else { "card" }).opacity(0.9);
+        let frame = card_frame(outline, surface, cx)
             .id(ElementId::Name(format!("question:{request_id}").into()))
             .role(Role::Group)
             .aria_label(spoken_heading)
@@ -778,16 +819,19 @@ fn badge(index: usize, cx: &App) -> Div {
         .child((index + 1).to_string())
 }
 
-fn card_frame(border: Hsla, cx: &App) -> Div {
+fn card_frame(border: Hsla, surface: Hsla, cx: &App) -> Div {
+    let surface = widgets::over_background(surface, cx);
     div()
         .flex()
         .flex_col()
         .gap(dp(8.))
-        .p(dp(12.))
-        .rounded(dp(14.))
+        .px(dp(14.))
+        .py(dp(12.))
+        .rounded(dp(16.))
         .border_1()
         .border_color(border)
-        .bg(theme::color(cx, "card"))
+        .bg(surface)
+        .shadow(widgets::composer_shadow(cx))
         .text_sm()
 }
 

@@ -16,7 +16,7 @@ use verre_client::{
 };
 use verre_proto::{ContentBlock, rpc::RewindFilesResult};
 
-use super::{rows, widgets::dp};
+use super::{dialogs, rows, widgets::dp};
 use crate::{
     model::{Model, ModelEvent},
     theme,
@@ -238,10 +238,7 @@ impl Render for EditDialog {
             })
             .child(div().text_color(muted).child(body))
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(dp(8.))
+                dialogs::footer(cx)
                     .child(
                         Button::new("cancel-edit")
                             .ghost()
@@ -266,9 +263,9 @@ pub fn edit(model: Entity<Model>, thread: String, edit: Edit, window: &mut Windo
     window.open_dialog(cx, move |frame, _, cx| {
         let state = dialog.read(cx);
         let (title, busy) = (state.title(cx), state.busy);
-        frame
+        dialogs::frame(frame)
             .title(title)
-            .w(px(440.))
+            .w(px(448.))
             .close_button(!busy)
             .overlay_closable(!busy)
             .keyboard(!busy)
@@ -457,7 +454,7 @@ impl Render for RewindDialog {
                 _ => div().into_any_element(),
             },
         };
-        let buttons = div().flex().justify_end().gap(dp(8.));
+        let buttons = dialogs::footer(cx);
         let buttons = if ready {
             buttons
                 .child(
@@ -524,9 +521,9 @@ pub fn rewind(
             Rewind::Skipped(_) => "history.rewound",
             _ => "history.rewindTitle",
         });
-        frame
+        dialogs::frame(frame)
             .title(title)
-            .w(px(440.))
+            .w(px(448.))
             .close_button(!busy)
             .overlay_closable(!busy)
             .keyboard(!busy)

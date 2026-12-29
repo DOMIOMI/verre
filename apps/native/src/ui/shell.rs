@@ -1254,22 +1254,36 @@ impl Shell {
                 ToastKind::Success => ("circle-check", "success"),
                 ToastKind::Info => ("info", "info"),
             };
+            // The web's `shadow-xl`, a shade softer.
+            let lift = |y: f32, blur: f32, spread: f32| BoxShadow {
+                color: hsla(0., 0., 0., 0.15),
+                offset: point(px(0.), px(y)),
+                blur_radius: px(blur),
+                spread_radius: px(spread),
+                inset: false,
+            };
             div()
                 .id(("toast", id))
                 .occlude()
                 .flex()
-                .items_center()
+                // The icons sit on the first line, however long the notice.
+                .items_start()
                 .gap(dp(8.))
                 .max_w(dp(384.))
-                .px(dp(12.))
-                .py(dp(10.))
-                .rounded(dp(12.))
+                .pl(dp(14.))
+                .pr(dp(10.))
+                .py(dp(12.))
+                .rounded(dp(8.))
                 .border_1()
-                .border_color(theme::color(cx, "border"))
+                .border_color(theme::color(cx, "foreground").opacity(0.1))
                 .bg(theme::color(cx, "popover"))
-                .shadow_lg()
+                .shadow(vec![lift(20., 25., -5.), lift(8., 10., -6.)])
                 .text_sm()
-                .child(widgets::icon(icon, 16., theme::color(cx, role)))
+                .child(
+                    div()
+                        .pt(dp(2.))
+                        .child(widgets::icon(icon, 16., theme::color(cx, role))),
+                )
                 .child(div().flex_1().min_w_0().child(text))
                 .when_some(undo, |d, label| {
                     d.child(
@@ -1283,8 +1297,8 @@ impl Shell {
                     )
                 })
                 .child(
-                    widgets::icon_button(("dismiss", id), "x", "")
-                        .xsmall()
+                    widgets::icon_button(("dismiss", id), "x", "", cx)
+                        .size(dp(20.))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.act(cx, |store| store.dismiss_toast(id))
                         })),

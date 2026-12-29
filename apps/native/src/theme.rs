@@ -2,8 +2,12 @@
 
 use std::sync::OnceLock;
 
-use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{App, Entity, Global, Hsla, Rgba, SharedString, Window};
+use gpui_kit::base::Root;
+use gpui_kit::component::{Theme, ThemeMode, scroll::ScrollbarMode};
+use gpui_kit::{
+    App, Entity, FontFallbacks, FontFeatureTag, FontFeatures, Global, Hsla, Rgba, SharedString,
+    Styled as _, Window, relative,
+};
 use verre_client::theme::{self, Mode, Palette};
 
 use crate::model::Model;
@@ -18,10 +22,13 @@ struct Defaults {
 /// Filled by `apply`, which runs before anything is drawn.
 static DEFAULTS: OnceLock<Defaults> = OnceLock::new();
 
+/// Bundled, and what the web uses, so text looks the same on every system.
+const SANS: &str = "Inter";
+
 #[cfg(target_os = "windows")]
 fn find_defaults(_: &App) -> Defaults {
     Defaults {
-        sans: "Segoe UI",
+        sans: SANS,
         mono: "Consolas",
         serif: "Georgia",
     }
@@ -30,7 +37,7 @@ fn find_defaults(_: &App) -> Defaults {
 #[cfg(target_os = "macos")]
 fn find_defaults(_: &App) -> Defaults {
     Defaults {
-        sans: ".SystemUIFont",
+        sans: SANS,
         mono: "Menlo",
         serif: "serif",
     }
@@ -48,10 +55,28 @@ fn find_defaults(cx: &App) -> Defaults {
             .unwrap_or(names[0])
     };
     Defaults {
-        sans: first(["Noto Sans", "Liberation Sans", "DejaVu Sans"]),
+        sans: SANS,
         mono: first(["Liberation Mono", "DejaVu Sans Mono", "Noto Sans Mono"]),
         serif: first(["Noto Serif", "Liberation Serif", "DejaVu Serif"]),
     }
+}
+
+/// Where Inter and the code font leave CJK, in the web's order.
+const CJK: [&str; 2] = ["Microsoft YaHei UI", "PingFang SC"];
+
+/// What all of a window's text inherits: the web's line height, the Inter alternates it turns
+/// on and where CJK goes.
+pub fn style_root(window: &mut Window, cx: &mut App) {
+    Root::update(window, cx, |root, _, cx| {
+        let text = &mut root.style().text;
+        text.line_height = Some(relative(10. / 7.));
+        text.font_features = Some(FontFeatures::new([
+            (FontFeatureTag::expect_valid(*b"cv11"), 1),
+            (FontFeatureTag::expect_valid(*b"ss01"), 1),
+        ]));
+        text.font_fallbacks = Some(FontFallbacks::from_fonts(CJK.map(str::to_owned).to_vec()));
+        cx.notify();
+    });
 }
 pub struct Colors(pub Palette);
 
@@ -96,12 +121,17 @@ fn mixed(palette: &Palette, role: &str, share: f32, into: &str) -> Hsla {
 }
 
 fn first_family(list: &str, fallback: &str) -> SharedString {
-    list.split(',')
+    let name = list
+        .split(',')
         .map(|name| name.trim().trim_matches(['"', '\'']))
         .find(|name| !name.is_empty())
-        .unwrap_or(fallback)
-        .to_owned()
-        .into()
+        .unwrap_or(fallback);
+    // The web's name for the bundled Inter.
+    if name == "Inter Variable" {
+        SANS.into()
+    } else {
+        name.to_owned().into()
+    }
 }
 
 /// The family chat text is drawn in.
@@ -145,8 +175,12 @@ pub fn apply(model: &Entity<Model>, window: Option<&mut Window>, cx: &mut App) {
         theme.radius = gpui_kit::px(8.0);
         theme.radius_lg = gpui_kit::px(12.0);
         theme.shadow = true;
+        // As on the web, only while the pointer is on it or the view is moving.
+        theme.scrollbar_mode = ScrollbarMode::Hover;
         let c = &mut theme.colors;
         c.background = hsla(p, "background");
+        // The web dims behind dialogs with a blurred 60%; unblurred needs a little more.
+        c.overlay = hsla(p, "background").opacity(0.7);
         c.foreground = hsla(p, "foreground");
         c.border = hsla(p, "border");
         c.input = hsla(p, "input");
@@ -178,9 +212,10 @@ pub fn apply(model: &Entity<Model>, window: Option<&mut Window>, cx: &mut App) {
         c.warning_foreground = hsla(p, "warningForeground");
         c.info = hsla(p, "info");
         c.info_foreground = hsla(p, "infoForeground");
-        c.link = hsla(p, "primary");
-        c.link_hover = c.primary_hover;
-        c.link_active = c.primary_active;
+        c.link = hsla(p, "infoForeground");
+        // A shade off, so the one link under the pointer stands out.
+        c.link_hover = mixed(p, "infoForeground", 0.6, "foreground");
+        c.link_active = c.link_hover;
         c.selection = hsla(p, "primary").opacity(0.28);
         c.scrollbar = gpui_kit::transparent_black();
         c.scrollbar_thumb = hsla(p, "scrollbarThumb");

@@ -185,12 +185,12 @@ impl SettingsView {
             })
             .when(current != command.default_binding(), |d| {
                 d.child(
-                    widgets::icon_button(
+                    widgets::icon_button_xs(
                         ElementId::Name(format!("shortcut-reset:{}", command.id()).into()),
                         "rotate-ccw",
                         reset,
+                        cx,
                     )
-                    .xsmall()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.bind(command, command.default_binding(), cx);
                     })),

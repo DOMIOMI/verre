@@ -264,7 +264,7 @@ impl Render for FolderBrowser {
                     .items_center()
                     .gap(dp(8.))
                     .child(
-                        widgets::icon_button("parent-folder", "arrow-up", up)
+                        widgets::icon_button("parent-folder", "arrow-up", up, cx)
                             .outline()
                             .disabled(parent.is_none())
                             .on_click(cx.listener(move |this, _, window, cx| {

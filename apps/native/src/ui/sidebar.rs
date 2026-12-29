@@ -39,6 +39,8 @@ pub struct SidebarView {
     _observe: Subscription,
     _tick: Task<()>,
     footer: Option<Footer>,
+    /// The thread row under the pointer: its controls take room only while it is there.
+    hovered: Option<SharedString>,
 }
 
 type Footer = (
@@ -109,6 +111,7 @@ impl SidebarView {
             _observe: observe,
             _tick: tick,
             footer: None,
+            hovered: None,
         };
         this.refresh(cx);
         this
@@ -196,7 +199,7 @@ impl SidebarView {
                     echo,
                     in_pinned,
                 };
-                self.thread_row(&id, place, context, children_open, parent, cx)
+                self.thread_row(&id, key.clone(), place, context, children_open, parent, cx)
             }
             Row::Hint(hint) => self.hint(hint, cx),
             Row::More {
@@ -238,6 +241,13 @@ impl SidebarView {
             "sidebar.newThreadIn",
             &[("name", store.tr("sidebar.quickChats"))],
         );
+        let count_text = || {
+            div()
+                .text_color(muted.opacity(0.7))
+                .child(count.to_string())
+        };
+        // The buttons hang into the row's padding, as on the web.
+        let actions = || div().flex().items_center().mr(dp(-6.)).mb(dp(-2.));
         div()
             .h(dp(32.))
             .flex()
@@ -249,37 +259,35 @@ impl SidebarView {
             .font_weight(FontWeight::MEDIUM)
             .text_color(muted)
             .child(div().flex_1().truncate().child(label))
-            .when(show_count, |d| {
-                d.child(
-                    div()
-                        .text_color(muted.opacity(0.7))
-                        .child(count.to_string()),
-                )
+            .when(show_count && heading != Heading::Quick, |d| {
+                d.child(count_text())
             })
             .when(heading == Heading::Quick, |d| {
                 let model = self.model.clone();
+                let button = widgets::icon_button_xs("quick-new", "square-pen", quick_label, cx)
+                    .on_click(move |_, _, cx| {
+                        model.update(cx, |model, cx| {
+                            model.act(cx, |store| {
+                                store.navigate(
+                                    Route::New {
+                                        project: None,
+                                        agent: None,
+                                    },
+                                    false,
+                                )
+                            })
+                        });
+                    });
                 d.child(
-                    widgets::icon_button("quick-new", "square-pen", quick_label)
-                        .xsmall()
-                        .on_click(move |_, _, cx| {
-                            model.update(cx, |model, cx| {
-                                model.act(cx, |store| {
-                                    store.navigate(
-                                        Route::New {
-                                            project: None,
-                                            agent: None,
-                                        },
-                                        false,
-                                    )
-                                })
-                            });
-                        }),
+                    actions()
+                        .gap(dp(4.))
+                        .when(show_count, |d| d.child(count_text()))
+                        .child(button),
                 )
             })
             .when(heading == Heading::Projects, |d| {
                 d.child(
-                    div()
-                        .flex()
+                    actions()
                         .gap(dp(2.))
                         .child(self.filter_menu(cx))
                         .child(self.add_project_button(cx)),
@@ -287,12 +295,10 @@ impl SidebarView {
             })
             .into_any_element()
     }
-
     fn add_project_button(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let label = self.model.read(cx).store.tr("sidebar.addProject");
         let model = self.model.clone();
-        widgets::icon_button("add-project", "folder-plus", label)
-            .xsmall()
+        widgets::icon_button_xs("add-project", "folder-plus", label, cx)
             .on_click(move |_, window, cx| dialogs::add_project(model.clone(), window, cx))
     }
 
@@ -306,11 +312,7 @@ impl SidebarView {
             .anchor(Anchor::TopLeft)
             .p_0()
             .trigger(
-                Button::new("filter")
-                    .ghost()
-                    .xsmall()
-                    .icon(widgets::lucide("list-filter"))
-                    .tooltip(label)
+                widgets::icon_button_xs("filter", "list-filter", label, cx)
                     .when(active, |b| b.text_color(theme::color(cx, "primary")))
                     .on_click(|_, _, _| {}),
             )
@@ -384,6 +386,7 @@ impl SidebarView {
                     .flex_1()
                     .min_w_0()
                     .flex()
+                    .items_baseline()
                     .gap(dp(6.))
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
@@ -435,12 +438,12 @@ impl SidebarView {
                         .bg(hover)
                         .rounded(dp(6.))
                         .child(
-                            widgets::icon_button(
+                            widgets::icon_button_xs(
                                 ElementId::Name(format!("new-in:{path}").into()),
                                 "square-pen",
                                 label,
+                                cx,
                             )
-                            .xsmall()
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
                                 let path = path.clone();
@@ -530,9 +533,11 @@ impl SidebarView {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn thread_row(
         &mut self,
         id: &str,
+        key: SharedString,
         place: Place,
         context: Option<String>,
         children_open: bool,
@@ -603,10 +608,20 @@ impl SidebarView {
         let id_owned = id.to_owned();
         let parent_owned = parent.clone();
 
+        // A pinned thread is listed twice, so the pointer is over a list row, not a thread.
+        let hovered = self.hovered.as_ref() == Some(&key);
         let mut row = div()
             .id(ElementId::Name(
                 format!("thread:{id}:{}", parent.as_deref().unwrap_or("")).into(),
             ))
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                if *over {
+                    this.hovered = Some(key.clone());
+                } else if this.hovered.as_ref() == Some(&key) {
+                    this.hovered = None;
+                }
+                cx.notify();
+            }))
             .tab_index(0)
             .role(Role::ListItem)
             .aria_label(spoken_title)
@@ -625,7 +640,17 @@ impl SidebarView {
             .overflow_hidden()
             .cursor_pointer();
         row = if active {
-            row.bg(selected)
+            // The web's inset ring around the open thread, in light themes only.
+            let ring = theme::color(cx, "sidebarBorder").opacity(0.7);
+            row.bg(selected).when(!theme::is_dark(cx), |d| {
+                d.shadow(vec![BoxShadow {
+                    color: ring,
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(1.),
+                    inset: true,
+                }])
+            })
         } else {
             row.hover(|s| s.bg(hover))
         };
@@ -671,7 +696,7 @@ impl SidebarView {
             .when(pinned && !in_pinned, |d| {
                 d.child(widgets::icon("pin", 12., muted.opacity(0.8)))
             });
-        if children > 0 && parent.is_none() {
+        if children > 0 && parent.is_none() && (children_open || hovered) {
             let toggle = id_owned.clone();
             row = row.child(
                 div()
@@ -686,9 +711,6 @@ impl SidebarView {
                     .text_size(rems(11. / 16.))
                     .text_color(muted.opacity(0.8))
                     .hover(|s| s.bg(selected))
-                    .when(!children_open, |d| {
-                        d.invisible().group_hover(group.clone(), |s| s.visible())
-                    })
                     .child(widgets::icon(
                         if children_open {
                             "chevron-down"
@@ -743,28 +765,26 @@ impl SidebarView {
         } else {
             let model_entity = self.model.clone();
             let archive_id = id_owned.clone();
+            // As on the web, the archive button takes the time's place while the row is hovered.
+            let offer = hovered && parent.is_none();
             trailing
-                .when(parent.is_none(), |d| {
+                .when(offer, |d| {
                     d.child(
-                        div()
-                            .invisible()
-                            .group_hover(group.clone(), |s| s.visible())
-                            .child(
-                                widgets::icon_button(
-                                    ElementId::Name(format!("archive:{id}").into()),
-                                    if archived {
-                                        "archive-restore"
-                                    } else {
-                                        "archive"
-                                    },
-                                    archive_label,
-                                )
-                                .xsmall()
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    app_actions::toggle_archive(&model_entity, &archive_id, cx);
-                                }),
-                            ),
+                        widgets::icon_button_xs(
+                            ElementId::Name(format!("archive:{id}").into()),
+                            if archived {
+                                "archive-restore"
+                            } else {
+                                "archive"
+                            },
+                            archive_label,
+                            cx,
+                        )
+                        .size(dp(20.))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            app_actions::toggle_archive(&model_entity, &archive_id, cx);
+                        }),
                     )
                 })
                 .when(unread, |d| {
@@ -775,7 +795,7 @@ impl SidebarView {
                             .bg(theme::color(cx, "info")),
                     )
                 })
-                .child(time)
+                .when(!offer, |d| d.child(time))
         };
         row = row.child(trailing);
         let click_id = id_owned.clone();
@@ -833,7 +853,7 @@ impl SidebarView {
         let label = if hidden > 0 {
             store.trv("sidebar.showMore", &[("n", &hidden.to_string())])
         } else if remote > 0 {
-            store.tr("sidebar.loadMore").to_owned()
+            store.trv("sidebar.loadMore", &[("n", &remote.to_string())])
         } else {
             store.tr("sidebar.showLess").to_owned()
         };
@@ -1481,8 +1501,7 @@ impl Render for SidebarView {
             .when(!narrow, |d| {
                 let model = self.model.clone();
                 d.child(
-                    widgets::icon_button("collapse-sidebar", "panel-left-close", collapse)
-                        .xsmall()
+                    widgets::icon_button_xs("collapse-sidebar", "panel-left-close", collapse, cx)
                         .on_click(move |_, _, cx| app_actions::toggle_sidebar(&model, cx)),
                 )
             });
@@ -1517,7 +1536,7 @@ impl Render for SidebarView {
             )
             .child({
                 let model = self.model.clone();
-                widgets::icon_button("new-thread", "square-pen", new_thread)
+                widgets::icon_button("new-thread", "square-pen", new_thread, cx)
                     .when(composing, |b| b.bg(theme::color(cx, "sidebarRowActive")))
                     .on_click(move |_, _, cx| {
                         model.update(cx, |model, cx| {
@@ -1544,7 +1563,8 @@ impl Render for SidebarView {
             .pb(dp(8.))
             .child({
                 let model = self.model.clone();
-                widgets::icon_button("settings", "settings", settings)
+                widgets::icon_button("settings", "settings", settings, cx)
+                    .size(dp(32.))
                     .when(settings_open, |b| {
                         b.bg(theme::color(cx, "sidebarRowActive"))
                     })

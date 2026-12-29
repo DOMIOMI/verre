@@ -1203,8 +1203,7 @@ impl SettingsView {
                         })),
                 )
                 .child(
-                    widgets::icon_button(("recent-remove", index), "x", remove.clone())
-                        .xsmall()
+                    widgets::icon_button_xs(("recent-remove", index), "x", remove.clone(), cx)
                         .disabled(adding)
                         .on_click(
                             cx.listener(move |this, _, _, cx| this.remove_recent(&forget, cx)),
@@ -1311,23 +1310,23 @@ impl SettingsView {
         let (renamed, removed) = (host.clone(), host.clone());
         control = control
             .child(
-                widgets::icon_button(
+                widgets::icon_button_xs(
                     SharedString::from(format!("rename-{id}")),
                     "pencil",
                     rename_label,
+                    cx,
                 )
-                .xsmall()
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.start_rename(&renamed, window, cx)),
                 ),
             )
             .child(
-                widgets::icon_button(
+                widgets::icon_button_xs(
                     SharedString::from(format!("remove-{id}")),
                     "x",
                     remove_label,
+                    cx,
                 )
-                .xsmall()
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.ask_remove(&removed, window, cx)),
                 ),

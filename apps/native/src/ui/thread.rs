@@ -510,9 +510,9 @@ impl ThreadView {
                     Tooltip::element(move |_, cx| place.lines(cx)).build(window, cx)
                 })
                 .flex()
+                .flex_none()
                 .items_center()
                 .gap(dp(6.))
-                .min_w_0()
                 .text_color(muted)
                 .child(widgets::agent_icon(&summary.agent_id, 14., cx))
                 .when(attaching, |d| d.child(Spinner::new().xsmall()))
@@ -557,7 +557,7 @@ impl ThreadView {
                 )
                 .child(chevron());
         }
-        left = left.child(match &self.renaming {
+        let title = match &self.renaming {
             Some((input, _)) => div()
                 .flex_1()
                 .min_w_0()
@@ -586,10 +586,20 @@ impl ThreadView {
                     }))
                     .into_any_element()
             }
-        });
-        if summary.pinned {
-            left = left.child(widgets::icon("pin", 12., muted.opacity(0.7)));
-        }
+        };
+        // The title takes what is left, so the project name before it is not cut short.
+        left = left.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(dp(6.))
+                .child(title)
+                .when(summary.pinned, |d| {
+                    d.child(widgets::icon("pin", 12., muted.opacity(0.7)))
+                }),
+        );
 
         let mut right = div().flex_none().flex().items_center().gap(dp(4.));
         if !summary.resumable {
@@ -612,7 +622,7 @@ impl ThreadView {
         let more = self.model.read(cx).store.tr("thread.more");
         let (source, path) = footer;
         right = right.child(
-            widgets::invocable(widgets::icon_button("thread-more", "ellipsis", more))
+            widgets::invocable(widgets::icon_button("thread-more", "ellipsis", more, cx))
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
                     let mut menu = app_actions::thread_menu(menu, menu_model.clone(), &menu_id, cx);
                     // Where the session comes from and lives, under the actions.
@@ -780,6 +790,7 @@ impl ThreadView {
                         .items_center()
                         .gap(dp(6.))
                         .text_xs()
+                        .text_color(theme::color(cx, "mutedForeground"))
                         .child(widgets::icon(
                             "file-diff",
                             14.,
@@ -871,6 +882,7 @@ impl ThreadView {
             "open-external",
             "square-arrow-out-up-right",
             title,
+            cx,
         ))
         .dropdown_menu(move |mut menu, _, _| {
             for (label, icon, target) in items {

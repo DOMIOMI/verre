@@ -516,18 +516,16 @@ impl Blocks {
         let expand = store.tr("image.expand");
         let failed = store.tr("mermaid.failed");
         let wrap = store.ui.code_wrap;
-        let muted = theme::color(cx, "mutedForeground");
+        // The header of a code block: no line under it.
         let header = div()
-            .h(dp(32.))
             .flex()
             .items_center()
             .justify_between()
+            .pt(dp(6.))
             .pl(dp(12.))
-            .pr(dp(4.))
-            .border_b_1()
-            .border_color(theme::color(cx, "border"))
-            .text_xs()
-            .text_color(muted)
+            .pr(dp(6.))
+            .text_size(dp(11.))
+            .text_color(theme::color(cx, "foreground").opacity(0.72))
             .child(div().font_family(super::rows::mono(cx)).child("mermaid"))
             .child(
                 div()
@@ -622,12 +620,17 @@ impl Blocks {
             .w_full()
             .rounded(dp(8.))
             .border_1()
-            .border_color(theme::color(cx, "border"))
+            .border_color(if theme::is_dark(cx) {
+                transparent_black()
+            } else {
+                theme::color(cx, "border").opacity(0.7)
+            })
             .bg(theme::color(cx, "muted"))
             .overflow_hidden()
             .child(header)
             .child(
                 div()
+                    .bg(theme::color(cx, "background"))
                     .when_some(tint(self.view, node, cx), |d, color| d.bg(color))
                     .child(body),
             )

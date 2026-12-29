@@ -10,8 +10,8 @@ use std::{
 
 use gpui_kit::base::input::{Enter, Escape, IndentInline, MoveDown, MoveUp};
 use gpui_kit::component::{
-    Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    Disableable as _, Icon, Sizable as _, Size,
+    button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariants as _},
     input::{InputEvent, Textarea, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
     popover::Popover,
@@ -125,8 +125,12 @@ struct Menu {
     selected: usize,
 }
 
+/// Controls the view around the box puts into its toolbar, drawn after the add button.
+pub type Leading = Rc<dyn Fn(&mut Window, &mut App) -> Vec<AnyElement>>;
+
 pub struct Composer {
     model: Entity<Model>,
+    pub leading: Option<Leading>,
     spec: Spec,
     pub input: Entity<TextareaState>,
     /// The text the box and the store last agreed on.
@@ -204,6 +208,7 @@ impl Composer {
             ];
         let mut this = Self {
             model,
+            leading: None,
             spec,
             input,
             synced: String::new(),
@@ -863,8 +868,8 @@ impl Composer {
                     "more-options-trigger",
                     "sliders-horizontal",
                     label,
+                    cx,
                 ))
-                .xsmall()
                 .disabled(disabled),
             )
             .open(self.more_open)
@@ -965,10 +970,7 @@ impl Composer {
                             option_trigger("probe-icon", option, locale, None, Shape::Icon, cx);
                         width(button, window, cx)
                     });
-                let more = Button::new("probe-more")
-                    .ghost()
-                    .xsmall()
-                    .icon(widgets::lucide("sliders-horizontal"));
+                let more = widgets::icon_button("probe-more", "sliders-horizontal", "", cx);
                 let row = FitRow {
                     model_min: 88. * scale,
                     icon,
@@ -1023,8 +1025,7 @@ impl Composer {
                 .trv("composer.noImages", &[("agent", name)])
         });
         let entity = cx.entity();
-        widgets::invocable(widgets::icon_button("composer-add", "plus", attach))
-            .xsmall()
+        widgets::invocable(widgets::icon_button("composer-add", "plus", attach, cx))
             .disabled(self.spec.read_only)
             .dropdown_menu(move |menu, _, _| {
                 let attach_entity = entity.clone();
@@ -1146,12 +1147,12 @@ impl Composer {
                         .child(div().flex_none().text_color(muted).child(label))
                         .child(div().flex_1().min_w_0().truncate().child(line))
                         .child(
-                            widgets::icon_button(
+                            widgets::icon_button_xs(
                                 SharedString::from(format!("unqueue:{id}")),
                                 "x",
                                 cancel,
+                                cx,
                             )
-                            .xsmall()
                             .on_click(move |_, _, cx| {
                                 let (thread, queue_id) = (thread.clone(), queue_id.clone());
                                 entity.update(cx, |model, cx| {
@@ -1211,14 +1212,14 @@ impl Composer {
                         }),
                 )
                 .child(
-                    widgets::icon_button("dismiss-unconfirmed", "x", dismiss)
-                        .xsmall()
-                        .on_click(move |_, _, cx| {
+                    widgets::icon_button_xs("dismiss-unconfirmed", "x", dismiss, cx).on_click(
+                        move |_, _, cx| {
                             let key = key_b.clone();
                             model_b.update(cx, |model, cx| {
                                 model.act(cx, |store| store.dismiss_unconfirmed_draft(&key))
                             });
-                        }),
+                        },
+                    ),
                 )
                 .into_any_element(),
             );
@@ -1232,13 +1233,13 @@ impl Composer {
             warnings.push(
                 line("draft-notice", text.to_owned())
                     .child(
-                        widgets::icon_button("dismiss-draft-notice", "x", close)
-                            .xsmall()
-                            .on_click(move |_, _, cx| {
+                        widgets::icon_button_xs("dismiss-draft-notice", "x", close, cx).on_click(
+                            move |_, _, cx| {
                                 model.update(cx, |model, cx| {
                                     model.act(cx, |store| store.dismiss_draft_notice(&id))
                                 });
-                            }),
+                            },
+                        ),
                     )
                     .into_any_element(),
             );
@@ -1409,7 +1410,7 @@ impl Composer {
             return None;
         }
         let remove = self.model.read(cx).store.tr("composer.removeAttachment");
-        let muted = theme::color(cx, "muted");
+        let edge = theme::color(cx, "border").opacity(0.8);
         let children: Vec<AnyElement> = attachments
             .iter()
             .map(|attachment| {
@@ -1418,30 +1419,39 @@ impl Composer {
                 let id = attachment.id;
                 let key = self.spec.key.clone();
                 let model = self.model.clone();
-                div()
-                    .relative()
-                    .size(dp(56.))
+                let tile = div()
+                    .size(dp(64.))
+                    .overflow_hidden()
                     .rounded(dp(8.))
-                    .bg(muted)
+                    .border_1()
+                    .border_color(edge)
+                    .bg(theme::color(cx, "background"))
+                    .when(uploading, |d| d.opacity(0.6))
                     .when_some(image, |d, image| {
                         let (model, shown) = (self.model.clone(), image.clone());
                         d.child(
                             div()
                                 .id(("expand-image", id))
+                                .size_full()
                                 .cursor_pointer()
+                                // A picture keeps its own proportions unless told otherwise.
                                 .child(
                                     img(image)
-                                        .size(dp(56.))
-                                        .rounded(dp(8.))
+                                        .size(dp(62.))
+                                        .aspect_square()
+                                        .rounded(dp(7.))
                                         .object_fit(ObjectFit::Cover),
                                 )
                                 .on_click(move |_, _, cx| {
                                     lightbox::show(&model, shown.clone(), None, cx)
                                 }),
                         )
-                    })
+                    });
+                div()
+                    .relative()
+                    .child(tile)
                     .when(uploading, |d| {
-                        d.opacity(0.6).child(
+                        d.child(
                             div()
                                 .absolute()
                                 .inset_0()
@@ -1451,20 +1461,14 @@ impl Composer {
                                 .child(Spinner::new().small()),
                         )
                     })
-                    .child(
-                        div().absolute().top(dp(-6.)).right(dp(-6.)).child(
-                            widgets::icon_button(("remove-image", id), "x", remove)
-                                .xsmall()
-                                .rounded(gpui_kit::component::button::ButtonRounded::Large)
-                                .bg(theme::color(cx, "popover"))
-                                .on_click(move |_, _, cx| {
-                                    let key = key.clone();
-                                    model.update(cx, |model, cx| {
-                                        model.act(cx, |store| store.remove_attachment(&key, id))
-                                    });
-                                }),
-                        ),
-                    )
+                    .child(div().absolute().top(dp(4.)).right(dp(4.)).child(
+                        remove_image(id, remove, cx).on_click(move |_, _, cx| {
+                            let key = key.clone();
+                            model.update(cx, |model, cx| {
+                                model.act(cx, |store| store.remove_attachment(&key, id))
+                            });
+                        }),
+                    ))
                     .into_any_element()
             })
             .collect();
@@ -1474,11 +1478,59 @@ impl Composer {
                 .flex_wrap()
                 .gap(dp(8.))
                 .px(dp(12.))
-                .pt(dp(10.))
+                .pt(dp(12.))
                 .children(children)
                 .into_any_element(),
         )
     }
+}
+
+/// The dark square that takes a picture off the message.
+fn remove_image(id: u64, label: &str, cx: &App) -> Button {
+    let shade = black().opacity(0.8);
+    let style = ButtonCustomVariant::new(cx)
+        .foreground(white())
+        .hover(shade)
+        .active(shade);
+    Button::new(("remove-image", id))
+        .custom(style)
+        .with_size(Size::XSmall)
+        .rounded(ButtonRounded::Size(px(6.)))
+        .icon(widgets::lucide("x"))
+        .bg(black().opacity(0.65))
+        .border_1()
+        .border_color(white().opacity(0.2))
+        .shadow_sm()
+        .tooltip(label.to_owned())
+}
+/// The web's round red stop button with a white square.
+fn stop_button(id: &'static str, label: impl Into<SharedString>, cx: &App) -> Button {
+    let red = theme::color(cx, "error");
+    let style = ButtonCustomVariant::new(cx)
+        .foreground(white())
+        .hover(red)
+        .active(red);
+    Button::new(id)
+        .custom(style)
+        .with_size(Size::Medium)
+        .rounded(ButtonRounded::Size(px(999.)))
+        .icon(Icon::default().path("stop.svg"))
+        .bg(red.opacity(0.9))
+        .tooltip(label.into())
+}
+
+/// The web's round send button, grey until there is something to send.
+fn send_button(enabled: bool, cx: &App) -> Button {
+    Button::new("send")
+        .primary()
+        .with_size(Size::Medium)
+        .rounded(ButtonRounded::Size(px(999.)))
+        .icon(Icon::default().path("send.svg"))
+        .disabled(!enabled)
+        .when(!enabled, |b| {
+            b.bg(theme::color(cx, "foreground").opacity(0.12))
+                .text_color(theme::color(cx, "mutedForeground"))
+        })
 }
 
 /// Where attached files go.
@@ -1728,7 +1780,9 @@ fn option_trigger(
         .child(widgets::icon("chevron-down", 12., muted));
     let button = Button::new(id.into())
         .ghost()
-        .xsmall()
+        .small()
+        .h(dp(28.))
+        .font_weight(FontWeight::MEDIUM)
         .child(content)
         .tooltip(tooltip);
     // Only the model gives up width; the others turn into icons instead.
@@ -1835,7 +1889,7 @@ fn placeholder(model: &Model, spec: &Spec) -> String {
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The box grows up to 40% of the window, then scrolls inside.
-        let line = f32::from(window.rem_size()) * 1.4;
+        let line = f32::from(window.rem_size()) * 1.42;
         let max_rows = ((f32::from(window.viewport_size().height) * 0.4 / line) as usize).max(1);
         if max_rows != self.max_rows {
             self.max_rows = max_rows;
@@ -1934,12 +1988,15 @@ impl Render for Composer {
         if !overflow.is_empty() {
             slots = slots.child(self.more_button(overflow, cx));
         }
+        let leading = self.leading.clone();
+        let leading = leading.map_or_else(Vec::new, |leading| leading(window, cx));
         let toolbar = div()
             .flex()
             .items_center()
             .gap(dp(2.))
             .min_w_0()
             .child(self.add_menu(cx))
+            .children(leading)
             .child(slots);
         let mut actions = div()
             .flex()
@@ -1947,67 +2004,59 @@ impl Render for Composer {
             .items_center()
             .gap(dp(6.))
             .children(self.voice());
+        // Taking back a message not yet delivered uses the stop button's place, as on the web.
         if sending && cancellable {
             actions = actions.child(
-                widgets::icon_button("take-back", "square", take_back).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        let key = this.spec.key.clone();
-                        this.model.update(cx, |model, cx| {
-                            model.act(cx, |store| store.cancel_send(&key))
-                        });
-                    },
-                )),
+                stop_button("take-back", take_back, cx).on_click(cx.listener(|this, _, _, cx| {
+                    let key = this.spec.key.clone();
+                    this.model.update(cx, |model, cx| {
+                        model.act(cx, |store| store.cancel_send(&key))
+                    });
+                })),
             );
         } else if running {
             actions = actions.child(
-                Button::new("stop")
-                    .secondary()
-                    .small()
-                    .rounded(gpui_kit::component::button::ButtonRounded::Large)
-                    .icon(widgets::lucide("square"))
-                    .tooltip(stop_label)
+                stop_button("stop", stop_label, cx)
                     .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
             );
         }
         if !running || has_content {
             actions = actions.child(
-                Button::new("send")
-                    .primary()
-                    .small()
-                    .rounded(gpui_kit::component::button::ButtonRounded::Large)
-                    .icon(widgets::lucide("arrow-up"))
+                send_button(can_send, cx)
                     .loading(sending)
-                    .disabled(!can_send)
                     .tooltip(send_label)
                     .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
             );
         }
 
         let paste_entity = entity.clone();
+        let dark = theme::is_dark(cx);
+        // Lit while something is dragged over the window.
+        let outline = if cx.has_active_drag() {
+            theme::color(cx, "ring")
+        } else {
+            theme::color(cx, "foreground").opacity(if dark { 0.06 } else { 0.08 })
+        };
         let box_view = div()
             .flex()
             .flex_col()
-            .rounded(dp(18.))
+            .rounded(dp(16.))
             .border_1()
-            // Lit while something is dragged over the window.
-            .border_color(theme::color(
+            .border_color(outline)
+            .bg(widgets::over_background(
+                theme::color(cx, if dark { "surfaceRaised" } else { "card" }).opacity(0.9),
                 cx,
-                if cx.has_active_drag() {
-                    "ring"
-                } else {
-                    "border"
-                },
             ))
-            .bg(theme::color(cx, "card"))
-            .shadow_xs()
+            .shadow(widgets::composer_shadow(cx))
             .children(self.thumbnails(cx))
             .child(
-                div().px(dp(6.)).pt(dp(6.)).child(
+                div().min_h(dp(52.)).px(dp(6.)).pt(dp(6.)).child(
                     // Read-only, not disabled: a draft left in a finished conversation can
                     // still be copied out.
                     Textarea::new(&self.input)
                         .appearance(false)
                         .bordered(false)
+                        .line_height(relative(1.625))
                         .readonly(self.spec.read_only)
                         .when(self.spec.read_only, |input| {
                             input.text_color(theme::color(cx, "mutedForeground"))
@@ -2022,8 +2071,9 @@ impl Render for Composer {
                     .flex()
                     .items_end()
                     .justify_between()
-                    .gap(dp(8.))
+                    .gap(dp(6.))
                     .px(dp(8.))
+                    .pt(dp(4.))
                     .pb(dp(8.))
                     .child(toolbar.flex_1())
                     .child(actions),

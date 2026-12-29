@@ -116,17 +116,23 @@ fn exit_code(call: &ToolCall) -> Option<i32> {
     })
 }
 
+/// Fades text to the muted grey: the Markdown view ignores its container's colour.
+fn muted_opacity(cx: &App) -> f32 {
+    if theme::is_dark(cx) { 0.65 } else { 0.6 }
+}
+
 /// When a work row happened, shown while it is pointed at.
-fn row_time(id: &str, ts: Option<i64>, muted: Hsla) -> Div {
-    div()
-        .flex_none()
-        .text_size(rems(11. / 16.))
-        .text_color(muted.opacity(0.7))
-        .invisible()
-        .group_hover(SharedString::from(format!("work-row:{id}")), |s| {
-            s.visible()
-        })
-        .children(ts.map(rows::clock))
+fn row_time(id: &str, ts: Option<i64>, muted: Hsla) -> Option<Div> {
+    let group = SharedString::from(format!("work-row:{id}"));
+    ts.map(|ts| {
+        div()
+            .flex_none()
+            .text_size(rems(11. / 16.))
+            .text_color(muted.opacity(0.7))
+            .invisible()
+            .group_hover(group, |s| s.visible())
+            .child(rows::clock(ts))
+    })
 }
 
 pub struct TimelineView {
@@ -352,12 +358,12 @@ impl TimelineView {
                 (self.model.clone(), self.thread_id.clone(), id.to_owned());
             let preview = self.edits.preview();
             buttons.push(
-                widgets::icon_button(
+                widgets::icon_button_xs(
                     SharedString::from(format!("rewind:{id}")),
                     "rotate-ccw-clock",
                     store.tr("history.rewindFiles"),
+                    cx,
                 )
-                .xsmall()
                 .on_click(move |_, window, cx| {
                     history::rewind(
                         model.clone(),
@@ -381,32 +387,36 @@ impl TimelineView {
                 (self.model.clone(), self.thread_id.clone(), id.to_owned());
             let last = self.edits.last_user_message.clone();
             buttons.push(
-                widgets::icon_button(SharedString::from(format!("edit:{id}")), "pencil", label)
-                    .xsmall()
-                    .on_click(move |_, window, cx| {
-                        let Some(content) = user_content(model.read(cx), &thread, &message) else {
-                            return;
-                        };
-                        let edit = match &action {
-                            EditAction::Rollback { turn_id } => {
-                                let Some(last) = last.clone() else {
-                                    return;
-                                };
-                                history::Edit::Rollback {
-                                    turn: turn_id.clone(),
-                                    last_user_message: last,
-                                    content,
-                                }
-                            }
-                            EditAction::Fork { turn_id } => history::Edit::Fork {
+                widgets::icon_button_xs(
+                    SharedString::from(format!("edit:{id}")),
+                    "pencil",
+                    label,
+                    cx,
+                )
+                .on_click(move |_, window, cx| {
+                    let Some(content) = user_content(model.read(cx), &thread, &message) else {
+                        return;
+                    };
+                    let edit = match &action {
+                        EditAction::Rollback { turn_id } => {
+                            let Some(last) = last.clone() else {
+                                return;
+                            };
+                            history::Edit::Rollback {
                                 turn: turn_id.clone(),
+                                last_user_message: last,
                                 content,
-                            },
-                            EditAction::NewThread => history::Edit::NewThread { content },
-                        };
-                        history::edit(model.clone(), thread.clone(), edit, window, cx)
-                    })
-                    .into_any_element(),
+                            }
+                        }
+                        EditAction::Fork { turn_id } => history::Edit::Fork {
+                            turn: turn_id.clone(),
+                            content,
+                        },
+                        EditAction::NewThread => history::Edit::NewThread { content },
+                    };
+                    history::edit(model.clone(), thread.clone(), edit, window, cx)
+                })
+                .into_any_element(),
             );
         }
         buttons
@@ -667,7 +677,7 @@ impl TimelineView {
                 .into_any_element(),
             None => element,
         };
-        rows::column(self.model.read(cx), element)
+        rows::message_column(self.model.read(cx), element)
             .when(row == 0, |d| {
                 let top = if self.scroll.has_older { 16. } else { 12. };
                 // An open find bar gets room of its own above the first line.
@@ -750,6 +760,7 @@ impl TimelineView {
                 Some(all),
                 cx,
             )
+            .children(rows::log_chevron(Some(all), cx))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(&id, row, cx)));
             body = body.child(div().py(dp(2.)).child(rows::log_name(
                 header,
@@ -1095,8 +1106,7 @@ impl TimelineView {
         let (mut parsed, links) = self.parsed(&item.id, text, true, cx);
         parsed.streaming = streaming;
         let muted = theme::color(cx, "mutedForeground");
-        let color = (look != Look::Plain).then_some(muted);
-        self.mark_message(&item.id, &item.id, "", &parsed.state, color, cx);
+        self.mark_message(&item.id, &item.id, "", &parsed.state, cx);
         let fallback = self.timeline.fallbacks.get(&item.id).cloned();
         let caret = streaming.then(|| {
             let color = theme::color(cx, "foreground");
@@ -1104,6 +1114,8 @@ impl TimelineView {
         });
         div()
             .w_full()
+            // Faded as a whole, so links and code keep their own colours, as on the web.
+            .when(look != Look::Plain, |d| d.opacity(muted_opacity(cx)))
             .when(look == Look::Nested, |d| {
                 d.text_sm().text_color(muted).py(dp(4.))
             })
@@ -1194,7 +1206,8 @@ impl TimelineView {
             cx,
         )
         .group(SharedString::from(format!("work-row:{id}")))
-        .child(row_time(&id, item.ts, muted))
+        .children(row_time(&id, item.ts, muted))
+        .children(rows::log_chevron(expandable.then_some(open), cx))
         .when(expandable, |d| {
             d.on_click(cx.listener(move |this, _, _, cx| {
                 this.toggle_thought(&header_id, streaming, row, cx)
@@ -1210,7 +1223,7 @@ impl TimelineView {
         let body = open.then(|| {
             let key = format!("thought:{id}");
             let (parsed, links) = self.parsed(&key, text, false, cx);
-            self.mark_message(&key, &id, "thought", &parsed.state, Some(muted), cx);
+            self.mark_message(&key, &id, "thought", &parsed.state, cx);
             let body = div()
                 .id(ElementId::Name(format!("thought-body:{id}").into()))
                 .ml(dp(32.))
@@ -1225,6 +1238,7 @@ impl TimelineView {
                 .overflow_y_scroll()
                 .text_sm()
                 .text_color(muted)
+                .opacity(muted_opacity(cx))
                 .child(self.selecting.paint.markdown(
                     &id,
                     "thought",
@@ -1373,7 +1387,8 @@ impl TimelineView {
             d.child(div().flex_none().text_xs().text_color(color).child(label))
         })
         .when(failed, |d| d.child(widgets::icon("x", 14., error)))
-        .child(row_time(&id, item.ts, muted))
+        .children(row_time(&id, item.ts, muted))
+        .children(rows::log_chevron(expandable.then_some(open), cx))
         .when(expandable, |d| {
             let header_id = header_id.clone();
             d.on_click(cx.listener(move |this, _, _, cx| this.toggle(&header_id, row, cx)))
@@ -1754,41 +1769,48 @@ impl TimelineView {
             ],
         );
         let muted = theme::color(cx, "mutedForeground");
+        let foreground = theme::color(cx, "foreground");
         div()
             .flex()
             .flex_col()
-            .gap(dp(8.))
-            .p(dp(12.))
+            .gap(dp(4.))
+            .px(dp(12.))
+            .py(dp(10.))
             .rounded(dp(12.))
             .border_1()
             .border_color(theme::color(cx, "border"))
-            .bg(theme::color(cx, "card"))
+            .bg(theme::color(cx, "card").opacity(0.6))
             .text_sm()
             .child(
                 div()
                     .flex()
-                    .justify_between()
+                    .items_center()
+                    .gap(dp(8.))
+                    .mb(dp(2.))
+                    .child(widgets::icon("list-todo", 16., muted))
                     .child(div().font_weight(FontWeight::MEDIUM).child(title))
                     .child(div().text_xs().text_color(muted).child(progress)),
             )
             .children(entries.iter().enumerate().map(|(at, entry)| {
                 let (icon, color) = match entry.status {
-                    PlanStatus::Completed => ("check", theme::color(cx, "success")),
+                    PlanStatus::Completed => ("circle-check", theme::color(cx, "success")),
                     PlanStatus::InProgress => ("circle-dot", theme::color(cx, "info")),
                     PlanStatus::Pending => ("circle-dashed", muted),
                 };
                 div()
                     .flex()
+                    .items_start()
                     .gap(dp(8.))
-                    .child(div().pt(dp(3.)).child(widgets::icon(icon, 14., color)))
+                    .child(div().pt(dp(4.)).child(widgets::icon(icon, 14., color)))
                     .child(
                         div()
                             .flex_1()
+                            .text_color(foreground.opacity(0.8))
                             .when(entry.status == PlanStatus::Completed, |d| {
                                 d.line_through().text_color(muted)
                             })
                             .when(entry.status == PlanStatus::InProgress, |d| {
-                                d.font_weight(FontWeight::MEDIUM)
+                                d.font_weight(FontWeight::MEDIUM).text_color(foreground)
                             })
                             .child(
                                 Slot {
@@ -1920,12 +1942,12 @@ impl TimelineView {
         let entity = self.model.clone();
         let turn = turn.filter(|_| at_turn);
         Some(
-            widgets::icon_button(
+            widgets::icon_button_xs(
                 SharedString::from(format!("fork:{}", item.id)),
                 "git-fork",
                 label,
+                cx,
             )
-            .xsmall()
             .on_click(move |_, _, cx| {
                 let thread_id = thread_id.clone();
                 let turn = turn.clone();
@@ -2224,9 +2246,14 @@ impl Render for TimelineView {
                             Button::new("jump-latest")
                                 .outline()
                                 .small()
-                                .rounded(gpui_kit::component::button::ButtonRounded::Large)
+                                .rounded(gpui_kit::component::button::ButtonRounded::Size(px(999.)))
                                 .icon(widgets::lucide("arrow-down"))
                                 .label(latest)
+                                // Opaque: GPUI cannot blur what is behind it.
+                                .bg(theme::color(cx, "background"))
+                                .border_color(theme::color(cx, "border").opacity(0.6))
+                                .text_size(dp(12.))
+                                .shadow_sm()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     let id = this.thread_id.clone();
                                     this.model.update(cx, |model, cx| {

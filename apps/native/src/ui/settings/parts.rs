@@ -20,9 +20,12 @@ use crate::{
     },
 };
 
+/// Headings and notes outside a card line up with the card's row text, as on the web.
 pub fn section_title(title: impl Into<SharedString>, action: Option<AnyElement>) -> Div {
     div()
-        .mb(dp(12.))
+        .mb(dp(10.))
+        .min_h(dp(28.))
+        .px(dp(16.))
         .flex()
         .items_center()
         .justify_between()
@@ -39,6 +42,7 @@ pub fn section_title(title: impl Into<SharedString>, action: Option<AnyElement>)
 pub fn subtitle(text: impl Into<SharedString>, first: bool, cx: &App) -> Div {
     div()
         .mb(dp(8.))
+        .px(dp(16.))
         .when(!first, |d| d.mt(dp(24.)))
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
@@ -50,22 +54,29 @@ pub fn note(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .mt(dp(16.))
         .mb(dp(8.))
+        .px(dp(16.))
         .text_xs()
         .text_color(theme::color(cx, "mutedForeground"))
         .child(text.into())
 }
 
+/// The frame of a settings card.
+pub fn card_surface(cx: &App) -> Div {
+    let card = theme::color(cx, "card").opacity(0.4);
+    div()
+        .rounded(dp(12.))
+        .border_1()
+        .border_color(theme::color(cx, "border").opacity(0.6))
+        .bg(widgets::over_background(card, cx))
+        .shadow_xs()
+}
+
 /// Rows in one bordered card, divided by hairlines.
 pub fn group(rows: Vec<AnyElement>, cx: &App) -> Div {
     let border = theme::color(cx, "border");
-    let card = theme::color(cx, "card");
-    div()
+    card_surface(cx)
         .flex()
         .flex_col()
-        .rounded(dp(12.))
-        .border_1()
-        .border_color(border.opacity(0.6))
-        .bg(card.opacity(0.4))
         .overflow_hidden()
         .children(rows.into_iter().enumerate().map(|(index, row)| {
             div()

@@ -1,7 +1,7 @@
 //! Small pieces shared by the views.
 
 use gpui_kit::component::{
-    Icon, Sizable as _,
+    Icon, Sizable as _, Size,
     button::{Button, ButtonVariants as _},
     tooltip::Tooltip,
 };
@@ -28,24 +28,52 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
         .text_color(color)
 }
 
+/// A translucent surface as it looks over the window. GPUI draws a shadow under the whole box,
+/// so a see-through surface with one would turn grey.
+pub fn over_background(surface: Hsla, cx: &App) -> Hsla {
+    Rgba::from(theme::color(cx, "background"))
+        .blend(surface.into())
+        .into()
+}
+
+/// The web's `shadow-composer`; in the dark a lit top edge over a deep soft shadow.
+pub fn composer_shadow(cx: &App) -> Vec<BoxShadow> {
+    let shadow = |color: Hsla, y: f32, blur: f32, spread: f32, inset: bool| BoxShadow {
+        color,
+        offset: point(px(0.), px(y)),
+        blur_radius: px(blur),
+        spread_radius: px(spread),
+        inset,
+    };
+    if theme::is_dark(cx) {
+        let lit = theme::color(cx, "foreground").opacity(0.03);
+        vec![
+            shadow(lit, 1., 0., 0., true),
+            shadow(hsla(0., 0., 0., 0.75), 14., 32., -18., false),
+        ]
+    } else {
+        vec![shadow(hsla(0., 0., 0., 0.05), 1., 2., 0., false)]
+    }
+}
+
 /// An agent's mark, or a robot for agents without one.
 pub fn agent_icon(agent_id: &str, size: f32, cx: &App) -> AnyElement {
     let dark = theme::is_dark(cx);
+    let mark = assets::agent_mark(agent_id, dark, size);
     let size = rems(size / 16.0);
-    match assets::agent_mark(agent_id, dark) {
-        Some((path, true)) => img(path).size(size).flex_none().into_any_element(),
-        Some((path, false)) => svg()
+    let tinted = |path: SharedString, color: Hsla| {
+        svg()
             .path(path)
             .size(size)
             .flex_none()
-            .text_color(theme::color(cx, "foreground"))
-            .into_any_element(),
-        None => svg()
-            .path("icons/bot.svg")
-            .size(size)
-            .flex_none()
-            .text_color(theme::color(cx, "mutedForeground"))
-            .into_any_element(),
+            .text_color(color)
+            .into_any_element()
+    };
+    match mark {
+        Some(assets::Mark::Picture(path)) => img(path).size(size).flex_none().into_any_element(),
+        Some(assets::Mark::Tinted(path, color)) => tinted(path, rgb(color).into()),
+        Some(assets::Mark::Plain(path)) => tinted(path, theme::color(cx, "foreground")),
+        None => tinted("icons/bot.svg".into(), theme::color(cx, "mutedForeground")),
     }
 }
 
@@ -107,12 +135,38 @@ impl RowTitle for &'static str {
     }
 }
 
-/// A square ghost button holding one icon, with a tooltip.
-pub fn icon_button(id: impl Into<ElementId>, name: &str, label: impl Into<SharedString>) -> Button {
+/// The web's `icon-sm` ghost button: 28px holding a muted 16px icon, with a tooltip.
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    name: &str,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Button {
+    ghost_icon(id, name, label, cx)
+        .with_size(Size::Medium)
+        .size(dp(28.))
+}
+
+/// The web's `icon-xs`: 24px holding a muted 14px icon.
+pub fn icon_button_xs(
+    id: impl Into<ElementId>,
+    name: &str,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Button {
+    ghost_icon(id, name, label, cx).small()
+}
+
+fn ghost_icon(
+    id: impl Into<ElementId>,
+    name: &str,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Button {
     Button::new(id.into())
         .ghost()
-        .small()
         .icon(lucide(name))
+        .text_color(theme::color(cx, "mutedForeground"))
         .tooltip(label.into())
 }
 

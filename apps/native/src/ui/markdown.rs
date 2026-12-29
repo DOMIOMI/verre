@@ -48,6 +48,8 @@ pub struct Parsed {
     wrap: Arc<AtomicU8>,
     /// Where the shown source ends, for a caret after it.
     pub end: usize,
+    /// Holds task checkboxes, whose border the list markers' colour draws.
+    tasks: bool,
     /// Still arriving: diagrams and charts wait for the rest.
     pub streaming: bool,
 }
@@ -91,6 +93,7 @@ impl MarkdownCache {
                     None => state.set_text(&after, cx),
                 });
                 kept.parsed.end = after.trim_end().len();
+                kept.parsed.tasks = has_tasks(&after);
                 kept.text = text.to_owned();
                 kept.files = source.files;
             }
@@ -98,11 +101,13 @@ impl MarkdownCache {
         }
         let shown = display(text, source.agent, source.files);
         let end = shown.trim_end().len();
+        let tasks = has_tasks(&shown);
         let state = cx.new(|cx| TextViewState::markdown(&shown, cx).hit_testable(true));
         let parsed = Parsed {
             state,
             wrap: Arc::new(AtomicU8::new(WRAP_SETTING)),
             end,
+            tasks,
             streaming: false,
         };
         self.states.insert(
@@ -121,6 +126,19 @@ impl MarkdownCache {
         }
         parsed
     }
+}
+
+fn has_tasks(source: &str) -> bool {
+    source.lines().any(|line| {
+        let line = line.trim_start_matches(|c: char| {
+            c.is_whitespace()
+                || c.is_ascii_digit()
+                || matches!(c, '-' | '*' | '+' | '.' | ')' | '>')
+        });
+        ["[ ]", "[x]", "[X]"]
+            .iter()
+            .any(|mark| line.starts_with(mark))
+    })
 }
 
 /// Opens web and mail links in the system browser.
@@ -313,8 +331,10 @@ fn short(text: &str) -> SharedString {
 
 /// The text of `parsed`, its links acting in `links`.
 pub fn view(parsed: &Parsed, links: &Links, cx: &App) -> TextView {
-    let code_background = theme::color(cx, "codeBackground");
+    let dark = theme::is_dark(cx);
     let border = theme::color(cx, "border");
+    let foreground = theme::color(cx, "foreground");
+    let muted = theme::color(cx, "mutedForeground");
     let model = links.model.read(cx);
     let wrap = match parsed.wrap.load(Ordering::Relaxed) {
         WRAP_ON => true,
@@ -325,19 +345,39 @@ pub fn view(parsed: &Parsed, links: &Links, cx: &App) -> TextView {
     let wrap_label = model
         .store
         .tr(if wrap { "code.unwrap" } else { "code.wrap" });
+    // T3 Code's code frame, with room for the header of language and buttons.
     let mut code_block = StyleRefinement::default()
-        .bg(code_background)
+        .bg(if dark {
+            theme::color(cx, "input").opacity(0.32)
+        } else {
+            theme::color(cx, "muted")
+        })
         .border_1()
-        .border_color(border)
-        .rounded(dp(10.))
-        // Room for the language and buttons in the block's top corner.
-        .pt(dp(32.));
+        .border_color(if dark {
+            transparent_black()
+        } else {
+            border.opacity(0.7)
+        })
+        .rounded(dp(8.))
+        .pt(dp(38.))
+        .px(dp(14.4))
+        .pb(dp(12.8))
+        .text_size(px(chat * 0.9))
+        .line_height(relative(1.55));
     if !wrap {
         code_block.overflow.x = Some(Overflow::Scroll);
         code_block.text.white_space = Some(WhiteSpace::Nowrap);
     }
-    // A column keeps a readable width and a table too wide for the chat scrolls.
-    let mut table = StyleRefinement::default().rounded(dp(8.));
+    // Lines under the rows only, the first column at the text's edge, as on the web. A column
+    // keeps a readable width and a table too wide for the chat scrolls.
+    let mut table = StyleRefinement::default()
+        .border_0()
+        .border_b_1()
+        .rounded(px(0.))
+        .bg(transparent_black())
+        .mx(dp(-12.))
+        .w_auto()
+        .text_size(px(chat * 0.9));
     table.overflow.x = Some(Overflow::Scroll);
     let table_owner = links.model.clone();
     let style = TextViewStyle::default()
@@ -345,22 +385,36 @@ pub fn view(parsed: &Parsed, links: &Links, cx: &App) -> TextView {
         .table_head(
             StyleRefinement::default()
                 .font_weight(FontWeight::SEMIBOLD)
-                .bg(theme::color(cx, "muted")),
+                .bg(transparent_black())
+                .py(dp(1.6))
+                .border_color(border),
         )
-        // Cells start at the top of their row.
-        .table_cell(StyleRefinement::default().justify_start())
+        // Cells start at the top of their row, with no lines between columns.
+        .table_cell(
+            StyleRefinement::default()
+                .justify_start()
+                .py(dp(7.2))
+                .border_color(transparent_black()),
+        )
         .code_block(code_block)
         .paragraph_gap(rems(0.65))
         .heading_font_size(move |level, _| {
             px(chat
                 * match level {
-                    1 => 1.2,
-                    2 => 1.08,
+                    1 => 1.43,
+                    2 => 1.29,
+                    3 => 1.14,
                     _ => 1.,
                 })
         });
+    let markers = if parsed.tasks {
+        muted
+    } else {
+        foreground.opacity(0.85)
+    };
     let clicks = links.clone();
     let cwd = links.cwd.is_some();
+    let language_font = super::rows::mono(cx);
     let choice = parsed.wrap.clone();
     TextView::new(&parsed.state)
         .selectable(true)
@@ -376,6 +430,12 @@ pub fn view(parsed: &Parsed, links: &Links, cx: &App) -> TextView {
         // Nothing a document names is ever fetched.
         .image_source(|_| ImageSource::Resource(Resource::Embedded(SharedString::default())))
         .style(style)
+        .list_style(StyleRefinement::default().text_color(markers))
+        .inline_code_style(
+            StyleRefinement::default()
+                .bg(foreground.opacity(0.09))
+                .rounded(dp(4.)),
+        )
         .on_link_click(move |url, event, window, cx| {
             // The release of a drag that selected text is not a click.
             if !window.default_prevented() {
@@ -401,12 +461,20 @@ pub fn view(parsed: &Parsed, links: &Links, cx: &App) -> TextView {
             div()
                 .flex()
                 .items_center()
-                .gap(dp(6.))
-                .child(div().text_xs().opacity(0.6).child(lang))
+                .gap(dp(2.))
+                .child(
+                    div()
+                        .mr(dp(6.))
+                        .font_family(language_font.clone())
+                        .text_size(dp(11.))
+                        .text_color(foreground.opacity(0.72))
+                        .child(lang),
+                )
                 .child(
                     Button::new("wrap-code")
                         .xsmall()
                         .map(|b| if chosen { b.secondary() } else { b.ghost() })
+                        .text_color(muted)
                         .icon(widgets::lucide("text-wrap"))
                         .tooltip(wrap_label)
                         .on_click(move |_, window, _| {

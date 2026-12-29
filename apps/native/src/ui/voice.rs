@@ -733,6 +733,7 @@ impl VoiceControl {
             .ghost()
             .small()
             .compact()
+            .size(dp(28.))
             .tooltip(tooltip)
             .child(if busy {
                 Spinner::new().small().color(muted).into_any_element()

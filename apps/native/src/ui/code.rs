@@ -12,7 +12,7 @@ use std::{
 };
 
 use super::timeline_select::Slot;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, button::Button, clipboard::Clipboard};
+use gpui_kit::component::{ActiveTheme as _, button::Button, clipboard::Clipboard};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::Value;
@@ -215,19 +215,17 @@ pub fn open_file_button(
         ("copy", store.tr("open.copyPath"))
     };
     let model = model.clone();
-    widgets::icon_button(id, icon, label)
-        .xsmall()
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            match &cwd {
-                Some(cwd) => model.update(cx, |model, cx| {
-                    model.act(cx, |store| {
-                        store.open_external(cwd, OpenTarget::Editor, Some(&path), None)
-                    })
-                }),
-                None => super::actions::copy(&model, &path, cx),
-            }
-        })
+    widgets::icon_button_xs(id, icon, label, cx).on_click(move |_, _, cx| {
+        cx.stop_propagation();
+        match &cwd {
+            Some(cwd) => model.update(cx, |model, cx| {
+                model.act(cx, |store| {
+                    store.open_external(cwd, OpenTarget::Editor, Some(&path), None)
+                })
+            }),
+            None => super::actions::copy(&model, &path, cx),
+        }
+    })
 }
 
 /// Plain text that joins the conversation's selection when it is given a place in it.
