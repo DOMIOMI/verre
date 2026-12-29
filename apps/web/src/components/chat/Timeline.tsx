@@ -5,6 +5,7 @@ import type { ThreadTurn } from "~/api/bindings/ThreadTurn";
 import type { ConfigOption, ContentBlock, Item, RewindFilesResult } from "~/api/types";
 import { type MessageKey, type Translate, useT } from "~/i18n";
 import { formatDuration, samePath } from "~/lib/format";
+import { cn } from "~/lib/utils";
 import { actions, isCatalogStub, newDraftKey, type OpenThread, shownOutgoing, timelineThread, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { useNow } from "../hooks";
@@ -57,6 +58,8 @@ const INITIAL_ROWS = 60;
 const PAGE_ROWS = 40;
 const WINDOW_ROWS = INITIAL_ROWS + PAGE_ROWS;
 const BOTTOM_SLACK = 48;
+/** What `pt-14` adds over `pt-4`: enough to keep the find bar off the first line. */
+const FIND_ROOM_PX = 40;
 const USER_INTENT_MS = 320;
 const TOUCH_DRAG_PX = 10;
 const MAX_ANCHOR_BACKFILL_PAGES = 3;
@@ -1191,6 +1194,16 @@ function ScrollingTimeline({
   findQueryRef.current = findQuery;
   const [findTarget, setFindTarget] = useState<(FindOccurrence & { nonce: number }) | null>(null);
   const findActive = findOpen ? findTarget : null;
+  const findRoomRef = useRef(findOpen);
+  /** An open find bar gets its own room above the first line, without moving what is being read. */
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller || findOpen === findRoomRef.current) return;
+    findRoomRef.current = findOpen;
+    if (followRef.current === "released" && scroller.scrollTop > 0) {
+      writeScrollTop(scroller, scroller.scrollTop + (findOpen ? FIND_ROOM_PX : -FIND_ROOM_PX));
+    }
+  }, [findOpen, writeScrollTop]);
   const revealSeqRef = useRef(0);
   const [content, setContent] = useState<HTMLDivElement | null>(null);
   const attachContent = useCallback((element: HTMLDivElement | null) => {
@@ -1712,6 +1725,7 @@ function ScrollingTimeline({
       ) : null}
       <div
         ref={scrollerRef}
+        data-timeline-scroller
         tabIndex={-1}
         onScroll={(event) => {
           const el = event.currentTarget;
@@ -1776,7 +1790,10 @@ function ScrollingTimeline({
         }}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none [overflow-anchor:none] [scrollbar-gutter:stable]"
       >
-        <div ref={attachContent} className="mx-auto w-full max-w-(--chat-content-max-width) px-(--workspace-gutter) pt-4 pb-8">
+        <div
+          ref={attachContent}
+          className={cn("mx-auto w-full max-w-(--chat-content-max-width) px-(--workspace-gutter) pb-8", findOpen ? "pt-14" : "pt-4")}
+        >
           {canLoadMore ? (
             <div className="mb-4 flex justify-center">
               <Button
