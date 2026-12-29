@@ -1823,11 +1823,13 @@ fn mime_of(path: &Path) -> Option<&'static str> {
 
 fn placeholder(model: &Model, spec: &Spec) -> String {
     let store = &model.store;
-    if spec.read_only {
-        store.tr("composer.readOnly").to_owned()
-    } else {
-        store.trv("composer.placeholder", &[("agent", &spec.agent_name)])
-    }
+    // A new thread asks for a message even while no agent can take it, as on the web.
+    let key = match spec.thread {
+        None => "composer.placeholderNew",
+        Some(_) if spec.read_only => return store.tr("composer.readOnly").to_owned(),
+        Some(_) => "composer.placeholder",
+    };
+    store.trv(key, &[("agent", &spec.agent_name)])
 }
 
 impl Render for Composer {
