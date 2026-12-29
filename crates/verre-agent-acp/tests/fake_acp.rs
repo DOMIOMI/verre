@@ -81,6 +81,127 @@ fn chunk(id: &Value, kind: &str, text: &str) {
     );
 }
 
+/// The order Kiro 3.14 sends: a subagent's first steps arrive before the call that runs it.
+fn kiro_subagent(session: &Value) {
+    let step = |kind: &str, text: &str| {
+        update(
+            session,
+            json!({"sessionUpdate": kind, "content": {"type": "text", "text": text},
+                "_meta": {"kiro": {"agentSubtaskId": "s1"}}}),
+        );
+    };
+    let card = |status: &str, extra: Value| {
+        let mut value = json!({"sessionUpdate": "tool_call_update", "toolCallId": "invoke_1",
+            "status": status, "rawInput": {"name": "coder"},
+            "_meta": {"kiro": {"kind": "agent-subtask", "agentSubtaskId": "s1"}}});
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        update(session, value);
+    };
+    chunk(session, "agent_message_chunk", "Delegating.");
+    step("agent_thought_chunk", "Looking ");
+    step("agent_thought_chunk", "around.");
+    card("in_progress", json!({}));
+    for (kind, status) in [("tool_call", "pending"), ("tool_call_update", "completed")] {
+        update(
+            session,
+            json!({"sessionUpdate": kind, "toolCallId": "read_1", "title": "Read file",
+                "status": status, "_meta": {"kiro": {"agentSubtaskId": "s1"}}}),
+        );
+    }
+    step("agent_message_chunk", "Final ");
+    step("agent_message_chunk", "report.\n\n[STEERING steer-1: done]");
+    card(
+        "completed",
+        json!({"title": "Sub-agent: coder", "rawOutput": "Final report."}),
+    );
+    chunk(
+        session,
+        "agent_message_chunk",
+        "Done.\n\n[STEERING steer-1: ",
+    );
+    chunk(session, "agent_message_chunk", "noted]");
+}
+
+async fn kiro_subagent_steps_stay_in_their_card() {
+    let mut spec = SpawnSpec::new(env::current_exe().unwrap());
+    spec.args = vec!["--agent".into(), "kiro-native-options".into()];
+    let agent = AcpAgent::new("kiro", "Kiro", spec);
+    agent.info().await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let session = agent
+        .start(request(vec![text("subagent")]), sink)
+        .await
+        .unwrap();
+    let (reason, events) = until_end(&mut events).await;
+    assert_eq!(reason, StopReason::EndTurn);
+
+    let mut items: Vec<verre_agent_api::ItemDraft> = Vec::new();
+    for event in events {
+        match event {
+            SessionEvent::Item(item) => match items.iter_mut().find(|held| held.id == item.id) {
+                Some(held) => *held = item,
+                None => items.push(item),
+            },
+            SessionEvent::TextDelta { item_id, delta } => {
+                let held = items.iter_mut().find(|held| held.id == item_id).unwrap();
+                if let ItemKind::AgentMessage { text, .. } = &mut held.kind {
+                    text.push_str(&delta);
+                }
+            }
+            _ => {}
+        }
+    }
+    let shape: Vec<_> = items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            ItemKind::AgentMessage { text, .. } => Some(text.clone()),
+            ItemKind::Reasoning { text, .. } => Some(text.clone()),
+            ItemKind::ToolCall(tool) => Some(format!("[{}]", tool.title)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shape, ["Delegating.", "[Sub-agent: coder]", "Done."]);
+    let card = items
+        .iter()
+        .find_map(|item| match &item.kind {
+            ItemKind::ToolCall(tool) => Some(tool),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(card.call_id, "invoke_1");
+    assert_eq!(card.kind, verre_proto::ToolKind::Agent);
+    assert_eq!(card.status, verre_proto::ToolStatus::Completed);
+    let output = card.output.as_ref().unwrap();
+    assert_eq!(output["result"], "Final report.");
+    let steps = output["subagentItems"].as_array().unwrap();
+    let steps_shape: Vec<_> = steps
+        .iter()
+        .map(|step| {
+            let kind = &step["kind"];
+            let said = kind["text"].as_str().or(kind["title"].as_str()).unwrap();
+            (kind["type"].as_str().unwrap(), said)
+        })
+        .collect();
+    assert_eq!(
+        steps_shape,
+        [
+            ("reasoning", "Looking around."),
+            ("tool_call", "Read file"),
+            ("agent_message", "Final report."),
+        ]
+    );
+    let ids: std::collections::HashSet<_> = steps
+        .iter()
+        .map(|step| step["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.len(), steps.len());
+    session.detach().await;
+    agent.shutdown().await;
+}
+
 fn interleaved_devin_chunks(session: &Value) {
     let tool = "call_18086028619706889594";
     update(
@@ -515,6 +636,11 @@ fn fake(scenario: &str) {
                 expected_session = session.clone();
                 match params["prompt"][0]["text"].as_str().unwrap() {
                     "crash" => std::process::exit(71),
+                    "subagent" => {
+                        kiro_subagent(session);
+                        output(json!({"id":id,"result":{"stopReason":"end_turn"}}));
+                        continue;
+                    }
                     "cancel" => {
                         prompt_id = id.clone();
                         continue;
@@ -1875,6 +2001,7 @@ async fn suites() {
     devin_history_replay().await;
     acp_replay_boundaries().await;
     kiro_native_history_metadata().await;
+    kiro_subagent_steps_stay_in_their_card().await;
     kiro_native_options_and_steering().await;
     kiro_resume_without_load_cannot_reattach().await;
     antigravity_turbo_mode().await;

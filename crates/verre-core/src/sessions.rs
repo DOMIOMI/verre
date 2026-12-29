@@ -56,9 +56,7 @@ pub(crate) struct Sessions(Mutex<HashMap<String, Arc<Thread>>>);
 #[derive(Clone, Copy)]
 enum Release<'a> {
     Idle(Duration),
-    Restart {
-        allow_background: bool,
-    },
+    Restart { allow_background: bool },
     Edit(&'a ThreadRollbackParams),
     Detach { force: bool },
     Shutdown,
@@ -1430,8 +1428,7 @@ impl Thread {
         let registry = core.registry();
         let agent = registry.get(&summary.agent_id)?;
         if change.is_some_and(|(id, _)| agent.resume_option_requires_detach(id)) {
-            self.release(Release::Restart { allow_background })
-                .await?;
+            self.release(Release::Restart { allow_background }).await?;
         }
         let mut saved = core.home.read_state(|state| {
             state
