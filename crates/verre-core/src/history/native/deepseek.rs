@@ -355,13 +355,7 @@ fn parse(path: &Path, id: &str, items: bool) -> io::Result<(SessionRecord, Trans
     }
     if record.title == id {
         if let Some(preview) = &record.preview {
-            record.title = preview
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .chars()
-                .take(80)
-                .collect();
+            record.title = verre_agent_api::derived_title(preview, 80);
             if record.title.is_empty() {
                 record.title = id.into();
             }

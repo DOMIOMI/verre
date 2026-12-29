@@ -221,7 +221,7 @@ fn read_state(
                         if origin.as_deref() == Some("verre") {
                             verre_agent_api::prompt_title(text)
                         } else {
-                            text.to_owned()
+                            verre_agent_api::derived_title(text, 100)
                         }
                     })
                 })
@@ -476,13 +476,7 @@ pub(super) fn rollout_record(parts: &[PathBuf], id: String) -> Result<Option<Ses
             Some("event_msg") if payload["type"] == "user_message" => {
                 record.preview = first_text(&payload["message"]);
                 if let Some(preview) = &record.preview {
-                    record.title = preview
-                        .lines()
-                        .next()
-                        .unwrap_or(preview)
-                        .chars()
-                        .take(100)
-                        .collect();
+                    record.title = verre_agent_api::derived_title(preview, 100);
                 }
                 break;
             }
@@ -492,13 +486,7 @@ pub(super) fn rollout_record(parts: &[PathBuf], id: String) -> Result<Option<Ses
             {
                 record.preview = first_text(&payload["item"]["content"]);
                 if let Some(preview) = &record.preview {
-                    record.title = preview
-                        .lines()
-                        .next()
-                        .unwrap_or(preview)
-                        .chars()
-                        .take(100)
-                        .collect();
+                    record.title = verre_agent_api::derived_title(preview, 100);
                 }
                 break;
             }
