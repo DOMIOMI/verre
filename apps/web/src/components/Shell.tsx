@@ -10,7 +10,7 @@ import { cn, isMac, overlayOpen } from "~/lib/utils";
 import { clampSidebarWidth, SIDEBAR_DEFAULT, SIDEBAR_MIN, setSidebarCollapsed, setSidebarWidth, setUiZoom, usePrefs } from "~/state/prefs";
 import { useHostName, useHosts } from "~/state/hosts";
 import { actions, switchHost, useStore } from "~/state/store";
-import { dismiss, toast, useToasts } from "~/state/toast";
+import { dismiss, useToasts } from "~/state/toast";
 import { CommandPalette } from "./CommandPalette";
 import { EmptyState } from "./EmptyState";
 import { HostProblem, HostTag } from "./HostSwitcher";
@@ -101,25 +101,33 @@ function ConnectionBanner() {
 function DetachConfirm() {
   const t = useT();
   const prompt = useStore((s) => s.detachPrompt);
+  const agentName = useStore((s) => {
+    if (!prompt) return "";
+    const summary = s.threads[prompt.threadId] ?? s.open[prompt.threadId]?.summary;
+    return s.agents.find((agent) => agent.id === summary?.agentId)?.name ?? summary?.agentId ?? "";
+  });
   if (!prompt) return null;
+  const final = prompt.kind === "final";
   const release = () => {
     actions.dismissDetachPrompt();
-    void actions.detach(prompt.threadId, true).then((done) => done && toast.info(t("thread.detached")));
+    void actions.releaseThread(prompt.threadId, !final);
   };
   return (
     <Dialog open onOpenChange={(open) => !open && actions.dismissDetachPrompt()}>
       <DialogPopup className="max-w-md">
         <div className="flex flex-col gap-4 p-5">
           <div className="flex flex-col gap-1.5 pe-8">
-            <DialogTitle>{t("thread.detachBackgroundTitle")}</DialogTitle>
-            <DialogDescription>{t("thread.detachBackgroundBody")}</DialogDescription>
+            <DialogTitle>{t(final ? "thread.releaseFinalTitle" : "thread.detachBackgroundTitle")}</DialogTitle>
+            <DialogDescription>
+              {final ? t("thread.releaseFinalBody", { agent: agentName }) : ` ${t("thread.detachBackgroundBody")}`}
+            </DialogDescription>
           </div>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => actions.dismissDetachPrompt()}>
               {t("common.cancel")}
             </Button>
             <Button variant="destructive" onClick={release}>
-              {t("thread.detachBackgroundConfirm")}
+              {t(final ? "thread.releaseFinalConfirm" : "thread.detachBackgroundConfirm")}
             </Button>
           </div>
         </div>

@@ -124,7 +124,7 @@ export const en = {
   "thread.detach": "Release agent process",
   "thread.detached": "Agent process released. The next message resumes the session.",
   "thread.detachBackgroundTitle": "Background work is still running",
-  "thread.detachBackgroundBody": "The agent runtime still has background processes. Releasing it can end those processes.",
+  "thread.detachBackgroundBody": "Releasing the agent process can end them.",
   "thread.detachBackgroundConfirm": "Release and end them",
   "thread.readOnly": "Read-only",
   "thread.readOnlyHint": "{agent} cannot continue this session, so it is shown as history only.",
@@ -982,6 +982,13 @@ export const en = {
   "changes.mentionFile": "Mention in message",
   "thread.copyMarkdown": "Copy as Markdown",
   "thread.exportMarkdown": "Export as Markdown",
+  "thread.releaseFinalTitle": "End this conversation?",
+  "thread.releaseFinalBody": "{agent} cannot resume sessions. Releasing its process ends this conversation: the history stays readable, but you can no longer send messages in it.",
+  "thread.releaseFinalConfirm": "Release and end",
+  "thread.detachedFinal": "Agent process released. This conversation is now read-only.",
+  "error.backgroundWork": "{count} background processes are still running in the agent's runtime, which its other conversations may share.",
+  "error.backgroundWorkOne": "A background process is still running in the agent's runtime, which its other conversations may share.",
+  "error.backgroundRestart": "The agent's shared runtime still has background processes. Wait for them to finish before changing this setting.",
 } as const;
 
 export type MessageKey = keyof typeof en;

@@ -125,7 +125,7 @@ export function ThreadConnectionMenuItem({ thread }: { thread: ThreadSummary }) 
   const t = useT();
   if (thread.live) {
     return (
-      <MenuItem onClick={() => void actions.detach(thread.id).then((done) => done && toast.info(t("thread.detached")))}>
+      <MenuItem onClick={() => actions.requestRelease(thread.id)}>
         <UnplugIcon />
         {t("thread.detach")}
       </MenuItem>

@@ -156,7 +156,7 @@ export function focusComposer(draftKey: string) {
   requestAnimationFrame(() => {
     if (!pendingFocus || pendingFocus.key !== draftKey || Date.now() > pendingFocus.expiresAt) return;
     const area = document.querySelector<HTMLTextAreaElement>(`textarea[data-composer="${CSS.escape(draftKey)}"]`);
-    if (area && !area.disabled) {
+    if (area && !area.readOnly) {
       pendingFocus = null;
       area.focus();
       area.setSelectionRange(area.value.length, area.value.length);
@@ -267,7 +267,7 @@ export function Composer(props: ComposerProps) {
     setDraft(text);
     caretRef.current = { draftKey: props.draftKey, start: caret, end: caret };
     const area = textareaRef.current;
-    if (!area || area.disabled) return;
+    if (!area || area.readOnly) return;
     area.focus({ preventScroll: true });
     requestAnimationFrame(() => {
       if (document.activeElement === area) area.setSelectionRange(caret, caret);
@@ -347,7 +347,7 @@ export function Composer(props: ComposerProps) {
         const frame = requestAnimationFrame(() => {
           if (!pendingFocus || pendingFocus.key !== key || Date.now() > pendingFocus.expiresAt) return;
           const area = textareaRef.current;
-          if (area && !area.disabled) {
+          if (area && !area.readOnly) {
             pendingFocus = null;
             area.focus();
             area.setSelectionRange(area.value.length, area.value.length);
@@ -547,6 +547,7 @@ export function Composer(props: ComposerProps) {
   }, [props.readOnly]);
 
   const addFiles = (list: FileList | File[]) => {
+    if (props.readOnly) return;
     const all = [...list];
     const images = all.filter(isImageFile);
     if (images.length < all.length) toast.info(host ? t("composer.filesOtherHost", { host }) : t("composer.filesNeedDesktop"));
@@ -819,7 +820,8 @@ export function Composer(props: ComposerProps) {
           data-composer={props.draftKey}
           value={draft}
           rows={1}
-          disabled={props.readOnly}
+          // Read-only, not disabled: a draft left in a finished conversation can still be copied out.
+          readOnly={props.readOnly}
           placeholder={props.placeholder}
           onChange={(event) => {
             caretRef.current = {
@@ -893,7 +895,7 @@ export function Composer(props: ComposerProps) {
               submit();
             }
           }}
-          className="block max-h-[calc(var(--verre-viewport-height,100dvh)*0.4)] min-h-[3.25rem] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-base leading-relaxed text-foreground outline-none placeholder:text-placeholder disabled:cursor-not-allowed sm:text-sm"
+          className="block max-h-[calc(var(--verre-viewport-height,100dvh)*0.4)] min-h-[3.25rem] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-base leading-relaxed text-foreground outline-none placeholder:text-placeholder read-only:cursor-default read-only:text-muted-foreground sm:text-sm"
         />
         <div className="flex items-end gap-1.5 px-2 pt-1 pb-2">
           <div className="flex min-w-0 flex-1 items-center gap-x-0.5">

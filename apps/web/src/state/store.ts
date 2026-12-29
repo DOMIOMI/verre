@@ -177,7 +177,8 @@ export interface LightboxImage {
 interface State {
   connection: ConnectionStatus;
   /** A release request the server refused because the thread still has background processes. */
-  detachPrompt: { threadId: string; message: string } | null;
+  /** A release that asks first: "background" would end processes, "final" ends the conversation. */
+  detachPrompt: { threadId: string; kind: "background" | "final"; message: string } | null;
   /** The host this window shows. */
   app: AppInfo | null;
   /** The core that serves the page: `app`, unless the window shows another host. */
@@ -281,7 +282,9 @@ function saveRecovery(immediate = false) {
     saveTimer = undefined;
     saving = saving.then(async () => {
       await window.__TAURI_INTERNALS__!.invoke!("desktop_recovery", { update: recoveryFile });
-    }).catch((error) => toast.error(errorMessage(error)));
+    }).catch((error) => {
+      toast.error(errorMessage(error));
+    });
   };
   if (immediate) flush();
   else saveTimer = setTimeout(flush, 350);
@@ -508,6 +511,13 @@ const ACTIVE_ORDER = { input: 0, error: 1, running: 2 };
 function activeOrder(thread: ThreadSummary) {
   const attention = threadAttention(thread);
   return attention ? ACTIVE_ORDER[attention] : 9;
+}
+
+/** Whether releasing the thread's process ends its conversation: the agent cannot resume it. */
+export function releaseEndsConversation(state: Pick<State, "agents" | "threads" | "open">, threadId: string) {
+  const summary = state.threads[threadId] ?? state.open[threadId]?.summary;
+  const agent = state.agents.find((entry) => entry.id === summary?.agentId);
+  return agent?.capabilities.resume === false;
 }
 
 /** Whether a thread takes side questions right now: a resumable thread whose agent has them. */
@@ -2199,7 +2209,7 @@ export const actions = {
       actions.restoreDraft(threadId, content);
       requestAnimationFrame(() => {
         const area = document.querySelector<HTMLTextAreaElement>(`textarea[data-composer="${CSS.escape(threadId)}"]`);
-        if (area && !area.disabled) {
+        if (area && !area.readOnly) {
           area.focus();
           area.setSelectionRange(area.value.length, area.value.length);
         }
@@ -2462,12 +2472,24 @@ export const actions = {
       return true;
     } catch (error) {
       if (!force && error instanceof RpcFailure && error.code === "background_work") {
-        useStore.setState({ detachPrompt: { threadId, message: error.message } });
+        useStore.setState({ detachPrompt: { threadId, kind: "background", message: errorMessage(error) } });
       } else {
         toast.error(errorMessage(error));
       }
       return false;
     }
+  },
+
+  /** The user's own release, which asks first when the agent cannot resume what it lets go of. */
+  requestRelease(threadId: string) {
+    if (releaseEndsConversation(get(), threadId)) set({ detachPrompt: { threadId, kind: "final", message: "" } });
+    else void actions.releaseThread(threadId);
+  },
+
+  async releaseThread(threadId: string, force = false) {
+    const final = releaseEndsConversation(get(), threadId);
+    if (!(await actions.detach(threadId, force))) return;
+    toast.info(translate(resolvedLanguage(usePrefs.getState().language), final ? "thread.detachedFinal" : "thread.detached"));
   },
 
   dismissDetachPrompt() {
