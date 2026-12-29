@@ -549,7 +549,7 @@ try {
   await textOnScreen("Edit from this message?");
   await click('[role="dialog"] button', "Edit");
   await visiblePoint('[role="dialog"] button', "Release and edit");
-  await textOnScreen("Releasing it can end those processes");
+  await textOnScreen("Releasing the agent process can end them");
   await click('[role="dialog"] button', "Cancel");
   await waitFor(() => evaluate(`!document.querySelector('[role="dialog"]')`), "cancelled editing with background work");
   assert.equal(await edits(), editable, "cancelling keeps the original conversation");
