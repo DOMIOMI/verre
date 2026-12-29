@@ -457,7 +457,7 @@ export const ja: Record<MessageKey, string> = {
   "settings.tailscaleIpHint": "MagicDNS や HTTPS 証明書を有効にしたくない場合は、下の「ローカル / プライベートネットワーク」から Tailscale の IP を選んで HTTP で接続できます（モバイルでの音声入力やプッシュ通知は使えません）。",
   "settings.lan": "ローカル / プライベートネットワーク",
   "settings.lanInterface": "ネットワークインターフェース",
-  "settings.lanHint": "Wi-Fi、有線 LAN、Tailscale、ZeroTier などのプライベートアドレスに HTTP で直接接続します。Verre 側では通信を暗号化しないため、信頼できるローカルネットワークやプライベート VPN でのみ使用してください。モバイルブラウザでは HTTP 接続時に音声入力とプッシュ通知を使えません。初回は Windows のファイアウォール確認でプライベート ネットワークを許可してください。",
+  "settings.lanHint": "Wi-Fi、有線 LAN、Tailscale、ZeroTier などのプライベートアドレスに HTTP で直接接続します。Verre 側では通信を暗号化しないため、信頼できるローカルネットワークやプライベート VPN でのみ使用してください。モバイルブラウザでは HTTP 接続時に音声入力とプッシュ通知を使えません。{firewall}",
   "settings.lanActiveHint": "平文の HTTP 接続です。信頼できるローカルネットワークまたはプライベート VPN でのみ使用してください。",
   "settings.remoteResume": "起動時にリモートアクセスを再開",
   "settings.remoteResumeHint": "前回 Verre を終了したときにリモートアクセスがオンだった場合、起動時に同じ方法で再びオンにします。「サインイン時にバックグラウンドで起動」と組み合わせると、コンピューターの起動直後からスマートフォンで接続できます。",
@@ -996,4 +996,9 @@ export const ja: Record<MessageKey, string> = {
   "sidebar.showDisabled": "表示する",
   "new.noAgentsEnabled": "すべてのエージェントがオフになっています。",
   "new.openAgentSettings": "エージェント設定を開く",
+  "keys.editing": "テキスト欄でのコピー・切り取り・貼り付け・元に戻す",
+  "voice.noLocalModel": "このコンピューターで動くローカル音声モデルはありません。下で文字起こしエンドポイントを設定するか、システムの音声入力を使ってください。",
+  "voice.urlInvalid": "保存されていません。ユーザー名やパスワードを含まない http:// または https:// の完全なアドレスを入力してください。",
+  "voice.termsOneSided": "{lines} 行目：「=」の片側が空です。右側が空だと聞き取った語は削除され、左側が空だとその語が優先されるだけになります。",
+  "settings.lanFirewallWindows": "初回は Windows のファイアウォール確認でプライベート ネットワークを許可してください。",
 };

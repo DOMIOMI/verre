@@ -457,7 +457,7 @@ export const es: Record<MessageKey, string> = {
   "settings.tailscaleIpHint": "¿No quieres activar MagicDNS ni certificados HTTPS? Elige tu dirección de Tailscale en «Red local o privada» abajo para conectarte por HTTP (sin entrada de voz ni notificaciones push en el móvil).",
   "settings.lan": "Red local o privada",
   "settings.lanInterface": "Interfaz de red",
-  "settings.lanHint": "Conéctate directamente por HTTP usando tu dirección de Wi-Fi, Ethernet, Tailscale o ZeroTier. Verre no cifra esta conexión, así que úsala solo en una red local o VPN privada de confianza. En navegadores móviles, la entrada de voz y las notificaciones push no están disponibles por HTTP. La primera vez, Windows pregunta por el firewall; permite las redes privadas.",
+  "settings.lanHint": "Conéctate directamente por HTTP usando tu dirección de Wi-Fi, Ethernet, Tailscale o ZeroTier. Verre no cifra esta conexión, así que úsala solo en una red local o VPN privada de confianza. En navegadores móviles, la entrada de voz y las notificaciones push no están disponibles por HTTP.{firewall}",
   "settings.lanActiveHint": "Conexión HTTP sin cifrar. Úsala solo en una red local o VPN privada de confianza.",
   "settings.remoteResume": "Reanudar el acceso remoto al iniciar",
   "settings.remoteResumeHint": "Si el acceso remoto estaba activo cuando cerraste Verre, se vuelve a activar de la misma forma al iniciar. Junto con «Iniciar al iniciar sesión», tu teléfono puede conectarse en cuanto arranca el equipo.",
@@ -996,4 +996,9 @@ export const es: Record<MessageKey, string> = {
   "sidebar.showDisabled": "Mostrarlos",
   "new.noAgentsEnabled": "Todos los agentes están desactivados.",
   "new.openAgentSettings": "Abrir ajustes de agentes",
+  "keys.editing": "Copiar, cortar, pegar y deshacer en campos de texto",
+  "voice.noLocalModel": "Ningún modelo de voz local funciona en este equipo. Configura abajo un servicio de transcripción o usa el dictado del sistema.",
+  "voice.urlInvalid": "No se ha guardado. Escribe una dirección http:// o https:// completa, sin usuario ni contraseña.",
+  "voice.termsOneSided": "Línea {lines}: un lado de «=» está vacío. Sin forma escrita, las palabras oídas se eliminan; sin forma oída, la línea solo da preferencia a una palabra.",
+  "settings.lanFirewallWindows": " La primera vez, Windows pregunta por el firewall; permite las redes privadas.",
 };

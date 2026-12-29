@@ -455,7 +455,7 @@ export const en = {
   "settings.tailscaleIpHint": "Don’t want MagicDNS or HTTPS certificates? Pick your Tailscale address under “Local or private network” below to connect over HTTP (without phone voice input or push notifications).",
   "settings.lan": "Local or private network",
   "settings.lanInterface": "Network interface",
-  "settings.lanHint": "Connect directly over HTTP on your Wi-Fi, Ethernet, Tailscale, or ZeroTier address. Traffic is not encrypted by Verre, so use it only on a network or VPN you trust. Voice input and push notifications are unavailable in mobile browsers over HTTP. The first time, Windows asks about the firewall; allow private networks.",
+  "settings.lanHint": "Connect directly over HTTP on your Wi-Fi, Ethernet, Tailscale, or ZeroTier address. Traffic is not encrypted by Verre, so use it only on a network or VPN you trust. Voice input and push notifications are unavailable in mobile browsers over HTTP.{firewall}",
   "settings.lanActiveHint": "Plain HTTP connection. Use it only on a local network or private VPN you trust.",
   "settings.remoteResume": "Resume remote access at launch",
   "settings.remoteResumeHint": "If remote access was on when Verre last quit, turn it back on the same way at launch. Together with “Start at sign-in”, your phone can connect as soon as the computer starts.",
@@ -994,6 +994,11 @@ export const en = {
   "sidebar.showDisabled": "Show them",
   "new.noAgentsEnabled": "Every agent is turned off.",
   "new.openAgentSettings": "Open agent settings",
+  "keys.editing": "Copy, cut, paste and undo in text fields",
+  "voice.noLocalModel": "No local speech model runs on this computer. Set a transcription endpoint below, or use system dictation.",
+  "voice.urlInvalid": "Not saved. Enter a full http:// or https:// address without a user name or password.",
+  "voice.termsOneSided": "Line {lines}: one side of “=” is empty. Without a written form the heard words are removed; without a heard form the line only favours a word.",
+  "settings.lanFirewallWindows": " The first time, Windows asks about the firewall; allow private networks.",
 } as const;
 
 export type MessageKey = keyof typeof en;

@@ -457,7 +457,7 @@ export const zhHant: Record<MessageKey, string> = {
   "settings.tailscaleIpHint": "如果不想開啟 MagicDNS 或 HTTPS 憑證，也可以直接在下方的「區域 / 私有網路」中選擇 Tailscale 位址以 HTTP 連線（手機端不支援語音輸入與推播通知）。",
   "settings.lan": "區域 / 私有網路",
   "settings.lanInterface": "網路介面",
-  "settings.lanHint": "透過 Wi-Fi、乙太網路、Tailscale 或 ZeroTier 等私網位址以 HTTP 直連。Verre 本身不加密此連線，請僅在可信區域網路或私有 VPN 中使用；手機瀏覽器在 HTTP 下不支援語音輸入與推播。Windows 第一次會詢問防火牆，請允許「私人網路」。",
+  "settings.lanHint": "透過 Wi-Fi、乙太網路、Tailscale 或 ZeroTier 等私網位址以 HTTP 直連。Verre 本身不加密此連線，請僅在可信區域網路或私有 VPN 中使用；手機瀏覽器在 HTTP 下不支援語音輸入與推播。{firewall}",
   "settings.lanActiveHint": "明文 HTTP 連線，請僅在可信區域網路或私有 VPN 中使用。",
   "settings.remoteResume": "啟動時恢復遠端存取",
   "settings.remoteResumeHint": "上次結束時遠端存取若是開著的，Verre 啟動後會用同樣的方式重新開啟。搭配「登入時在背景啟動」，電腦開機後手機就能直接連上。",
@@ -996,4 +996,9 @@ export const zhHant: Record<MessageKey, string> = {
   "sidebar.showDisabled": "顯示出來",
   "new.noAgentsEnabled": "所有代理都已停用。",
   "new.openAgentSettings": "開啟代理設定",
+  "keys.editing": "文字欄位中的複製、剪下、貼上與復原",
+  "voice.noLocalModel": "這台電腦無法執行任何本機語音模型。請在下方設定轉寫服務位址，或使用系統聽寫。",
+  "voice.urlInvalid": "尚未儲存。請輸入完整的 http:// 或 https:// 位址，且不要包含使用者名稱或密碼。",
+  "voice.termsOneSided": "第 {lines} 行：「=」有一側是空的。右側為空時，聽到的詞會被刪除；左側為空時，只會優先辨識該詞。",
+  "settings.lanFirewallWindows": "Windows 第一次會詢問防火牆，請允許「私人網路」。",
 };

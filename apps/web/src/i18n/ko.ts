@@ -457,7 +457,7 @@ export const ko: Record<MessageKey, string> = {
   "settings.tailscaleIpHint": "MagicDNS나 HTTPS 인증서를 켜고 싶지 않다면 아래 “로컬 / 사설 네트워크”에서 Tailscale 주소를 선택해 HTTP로 연결할 수 있습니다(모바일 음성 입력과 푸시 알림은 지원되지 않습니다).",
   "settings.lan": "로컬 / 사설 네트워크",
   "settings.lanInterface": "네트워크 인터페이스",
-  "settings.lanHint": "Wi-Fi, 이더넷, Tailscale, ZeroTier 같은 사설 IP 주소로 HTTP 직접 연결합니다. Verre가 통신을 암호화하지 않으므로 신뢰할 수 있는 로컬 네트워크나 사설 VPN에서만 사용하세요. 모바일 브라우저에서는 HTTP 연결 시 음성 입력과 푸시 알림을 사용할 수 없습니다. 처음에 Windows 방화벽 확인 창이 뜨면 개인 네트워크를 허용하세요.",
+  "settings.lanHint": "Wi-Fi, 이더넷, Tailscale, ZeroTier 같은 사설 IP 주소로 HTTP 직접 연결합니다. Verre가 통신을 암호화하지 않으므로 신뢰할 수 있는 로컬 네트워크나 사설 VPN에서만 사용하세요. 모바일 브라우저에서는 HTTP 연결 시 음성 입력과 푸시 알림을 사용할 수 없습니다.{firewall}",
   "settings.lanActiveHint": "평문 HTTP 연결입니다. 신뢰할 수 있는 로컬 네트워크나 사설 VPN에서만 사용하세요.",
   "settings.remoteResume": "시작할 때 원격 액세스 다시 켜기",
   "settings.remoteResumeHint": "Verre를 마지막으로 종료할 때 원격 액세스가 켜져 있었다면, 시작할 때 같은 방식으로 다시 켭니다. '로그인 시 백그라운드에서 시작'과 함께 쓰면 컴퓨터가 켜지자마자 휴대폰으로 연결할 수 있습니다.",
@@ -996,4 +996,9 @@ export const ko: Record<MessageKey, string> = {
   "sidebar.showDisabled": "표시하기",
   "new.noAgentsEnabled": "모든 에이전트가 꺼져 있습니다.",
   "new.openAgentSettings": "에이전트 설정 열기",
+  "keys.editing": "텍스트 입력란의 복사, 잘라내기, 붙여넣기, 실행 취소",
+  "voice.noLocalModel": "이 컴퓨터에서 실행되는 로컬 음성 모델이 없습니다. 아래에서 받아쓰기 엔드포인트를 설정하거나 시스템 받아쓰기를 사용하세요.",
+  "voice.urlInvalid": "저장되지 않았습니다. 사용자 이름이나 비밀번호 없이 http:// 또는 https:// 전체 주소를 입력하세요.",
+  "voice.termsOneSided": "{lines}번째 줄: “=”의 한쪽이 비어 있습니다. 적을 말이 없으면 들은 단어가 삭제되고, 들은 말이 없으면 단어를 우선할 뿐입니다.",
+  "settings.lanFirewallWindows": " 처음에 Windows 방화벽 확인 창이 뜨면 개인 네트워크를 허용하세요.",
 };

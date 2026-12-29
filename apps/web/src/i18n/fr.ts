@@ -457,7 +457,7 @@ export const fr: Record<MessageKey, string> = {
   "settings.tailscaleIpHint": "Vous ne souhaitez pas activer MagicDNS ni les certificats HTTPS ? Sélectionnez votre adresse Tailscale sous « Réseau local ou privé » ci-dessous pour vous connecter en HTTP (sans dictée vocale ni notifications push sur mobile).",
   "settings.lan": "Réseau local ou privé",
   "settings.lanInterface": "Interface réseau",
-  "settings.lanHint": "Connectez-vous directement en HTTP via votre adresse Wi-Fi, Ethernet, Tailscale ou ZeroTier. Verre ne chiffre pas cette connexion : utilisez-la uniquement sur un réseau local ou un VPN privé de confiance. Sur navigateur mobile, la saisie vocale et les notifications push sont indisponibles en HTTP. La première fois, Windows pose une question sur le pare-feu ; autorisez les réseaux privés.",
+  "settings.lanHint": "Connectez-vous directement en HTTP via votre adresse Wi-Fi, Ethernet, Tailscale ou ZeroTier. Verre ne chiffre pas cette connexion : utilisez-la uniquement sur un réseau local ou un VPN privé de confiance. Sur navigateur mobile, la saisie vocale et les notifications push sont indisponibles en HTTP.{firewall}",
   "settings.lanActiveHint": "Connexion HTTP non chiffrée. À utiliser uniquement sur un réseau local ou un VPN privé de confiance.",
   "settings.remoteResume": "Reprendre l’accès à distance au démarrage",
   "settings.remoteResumeHint": "Si l’accès à distance était actif à la dernière fermeture de Verre, il est réactivé de la même façon au démarrage. Avec « Démarrer à l’ouverture de session », votre téléphone peut se connecter dès le démarrage de l’ordinateur.",
@@ -996,4 +996,9 @@ export const fr: Record<MessageKey, string> = {
   "sidebar.showDisabled": "Les afficher",
   "new.noAgentsEnabled": "Tous les agents sont désactivés.",
   "new.openAgentSettings": "Ouvrir les réglages des agents",
+  "keys.editing": "Copier, couper, coller et annuler dans les champs de texte",
+  "voice.noLocalModel": "Aucun modèle vocal local ne fonctionne sur cet ordinateur. Indiquez ci-dessous un service de transcription ou utilisez la dictée du système.",
+  "voice.urlInvalid": "Non enregistré. Saisissez une adresse http:// ou https:// complète, sans nom d’utilisateur ni mot de passe.",
+  "voice.termsOneSided": "Ligne {lines} : un côté de « = » est vide. Sans forme écrite, les mots entendus sont supprimés ; sans forme entendue, la ligne ne fait que favoriser un mot.",
+  "settings.lanFirewallWindows": " La première fois, Windows pose une question sur le pare-feu ; autorisez les réseaux privés.",
 };

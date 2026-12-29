@@ -372,7 +372,7 @@ export const de: Record<MessageKey, string> = {
 
   "settings.title": "Einstellungen",
   "settings.agents": "Agenten",
-  "settings.voice": "Sprache",
+  "settings.voice": "Spracheingabe",
   "settings.remote": "Fernzugriff",
   "settings.appearance": "Darstellung",
   "settings.about": "Über",
@@ -457,7 +457,7 @@ export const de: Record<MessageKey, string> = {
   "settings.tailscaleIpHint": "Kein MagicDNS oder HTTPS-Zertifikat gewünscht? Wähle unten unter „Lokales / privates Netzwerk“ deine Tailscale-Adresse für eine HTTP-Verbindung (ohne Spracheingabe oder Push-Benachrichtigungen auf dem Smartphone).",
   "settings.lan": "Lokales / privates Netzwerk",
   "settings.lanInterface": "Netzwerkschnittstelle",
-  "settings.lanHint": "Verbinde dich direkt per HTTP über deine WLAN-, Ethernet-, Tailscale- oder ZeroTier-Adresse. Verre verschlüsselt diese Verbindung nicht; nutze sie nur in einem vertrauenswürdigen lokalen Netz oder privaten VPN. Spracheingabe und Push-Benachrichtigungen stehen in mobilen Browsern über HTTP nicht zur Verfügung. Beim ersten Mal fragt Windows nach der Firewall; erlaube private Netzwerke.",
+  "settings.lanHint": "Verbinde dich direkt per HTTP über deine WLAN-, Ethernet-, Tailscale- oder ZeroTier-Adresse. Verre verschlüsselt diese Verbindung nicht; nutze sie nur in einem vertrauenswürdigen lokalen Netz oder privaten VPN. Spracheingabe und Push-Benachrichtigungen stehen in mobilen Browsern über HTTP nicht zur Verfügung.{firewall}",
   "settings.lanActiveHint": "Unverschlüsselte HTTP-Verbindung. Nur in einem vertrauenswürdigen lokalen Netz oder privaten VPN nutzen.",
   "settings.remoteResume": "Fernzugriff beim Start fortsetzen",
   "settings.remoteResumeHint": "War der Fernzugriff beim letzten Beenden aktiv, schaltet Verre ihn beim Start auf dieselbe Weise wieder ein. Zusammen mit „Bei der Anmeldung starten“ kann sich dein Smartphone direkt nach dem Hochfahren verbinden.",
@@ -996,4 +996,9 @@ export const de: Record<MessageKey, string> = {
   "sidebar.showDisabled": "Anzeigen",
   "new.noAgentsEnabled": "Alle Agenten sind deaktiviert.",
   "new.openAgentSettings": "Agenteneinstellungen öffnen",
+  "keys.editing": "Kopieren, Ausschneiden, Einfügen und Rückgängig in Textfeldern",
+  "voice.noLocalModel": "Auf diesem Computer läuft kein lokales Sprachmodell. Lege unten einen Transkriptions-Endpunkt fest oder nutze das Systemdiktat.",
+  "voice.urlInvalid": "Nicht gespeichert. Gib eine vollständige http://- oder https://-Adresse ohne Benutzername oder Passwort ein.",
+  "voice.termsOneSided": "Zeile {lines}: Eine Seite von „=“ ist leer. Ohne Schreibweise werden die gehörten Wörter entfernt; ohne gehörte Form wird nur ein Wort bevorzugt.",
+  "settings.lanFirewallWindows": " Beim ersten Mal fragt Windows nach der Firewall; erlaube private Netzwerke.",
 };

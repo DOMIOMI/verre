@@ -121,6 +121,8 @@ import { HostTag } from "../HostSwitcher";
 import { FolderBrowser } from "../FolderBrowser";
 import { parseEnv, useAgentDraft } from "./agentDraft";
 import { CustomAgents } from "./CustomAgents";
+import { NumberField } from "./NumberField";
+import { isEndpointUrl, oneSidedTermLines } from "./voiceChecks";
 import { SignInMethods } from "../SignIn";
 import { formatVoiceSize, voiceModelDescription, voiceModelLabel, voiceProgressLabel } from "../chat/VoiceButton";
 import { Markdown } from "../chat/Markdown";
@@ -581,6 +583,7 @@ function VoiceSection() {
     return true;
   };
   const optional = (value: string) => value.trim() || null;
+  const urlProblem = (value: string) => (isEndpointUrl(value) ? null : t("voice.urlInvalid"));
 
   const models = voice?.models ?? [];
   const busy = remoteClient || installing;
@@ -664,7 +667,10 @@ function VoiceSection() {
             </Row>
           ) : null}
           {models.length === 0 ? (
-            <Row label={<span className="text-muted-foreground">{voice ? voice.modelName : t("common.loading")}</span>} />
+            <Row
+              label={<span className="text-muted-foreground">{voice ? voice.modelName : t("common.loading")}</span>}
+              hint={voice ? <span className="text-warning-foreground">{t("voice.noLocalModel")}</span> : undefined}
+            />
           ) : null}
           {models.map((model) => {
             const pending = installingAsr && (pendingModel ?? voice?.activeModelId) === model.id;
@@ -789,6 +795,10 @@ function VoiceSection() {
               disabled={!editable}
               placeholder={"Tailscale\n克劳德 = Claude"}
               onCommit={(text) => saveVoice({ terms: text.split("\n").map((line) => line.trim()).filter(Boolean) })}
+              warning={(text) => {
+                const lines = oneSidedTermLines(text);
+                return lines.length ? t("voice.termsOneSided", { lines: lines.join(", ") }) : null;
+              }}
             />
           </Field>
         </Group>
@@ -919,6 +929,7 @@ function VoiceSection() {
                       disabled={!editable}
                       placeholder="http://127.0.0.1:11434/v1/chat/completions"
                       onCommit={(value) => saveVoice({ cleanupUrl: optional(value) })}
+                      problem={urlProblem}
                     />
                   </Field>
                   <Field label={t("voice.modelName")}>
@@ -958,6 +969,7 @@ function VoiceSection() {
               disabled={!editable}
               placeholder="http://127.0.0.1:8080/v1/audio/transcriptions"
               onCommit={(value) => saveVoice({ endpointUrl: optional(value) })}
+              problem={urlProblem}
             />
           </Field>
           <Field label={t("voice.modelName")}>
@@ -1027,6 +1039,8 @@ function CommitText({
   prose,
   rows,
   onCommit,
+  problem,
+  warning,
 }: {
   label: string;
   value: string;
@@ -1036,24 +1050,31 @@ function CommitText({
   prose?: boolean;
   rows?: number;
   onCommit: (value: string) => Promise<boolean> | boolean | void;
+  /** Why this text cannot be saved; it stays in the field until fixed. */
+  problem?: (value: string) => string | null;
+  /** What saved text will not do as written. */
+  warning?: (value: string) => string | null;
 }) {
   const [draft, setDraft] = useState(value);
+  const [rejected, setRejected] = useState<string | null>(null);
   const focusedRef = useRef(false);
   const draftRef = useRef(value);
   const latestValueRef = useRef(value);
   latestValueRef.current = value;
 
   useEffect(() => {
-    if (!focusedRef.current) {
+    if (!focusedRef.current && rejected === null) {
       draftRef.current = value;
       setDraft(value);
     }
-  }, [value]);
+  }, [value, rejected]);
 
   const commit = () => {
     focusedRef.current = false;
     const submitted = draftRef.current;
-    if (submitted === latestValueRef.current) return;
+    const reason = problem?.(submitted) ?? null;
+    setRejected(reason);
+    if (reason !== null || submitted === latestValueRef.current) return;
     void Promise.resolve(onCommit(submitted)).then((saved) => {
       if (saved === false && !focusedRef.current && draftRef.current === submitted) {
         draftRef.current = latestValueRef.current;
@@ -1076,10 +1097,20 @@ function CommitText({
     draftRef.current = next;
     setDraft(next);
   };
-  return multiline ? (
-    <Textarea {...shared} rows={rows} onChange={(event) => updateDraft(event.target.value)} />
-  ) : (
-    <Input {...shared} onChange={(event) => updateDraft(event.target.value)} onKeyDown={(event) => event.key === "Enter" && !event.nativeEvent.isComposing && event.currentTarget.blur()} />
+  const note = rejected ?? warning?.(draft) ?? null;
+  return (
+    <>
+      {multiline ? (
+        <Textarea {...shared} rows={rows} onChange={(event) => updateDraft(event.target.value)} />
+      ) : (
+        <Input {...shared} aria-invalid={rejected !== null} onChange={(event) => updateDraft(event.target.value)} onKeyDown={(event) => event.key === "Enter" && !event.nativeEvent.isComposing && event.currentTarget.blur()} />
+      )}
+      {note ? (
+        <span role="alert" className={cn("text-xs", rejected ? "text-destructive-foreground" : "text-warning-foreground")}>
+          {note}
+        </span>
+      ) : null}
+    </>
   );
 }
 
@@ -1408,6 +1439,8 @@ function RemoteSection() {
   const t = useT();
   const remote = useStore((s) => s.remote);
   const remoteClient = useRemoteDevice();
+  // The server runs on the computer Verre runs on, whose firewall asks.
+  const hostIsWindows = useStore((s) => s.app?.platform === "windows");
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const [showManagePairing, setShowManagePairing] = useState(false);
   const [externalUrl, setExternalUrl] = useState("");
@@ -1561,7 +1594,7 @@ function RemoteSection() {
             </Button>}
           </Row> : null}
           {tailscaleSetup ? <TailscaleSetup tailscale={tailscale} /> : null}
-          {!address ? <Row label={t("settings.lan")} hint={t("settings.lanHint")}>
+          {!address ? <Row label={t("settings.lan")} hint={t("settings.lanHint", { firewall: hostIsWindows ? t("settings.lanFirewallWindows") : "" })}>
             <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
               {lanInterfaces.length > 1 && selectedLan ? (
                 <LanInterfaceSelect
@@ -1822,32 +1855,24 @@ function TailscaleSetup({ tailscale }: { tailscale: TailscaleStatus }) {
 }
 
 const PRESET_DAYS = [7, 14, 30, 0];
+/** A year; the setting is a 32-bit count of minutes. */
+const MAX_IDLE_MINUTES = 525_600;
 
 function ActivityWindow() {
   const t = useT();
   const days = usePrefs((s) => s.sidebarActivityDays);
   const [custom, setCustom] = useState(!PRESET_DAYS.includes(days));
-  const [draft, setDraft] = useState(String(days));
-  useEffect(() => setDraft(String(days)), [days]);
-  const commit = () => {
-    const value = Math.round(Number(draft));
-    if (Number.isFinite(value) && value > 0 && value !== days) setSidebarActivityDays(Math.min(value, 3650));
-    else setDraft(String(days));
-  };
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
       {custom ? (
         <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-          <Input
-            type="number"
+          <NumberField
             min={1}
             max={3650}
-            value={draft}
+            value={days}
             aria-label={t("settings.activityCustomDays")}
-            onChange={(event) => setDraft(event.target.value)}
-            onBlur={commit}
-            onKeyDown={(event) => event.key === "Enter" && commit()}
-            className="h-7 w-16 text-right tabular-nums sm:h-7"
+            onCommit={setSidebarActivityDays}
+            className="h-7 sm:h-7"
           />
           {t("settings.activityDaysUnit")}
         </span>
@@ -1934,11 +1959,6 @@ function GeneralSection() {
   const remoteClient = useRemoteDevice();
   const { embeddedCore } = useDesktopChrome();
   const canManage = useCanManageHost();
-  const [idle, setIdle] = useState<string>("");
-  const savedIdle = settings?.idleReleaseMinutes;
-  useEffect(() => {
-    if (savedIdle !== undefined) setIdle(String(savedIdle));
-  }, [savedIdle]);
   return (
     <section>
       <SectionTitle title={t("settings.general")} />
@@ -1953,19 +1973,13 @@ function GeneralSection() {
           <EditorSelect value={settings?.externalEditor ?? null} disabled={remoteClient || !settings} onChange={(externalEditor) => void update({ externalEditor })} />
         </Row>
         <Row label={<HostRowLabel>{t("settings.idleRelease")}</HostRowLabel>} hint={t("settings.idleReleaseHint")}>
-          <Input
-            type="number"
+          <NumberField
             min={0}
+            max={MAX_IDLE_MINUTES}
             disabled={!canManage || !settings}
-            value={idle}
+            value={settings?.idleReleaseMinutes ?? 0}
             aria-label={t("settings.idleRelease")}
-            onChange={(event) => setIdle(event.target.value)}
-            onBlur={() => {
-              const minutes = Math.max(0, Math.round(Number(idle) || 0));
-              if (settings && minutes !== settings.idleReleaseMinutes) void update({ idleReleaseMinutes: minutes });
-              else if (settings) setIdle(String(settings.idleReleaseMinutes));
-            }}
-            className="w-20 text-right tabular-nums"
+            onCommit={(idleReleaseMinutes) => update({ idleReleaseMinutes })}
           />
         </Row>
       </Group>
@@ -2313,6 +2327,12 @@ function ShortcutRow({ id, label }: { id: CommandId; label: string }) {
   const current = useBinding(id);
   const [recording, setRecording] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const bindings = usePrefs((s) => s.keybindings);
+  useEffect(() => setProblem(null), [bindings]);
+  const stopRecording = () => {
+    setRecording(false);
+    setProblem(null);
+  };
   const apply = useCallback(
     (shortcut: string) => {
       const found = bindingProblem(id, shortcut);
@@ -2339,6 +2359,7 @@ function ShortcutRow({ id, label }: { id: CommandId; label: string }) {
       const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
       if (plain && event.key === "Escape" && id !== "stop") {
         setRecording(false);
+        setProblem(null);
         return;
       }
       if (plain && (event.key === "Backspace" || event.key === "Delete")) {
@@ -2366,6 +2387,7 @@ function ShortcutRow({ id, label }: { id: CommandId; label: string }) {
               variant="ghost-muted"
               aria-label={t("settings.shortcutReset")}
               onClick={() => apply(defaultBinding(id))}
+              onBlur={() => setProblem(null)}
             >
               <RotateCcwIcon />
             </Button>
@@ -2381,7 +2403,7 @@ function ShortcutRow({ id, label }: { id: CommandId; label: string }) {
             setProblem(null);
             setRecording((value) => !value);
           }}
-          onBlur={() => setRecording(false)}
+          onBlur={stopRecording}
         >
           {recording ? t("settings.shortcutRecord") : current ? formatShortcut(current) : t("settings.shortcutOff")}
         </Button>

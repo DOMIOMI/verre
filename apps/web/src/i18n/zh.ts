@@ -457,7 +457,7 @@ export const zh: Record<MessageKey, string> = {
   "settings.tailscaleIpHint": "如果不想开启 MagicDNS 或 HTTPS 证书，也可以直接在下方的「局域网 / 私有网络」中选择 Tailscale 地址以 HTTP 连接（手机端不支持语音输入和推送通知）。",
   "settings.lan": "局域网 / 私有网络",
   "settings.lanInterface": "网络接口",
-  "settings.lanHint": "通过 Wi-Fi、以太网、Tailscale 或 ZeroTier 等私网地址以 HTTP 直连。Verre 本身不加密此连接，请仅在可信局域网或私有 VPN 中使用；手机浏览器在 HTTP 下不支持语音输入和推送。Windows 第一次会询问防火墙，请允许“专用网络”。",
+  "settings.lanHint": "通过 Wi-Fi、以太网、Tailscale 或 ZeroTier 等私网地址以 HTTP 直连。Verre 本身不加密此连接，请仅在可信局域网或私有 VPN 中使用；手机浏览器在 HTTP 下不支持语音输入和推送。{firewall}",
   "settings.lanActiveHint": "明文 HTTP 连接，请仅在可信局域网或私有 VPN 中使用。",
   "settings.remoteResume": "启动时恢复远程访问",
   "settings.remoteResumeHint": "上次退出时远程访问开着的话，Verre 启动后用同样的方式重新打开。配合“登录时在后台启动”，电脑开机后手机就能直接连上。",
@@ -996,4 +996,9 @@ export const zh: Record<MessageKey, string> = {
   "sidebar.showDisabled": "显示出来",
   "new.noAgentsEnabled": "所有代理都已停用。",
   "new.openAgentSettings": "打开代理设置",
+  "keys.editing": "文本框中的复制、剪切、粘贴和撤销",
+  "voice.noLocalModel": "这台电脑无法运行任何本地语音模型。请在下方设置转写服务地址，或使用系统听写。",
+  "voice.urlInvalid": "未保存。请输入完整的 http:// 或 https:// 地址，且不要包含用户名或密码。",
+  "voice.termsOneSided": "第 {lines} 行：“=”有一侧是空的。右侧为空时，听到的词会被删除；左侧为空时，只会优先识别该词。",
+  "settings.lanFirewallWindows": "Windows 第一次会询问防火墙，请允许“专用网络”。",
 };
