@@ -845,6 +845,14 @@ export function customTokens(theme: CustomTheme, mode: ThemeMode): ThemePaletteT
   return deriveTokensFromSeed(customSeed(theme, mode), mode, theme.overrides?.[mode]);
 }
 
+/** The text contrast on the canvas, when it is below the 4.5:1 that stays readable. */
+export function lowContrastRatio(tokens: ThemePaletteTokens): number | null {
+  const fg = resolveColorHex(tokens.foreground);
+  const bg = resolveColorHex(tokens.background);
+  const ratio = fg && bg ? contrastRatio(fg, bg) : null;
+  return ratio !== null && ratio < 4.5 ? ratio : null;
+}
+
 export function themeTokens(resolved: ResolvedTheme, mode: ThemeMode): ThemePaletteTokens {
   return resolved.kind === "builtin" ? resolved.theme[mode] : customTokens(resolved.theme, mode);
 }
@@ -997,7 +1005,8 @@ const T3_KEYS: Record<string, ThemeColorRole> = {
 
 const VERRE_ROLES = new Set<string>(COLOR_ROLES);
 
-type ParseResult = { ok: true; theme: CustomTheme } | { ok: false; error: string };
+/** `ignored` names the values that are no colours and were left to defaults. */
+type ParseResult = { ok: true; theme: CustomTheme; ignored?: string[] } | { ok: false; error: string };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -1139,8 +1148,9 @@ export function parseThemeJson(raw: string): ParseResult {
   if (data.version !== undefined && data.version !== 1) return { ok: false, error: "version" };
   const invalid: string[] = [];
   const result = "colors" in data || "variants" in data ? parseT3(data, invalid) : parseVerre(data, invalid);
-  if (!result.ok && invalid.length > 0) return { ok: false, error: `invalid:${[...new Set(invalid)].slice(0, 6).join(", ")}` };
-  return result;
+  const named = [...new Set(invalid)].slice(0, 6);
+  if (!result.ok && named.length > 0) return { ok: false, error: `invalid:${named.join(", ")}` };
+  return result.ok && named.length > 0 ? { ...result, ignored: named } : result;
 }
 
 /** Normalises a stored custom theme, dropping anything that is not a safe colour. */

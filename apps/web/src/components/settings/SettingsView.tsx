@@ -119,7 +119,8 @@ import { checkUpdate, dismissUpdateConfirm, installUpdate, loadAutomatic, type M
 import { AgentIcon } from "../AgentIcon";
 import { HostTag } from "../HostSwitcher";
 import { FolderBrowser } from "../FolderBrowser";
-import { parseEnv, useAgentDraft } from "./agentDraft";
+import { badEnvLines, parseEnv, useAgentDraft } from "./agentDraft";
+import { EnvField } from "./EnvField";
 import { CustomAgents } from "./CustomAgents";
 import { NumberField } from "./NumberField";
 import { isEndpointUrl, oneSidedTermLines } from "./voiceChecks";
@@ -131,6 +132,7 @@ import { QrCodeSvg } from "../QrCode";
 import { MobileSidebarButton } from "../Shell";
 import { useHeaderChromeClass, useWindowDragProps } from "../WindowChrome";
 import { ThemeGallery } from "./ThemeStudio";
+import { resolveTheme } from "~/styles/themes";
 import { FontPicker } from "./FontPicker";
 import { useNow } from "../hooks";
 import { Button } from "../ui/button";
@@ -473,14 +475,10 @@ function AgentCard({
               <Textarea rows={3} value={args} onChange={(e) => setArgs(e.target.value)} />
               <span className="text-xs text-muted-foreground">{t("settings.extraArgsHint")}</span>
             </div>
-            <div className="flex flex-col gap-1.5">
-              <Label>{t("settings.env")}</Label>
-              <Textarea rows={3} value={env} onChange={(e) => setEnv(e.target.value)} />
-              <span className="text-xs text-muted-foreground">{t("settings.envHint")}</span>
-            </div>
+            <EnvField value={env} onChange={setEnv} />
           </div>
           <div className="flex justify-end">
-            <Button size="sm" onClick={save}>
+            <Button size="sm" disabled={badEnvLines(env).length > 0} onClick={save}>
               {t("common.save")}
             </Button>
           </div>
@@ -2115,6 +2113,11 @@ function FontFamilyRow({
 function AppearanceSection() {
   const t = useT();
   const theme = usePrefs((s) => s.theme);
+  const themeId = usePrefs((s) => s.themeId);
+  const customThemes = usePrefs((s) => s.customThemes);
+  const chosen = resolveTheme(themeId, customThemes);
+  // A theme with one appearance wins over the Light/Dark choice; say so rather than seem broken.
+  const only = chosen.kind === "custom" && chosen.theme.appearance !== "both" && theme !== chosen.theme.appearance ? chosen.theme : null;
   const fontStyle = usePrefs((s) => s.fontStyle);
   const chatFontSize = usePrefs((s) => s.chatFontSize);
   const activeScale = fontScaleForSize(chatFontSize);
@@ -2145,7 +2148,10 @@ function AppearanceSection() {
     <section>
       <SectionTitle title={t("settings.appearance")} />
       <Group>
-        <Row label={t("settings.theme")}>
+        <Row
+          label={t("settings.theme")}
+          hint={only ? t("settings.themeSingleMode", { name: only.name, mode: t(only.appearance === "light" ? "settings.themeLight" : "settings.themeDark") }) : undefined}
+        >
           <Segmented<ThemePref>
             value={theme}
             onChange={setTheme}

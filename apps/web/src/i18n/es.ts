@@ -1001,4 +1001,11 @@ export const es: Record<MessageKey, string> = {
   "voice.urlInvalid": "No se ha guardado. Escribe una dirección http:// o https:// completa, sin usuario ni contraseña.",
   "voice.termsOneSided": "Línea {lines}: un lado de «=» está vacío. Sin forma escrita, las palabras oídas se eliminan; sin forma oída, la línea solo da preferencia a una palabra.",
   "settings.lanFirewallWindows": " La primera vez, Windows pregunta por el firewall; permite las redes privadas.",
+  "custom.needName": "Escribe un nombre para guardar.",
+  "custom.needCommand": "Escribe un comando para guardar.",
+  "custom.removeTitle": "¿Quitar {name}?",
+  "custom.removeBody": "Verre olvida su comando, argumentos y variables de entorno. El programa del agente y sus sesiones no se tocan.",
+  "settings.envBadLines": "La línea {lines} no tiene la forma CLAVE=valor.",
+  "theme.ignoredColors": "Estos valores no son colores y se sustituirán por los predeterminados: {keys}",
+  "settings.themeSingleMode": "El tema «{name}» solo tiene versión {mode}, así que se usa en ambos casos.",
 };

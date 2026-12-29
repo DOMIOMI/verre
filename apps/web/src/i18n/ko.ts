@@ -1001,4 +1001,11 @@ export const ko: Record<MessageKey, string> = {
   "voice.urlInvalid": "저장되지 않았습니다. 사용자 이름이나 비밀번호 없이 http:// 또는 https:// 전체 주소를 입력하세요.",
   "voice.termsOneSided": "{lines}번째 줄: “=”의 한쪽이 비어 있습니다. 적을 말이 없으면 들은 단어가 삭제되고, 들은 말이 없으면 단어를 우선할 뿐입니다.",
   "settings.lanFirewallWindows": " 처음에 Windows 방화벽 확인 창이 뜨면 개인 네트워크를 허용하세요.",
+  "custom.needName": "저장하려면 이름을 입력하세요.",
+  "custom.needCommand": "저장하려면 명령을 입력하세요.",
+  "custom.removeTitle": "{name}을(를) 삭제할까요?",
+  "custom.removeBody": "Verre에서 명령, 인수, 환경 변수 설정이 지워집니다. 에이전트 프로그램과 그 세션은 그대로 남습니다.",
+  "settings.envBadLines": "{lines}번째 줄이 KEY=value 형식이 아닙니다.",
+  "theme.ignoredColors": "다음 값은 색이 아니므로 기본값으로 바뀝니다: {keys}",
+  "settings.themeSingleMode": "“{name}” 테마에는 {mode} 버전만 있어 항상 이 버전을 사용합니다.",
 };

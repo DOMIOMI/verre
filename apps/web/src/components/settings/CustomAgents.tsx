@@ -3,17 +3,12 @@ import { useState } from "react";
 import type { CustomAcpAgent, Settings } from "~/api/types";
 import { useT } from "~/i18n";
 import { Button } from "../ui/button";
+import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "../ui/overlay";
 import { Badge, Input, Label, Textarea } from "../ui/primitives";
-import { envText, parseEnv } from "./agentDraft";
+import { badEnvLines, customAgentId, envText, parseEnv } from "./agentDraft";
+import { EnvField } from "./EnvField";
 
 const EMPTY: CustomAcpAgent = { id: "", name: "", command: "", args: [], env: {} };
-
-function slug(name: string) {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
 
 /** User-defined ACP agents: any command that speaks ACP on stdio. Saved as the whole list. */
 export function CustomAgents({
@@ -29,11 +24,12 @@ export function CustomAgents({
 }) {
   const t = useT();
   const [editing, setEditing] = useState<{ original: string | null; draft: CustomAcpAgent; args: string; env: string } | null>(null);
+  const [removing, setRemoving] = useState<CustomAcpAgent | null>(null);
   const list = settings?.customAcpAgents ?? [];
 
   const save = async () => {
     if (!editing) return;
-    const id = editing.draft.id || slug(editing.draft.name);
+    const id = editing.draft.id || customAgentId(editing.draft.name);
     const entry: CustomAcpAgent = {
       id,
       name: editing.draft.name.trim(),
@@ -45,9 +41,18 @@ export function CustomAgents({
     if (await onSave({ customAcpAgents: next })) setEditing(null);
   };
 
-  const id = editing ? editing.draft.id || slug(editing.draft.name) : "";
+  const id = editing ? editing.draft.id || customAgentId(editing.draft.name) : "";
   const clash = !!editing && id !== editing.original && (reservedIds.includes(id) || list.some((agent) => agent.id === id));
-  const valid = !!editing && !!editing.draft.name.trim() && !!editing.draft.command.trim() && !!id && !clash;
+  const missing = !editing
+    ? null
+    : !editing.draft.name.trim()
+      ? t("custom.needName")
+      : !editing.draft.command.trim()
+        ? t("custom.needCommand")
+        : clash
+          ? t("custom.idTaken")
+          : null;
+  const valid = !!editing && !missing && !!id && badEnvLines(editing.env).length === 0;
 
   return (
     <div className="mt-6">
@@ -89,7 +94,7 @@ export function CustomAgents({
                     size="icon-sm"
                     variant="ghost"
                     aria-label={t("custom.remove")}
-                    onClick={() => void onSave({ customAcpAgents: list.filter((entry) => entry.id !== agent.id) })}
+                    onClick={() => setRemoving(agent)}
                   >
                     <Trash2Icon />
                   </Button>
@@ -137,13 +142,10 @@ export function CustomAgents({
                 <Textarea id="custom-args" rows={3} value={editing.args} onChange={(event) => setEditing({ ...editing, args: event.target.value })} />
                 <span className="text-xs text-muted-foreground">{t("settings.extraArgsHint")}</span>
               </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="custom-env">{t("settings.env")}</Label>
-                <Textarea id="custom-env" rows={3} value={editing.env} onChange={(event) => setEditing({ ...editing, env: event.target.value })} />
-                <span className="text-xs text-muted-foreground">{t("settings.envHint")}</span>
-              </div>
+              <EnvField id="custom-env" value={editing.env} onChange={(env) => setEditing({ ...editing, env })} />
             </div>
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {missing ? <span className="me-auto text-xs text-muted-foreground">{missing}</span> : null}
               <Button variant="ghost" onClick={() => setEditing(null)}>
                 {t("common.cancel")}
               </Button>
@@ -154,6 +156,32 @@ export function CustomAgents({
           </form>
         ) : null}
       </div>
+      <Dialog open={removing !== null} onOpenChange={(open) => !open && setRemoving(null)}>
+        <DialogPopup className="max-w-md">
+          <div className="flex flex-col gap-4 p-5">
+            <div className="flex flex-col gap-1.5 pe-8">
+              <DialogTitle>{t("custom.removeTitle", { name: removing?.name ?? "" })}</DialogTitle>
+              <DialogDescription>{t("custom.removeBody")}</DialogDescription>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setRemoving(null)}>
+                {t("common.cancel")}
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={() => {
+                  const gone = removing?.id;
+                  setRemoving(null);
+                  void onSave({ customAcpAgents: list.filter((entry) => entry.id !== gone) });
+                }}
+              >
+                <Trash2Icon />
+                {t("custom.remove")}
+              </Button>
+            </div>
+          </div>
+        </DialogPopup>
+      </Dialog>
     </div>
   );
 }

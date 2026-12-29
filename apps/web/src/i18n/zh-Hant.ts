@@ -1001,4 +1001,11 @@ export const zhHant: Record<MessageKey, string> = {
   "voice.urlInvalid": "尚未儲存。請輸入完整的 http:// 或 https:// 位址，且不要包含使用者名稱或密碼。",
   "voice.termsOneSided": "第 {lines} 行：「=」有一側是空的。右側為空時，聽到的詞會被刪除；左側為空時，只會優先辨識該詞。",
   "settings.lanFirewallWindows": "Windows 第一次會詢問防火牆，請允許「私人網路」。",
+  "custom.needName": "請輸入名稱後儲存。",
+  "custom.needCommand": "請輸入指令後儲存。",
+  "custom.removeTitle": "移除 {name}？",
+  "custom.removeBody": "Verre 會刪除它的指令、參數和環境變數設定。代理程式本身及其工作階段不受影響。",
+  "settings.envBadLines": "第 {lines} 行不是 KEY=value 格式。",
+  "theme.ignoredColors": "以下值不是顏色，將改用預設值：{keys}",
+  "settings.themeSingleMode": "主題「{name}」只有{mode}版本，因此無論選哪個都使用它。",
 };

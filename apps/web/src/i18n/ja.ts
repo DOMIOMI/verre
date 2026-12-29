@@ -1001,4 +1001,11 @@ export const ja: Record<MessageKey, string> = {
   "voice.urlInvalid": "保存されていません。ユーザー名やパスワードを含まない http:// または https:// の完全なアドレスを入力してください。",
   "voice.termsOneSided": "{lines} 行目：「=」の片側が空です。右側が空だと聞き取った語は削除され、左側が空だとその語が優先されるだけになります。",
   "settings.lanFirewallWindows": "初回は Windows のファイアウォール確認でプライベート ネットワークを許可してください。",
+  "custom.needName": "保存するには名前を入力してください。",
+  "custom.needCommand": "保存するにはコマンドを入力してください。",
+  "custom.removeTitle": "{name} を削除しますか？",
+  "custom.removeBody": "Verre はコマンド、引数、環境変数の設定を削除します。エージェントのプログラムとそのセッションはそのまま残ります。",
+  "settings.envBadLines": "{lines} 行目が KEY=value の形式ではありません。",
+  "theme.ignoredColors": "次の値は色ではないため、既定値に置き換えられます：{keys}",
+  "settings.themeSingleMode": "テーマ「{name}」は{mode}版しかないため、どちらを選んでもこの版が使われます。",
 };

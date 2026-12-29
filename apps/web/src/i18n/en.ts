@@ -999,6 +999,13 @@ export const en = {
   "voice.urlInvalid": "Not saved. Enter a full http:// or https:// address without a user name or password.",
   "voice.termsOneSided": "Line {lines}: one side of “=” is empty. Without a written form the heard words are removed; without a heard form the line only favours a word.",
   "settings.lanFirewallWindows": " The first time, Windows asks about the firewall; allow private networks.",
+  "custom.needName": "Enter a name to save.",
+  "custom.needCommand": "Enter a command to save.",
+  "custom.removeTitle": "Remove {name}?",
+  "custom.removeBody": "Verre forgets its command, arguments and environment variables. The agent program and its own sessions are not touched.",
+  "settings.envBadLines": "Line {lines} is not KEY=value.",
+  "theme.ignoredColors": "These values are not colours and will be replaced by defaults: {keys}",
+  "settings.themeSingleMode": "The theme “{name}” has only a {mode} version, so it is used either way.",
 } as const;
 
 export type MessageKey = keyof typeof en;

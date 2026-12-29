@@ -1001,4 +1001,11 @@ export const de: Record<MessageKey, string> = {
   "voice.urlInvalid": "Nicht gespeichert. Gib eine vollständige http://- oder https://-Adresse ohne Benutzername oder Passwort ein.",
   "voice.termsOneSided": "Zeile {lines}: Eine Seite von „=“ ist leer. Ohne Schreibweise werden die gehörten Wörter entfernt; ohne gehörte Form wird nur ein Wort bevorzugt.",
   "settings.lanFirewallWindows": " Beim ersten Mal fragt Windows nach der Firewall; erlaube private Netzwerke.",
+  "custom.needName": "Zum Speichern einen Namen eingeben.",
+  "custom.needCommand": "Zum Speichern einen Befehl eingeben.",
+  "custom.removeTitle": "{name} entfernen?",
+  "custom.removeBody": "Verre vergisst Befehl, Argumente und Umgebungsvariablen. Das Agentenprogramm und seine eigenen Sitzungen bleiben unberührt.",
+  "settings.envBadLines": "Zeile {lines} hat nicht die Form SCHLÜSSEL=Wert.",
+  "theme.ignoredColors": "Diese Werte sind keine Farben und werden durch Standardwerte ersetzt: {keys}",
+  "settings.themeSingleMode": "Das Design „{name}“ hat nur eine Variante ({mode}) und wird in beiden Fällen verwendet.",
 };

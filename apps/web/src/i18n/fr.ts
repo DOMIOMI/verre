@@ -1001,4 +1001,11 @@ export const fr: Record<MessageKey, string> = {
   "voice.urlInvalid": "Non enregistré. Saisissez une adresse http:// ou https:// complète, sans nom d’utilisateur ni mot de passe.",
   "voice.termsOneSided": "Ligne {lines} : un côté de « = » est vide. Sans forme écrite, les mots entendus sont supprimés ; sans forme entendue, la ligne ne fait que favoriser un mot.",
   "settings.lanFirewallWindows": " La première fois, Windows pose une question sur le pare-feu ; autorisez les réseaux privés.",
+  "custom.needName": "Saisissez un nom pour enregistrer.",
+  "custom.needCommand": "Saisissez une commande pour enregistrer.",
+  "custom.removeTitle": "Supprimer {name} ?",
+  "custom.removeBody": "Verre oublie sa commande, ses arguments et ses variables d’environnement. Le programme de l’agent et ses sessions ne sont pas modifiés.",
+  "settings.envBadLines": "La ligne {lines} n’est pas au format CLÉ=valeur.",
+  "theme.ignoredColors": "Ces valeurs ne sont pas des couleurs et seront remplacées par les valeurs par défaut : {keys}",
+  "settings.themeSingleMode": "Le thème « {name} » n’a qu’une version {mode} : elle est utilisée dans les deux cas.",
 };

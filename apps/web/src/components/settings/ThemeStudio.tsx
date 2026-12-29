@@ -14,10 +14,10 @@ import {
   type ThemeMode,
   type ThemePaletteTokens,
   SEED_ROLES,
-  contrastRatio,
   customFromBuiltIn,
   customSeed,
   customTokens,
+  lowContrastRatio,
   exportThemeJson,
   isSafeColor,
   newThemeId,
@@ -348,9 +348,7 @@ export function ThemeEditorDialog({ initial, onClose }: { initial: CustomTheme; 
   };
 
   const setColor = (role: SeedRole, color: string) => setDraft((current) => withSeedColor(current, mode, role, color));
-  const fg = resolveColorHex(tokens.foreground);
-  const bg = resolveColorHex(tokens.background);
-  const ratio = fg && bg ? contrastRatio(fg, bg) : null;
+  const ratio = lowContrastRatio(tokens);
 
   return (
     <DialogPrimitive.Root open onOpenChange={(open) => (open ? undefined : close())}>
@@ -431,12 +429,7 @@ export function ThemeEditorDialog({ initial, onClose }: { initial: CustomTheme; 
               {SEED_ROLES.map((role) => (
                 <ColorField key={`${mode}:${role}`} role={role} value={seed[role]} onChange={(color) => setColor(role, color)} />
               ))}
-              {ratio !== null && ratio < 4.5 ? (
-                <p className="flex items-start gap-1.5 rounded-md bg-warning-surface px-2 py-1.5 text-xs text-warning-foreground">
-                  <TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
-                  {t("theme.editor.lowContrast", { ratio: ratio.toFixed(1) })}
-                </p>
-              ) : null}
+              {ratio !== null ? <ThemeWarning>{t("theme.editor.lowContrast", { ratio: ratio.toFixed(1) })}</ThemeWarning> : null}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2 border-t px-4 py-3">
@@ -458,6 +451,15 @@ export function ThemeEditorDialog({ initial, onClose }: { initial: CustomTheme; 
   );
 }
 
+function ThemeWarning({ children }: { children: ReactNode }) {
+  return (
+    <p className="flex items-start gap-1.5 rounded-md bg-warning-surface px-2 py-1.5 text-xs text-warning-foreground">
+      <TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
+      {children}
+    </p>
+  );
+}
+
 function importError(code: string, t: Translate) {
   if (code.startsWith("invalid:")) return t("theme.error.invalid", { keys: code.slice("invalid:".length) });
   if (code === "json" || code === "shape" || code === "version" || code === "missing") return t(`theme.error.${code}`);
@@ -472,6 +474,12 @@ export function ThemeImportDialog({ open, onOpenChange }: { open: boolean; onOpe
     if (!open) setText("");
   }, [open]);
   const result = useMemo(() => (text.trim() ? parseThemeJson(text) : null), [text]);
+  const contrast = useMemo(() => {
+    if (!result?.ok) return null;
+    const { theme } = result;
+    const modes: ThemeMode[] = theme.appearance === "both" ? ["light", "dark"] : [theme.appearance];
+    return modes.map((mode) => lowContrastRatio(customTokens(theme, mode))).find((ratio) => ratio !== null) ?? null;
+  }, [result]);
 
   const submit = () => {
     if (!result?.ok) return;
@@ -505,6 +513,8 @@ export function ThemeImportDialog({ open, onOpenChange }: { open: boolean; onOpe
             className="font-mono text-xs sm:text-xs"
           />
           {result && !result.ok ? <p className="-mt-2 text-xs text-destructive-foreground">{importError(result.error, t)}</p> : null}
+          {result?.ok && result.ignored ? <ThemeWarning>{t("theme.ignoredColors", { keys: result.ignored.join(", ") })}</ThemeWarning> : null}
+          {contrast !== null ? <ThemeWarning>{t("theme.editor.lowContrast", { ratio: contrast.toFixed(1) })}</ThemeWarning> : null}
           <input
             ref={fileRef}
             type="file"

@@ -1001,4 +1001,11 @@ export const zh: Record<MessageKey, string> = {
   "voice.urlInvalid": "未保存。请输入完整的 http:// 或 https:// 地址，且不要包含用户名或密码。",
   "voice.termsOneSided": "第 {lines} 行：“=”有一侧是空的。右侧为空时，听到的词会被删除；左侧为空时，只会优先识别该词。",
   "settings.lanFirewallWindows": "Windows 第一次会询问防火墙，请允许“专用网络”。",
+  "custom.needName": "请输入名称后保存。",
+  "custom.needCommand": "请输入命令后保存。",
+  "custom.removeTitle": "移除 {name}？",
+  "custom.removeBody": "Verre 会删除它的命令、参数和环境变量设置。代理程序本身及其会话不受影响。",
+  "settings.envBadLines": "第 {lines} 行不是 KEY=value 格式。",
+  "theme.ignoredColors": "以下值不是颜色，将改用默认值：{keys}",
+  "settings.themeSingleMode": "主题“{name}”只有{mode}版本，因此无论选哪个都使用它。",
 };
