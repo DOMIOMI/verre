@@ -128,6 +128,8 @@ export const ja: Record<MessageKey, string> = {
   "thread.detachBackgroundTitle": "バックグラウンド処理が実行中です",
   "thread.detachBackgroundBody": "エージェントプロセスを解放すると、それらが終了することがあります。",
   "thread.detachBackgroundConfirm": "解放して終了する",
+  "thread.reloadBackgroundBody": "この設定を適用するには会話を再読み込みします。実行中のコマンドやサブエージェントが停止する可能性があります。",
+  "thread.reloadBackgroundConfirm": "再読み込みして適用",
   "thread.readOnly": "読み取り専用",
   "thread.readOnlyHint": "{agent} はこのセッションを続行できないため、履歴としてのみ表示されます。",
   "thread.live": "接続中",

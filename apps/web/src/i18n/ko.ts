@@ -128,6 +128,8 @@ export const ko: Record<MessageKey, string> = {
   "thread.detachBackgroundTitle": "백그라운드 작업이 실행 중입니다",
   "thread.detachBackgroundBody": "에이전트 프로세스를 해제하면 종료될 수 있습니다.",
   "thread.detachBackgroundConfirm": "해제하고 종료",
+  "thread.reloadBackgroundBody": "이 설정을 적용하려면 대화를 다시 불러옵니다. 아직 실행 중인 명령과 하위 에이전트가 중지될 수 있습니다.",
+  "thread.reloadBackgroundConfirm": "다시 불러오고 적용",
   "thread.readOnly": "읽기 전용",
   "thread.readOnlyHint": "{agent}이(가) 이 세션을 계속할 수 없어 기록으로만 표시됩니다.",
   "thread.live": "연결됨",

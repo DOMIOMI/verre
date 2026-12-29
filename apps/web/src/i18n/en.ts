@@ -126,6 +126,8 @@ export const en = {
   "thread.detachBackgroundTitle": "Background work is still running",
   "thread.detachBackgroundBody": "Releasing the agent process can end them.",
   "thread.detachBackgroundConfirm": "Release and end them",
+  "thread.reloadBackgroundBody": "Applying this setting reloads the conversation, which can stop commands and subagents it is still running.",
+  "thread.reloadBackgroundConfirm": "Reload and apply",
   "thread.readOnly": "Read-only",
   "thread.readOnlyHint": "{agent} cannot continue this session, so it is shown as history only.",
   "thread.live": "Live",

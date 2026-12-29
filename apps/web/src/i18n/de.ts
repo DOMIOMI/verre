@@ -128,6 +128,8 @@ export const de: Record<MessageKey, string> = {
   "thread.detachBackgroundTitle": "Hintergrundarbeit läuft noch",
   "thread.detachBackgroundBody": "Wird der Agentenprozess freigegeben, können sie beendet werden.",
   "thread.detachBackgroundConfirm": "Freigeben & beenden",
+  "thread.reloadBackgroundBody": "Zum Übernehmen dieser Einstellung wird die Unterhaltung neu geladen. Dabei können noch laufende Befehle und Subagents beendet werden.",
+  "thread.reloadBackgroundConfirm": "Neu laden und übernehmen",
   "thread.readOnly": "Schreibgeschützt",
   "thread.readOnlyHint": "{agent} kann diese Sitzung nicht fortsetzen, daher wird sie nur als Verlauf angezeigt.",
   "thread.live": "Aktiv",

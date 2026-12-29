@@ -178,7 +178,13 @@ interface State {
   connection: ConnectionStatus;
   /** A release request the server refused because the thread still has background processes. */
   /** A release that asks first: "background" would end processes, "final" ends the conversation. */
-  detachPrompt: { threadId: string; kind: "background" | "final"; message: string } | null;
+  detachPrompt: {
+    threadId: string;
+    kind: "background" | "final" | "reload";
+    message: string;
+    /** Set when something else than a release is waiting for the answer. */
+    answer?: (proceed: boolean) => void;
+  } | null;
   /** The host this window shows. */
   app: AppInfo | null;
   /** The core that serves the page: `app`, unless the window shows another host. */
@@ -2276,18 +2282,29 @@ export const actions = {
       .catch((error) => toast.error(errorMessage(error)));
   },
 
-  async setOption(threadId: string, optionId: string, value: string) {
+  async setOption(threadId: string, optionId: string, value: string, allowBackgroundRelease = false): Promise<boolean> {
     patchOpen(threadId, (thread) => ({
       options: thread.options.map((option) => (option.id === optionId ? { ...option, currentValue: value } : option)),
     }));
     const submitted = get().open[threadId]?.options;
     try {
-      const { options } = await client().request("threads.setOption", { threadId, optionId, value });
+      const { options } = await client().request("threads.setOption", {
+        threadId,
+        optionId,
+        value,
+        ...(allowBackgroundRelease ? { allowBackgroundRelease } : {}),
+      });
       patchOpen(threadId, (thread) => thread.options === submitted ? { options } : {});
       return options.some((option) => option.id === optionId && option.currentValue === value);
     } catch (error) {
-      toast.error(errorMessage(error));
       if (get().open[threadId]?.options === submitted) void actions.openThread(threadId, true);
+      if (!allowBackgroundRelease && error instanceof RpcFailure && error.code === "background_work") {
+        return new Promise<boolean>((resolve) => {
+          const answer = (proceed: boolean) => resolve(proceed ? actions.setOption(threadId, optionId, value, true) : false);
+          useStore.setState({ detachPrompt: { threadId, kind: "reload", message: "", answer } });
+        });
+      }
+      toast.error(errorMessage(error));
       return false;
     }
   },
@@ -2508,8 +2525,10 @@ export const actions = {
     toast.info(translate(resolvedLanguage(usePrefs.getState().language), final ? "thread.detachedFinal" : "thread.detached"));
   },
 
-  dismissDetachPrompt() {
+  dismissDetachPrompt(proceed = false) {
+    const prompt = get().detachPrompt;
     useStore.setState({ detachPrompt: null });
+    prompt?.answer?.(proceed);
   },
 
   async addProject(path: string) {
