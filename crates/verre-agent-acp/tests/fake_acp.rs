@@ -233,6 +233,12 @@ fn fake(scenario: &str) {
                         .unwrap()
                         .remove("resume");
                 }
+                if scenario == "kiro-resume-only" {
+                    result["agentCapabilities"]["_meta"] = json!({
+                        "kiro": {"extensionMethods": ["_kiro/permissions/presets/list"]}
+                    });
+                    result["agentCapabilities"]["loadSession"] = json!(false);
+                }
                 if scenario == "load-only" {
                     result["agentCapabilities"]["sessionCapabilities"]
                         .as_object_mut()
@@ -1308,6 +1314,17 @@ async fn kiro_native_history_metadata() {
     agent.shutdown().await;
 }
 
+/// Kiro's `session/resume` does not reattach, so only `loadSession` counts, as it does when a
+/// released thread is attached.
+async fn kiro_resume_without_load_cannot_reattach() {
+    let mut spec = SpawnSpec::new(env::current_exe().unwrap());
+    spec.args = vec!["--agent".into(), "kiro-resume-only".into()];
+    let agent = AcpAgent::new("kiro", "Kiro", spec);
+    let capabilities = agent.info().await.capabilities;
+    assert!(capabilities.mid_turn_input && !capabilities.resume);
+    agent.shutdown().await;
+}
+
 async fn kiro_native_options_and_steering() {
     let mut spec = SpawnSpec::new(env::current_exe().unwrap());
     spec.args = vec!["--agent".into(), "kiro-native-options".into()];
@@ -1859,6 +1876,7 @@ async fn suites() {
     acp_replay_boundaries().await;
     kiro_native_history_metadata().await;
     kiro_native_options_and_steering().await;
+    kiro_resume_without_load_cannot_reattach().await;
     antigravity_turbo_mode().await;
     degraded_prepared_session_is_not_reused().await;
     acp_per_turn_fork().await;

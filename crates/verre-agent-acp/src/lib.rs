@@ -401,8 +401,7 @@ impl AcpAgent {
                 })
                 .collect(),
         });
-        *self.resumes.lock().unwrap() =
-            Some(runtime.capabilities.load || runtime.capabilities.resume);
+        *self.resumes.lock().unwrap() = Some(runtime.capabilities.attachable());
         *self.deletes.lock().unwrap() = Some(runtime.capabilities.delete);
         self.record_connection(&runtime.connection);
         *current = Some(Arc::clone(&runtime));
@@ -564,11 +563,7 @@ impl AcpAgent {
                 session["sessionId"].as_str() != prepared.as_deref() || prepared.is_none()
             })
             .filter_map(|session| {
-                mapping::record(
-                    &self.id,
-                    session,
-                    runtime.capabilities.load || runtime.capabilities.resume,
-                )
+                mapping::record(&self.id, session, runtime.capabilities.attachable())
             })
             .collect::<Vec<_>>();
         if self.id == "kiro" {
@@ -934,7 +929,7 @@ impl Agent for AcpAgent {
                     auto_deny: true,
                     image_input: caps.image,
                     mid_turn_input: caps.steering || caps.kiro_steering,
-                    resume: caps.load || caps.resume,
+                    resume: caps.attachable(),
                     list_sessions: caps.list,
                     fork: verre_proto::ForkCapabilities {
                         whole: caps.fork,
