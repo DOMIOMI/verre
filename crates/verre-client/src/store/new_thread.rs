@@ -78,12 +78,16 @@ impl Store {
             .collect()
     }
 
-    /// Every agent is turned off, so there is nothing to start a thread with.
+    /// Turning agents off left nothing to start a thread with, rather than none being installed.
     pub fn no_agents_enabled(&self) -> bool {
         self.settings.is_some()
             && !self.agents_loading
-            && !self.agents.is_empty()
-            && self.picker_agents().is_empty()
+            && !self
+                .agents
+                .iter()
+                .any(|a| a.installed && self.agent_enabled(&a.id))
+            && (self.agents.iter().any(|a| a.installed)
+                || !self.agents.is_empty() && self.picker_agents().is_empty())
     }
 
     /// The folder a new thread starts in, as the project names it.

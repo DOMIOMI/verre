@@ -806,6 +806,29 @@ fn history_is_edited_only_while_the_thread_is_at_rest_and_its_agent_is_usable() 
     assert!(!rolls_back(&h), "a disabled agent");
 }
 
+#[test]
+fn turning_off_every_installed_agent_says_so() {
+    let mut h = Harness::new();
+    let agent = |id: &str, installed: bool| {
+        serde_json::from_value::<verre_proto::AgentInfo>(json!({
+            "id": id, "name": id, "kind": "acp", "installed": installed,
+            "path": null, "version": null, "error": null,
+            "auth": {"state": "unknown", "methods": [], "account": null},
+            "capabilities": {"imageInput": false, "midTurnInput": false, "resume": true,
+                "listSessions": false},
+        }))
+        .unwrap()
+    };
+    h.store.agents = vec![agent("claude", true), agent("goose", false)];
+    h.store.agents_loading = false;
+    assert!(!h.store.no_agents_enabled());
+    let settings = h.store.settings.as_mut().unwrap();
+    settings.agents.entry("claude".into()).or_default().enabled = false;
+    assert!(h.store.no_agents_enabled(), "a missing preset left on");
+    h.store.agents.remove(0);
+    assert!(!h.store.no_agents_enabled(), "nothing installed");
+}
+
 const HOST: &str = "0123456789abcdef";
 
 fn host_list() -> Value {

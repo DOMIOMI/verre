@@ -220,6 +220,13 @@ pub struct ViewState {
     pub held: Option<(String, usize)>,
 }
 
+impl ViewState {
+    /// Lets the held row go once another thread is open.
+    pub fn follow(&mut self, active: Option<&str>) {
+        self.held.take_if(|(id, _)| active != Some(id.as_str()));
+    }
+}
+
 struct Entry<'a> {
     project: &'a Project,
     key: String,
@@ -1378,5 +1385,10 @@ mod tests {
             row,
             Row::Thread { id, slot: None, echo: true, .. } if id == "read"
         )));
+        let mut view = view;
+        view.follow(Some("read"));
+        assert!(view.held.is_some());
+        view.follow(Some("first"));
+        assert!(view.held.is_none(), "it does not return when opened again");
     }
 }

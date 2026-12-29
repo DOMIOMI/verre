@@ -141,7 +141,9 @@ impl SidebarView {
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
-        let rows = sidebar::rows(&self.model.read(cx).store, &self.view, now_ms());
+        let store = &self.model.read(cx).store;
+        self.view.follow(store.route.thread());
+        let rows = sidebar::rows(store, &self.view, now_ms());
         // Only the changed middle is remeasured, so the scroll position holds.
         let prefix = self
             .rows
