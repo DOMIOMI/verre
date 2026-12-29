@@ -324,7 +324,10 @@ pub struct Init {
     pub now: i64,
 }
 
-/// A release that asks first.
+/// What an option change does once the core has answered.
+pub(crate) type OptionThen = Box<dyn FnOnce(&mut Store, bool)>;
+
+/// A release, or a reload that releases, that asks first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DetachPrompt {
     pub thread_id: String,
@@ -332,6 +335,8 @@ pub struct DetachPrompt {
     /// processes that made the core refuse.
     pub ends_conversation: bool,
     pub message: String,
+    /// The option and value waiting to be applied by reloading the session.
+    pub reload: Option<(String, String)>,
 }
 
 #[derive(Default)]
@@ -395,6 +400,7 @@ pub struct Store {
     pub voice: Option<VoiceStatus>,
     pub voice_progress: Option<VoiceProgress>,
     pub detach_prompt: Option<DetachPrompt>,
+    reload_then: Option<OptionThen>,
     pub toasts: Vec<Toast>,
     pub prefs: Prefs,
     pub ui: prefs::Ui,

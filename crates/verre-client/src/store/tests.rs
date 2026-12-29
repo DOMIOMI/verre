@@ -1067,6 +1067,37 @@ fn words_background_work_and_drops_protocol_framing() {
     assert_eq!(h.store.toasts.last().unwrap().text, "out of credits");
 }
 #[test]
+fn reloading_over_background_work_asks_first() {
+    let mut h = Harness::new();
+    let applied = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let change = |h: &mut Harness| {
+        let applied = applied.clone();
+        h.store
+            .set_option("claude:a", "preset", "all", move |_, done| {
+                applied.borrow_mut().push(done)
+            });
+        let request = h.next("threads.setOption");
+        h.fail_saying(&request, "background_work", "busy");
+    };
+    change(&mut h);
+    let prompt = h.store.detach_prompt.clone().unwrap();
+    assert_eq!(prompt.reload, Some(("preset".into(), "all".into())));
+    assert!(applied.borrow().is_empty());
+    h.store.dismiss_detach_prompt();
+    assert_eq!(*applied.borrow(), [false]);
+
+    change(&mut h);
+    h.store.confirm_reload();
+    h.store.dismiss_detach_prompt();
+    h.answer(
+        "threads.setOption",
+        json!({"options": [{"id": "preset", "name": "Preset", "category": "mode",
+            "currentValue": "all", "choices": []}]}),
+    );
+    assert_eq!(*applied.borrow(), [false, true]);
+    assert!(h.store.toasts.is_empty());
+}
+#[test]
 fn releasing_an_unresumable_session_asks_first() {
     let mut h = Harness::new();
     h.store.agents = vec![serde_json::from_value(json!({

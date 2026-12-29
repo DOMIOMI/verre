@@ -12,7 +12,7 @@ use verre_proto::{
     AgentCapabilities, ContentBlock, RequestResolution, SideAnswer,
 };
 
-use super::{DetachPrompt, RightDrawer, Route, Store, VoiceProgress};
+use super::{DetachPrompt, OptionThen, RightDrawer, Route, Store, VoiceProgress};
 use crate::{
     notify::{self, Badge},
     transport::RequestError,
@@ -148,6 +148,17 @@ impl Store {
         value: &str,
         then: impl FnOnce(&mut Store, bool) + 'static,
     ) {
+        self.change_option(thread_id, option_id, value, false, Box::new(then));
+    }
+
+    fn change_option(
+        &mut self,
+        thread_id: &str,
+        option_id: &str,
+        value: &str,
+        allow_background_release: bool,
+        then: OptionThen,
+    ) {
         if let Some(thread) = self.open.get_mut(thread_id) {
             for option in &mut thread.options {
                 if option.id == option_id {
@@ -158,7 +169,10 @@ impl Store {
             thread.revision += 1;
         }
         let submitted = self.open.get(thread_id).map(|t| t.options_revision);
-        let params = json!({"threadId": thread_id, "optionId": option_id, "value": value});
+        let mut params = json!({"threadId": thread_id, "optionId": option_id, "value": value});
+        if allow_background_release {
+            params["allowBackgroundRelease"] = true.into();
+        }
         let (thread_id, option_id, value) =
             (thread_id.to_owned(), option_id.to_owned(), value.to_owned());
         self.call::<OptionsResult>("threads.setOption", params, move |store, result| {
@@ -177,11 +191,21 @@ impl Store {
                     then(store, shown);
                 }
                 Err(error) => {
-                    store.toast_error(error.message);
                     if unchanged && store.open.contains_key(&thread_id) {
                         store.open_thread(&thread_id, true);
                     }
-                    then(store, false);
+                    if !allow_background_release && error.is(ErrorCode::BackgroundWork) {
+                        store.detach_prompt = Some(DetachPrompt {
+                            thread_id,
+                            ends_conversation: false,
+                            message: String::new(),
+                            reload: Some((option_id, value)),
+                        });
+                        store.reload_then = Some(then);
+                    } else {
+                        store.toast_error(error.message);
+                        then(store, false);
+                    }
                 }
             }
         });
@@ -302,6 +326,7 @@ impl Store {
                             thread_id,
                             ends_conversation: false,
                             message: error.message,
+                            reload: None,
                         });
                     } else {
                         store.toast_error(error.message);
@@ -332,6 +357,7 @@ impl Store {
                 thread_id: thread_id.to_owned(),
                 ends_conversation: true,
                 message: String::new(),
+                reload: None,
             });
             self.touch();
         } else {
@@ -356,6 +382,24 @@ impl Store {
     pub fn dismiss_detach_prompt(&mut self) {
         self.detach_prompt = None;
         self.touch();
+        if let Some(then) = self.reload_then.take() {
+            then(self, false);
+        }
+    }
+
+    /// Applies the option the user agreed to reload the session for.
+    pub fn confirm_reload(&mut self) {
+        let Some(DetachPrompt {
+            thread_id,
+            reload: Some((option_id, value)),
+            ..
+        }) = self.detach_prompt.take()
+        else {
+            return;
+        };
+        if let Some(then) = self.reload_then.take() {
+            self.change_option(&thread_id, &option_id, &value, true, then);
+        }
     }
 
     pub fn fork_thread(

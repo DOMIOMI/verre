@@ -581,7 +581,9 @@ impl Shell {
             thread_id: thread,
             ends_conversation: ends,
             message,
+            reload,
         } = prompt;
+        let reload = reload.is_some();
         let store = &self.model.read(cx).store;
         let (title, body, release) = if ends {
             let agent_id = store
@@ -598,6 +600,12 @@ impl Shell {
                 "thread.releaseFinalTitle",
                 store.trv("thread.releaseFinalBody", &[("agent", agent)]),
                 "thread.releaseFinalConfirm",
+            )
+        } else if reload {
+            (
+                "thread.detachBackgroundTitle",
+                store.tr("thread.reloadBackgroundBody").to_owned(),
+                "thread.reloadBackgroundConfirm",
             )
         } else {
             (
@@ -622,7 +630,13 @@ impl Shell {
             move |_, cx| {
                 let thread = thread.clone();
                 model.update(cx, |model, cx| {
-                    model.act(cx, |store| store.release_thread(&thread, !ends))
+                    model.act(cx, |store| {
+                        if reload {
+                            store.confirm_reload();
+                        } else {
+                            store.release_thread(&thread, !ends);
+                        }
+                    })
                 });
             },
             move |cx| {
