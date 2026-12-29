@@ -109,7 +109,7 @@ type Heading = "active" | "pinned" | "quick" | "projects";
 
 type SidebarRow =
   | { kind: "project"; key: string; project: Pick<Project, "path" | "name" | "exists" | "pinned" | "hidden">; suffix?: string; count: number; archivable: number; nothingToArchive: boolean; collapsed: boolean; attention: string | null }
-  | { kind: "thread"; key: string; thread: ThreadSummary; inProject: boolean; context?: string; childrenOpen?: boolean; parentId?: string; slot?: number; echo?: boolean }
+  | { kind: "thread"; key: string; thread: ThreadSummary; inProject: boolean; context?: string; childrenOpen?: boolean; parentId?: string; slot?: number; echo?: boolean; inPinned?: boolean }
   | { kind: "more"; key: string; path: string; hidden: number; remote: number; expanded: boolean; flat?: boolean }
   | { kind: "hint"; key: string; text: string; action: string; onAction: () => void }
   | { kind: "section"; key: string; group: SectionGroup; count: number; open: boolean }
@@ -222,12 +222,15 @@ const ThreadRow = memo(function ThreadRow({
   parentId,
   slot,
   onHold,
+  inPinned,
 }: {
   thread: ThreadSummary;
   active: boolean;
   /** Place in the Active group, which the row keeps while its thread is open. */
   slot?: number;
   onHold?: (held: { id: string; slot: number }) => void;
+  /** Under the Pinned heading the pin mark would only repeat it. */
+  inPinned?: boolean;
   now: number;
   inProject: boolean;
   context?: string;
@@ -289,7 +292,7 @@ const ThreadRow = memo(function ThreadRow({
           {thread.title}
         </span>
         {context ? <span className="max-w-[35%] shrink truncate text-xs text-sidebar-muted-foreground">{context}</span> : null}
-        {thread.pinned ? <PinIcon className="size-3 shrink-0 text-sidebar-muted-foreground/80" aria-label={t("thread.pinned")} /> : null}
+        {thread.pinned && !inPinned ? <PinIcon className="size-3 shrink-0 text-sidebar-muted-foreground/80" aria-label={t("thread.pinned")} /> : null}
         {thread.childCount > 0 && onToggleChildren ? (
           <span
             role="button"
@@ -758,6 +761,7 @@ function VirtualRows({
                   thread={row.thread}
                   active={row.thread.id === activeId && !row.echo}
                   slot={row.slot}
+                  inPinned={row.inPinned}
                   onHold={onHold}
                   now={now}
                   inProject={row.inProject}
@@ -1231,6 +1235,10 @@ export function SidebarContent() {
 
   const rows = useMemo(() => {
     const out: SidebarRow[] = [];
+    // The project a listed thread belongs to. A quick chat has none, and naming the section instead
+    // would only squeeze its title.
+    const contextOf = (thread: ThreadSummary) =>
+      isQuickChatFolder(thread.cwd, projects, app) ? undefined : basename(thread.cwd) || undefined;
     const explicit = (path: string): boolean | undefined => projectExpanded[path] ?? projectExpanded[normalize(path)];
     const activeThread = activeId ? (threads[activeId] ?? openSummary) : undefined;
 
@@ -1239,7 +1247,7 @@ export function SidebarContent() {
       const open = thread.childCount > 0 && !!childrenOpen[thread.id];
       // A thread already listed as Active is highlighted there only.
       const echo = section !== "active" && groups.attentionIds.has(thread.id);
-      out.push({ kind: "thread", key: `${section}:${thread.id}`, thread, inProject, context, childrenOpen: open, slot, echo });
+      out.push({ kind: "thread", key: `${section}:${thread.id}`, thread, inProject, context, childrenOpen: open, slot, echo, inPinned: section === "pinned" });
       if (!open) return;
       const children = childrenOf.get(thread.id) ?? [];
       if (children.length === 0) {
@@ -1251,14 +1259,14 @@ export function SidebarContent() {
     if (groups.attention.length > 0) {
       out.push({ kind: "heading", key: "h:active", heading: "active", count: groups.attention.length });
       for (const [slot, thread] of groups.attention.entries()) {
-        pushThread(thread, "active", isQuickChatFolder(thread.cwd, projects, app) ? t("sidebar.quickChats") : basename(thread.cwd) || undefined, slot);
+        pushThread(thread, "active", contextOf(thread), slot);
       }
     }
 
     if (groups.pinnedThreads.length > 0) {
       out.push({ kind: "heading", key: "h:pinned", heading: "pinned", count: groups.pinnedThreads.length });
       for (const thread of groups.pinnedThreads) {
-        pushThread(thread, "pinned", isQuickChatFolder(thread.cwd, projects, app) ? t("sidebar.quickChats") : basename(thread.cwd) || undefined);
+        pushThread(thread, "pinned", contextOf(thread));
       }
     }
 
@@ -1409,7 +1417,7 @@ export function SidebarContent() {
         const expanded = !!expandedMore["\u0000archived"];
         const limit = expanded ? groups.archivedShelf.length : Math.max(PAGE * 2, groups.archivedShelf.findIndex((th) => th.id === activeId) + 1);
         for (const thread of groups.archivedShelf.slice(0, limit)) {
-          pushThread(thread, "archived", isQuickChatFolder(thread.cwd, projects, app) ? t("sidebar.quickChats") : basename(thread.cwd) || undefined);
+          pushThread(thread, "archived", contextOf(thread));
         }
         const hidden = groups.archivedShelf.length - Math.min(limit, groups.archivedShelf.length);
         if (hidden > 0 || expanded) out.push({ kind: "more", key: "m:archived", path: "\u0000archived", hidden, remote: 0, expanded, flat: true });
