@@ -129,6 +129,13 @@ pub(crate) struct Capabilities {
     quota: Option<(Arc<quota::QuotaReader>, SpawnSpec)>,
 }
 
+impl Capabilities {
+    /// Whether an earlier session can be attached again.
+    pub(crate) fn attachable(&self) -> bool {
+        (self.resume && !self.kiro_presets) || self.load
+    }
+}
+
 impl AcpAgent {
     pub fn new(id: impl Into<String>, name: impl Into<String>, spec: SpawnSpec) -> Self {
         let id = id.into();
@@ -1330,7 +1337,7 @@ impl Agent for AcpAgent {
     ) -> Result<Arc<dyn Session>> {
         let (runtime, cwd) = self
             .runtime_for_session(native_id, cwd, |caps| {
-                if (caps.resume && !caps.kiro_presets) || caps.load {
+                if caps.attachable() {
                     Ok(())
                 } else {
                     Err(AgentError::new(

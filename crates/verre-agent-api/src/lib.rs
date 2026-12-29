@@ -811,6 +811,11 @@ pub trait Session: Send + Sync + 'static {
     fn can_send_during_turn(&self, _content: &[ContentBlock], awaiting_input: bool) -> bool {
         !awaiting_input
     }
+    /// Whether the agent can attach this session again once it is released. A session that cannot
+    /// is only ever released by the user.
+    fn resumable(&self) -> bool {
+        true
+    }
     async fn send(&self, content: Vec<ContentBlock>) -> Result<()>;
     async fn interrupt(&self) -> Result<()>;
     async fn set_option(&self, option_id: &str, value: &str) -> Result<Vec<ConfigOption>>;

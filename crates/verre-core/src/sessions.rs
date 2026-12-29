@@ -1389,6 +1389,12 @@ impl Thread {
                 let Some((id, _)) = change else {
                     return Ok(session.clone());
                 };
+                if !session.resumable() {
+                    return Err(AgentError::new(
+                        ErrorCode::NotResumable,
+                        format!("This agent cannot resume a session, so {id} cannot change now"),
+                    ));
+                }
                 if !state.can_release_idle(Duration::ZERO) {
                     return Err(AgentError::new(
                         ErrorCode::Busy,
@@ -1452,7 +1458,8 @@ impl Thread {
                 let _listing = self.listing.lock().unwrap();
                 let mut state = self.state.lock().unwrap();
                 state.summary.resumable = false;
-                state.changed(&core);
+                // A refused resume is not activity, so the thread keeps its place.
+                state.changed_without_bump(&core);
             }
         }
         let session = result?;
@@ -2460,6 +2467,16 @@ impl Thread {
             if idle.is_some_and(|idle| !state.can_release_idle(idle)) {
                 return Ok(());
             }
+            // Releasing a session the agent cannot resume ends the conversation, so only the
+            // user may do it.
+            if matches!(reason, Release::Idle(_))
+                && !state
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| session.resumable())
+            {
+                return Ok(());
+            }
             let Some(session) = state.session.take() else {
                 return Ok(());
             };
@@ -2468,6 +2485,7 @@ impl Thread {
             state.queue_held = true;
             state.cancel_pending(&core, |_| true);
             state.summary.live = false;
+            state.summary.resumable &= session.resumable();
             state.status = ThreadStatus::Idle;
             state.update_status();
             state.changed_without_bump(&core);
@@ -4348,14 +4366,20 @@ mod tests {
     }
 
     /// A session that does nothing; a stuck one never finishes detaching.
+    #[derive(Default)]
     struct Quiet {
         stuck: bool,
+        unresumable: bool,
     }
 
     #[verre_agent_api::async_trait]
     impl Session for Quiet {
         fn native_id(&self) -> &str {
             "c1"
+        }
+
+        fn resumable(&self) -> bool {
+            !self.unresumable
         }
 
         async fn send(&self, _: Vec<ContentBlock>) -> Result<()> {
@@ -4553,7 +4577,7 @@ mod tests {
 
     /// A thread with a session attached, and the generation its events carry.
     fn attached(core: &Arc<Core>) -> (Arc<Thread>, u64) {
-        attached_to(core, Quiet { stuck: false })
+        attached_to(core, Quiet::default())
     }
 
     fn attached_to(core: &Arc<Core>, session: Quiet) -> (Arc<Thread>, u64) {
@@ -4680,7 +4704,7 @@ mod tests {
             _: Option<&Path>,
             _: verre_agent_api::EventSink,
         ) -> Result<Arc<dyn Session>> {
-            unreachable!()
+            Err(AgentError::new(ErrorCode::NotResumable, "gone"))
         }
         async fn shutdown(&self) {}
     }
@@ -5201,6 +5225,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn idle_release_never_ends_a_session_the_agent_cannot_resume() {
+        let (_root, core) = test_core();
+        let session = Quiet {
+            unresumable: true,
+            ..Quiet::default()
+        };
+        let (thread, _) = attached_to(&core, session);
+        thread.release(Release::Idle(Duration::ZERO)).await.unwrap();
+        assert!(thread.state.lock().unwrap().summary.live);
+        thread
+            .release(Release::Detach { force: false })
+            .await
+            .unwrap();
+        let summary = thread.state.lock().unwrap().summary.clone();
+        assert!(!summary.live);
+        assert!(
+            !summary.resumable,
+            "the ended conversation is read-only at once"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_send_refused_as_not_resumable_keeps_the_thread_in_place() {
+        let (_root, core, thread, _session) = asking(&[]);
+        {
+            let mut state = thread.state.lock().unwrap();
+            state.session = None;
+            state.status = ThreadStatus::Idle;
+            state.summary.live = false;
+            state.summary.updated_at = 1;
+        }
+        core.sessions.insert(thread.clone());
+        let content = vec![ContentBlock::Text { text: "hi".into() }];
+        let error = thread
+            .send(content, None, SendGate::default())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::NotResumable);
+        let summary = thread.state.lock().unwrap().summary.clone();
+        assert!(!summary.resumable);
+        assert_eq!(summary.updated_at, 1);
+    }
+
+    #[tokio::test]
     async fn a_refused_queued_message_stays_queued_with_those_behind_it() {
         let (_root, _core, thread, session) = asking(&[]);
         queue(&thread, &["first", "second"]);
@@ -5381,7 +5449,13 @@ mod tests {
         core.store
             .set_thread_options("antigravity:c1", &full)
             .unwrap();
-        let (thread, generation) = attached_to(&core, Quiet { stuck: true });
+        let (thread, generation) = attached_to(
+            &core,
+            Quiet {
+                stuck: true,
+                ..Quiet::default()
+            },
+        );
         thread.handle(generation, SessionEvent::Options(options(&["mode"], "")));
         let release = thread.release(Release::Detach { force: false });
         assert!(tokio::time::timeout(Duration::from_millis(50), release)

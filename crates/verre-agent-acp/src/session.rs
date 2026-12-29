@@ -60,6 +60,7 @@ pub(crate) struct AcpSession {
     steering: bool,
     kiro_steering: bool,
     pub can_close: bool,
+    resumable: bool,
     /// The agent's own quota command, read again after each turn.
     quota: Option<(Arc<crate::quota::QuotaReader>, SpawnSpec)>,
     outbound: AsyncMutex<()>,
@@ -177,6 +178,7 @@ impl AcpSession {
             steering: capabilities.steering,
             kiro_steering: capabilities.kiro_steering,
             can_close: capabilities.close,
+            resumable: capabilities.attachable(),
             quota: capabilities.quota.clone(),
             outbound: AsyncMutex::new(()),
             responses: AsyncMutex::new(()),
@@ -846,6 +848,10 @@ impl Session for AcpSession {
 
     fn current_options(&self) -> Option<Vec<ConfigOption>> {
         Some(self.options().options)
+    }
+
+    fn resumable(&self) -> bool {
+        self.resumable
     }
 
     fn can_send_during_turn(&self, content: &[ContentBlock], awaiting_input: bool) -> bool {
