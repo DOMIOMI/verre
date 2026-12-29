@@ -6,6 +6,11 @@ on:
       tag:
         description: Existing tag to build and release
         required: true
+      skip_verify:
+        description: Skip CI verify when this commit already passed CI
+        required: false
+        type: boolean
+        default: false
 
 env:
   RELEASE_TAG: ${{ inputs.tag }}
@@ -15,6 +20,7 @@ permissions:
 
 jobs:
   verify:
+    if: ${{ !inputs.skip_verify }}
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
@@ -27,7 +33,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       RUST_TARGET: ${{ matrix.target }}
-      TARGET_RELEASE_DIR: ${{ matrix.target && format('target/{0}/release', matrix.target) || 'target/release' }}
+      TARGET_NATIVE_DIR: ${{ matrix.target && format('target/{0}/native', matrix.target) || 'target/native' }}
       PACKAGE_DIR: ${{ matrix.target && format('target/{0}/native/package', matrix.target) || 'target/native/package' }}
     outputs:
       updater: ${{ steps.signing.outputs.updater }}
@@ -102,7 +108,8 @@ jobs:
           sudo apt-get install -y \
             build-essential curl file pkg-config libssl-dev libasound2-dev libfontconfig-dev \
             libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev \
-            libxcb1-dev libvulkan-dev libzstd-dev patchelf desktop-file-utils
+            libxcb1-dev libvulkan-dev libzstd-dev patchelf desktop-file-utils \
+            xvfb xauth dbus-x11 mesa-vulkan-drivers
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -253,6 +260,48 @@ jobs:
           chmod +x "$RUNNER_TEMP/linuxdeploy"
           LINUXDEPLOY="$RUNNER_TEMP/linuxdeploy" bash apps/native/packaging/linux/package.sh target/native/verre-native "$PACKAGE_DIR"
 
+      - name: Verify Linux AppImage starts cleanly
+        if: runner.os == 'Linux'
+        shell: bash
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          smoke=$(mktemp -d)
+          trap 'kill "${pid:-}" 2>/dev/null || true; rm -rf "$smoke"' EXIT
+          mkdir -p "$smoke/home" "$smoke/verre"
+          cat > "$smoke/verre/config.json" <<'JSON'
+          {
+            "agents": {
+              "claude": {"enabled": false, "binaryPath": "/nonexistent/claude"},
+              "codex": {"enabled": false, "binaryPath": "/nonexistent/codex"},
+              "devin": {"enabled": false, "binaryPath": "/nonexistent/devin"},
+              "kiro": {"enabled": false, "binaryPath": "/nonexistent/kiro"},
+              "antigravity": {"enabled": false, "binaryPath": "/nonexistent/agy"},
+              "dsh": {"enabled": false, "binaryPath": "/nonexistent/dsh"}
+            }
+          }
+          JSON
+          HOME="$smoke/home" \
+          VERRE_HOME="$smoke/verre" \
+          XDG_CONFIG_HOME="$smoke/home/.config" \
+          XDG_DATA_HOME="$smoke/home/.local/share" \
+          XDG_CACHE_HOME="$smoke/home/.cache" \
+          APPIMAGE_EXTRACT_AND_RUN=1 \
+          WGPU_BACKEND=vulkan \
+          LIBGL_ALWAYS_SOFTWARE=1 \
+          xvfb-run -a -s "-screen 0 1280x820x24" dbus-run-session -- \
+            "$PACKAGE_DIR/Verre.AppImage" >"$smoke/app.log" 2>&1 &
+          pid=$!
+          sleep 4
+          if ! kill -0 "$pid" 2>/dev/null; then
+            echo "Linux AppImage exited prematurely:" >&2
+            cat "$smoke/app.log" >&2 || true
+            exit 1
+          fi
+          kill -TERM "$pid" 2>/dev/null || true
+          wait "$pid" 2>/dev/null || true
+          test -f "$smoke/verre/state.json" || test -f "$smoke/verre/logs/core.log"
+
       - name: Sign for the built-in updater (optional)
         if: steps.signing.outputs.updater == 'true'
         shell: bash
@@ -298,15 +347,16 @@ jobs:
         if: runner.os != 'Linux'
         shell: bash
         run: |
+          # Reuse the `native` profile so verre-core and shared crates are not compiled twice.
           features=claude,codex,acp,antigravity-store
           if [ -n "$RUST_TARGET" ]; then
-            cargo build --release -p verre-cli --features "$features" --target "$RUST_TARGET"
+            cargo build --locked --profile native -p verre-cli --features "$features" --target "$RUST_TARGET"
           else
-            cargo build --release -p verre-cli --features "$features"
+            cargo build --locked --profile native -p verre-cli --features "$features"
           fi
           ext=""
           [ "$RUNNER_OS" = Windows ] && ext=".exe"
-          cli="$TARGET_RELEASE_DIR/verre$ext"
+          cli="$TARGET_NATIVE_DIR/verre$ext"
           if [ "$RUNNER_OS" = macOS ]; then
             expected_arch=$([ "$RUST_TARGET" = "x86_64-apple-darwin" ] && echo x86_64 || echo arm64)
             test "$(lipo -archs "$cli" | tr -d '[:space:]')" = "$expected_arch"
@@ -510,6 +560,11 @@ jobs:
 
   draft:
     needs: [verify, build, linux-cli]
+    if: >-
+      always() &&
+      needs.build.result == 'success' &&
+      needs.linux-cli.result == 'success' &&
+      (needs.verify.result == 'success' || needs.verify.result == 'skipped')
     runs-on: ubuntu-latest
     concurrency:
       group: draft-release-${{ inputs.tag }}

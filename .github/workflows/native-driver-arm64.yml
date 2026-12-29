@@ -1,0 +1,125 @@
+name: Native Driver Binary (Linux ARM64)
+
+# Builds an internal verification-only `verre-native` binary with `--features driver`
+# for Oracle ARM64 exploratory QA (`verre-lab`). Kept strictly separate from public
+# Releases so the in-process UI driver is never shipped to end users.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git tag or branch to build (e.g. v1.0.0-beta.3 or native)
+        required: true
+        default: native
+  push:
+    tags:
+      - 'v*-beta.*'
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux-arm64-driver:
+    name: verre-native (linux-arm64, driver)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref_name }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-arm64-native-driver
+
+      - name: Install native Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential curl file pkg-config libssl-dev libasound2-dev \
+            libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libvulkan-dev libzstd-dev \
+            xvfb xauth dbus-x11 mesa-vulkan-drivers scrot x11-utils
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+          run_install: false
+
+      - name: Build web UI
+        run: |
+          pnpm --dir apps/web install --frozen-lockfile
+          pnpm --dir apps/web build
+
+      - name: Build verre-native with driver feature
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: cargo build -p verre-native --features driver
+
+      - name: Headless Xvfb + lavapipe smoke check
+        run: |
+          SMOKE=$(mktemp -d)
+          trap 'rm -rf "$SMOKE"' EXIT
+          mkdir -p "$SMOKE/home" "$SMOKE/verre"
+          cat > "$SMOKE/verre/config.json" <<'JSON'
+          {
+            "agents": {
+              "claude": {"enabled": false, "binaryPath": "/nonexistent/claude"},
+              "codex": {"enabled": false, "binaryPath": "/nonexistent/codex"}
+            }
+          }
+          JSON
+          SOCK="$SMOKE/driver.sock"
+          HOME="$SMOKE/home" VERRE_HOME="$SMOKE/verre" \
+            GPUI_KIT_DRIVER="socket:$SOCK" GPUI_KIT_DRIVER_SIZE="1280x820" \
+            WGPU_BACKEND=vulkan LIBGL_ALWAYS_SOFTWARE=1 \
+            xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- \
+            target/debug/verre-native >"$SMOKE/app.log" 2>&1 &
+          APP_PID=$!
+          python3 - "$SOCK" "$SMOKE/app.log" <<'PY'
+          import json, os, socket, sys, time
+          sock_path, log_path = sys.argv[1], sys.argv[2]
+          deadline = time.monotonic() + 30
+          while not os.path.exists(sock_path):
+              if time.monotonic() > deadline:
+                  print(open(log_path).read()[-2000:])
+                  sys.exit(1)
+              time.sleep(0.1)
+          def cmd(c):
+              with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                  s.settimeout(15)
+                  s.connect(sock_path)
+                  s.sendall((c + "\n").encode())
+                  b = b""
+                  while not b.endswith(b"\n"):
+                      ch = s.recv(65536)
+                      if not ch: break
+                      b += ch
+                  return json.loads(b.decode())
+          assert cmd("wait 1200")["ok"]
+          wins = cmd("windows")
+          assert wins["ok"] and len(wins["windows"]) >= 1
+          btns = cmd("find role:button")
+          assert btns["ok"] and btns["count"] >= 3
+          cmd("quit")
+          print("ARM64 headless smoke OK:", btns["count"], "buttons")
+          PY
+          wait "$APP_PID" 2>/dev/null || true
+
+      - name: Upload internal test artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: verre-native-linux-arm64-driver
+          path: target/debug/verre-native
+          retention-days: 14
+          if-no-files-found: error

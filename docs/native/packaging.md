@@ -72,8 +72,8 @@ native app and keeps the data.
 - Authenticode, Developer ID, notarization and the real updater key.
 - An upgrade from a released 0.8.9 app. The Windows test used an installer generated from Tauri's
   template and passed the old updater's arguments by hand.
-- The Linux AppImage smoke test drove the WebView shell and was removed from the release
-  workflow.
+- The Linux AppImage release step runs a headless `xvfb-run` + Mesa software Vulkan startup smoke
+  check; real desktop tray, portal and self-update replacement remain to be tested on a Linux desktop.
 
 ## Beta releases
 
