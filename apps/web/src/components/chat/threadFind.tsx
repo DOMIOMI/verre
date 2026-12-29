@@ -104,7 +104,11 @@ export function collectFindRanges(root: ParentNode, query: string): FindRange[] 
       if (!(node instanceof Element)) return;
       const block = BLOCK_TAGS.has(node.tagName.toLowerCase());
       if (block) flush();
-      if (node.matches(SKIPPED_SELECTOR)) return;
+      if (node.matches(SKIPPED_SELECTOR)) {
+        // The server puts a space where a formula was, so no match runs across one.
+        if (node.matches("[data-find-skip]")) flush();
+        return;
+      }
       for (const child of node.childNodes) visit(child);
       if (block) flush();
     };
