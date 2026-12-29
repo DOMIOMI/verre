@@ -131,7 +131,8 @@ function DetachConfirm() {
 function Toasts() {
   const toasts = useToasts((s) => s.toasts);
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+1rem)] z-[150] flex flex-col items-center gap-2 px-4 sm:right-4 sm:left-auto sm:items-end">
+    // Top right below the header, as in T3 Code, so a notice never covers send or stop.
+    <div className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+var(--workspace-topbar-height)+0.5rem)] z-[150] flex flex-col items-center gap-2 px-4 sm:right-4 sm:left-auto sm:items-end sm:px-0">
       {toasts.map((toast) => {
         const Icon = toast.kind === "error" ? CircleAlertIcon : toast.kind === "success" ? CircleCheckIcon : InfoIcon;
         return (
