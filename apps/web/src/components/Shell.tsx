@@ -108,9 +108,10 @@ function DetachConfirm() {
   });
   if (!prompt) return null;
   const final = prompt.kind === "final";
+  const reload = prompt.kind === "reload";
   const release = () => {
-    actions.dismissDetachPrompt();
-    void actions.releaseThread(prompt.threadId, !final);
+    actions.dismissDetachPrompt(true);
+    if (!reload) void actions.releaseThread(prompt.threadId, !final);
   };
   return (
     <Dialog open onOpenChange={(open) => !open && actions.dismissDetachPrompt()}>
@@ -119,7 +120,11 @@ function DetachConfirm() {
           <div className="flex flex-col gap-1.5 pe-8">
             <DialogTitle>{t(final ? "thread.releaseFinalTitle" : "thread.detachBackgroundTitle")}</DialogTitle>
             <DialogDescription>
-              {final ? t("thread.releaseFinalBody", { agent: agentName }) : `${prompt.message} ${t("thread.detachBackgroundBody")}`}
+              {final
+                ? t("thread.releaseFinalBody", { agent: agentName })
+                : reload
+                  ? t("thread.reloadBackgroundBody")
+                  : `${prompt.message} ${t("thread.detachBackgroundBody")}`}
             </DialogDescription>
           </div>
           <DialogFooter>
@@ -127,7 +132,7 @@ function DetachConfirm() {
               {t("common.cancel")}
             </Button>
             <Button variant="destructive" onClick={release}>
-              {t(final ? "thread.releaseFinalConfirm" : "thread.detachBackgroundConfirm")}
+              {t(final ? "thread.releaseFinalConfirm" : reload ? "thread.reloadBackgroundConfirm" : "thread.detachBackgroundConfirm")}
             </Button>
           </DialogFooter>
         </div>

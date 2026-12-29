@@ -61,7 +61,7 @@ pub(crate) struct Sessions(Mutex<HashMap<String, Arc<Thread>>>);
 #[derive(Clone, Copy)]
 enum Release<'a> {
     Idle(Duration),
-    Restart,
+    Restart { allow_background: bool },
     Edit(&'a ThreadRollbackParams),
     Detach { force: bool },
     Shutdown,
@@ -1421,7 +1421,13 @@ impl Thread {
         still_live
     }
 
-    async fn attach(self: &Arc<Self>, change: Option<(&str, &str)>) -> Result<Arc<dyn Session>> {
+    async fn attach(
+        self: &Arc<Self>,
+        change: Option<&ThreadSetOptionParams>,
+    ) -> Result<Arc<dyn Session>> {
+        let allow_background =
+            change.is_some_and(|params| params.allow_background_release == Some(true));
+        let change = change.map(|params| (params.option_id.as_str(), params.value.as_str()));
         let summary = {
             let state = self.state.lock().unwrap();
             if let Some(session) = &state.session {
@@ -1443,7 +1449,7 @@ impl Thread {
             }
             state.summary.clone()
         };
-        if change.is_some() && self.background_processes() > 0 {
+        if change.is_some() && !allow_background && self.background_processes() > 0 {
             return Err(AgentError::new(
                 ErrorCode::BackgroundWork,
                 "Wait for the agent's background processes before restarting the session",
@@ -1461,7 +1467,7 @@ impl Thread {
         let registry = core.registry();
         let agent = registry.get(&summary.agent_id)?;
         if change.is_some_and(|(id, _)| agent.resume_option_requires_detach(id)) {
-            self.release(Release::Restart).await?;
+            self.release(Release::Restart { allow_background }).await?;
         }
         let mut saved = core.home.read_state(|state| {
             state
@@ -1869,8 +1875,7 @@ impl Thread {
                 Err(error) => return Err(error),
             }
         }
-        self.attach(Some((&params.option_id, &params.value)))
-            .await?;
+        self.attach(Some(&params)).await?;
         let options = self.state.lock().unwrap().options.clone();
         Ok(OptionsResult { options })
     }
@@ -2459,7 +2464,7 @@ impl Thread {
         let core = self.core();
         let idle = match reason {
             Release::Idle(duration) => Some(duration),
-            Release::Restart => Some(Duration::ZERO),
+            Release::Restart { .. } => Some(Duration::ZERO),
             _ => None,
         };
         let agent_id = {
@@ -2487,7 +2492,11 @@ impl Thread {
             if background > 0 {
                 match reason {
                     Release::Idle(_) => return Ok(()),
-                    Release::Shutdown | Release::Detach { force: true } => {}
+                    Release::Shutdown
+                    | Release::Detach { force: true }
+                    | Release::Restart {
+                        allow_background: true,
+                    } => {}
                     Release::Edit(params) if params.allow_background_release == Some(true) => {}
                     _ => {
                         return Err(AgentError::new(
@@ -2534,7 +2543,7 @@ impl Thread {
         let reason = match reason {
             Release::Shutdown => "shutdown",
             Release::Edit(_) => "history edit",
-            Release::Restart => "option change",
+            Release::Restart { .. } => "option change",
             Release::Idle(_) => "idle",
             Release::Detach { .. } => "user detach",
         };
@@ -5879,6 +5888,145 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reloading_for_an_option_ends_background_work_only_when_allowed() {
+        struct Loaded {
+            value: String,
+            background: usize,
+            detaches: Arc<std::sync::atomic::AtomicUsize>,
+        }
+        #[verre_agent_api::async_trait]
+        impl Session for Loaded {
+            fn native_id(&self) -> &str {
+                "c1"
+            }
+            async fn send(&self, _: Vec<ContentBlock>) -> Result<()> {
+                Ok(())
+            }
+            async fn interrupt(&self) -> Result<()> {
+                Ok(())
+            }
+            async fn set_option(&self, _: &str, _: &str) -> Result<Vec<ConfigOption>> {
+                unreachable!()
+            }
+            async fn respond(&self, _: &str, _: RequestResolution) -> Result<()> {
+                Ok(())
+            }
+            async fn detach(&self) {
+                self.detaches.fetch_add(1, Ordering::Relaxed);
+            }
+            fn wire_log(&self) -> Arc<verre_agent_api::WireLog> {
+                Arc::new(verre_agent_api::WireLog::new(1024))
+            }
+            fn background_processes(&self) -> usize {
+                self.background
+            }
+            fn current_options(&self) -> Option<Vec<ConfigOption>> {
+                let mut shown = options(&["preset"], "");
+                shown[0].current_value = self.value.clone();
+                Some(shown)
+            }
+        }
+
+        struct Reloading(Arc<std::sync::atomic::AtomicUsize>);
+        #[verre_agent_api::async_trait]
+        impl verre_agent_api::Agent for Reloading {
+            fn id(&self) -> &str {
+                "codex"
+            }
+            fn snapshot(&self) -> Option<AgentInfo> {
+                let mut info = crate::registry::disabled_info("codex");
+                info.installed = true;
+                Some(info)
+            }
+            async fn info(&self) -> AgentInfo {
+                self.snapshot().unwrap()
+            }
+            async fn authenticate(&self, _: &str) -> Result<AuthenticateResult> {
+                unreachable!()
+            }
+            async fn options(
+                &self,
+                _: Option<&Path>,
+                _: &BTreeMap<String, String>,
+            ) -> Result<verre_agent_api::AgentOptions> {
+                unreachable!()
+            }
+            async fn list(&self, _: Option<String>) -> Result<verre_agent_api::SessionPage> {
+                unreachable!()
+            }
+            async fn read(&self, _: &str, _: Option<&Path>) -> Result<Transcript> {
+                unreachable!()
+            }
+            async fn start(
+                &self,
+                _: StartRequest,
+                _: verre_agent_api::EventSink,
+            ) -> Result<Arc<dyn Session>> {
+                unreachable!()
+            }
+            async fn attach(
+                &self,
+                _: &str,
+                _: Option<&Path>,
+                _: verre_agent_api::EventSink,
+            ) -> Result<Arc<dyn Session>> {
+                unreachable!()
+            }
+            fn resume_option_at_launch(&self, _: &str) -> bool {
+                true
+            }
+            fn resume_option_requires_detach(&self, _: &str) -> bool {
+                true
+            }
+            async fn attach_with_options(
+                &self,
+                _: &str,
+                _: Option<&Path>,
+                chosen: BTreeMap<String, String>,
+                _: verre_agent_api::EventSink,
+            ) -> Result<Arc<dyn Session>> {
+                Ok(Arc::new(Loaded {
+                    value: chosen["preset"].clone(),
+                    background: 0,
+                    detaches: self.0.clone(),
+                }))
+            }
+            async fn shutdown(&self) {}
+        }
+
+        let detaches = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let root = tempfile::tempdir().unwrap();
+        let home = crate::home::Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let registry = crate::registry::Registry::new([
+            Arc::new(Reloading(detaches.clone())) as Arc<dyn verre_agent_api::Agent>
+        ])
+        .unwrap();
+        let core = Core::new(home, registry);
+        let mut state = Timeline::new(new_summary("codex", "c1", "c1".into(), None));
+        state.session = Some(Arc::new(Loaded {
+            value: "default".into(),
+            background: 1,
+            detaches: detaches.clone(),
+        }));
+        state.summary.live = true;
+        let thread = Arc::new(Thread::new(&core, state));
+        let change = |allow_background_release| ThreadSetOptionParams {
+            thread_id: "codex:c1".into(),
+            option_id: "preset".into(),
+            value: "all".into(),
+            allow_background_release,
+        };
+
+        let refused = thread.set_option(change(None)).await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::BackgroundWork);
+        assert_eq!(detaches.load(Ordering::Relaxed), 0);
+
+        let applied = thread.set_option(change(Some(true))).await.unwrap();
+        assert_eq!(applied.options[0].current_value, "all");
+        assert_eq!(detaches.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
     async fn set_option_vouches_when_adapter_emits_same_options_before_returning() {
         struct OptionSession {
             emitted: Mutex<Option<Vec<ConfigOption>>>,
@@ -5995,6 +6143,7 @@ mod tests {
                 thread_id: "antigravity:c1".into(),
                 option_id: "model".into(),
                 value: "flash".into(),
+                allow_background_release: None,
             })
             .await
             .unwrap();
@@ -6020,6 +6169,7 @@ mod tests {
                 thread_id: "antigravity:c1".into(),
                 option_id: "model".into(),
                 value: "flash".into(),
+                allow_background_release: None,
             })
             .await
             .unwrap();

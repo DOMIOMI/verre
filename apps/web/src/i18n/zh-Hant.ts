@@ -128,6 +128,8 @@ export const zhHant: Record<MessageKey, string> = {
   "thread.detachBackgroundTitle": "背景工作仍在執行",
   "thread.detachBackgroundBody": "釋放代理處理程序可能會結束它們。",
   "thread.detachBackgroundConfirm": "釋放並結束它們",
+  "thread.reloadBackgroundBody": "套用這項設定需要重新載入對話，它仍在執行的指令和子代理可能會停止。",
+  "thread.reloadBackgroundConfirm": "重新載入並套用",
   "thread.readOnly": "唯讀",
   "thread.readOnlyHint": "{agent} 無法繼續此工作階段，因此僅顯示為歷史紀錄。",
   "thread.live": "即時連線",

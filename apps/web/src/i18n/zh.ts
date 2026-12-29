@@ -128,6 +128,8 @@ export const zh: Record<MessageKey, string> = {
   "thread.detachBackgroundTitle": "后台任务仍在运行",
   "thread.detachBackgroundBody": "释放代理进程可能会结束它们。",
   "thread.detachBackgroundConfirm": "释放并结束它们",
+  "thread.reloadBackgroundBody": "应用这项设置要重新加载对话，它还在运行的命令和子代理可能会停止。",
+  "thread.reloadBackgroundConfirm": "重新加载并应用",
   "thread.readOnly": "只读",
   "thread.readOnlyHint": "{agent} 无法继续这个会话，因此只作为历史记录显示。",
   "thread.live": "已连接",

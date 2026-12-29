@@ -128,6 +128,8 @@ export const fr: Record<MessageKey, string> = {
   "thread.detachBackgroundTitle": "Des tâches s’exécutent en arrière-plan",
   "thread.detachBackgroundBody": "Libérer le processus de l’agent peut les arrêter.",
   "thread.detachBackgroundConfirm": "Libérer et arrêter",
+  "thread.reloadBackgroundBody": "Appliquer ce réglage recharge la conversation, ce qui peut arrêter les commandes et sous-agents encore en cours.",
+  "thread.reloadBackgroundConfirm": "Recharger et appliquer",
   "thread.readOnly": "Lecture seule",
   "thread.readOnlyHint": "{agent} ne peut pas poursuivre cette session ; elle est affichée comme historique.",
   "thread.live": "Actif",

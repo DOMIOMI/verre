@@ -675,6 +675,9 @@ pub struct ThreadSetOptionParams {
     pub thread_id: String,
     pub option_id: String,
     pub value: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub allow_background_release: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
