@@ -3,7 +3,10 @@
 
 use std::ops::Range;
 
+use markdown::mdast::Node;
 use verre_proto::rpc::ThreadFindMatch;
+
+use crate::math;
 
 /// Longest selection that seeds the search box, in UTF-16 units as the web counts.
 const PREFILL: usize = 200;
@@ -95,6 +98,40 @@ pub fn ranges(text: &str, query: &str) -> Vec<Range<usize>> {
     found
 }
 
+/// Source ranges of the formulas and diagrams in a message's Markdown, which are drawn rather
+/// than written. The core does not count matches in them.
+pub fn drawn(source: &str) -> Vec<Range<usize>> {
+    fn walk(node: &Node, out: &mut Vec<Range<usize>>) {
+        let drawn = match node {
+            Node::InlineMath(_) | Node::Math(_) => true,
+            Node::Code(code) => code.lang.as_deref().is_some_and(|lang| {
+                math::is_math_lang(lang) || lang.eq_ignore_ascii_case("mermaid")
+            }),
+            _ => false,
+        };
+        match node.position().filter(|_| drawn) {
+            Some(at) => out.push(at.start.offset..at.end.offset),
+            None => node
+                .children()
+                .into_iter()
+                .flatten()
+                .for_each(|child| walk(child, out)),
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(tree) = crate::selection::parse(source) {
+        walk(&tree, &mut out);
+    }
+    out
+}
+
+/// The [`ranges`] of `query` that touch none of `hidden`.
+pub fn ranges_outside(text: &str, query: &str, hidden: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut found = ranges(text, query);
+    found.retain(|m| !hidden.iter().any(|h| m.start < h.end && h.start < m.end));
+    found
+}
+
 /// The shortest prefix of the source rendering past `offset` of the rendered text, which locates
 /// that character in the source. `rendered_end` gives how far the rendering of a prefix reaches.
 pub fn source_offset(
@@ -146,6 +183,22 @@ mod tests {
         assert_eq!(ranges("a b", "  "), Vec::<Range<usize>>::new());
         assert_eq!(ranges("a b", " "), Vec::<Range<usize>>::new());
         assert_eq!(ranges("short", "longer text"), Vec::<Range<usize>>::new());
+    }
+
+    #[test]
+    fn formulas_and_diagrams_are_not_searched() {
+        let shown = crate::markdown::display(
+            "x $x^2$ `$x$` \\(x\\)\n\n$$\nx\n$$\n\n```mermaid\nx --> x\n```\n\n```math\nx\n```\n\n- x",
+            true,
+            crate::markdown::Files::Off,
+        );
+        let hidden = drawn(&shown);
+        assert_eq!(hidden.len(), 5, "{shown:?} {hidden:?}");
+        let kept: Vec<usize> = ranges_outside(&shown, "x", &hidden)
+            .iter()
+            .map(|found| found.start)
+            .collect();
+        assert_eq!(kept.len(), 3, "{shown:?}");
     }
 
     #[test]

@@ -243,7 +243,7 @@ fn escape(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn parse(source: &str) -> Option<Node> {
+pub(crate) fn parse(source: &str) -> Option<Node> {
     let mut options = ParseOptions::gfm();
     options.constructs.math_flow = true;
     options.constructs.math_text = true;

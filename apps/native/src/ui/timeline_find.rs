@@ -163,9 +163,8 @@ impl TimelineView {
         }
         let mut highlights = Vec::new();
         if let Some(query) = &painted.query {
-            for (range, background, foreground) in
-                marks(painted.text.as_str(), query, painted.active, cx)
-            {
+            let ranges = written_matches(&painted.text, query);
+            for (range, background, foreground) in marks(ranges, painted.active, cx) {
                 let mark = RangeHighlight::new(range, background);
                 highlights
                     .push(foreground.map_or(mark.clone(), |color| mark.with_foreground(color)));
@@ -199,7 +198,7 @@ impl TimelineView {
         let Some(query) = self.find_query(cx) else {
             return Vec::new();
         };
-        marks(text, &query, self.active_in(id), cx)
+        marks(find::ranges(text, &query), self.active_in(id), cx)
             .into_iter()
             .map(|(range, background, color)| {
                 let style = HighlightStyle {
@@ -276,7 +275,7 @@ impl TimelineView {
             match (&markdown, self.find_query(cx)) {
                 (Some(state), Some(query)) if !state.read(cx).is_parsing() => {
                     let text = state.read(cx).rendered_text();
-                    let ranges = find::ranges(text.as_str(), &query);
+                    let ranges = written_matches(&text, &query);
                     match ranges.get(active.occurrence.min(ranges.len().saturating_sub(1))) {
                         Some(range) if !settle.revealed => {
                             // Scrolls the list until the line shows; the next frames centre it.
@@ -362,14 +361,21 @@ impl TimelineView {
     }
 }
 
-/// The matches in `text` with their background and, for the active one, text colour.
+/// The matches in a Markdown view's text, leaving out the formulas and diagrams it draws.
+fn written_matches(text: &RenderedText, query: &str) -> Vec<std::ops::Range<usize>> {
+    let hidden: Vec<_> = find::drawn(text.source())
+        .into_iter()
+        .filter_map(|source| text.range_for_source(source))
+        .collect();
+    find::ranges_outside(text.as_str(), query, &hidden)
+}
+
+/// Each match with its background and, for the active one, text colour.
 fn marks(
-    text: &str,
-    query: &str,
+    ranges: Vec<std::ops::Range<usize>>,
     active: Option<usize>,
     cx: &App,
 ) -> Vec<(std::ops::Range<usize>, Hsla, Option<Hsla>)> {
-    let ranges = find::ranges(text, query);
     let active = active.map(|n| n.min(ranges.len().saturating_sub(1)));
     let warning = theme::color(cx, "warning");
     let foreground = theme::color(cx, "foreground");
