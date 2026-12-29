@@ -344,7 +344,8 @@ export function Shell() {
         inert={effectiveCollapsed}
         style={effectiveCollapsed ? undefined : { width: sidebarWidth }}
         className={cn(
-          "relative hidden h-full shrink-0 overflow-hidden border-sidebar-border bg-sidebar text-sidebar-foreground md:block",
+          // Clip: the resize handle hangs 2px past the edge, and a hidden box could be scrolled to it.
+          "relative hidden h-full shrink-0 overflow-clip border-sidebar-border bg-sidebar text-sidebar-foreground md:block",
           dragWidth === null && "transition-[width,border-color] duration-200 ease-out",
           effectiveCollapsed ? "w-0 border-r-0" : "border-r",
         )}

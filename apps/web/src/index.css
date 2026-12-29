@@ -619,8 +619,12 @@ html .chat-markdown-codeblock[data-wrap="false"] pre {
   white-space: pre;
   overflow-wrap: normal;
 }
+/* Diagrams paint label boxes with the background, which must be opaque or edges run through the text. */
+.chat-mermaid-body {
+  background: var(--background);
+}
 .chat-mermaid-canvas {
-  --pele-bg: transparent;
+  --pele-bg: var(--background);
   --pele-fg: var(--foreground);
   --pele-muted: var(--muted-foreground);
   --pele-line: var(--muted-foreground);
