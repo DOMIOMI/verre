@@ -37,6 +37,10 @@ impl State {
             return false;
         };
         let update = value["sessionUpdate"].as_str();
+        // A subagent's context is not the conversation's.
+        if value["_meta"]["kiro"]["kind"] == "context_usage" {
+            return true;
+        }
         if !matches!(
             update,
             Some(
