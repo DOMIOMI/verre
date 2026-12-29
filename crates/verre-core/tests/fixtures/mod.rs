@@ -243,6 +243,7 @@ impl Agent for Fake {
                     ItemKind::AgentMessage {
                         text: format!("History item {number}"),
                         streaming: false,
+                        phase: None,
                     },
                 )
             })
@@ -265,6 +266,7 @@ impl Agent for Fake {
                             ItemKind::AgentMessage {
                                 text: line.into(),
                                 streaming: false,
+                                phase: None,
                             },
                         )
                     }),
@@ -293,6 +295,7 @@ impl Agent for Fake {
             ItemKind::AgentMessage {
                 text: String::new(),
                 streaming: true,
+                phase: None,
             },
         );
         session.event(SessionEvent::TextDelta {
@@ -550,6 +553,7 @@ impl Session for FakeSession {
             ItemKind::AgentMessage {
                 text: "Fake stream".into(),
                 streaming: false,
+                phase: None,
             },
         );
         self.item(

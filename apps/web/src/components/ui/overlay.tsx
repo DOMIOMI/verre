@@ -248,6 +248,19 @@ export function DialogPopup({
   );
 }
 
+/** T3 Code's dialog footer: a muted bar flush with the bottom of a `p-5` dialog body. */
+export function DialogFooter({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      className={cn(
+        "-mx-5 -mb-5 flex flex-col-reverse gap-2 rounded-b-[calc(var(--radius-2xl)-1px)] border-t bg-muted/72 px-5 py-4 sm:flex-row sm:justify-end",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
 export function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
   return <DialogPrimitive.Title className={cn("font-semibold text-lg leading-snug", className)} {...props} />;
 }

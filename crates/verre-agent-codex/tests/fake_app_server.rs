@@ -12,8 +12,8 @@ use tokio::sync::mpsc;
 use verre_agent_api::{process::SpawnSpec, Agent, SessionEvent, StartRequest};
 use verre_agent_codex::CodexAgent;
 use verre_proto::{
-    rpc::ErrorCode, AuthState, ContentBlock, ItemKind, RateLimit, RequestBody, RequestResolution,
-    StopReason, ThreadSource, ThreadStatus, ToolContent, ToolKind, ToolStatus,
+    rpc::ErrorCode, AuthState, ContentBlock, ItemKind, MessagePhase, RateLimit, RequestBody,
+    RequestResolution, StopReason, ThreadSource, ThreadStatus, ToolContent, ToolKind, ToolStatus,
 };
 
 fn main() {
@@ -228,6 +228,11 @@ fn app_server() {
                     {"type": "userMessage", "id": "user", "content": params["input"]}}),
                 ));
                 send(event(
+                    "item/started",
+                    json!({"threadId": "thread-1", "turnId": "turn-1", "item":
+                    {"type": "agentMessage", "id": "answer", "text": "", "phase": "commentary"}}),
+                ));
+                send(event(
                     "item/agentMessage/delta",
                     json!({"threadId": "thread-1", "turnId": "turn-1", "itemId": "answer", "delta": "stream"}),
                 ));
@@ -376,6 +381,8 @@ fn app_server() {
                             "changes": [{"path": "foo.rs", "kind": {"type": "add"}, "diff": "added"}]}},
                         {"item": {"type": "collabAgentToolCall", "id": "history-agent", "status": "completed",
                             "tool": "spawnAgent", "receiverThreadIds": ["child"]}},
+                        {"item": {"type": "agentMessage", "id": "history-answer", "text": "Done.",
+                            "phase": "final_answer"}},
                     ]})
                 } else {
                     json!({"data": [
@@ -728,17 +735,22 @@ async fn test_adapter() {
     }
     review.detach().await;
     let mut deltas = Vec::new();
+    let mut answer_phases = Vec::new();
     let request = loop {
         match recv(&mut events).await {
             SessionEvent::TextDelta { delta, .. } => deltas.push(delta),
             SessionEvent::Item(item) => {
                 if let ItemKind::AgentMessage {
                     text,
-                    streaming: true,
+                    streaming,
+                    phase,
                 } = &item.kind
                 {
-                    assert!(!text.is_empty());
-                    deltas.push(text.clone());
+                    if *streaming {
+                        assert!(!text.is_empty());
+                        deltas.push(text.clone());
+                    }
+                    answer_phases.push((*streaming, *phase));
                 }
                 if let ItemKind::Request(request) = item.kind {
                     break request;
@@ -748,6 +760,8 @@ async fn test_adapter() {
         }
     };
     assert_eq!(deltas, ["stream", "summary", "\n\nreasoning"]);
+    let commentary = Some(MessagePhase::Commentary);
+    assert_eq!(answer_phases, [(true, commentary), (false, commentary)]);
     assert_eq!(request.detail.as_deref(), Some("echo approved"));
     assert!(
         matches!(request.body, RequestBody::Permission { options } if options.len() == 2 && options[0].id == "accept")
@@ -882,6 +896,13 @@ async fn test_adapter() {
     assert!(
         matches!(&history.items[2].kind, ItemKind::ToolCall(tool) if tool.child_thread_ids == ["codex:child"])
     );
+    assert!(matches!(
+        &history.items[3].kind,
+        ItemKind::AgentMessage {
+            phase: Some(MessagePhase::FinalAnswer),
+            ..
+        }
+    ));
     let (sink, mut forked_events) = mpsc::unbounded_channel();
     let forked = agent
         .fork("saved", None, Some("history-turn"), sink)

@@ -80,6 +80,8 @@ pub struct AcpAgent {
     /// Unused sessions Verre opened to read options, deleted with `delete_command` once the
     /// agent process that holds them has stopped.
     unused: Arc<Mutex<Vec<String>>>,
+    /// Started by a command the user wrote, whose program need not be the agent itself.
+    custom_command: bool,
 }
 
 struct Runtime {
@@ -129,6 +131,13 @@ pub(crate) struct Capabilities {
     quota: Option<(Arc<quota::QuotaReader>, SpawnSpec)>,
 }
 
+impl Capabilities {
+    /// Whether an earlier session can be attached again.
+    pub(crate) fn attachable(&self) -> bool {
+        (self.resume && !self.kiro_presets) || self.load
+    }
+}
+
 impl AcpAgent {
     pub fn new(id: impl Into<String>, name: impl Into<String>, spec: SpawnSpec) -> Self {
         let id = id.into();
@@ -151,7 +160,20 @@ impl AcpAgent {
             delete_command: None,
             resume_command: None,
             unused: Arc::default(),
+            custom_command: false,
         }
+    }
+
+    pub fn with_custom_command(mut self) -> Self {
+        self.custom_command = true;
+        self
+    }
+
+    /// A custom command with arguments may run an interpreter or launcher (`python3 agent.py`,
+    /// `npx agent`), whose `--version` is not the agent's. Only the version the agent itself
+    /// reports is shown then.
+    fn launched_by_arguments(&self) -> bool {
+        self.custom_command && !self.spec.args.is_empty()
     }
 
     pub fn with_background_replay(mut self) -> Self {
@@ -311,6 +333,11 @@ impl AcpAgent {
                 ErrorCode::AgentUnavailable,
                 "Agent did not negotiate ACP v1",
             ));
+        }
+        if self.launched_by_arguments() {
+            if let Some(version) = initial["agentInfo"]["version"].as_str() {
+                let _ = self.version.set(Some(version.to_owned()));
+            }
         }
         let agent = &initial["agentCapabilities"];
         let session = &agent["sessionCapabilities"];
@@ -824,6 +851,9 @@ impl Agent for AcpAgent {
 
     async fn version(&self) -> Option<String> {
         let spec = self.resolved_spec().ok()?;
+        if self.launched_by_arguments() {
+            return self.version.get().cloned().flatten();
+        }
         self.version.get_or_init(|| version(spec)).await.clone()
     }
 
@@ -841,12 +871,12 @@ impl Agent for AcpAgent {
             .ok()
             .map(|spec| spec.program.to_string_lossy().into_owned());
         let version = match &spec {
-            Ok(spec) => self
+            Ok(spec) if !self.launched_by_arguments() => self
                 .version
                 .get_or_init(|| version(spec.clone()))
                 .await
                 .clone(),
-            Err(_) => None,
+            _ => None,
         };
         let (auth_state, account) = match &spec {
             Ok(spec) if self.id == "devin" => devin_auth_status(spec).await,
@@ -896,6 +926,9 @@ impl Agent for AcpAgent {
         };
         match runtime {
             Ok((runtime, live)) => {
+                if self.launched_by_arguments() {
+                    info.version = self.version.get().cloned().flatten();
+                }
                 let caps = &runtime.capabilities;
                 info.capabilities = AgentCapabilities {
                     auto_deny: true,
@@ -1330,7 +1363,7 @@ impl Agent for AcpAgent {
     ) -> Result<Arc<dyn Session>> {
         let (runtime, cwd) = self
             .runtime_for_session(native_id, cwd, |caps| {
-                if (caps.resume && !caps.kiro_presets) || caps.load {
+                if caps.attachable() {
                     Ok(())
                 } else {
                     Err(AgentError::new(

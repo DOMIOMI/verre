@@ -187,11 +187,8 @@ impl Selecting {
     pub fn index(items: &[Item], segments: &[Segment]) -> HashMap<String, usize> {
         let mut rows = HashMap::with_capacity(items.len());
         for (row, segment) in segments.iter().enumerate() {
-            let at = match segment {
-                Segment::Item(at) => std::slice::from_ref(at),
-                Segment::Group { items: group, .. } => group,
-            };
-            for item in at.iter().filter_map(|&at| items.get(at)) {
+            // An open fold's items keep their own rows, which come after its line.
+            for item in segment.items().iter().filter_map(|&at| items.get(at)) {
                 rows.insert(item.id.clone(), row);
             }
         }

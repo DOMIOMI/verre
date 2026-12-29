@@ -5,7 +5,7 @@ import { copyThreadAsMarkdown } from "~/lib/exportThread";
 import { managementOf, resumeCommand } from "~/lib/sessionManagement";
 import { copyText } from "~/lib/utils";
 import { actions, useCanManageHost, useIsLocalDesktop, useStore } from "~/state/store";
-import { errorMessage, toast } from "~/state/toast";
+import { dismiss, errorMessage, toast } from "~/state/toast";
 import { MenuCheckboxItem, MenuItem, MenuItemHint, MenuSeparator } from "./ui/overlay";
 
 export function copyThreadMarkdown(thread: ThreadSummary, agentName: string, t: ReturnType<typeof useT>) {
@@ -55,15 +55,27 @@ export function toggleThreadArchive(thread: ThreadSummary, t: ReturnType<typeof 
   const wasUnread = next && !!useStore.getState().unreadCompleted[thread.id];
   void actions.updateThread(thread.id, { archived: next }).then((ok) => {
     if (ok && next) {
-      toast.info(t("thread.archivedToast"), {
+      const notice = toast.info(t("thread.archivedToast"), {
         label: t("common.undo"),
         onClick: () =>
           void actions.updateThread(thread.id, { archived: false }).then((restored) => {
             if (restored && wasUnread) actions.restoreUnread(thread.id);
           }),
       });
+      if (notice !== undefined) dismissOnceUnarchived(thread.id, notice);
     }
   });
+}
+
+/** The "archived" notice leaves with the archived state, however the thread comes back. */
+function dismissOnceUnarchived(threadId: string, notice: number) {
+  const stop = useStore.subscribe((state) => {
+    const current = state.threads[threadId] ?? state.open[threadId]?.summary;
+    if (!current || current.archived) return;
+    stop();
+    dismiss(notice);
+  });
+  setTimeout(stop, 10_000);
 }
 
 export function ThreadAutoDenyMenuItem({ thread }: { thread: ThreadSummary }) {
@@ -113,7 +125,7 @@ export function ThreadConnectionMenuItem({ thread }: { thread: ThreadSummary }) 
   const t = useT();
   if (thread.live) {
     return (
-      <MenuItem onClick={() => void actions.detach(thread.id).then((done) => done && toast.info(t("thread.detached")))}>
+      <MenuItem onClick={() => actions.requestRelease(thread.id)}>
         <UnplugIcon />
         {t("thread.detach")}
       </MenuItem>

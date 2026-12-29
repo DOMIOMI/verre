@@ -43,16 +43,26 @@ pub fn relative_time(ts: i64, now: i64) -> RelativeTime {
     RelativeTime::Date
 }
 
-pub fn duration(ms: u64) -> String {
+/// `trv` looks up and fills a message, as the web passes its translator.
+pub fn duration(ms: u64, trv: impl Fn(&str, &[(&str, &str)]) -> String) -> String {
     let seconds = (ms + 500) / 1000;
+    let (minutes, rest) = (seconds / 60, (seconds % 60).to_string());
     if seconds < 60 {
-        return format!("{seconds}s");
+        return trv("duration.seconds", &[("s", &seconds.to_string())]);
     }
-    let minutes = seconds / 60;
     if minutes < 60 {
-        return format!("{minutes}m {}s", seconds % 60);
+        return trv(
+            "duration.minutes",
+            &[("m", &minutes.to_string()), ("s", &rest)],
+        );
     }
-    format!("{}h {}m", minutes / 60, minutes % 60)
+    trv(
+        "duration.hours",
+        &[
+            ("h", &(minutes / 60).to_string()),
+            ("m", &(minutes % 60).to_string()),
+        ],
+    )
 }
 
 pub fn countdown(ms: i64) -> String {
@@ -354,7 +364,12 @@ mod tests {
         assert_eq!(relative_time(0, 90_000), RelativeTime::Minutes(2));
         assert_eq!(relative_time(0, 3 * 3_600_000), RelativeTime::Hours(3));
         assert_eq!(relative_time(0, 10 * 86_400_000), RelativeTime::Weeks(1));
-        assert_eq!(duration(61_000), "1m 1s");
+        let in_locale = |locale: &'static str| {
+            move |key: &str, vars: &[(&str, &str)]| i18n::translate(locale, key, vars)
+        };
+        assert_eq!(duration(61_000, in_locale("en")), "1m 1s");
+        assert_eq!(duration(123_000, in_locale("zh")), "2 分 3 秒");
+        assert_eq!(duration(5_400_000, in_locale("en")), "1h 30m");
         assert_eq!(tokens(1500), "1.5k");
         assert_eq!(tokens(10_000), "10k");
         assert_eq!(tokens(2_000_000), "2M");

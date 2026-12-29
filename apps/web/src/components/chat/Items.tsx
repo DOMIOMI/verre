@@ -26,7 +26,8 @@ import {
   WrenchIcon,
   XIcon,
 } from "lucide-react";
-import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { flushSync } from "react-dom";
 import type { ConfigOption, Item, ItemOf, ToolKind } from "~/api/types";
 import { htmlLangTag, type Translate, useLang, useT } from "~/i18n";
 import { clockTime, formatCountdown, formatDuration, formatTokens, startTime } from "~/lib/format";
@@ -82,6 +83,15 @@ function CollapsibleUserText({ itemId, text }: { itemId: string; text: string })
   const [expanded, setExpanded] = useState(false);
   useFindReveal((id) => id === itemId, () => setExpanded(true));
 
+  /** Collapsing pulls the later conversation up, so the button stays where the reader clicked it. */
+  const toggle = (event: MouseEvent<HTMLElement>) => {
+    const button = event.currentTarget;
+    const scroller = button.closest<HTMLElement>("[data-timeline-scroller]");
+    const top = button.getBoundingClientRect().top;
+    flushSync(() => setExpanded(!expanded));
+    if (scroller && expanded) scroller.scrollTop += button.getBoundingClientRect().top - top;
+  };
+
   useLayoutEffect(() => {
     const el = innerRef.current;
     if (!el) return;
@@ -98,7 +108,8 @@ function CollapsibleUserText({ itemId, text }: { itemId: string; text: string })
         className={cn(
           overflowing &&
             !expanded &&
-            "max-h-44 overflow-hidden [mask-image:linear-gradient(to_bottom,black_calc(100%-1.75rem),transparent)]",
+            // Clip, not hidden: nothing can scroll a clipped box to show its middle.
+            "max-h-44 overflow-clip [mask-image:linear-gradient(to_bottom,black_calc(100%-1.75rem),transparent)]",
         )}
       >
         <div ref={innerRef} data-find-text className="chat-prose whitespace-pre-wrap break-words text-sm leading-relaxed">
@@ -111,7 +122,7 @@ function CollapsibleUserText({ itemId, text }: { itemId: string; text: string })
           variant="ghost-muted"
           aria-expanded={expanded}
           className="mt-1 -ms-1.5 h-6 text-xs"
-          onClick={() => setExpanded((v) => !v)}
+          onClick={toggle}
         >
           {expanded ? t("item.showLess") : t("item.showFull")}
         </Button>
@@ -212,11 +223,11 @@ export const UserMessage = memo(function UserMessage({
   );
 });
 
-export const AgentMessage = memo(function AgentMessage({ item }: { item: ItemOf<"agent_message"> }) {
+export const AgentMessage = memo(function AgentMessage({ item, muted }: { item: ItemOf<"agent_message">; muted?: boolean }) {
   // A streaming reply is parsed again on each delta; deferring lets React skip stale text when busy.
   const text = useDeferredValue(item.text);
   return (
-    <div data-find-text data-quote-source className="min-w-0 px-0.5 text-sm leading-relaxed text-foreground">
+    <div data-find-text data-quote-source className={cn("min-w-0 px-0.5 text-sm leading-relaxed", muted ? "text-muted-foreground" : "text-foreground")}>
       {text ? <Markdown text={text} agentMessage streaming={item.streaming || text !== item.text} className={item.streaming ? "streaming" : undefined} /> : null}
       {item.streaming && !item.text ? <span className="inline-block h-3.5 w-1.5 animate-pulse rounded-[1px] bg-foreground/55" /> : null}
     </div>
@@ -245,13 +256,17 @@ function reasoningPreview(text: string, streaming: boolean) {
 
 export const Reasoning = memo(function Reasoning({ item }: { item: ItemOf<"reasoning"> }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  // Until the reader chooses, thinking shows while it streams and folds to its preview line after.
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const open = chosen ?? item.streaming;
   const detailsRef = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const preview = reasoningPreview(item.text, item.streaming);
   useLayoutEffect(() => {
     const details = detailsRef.current;
-    if (details && item.streaming && following.current) details.scrollTop = details.scrollHeight;
+    if (!details) return;
+    if (item.streaming && following.current) details.scrollTop = details.scrollHeight;
+    details.toggleAttribute("data-scrolled", item.streaming && details.scrollTop > 0);
   }, [item.text, item.streaming, open]);
   return (
     <WorkLogRow
@@ -261,7 +276,7 @@ export const Reasoning = memo(function Reasoning({ item }: { item: ItemOf<"reaso
         preview
           ? () => {
               following.current = true;
-              setOpen(!open);
+              setChosen(!open);
             }
           : undefined
       }
@@ -281,8 +296,12 @@ export const Reasoning = memo(function Reasoning({ item }: { item: ItemOf<"reaso
           onScroll={(event) => {
             const details = event.currentTarget;
             following.current = details.scrollHeight - details.scrollTop - details.clientHeight < 24;
+            details.toggleAttribute("data-scrolled", item.streaming && details.scrollTop > 0);
           }}
-          className="max-h-96 overflow-auto text-sm text-muted-foreground"
+          className={cn(
+            "overflow-auto text-sm leading-relaxed text-muted-foreground data-scrolled:[mask-image:linear-gradient(to_bottom,transparent,black_1.5rem)]",
+            item.streaming ? "h-[5lh]" : "max-h-96",
+          )}
         >
           <Markdown text={item.text} />
         </WorkLogDetails>
@@ -575,7 +594,7 @@ export const RequestItem = memo(function RequestItem({ item, threadId }: { item:
   const primary = body.options.findIndex((option) => option.kind === "allow_once");
   const select = (optionId: string) => void actions.respond(threadId, item.requestId, { type: "selected", optionId });
   return (
-    <div className="overflow-hidden rounded-xl border border-warning/40 bg-warning-surface/60 shadow-composer">
+    <div className="overflow-hidden rounded-2xl border border-warning/40 bg-warning-surface/60 shadow-composer">
       <div className="flex items-start gap-2.5 px-3.5 pt-3">
         <ShieldQuestionIcon className="mt-0.5 size-4 shrink-0 text-warning-foreground" />
         <div className="min-w-0 flex-1">
@@ -695,7 +714,7 @@ export const TurnEnd = memo(function TurnEnd({
   const lang = useLang();
   const forkText = forkLabel ?? t("item.forkFromHere");
   const stopLabel = item.stopReason !== "end_turn" ? t(`item.stop.${item.stopReason}`) : null;
-  const duration = item.durationMs != null ? t("item.turnEnd", { duration: formatDuration(item.durationMs) }) : null;
+  const duration = item.durationMs != null ? t("item.turnEnd", { duration: formatDuration(item.durationMs, t) }) : null;
   const tokens =
     item.usage && (item.usage.input != null || item.usage.output != null)
       ? t("item.turnTokens", { input: formatTokens(item.usage.input), output: formatTokens(item.usage.output) })
@@ -708,7 +727,7 @@ export const TurnEnd = memo(function TurnEnd({
   const started = turn?.startedAt != null ? t("item.turnStarted", { time: startTime(turn.startedAt, htmlLangTag(lang)) }) : null;
   const details = [
     [started, duration && t("item.turnTook", { duration })].filter(Boolean).join(" · "),
-    thinkingMs ? t("item.turnThinking", { duration: formatDuration(Math.max(1000, thinkingMs)) }) : "",
+    thinkingMs ? t("item.turnThinking", { duration: formatDuration(Math.max(1000, thinkingMs), t) }) : "",
     tokens ?? "",
   ].filter(Boolean);
   const hasCopy = !!answerText?.trim();

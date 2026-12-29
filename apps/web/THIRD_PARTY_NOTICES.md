@@ -3,19 +3,24 @@
 ## T3 Code
 
 Parts of this UI are adapted from T3 Code (https://github.com/pingdotgg/t3code, `apps/web`,
-commit `65b2e6dae66f15caa03abf57ba2fe67da1d769aa`). Only presentational code was taken; none of
+commit `65b2e6dae66f15caa03abf57ba2fe67da1d769aa`; code block, table,
+dialog footer, checkbox, scrollbar, toast, attachment tile and scroll button styling from commit
+`9e385083d6255d4f4a94153ed25533f309f0da16`). Only presentational code was taken; none of
 T3 Code's data layer, accounts, telemetry, cloud, translation, git, worktree, pull-request,
 terminal or browser-preview code is included.
 
 | Verre file | Taken from T3 Code |
 | --- | --- |
-| `src/index.css` | Theme tokens (light and dark palettes, sidebar, message and composer surfaces), `surface-glass` / `dropdown-glass` / `dialog-glass` / `dialog-backdrop` / `live-tool-shine` utilities, the 2xs/3xs text sizes, status pulse animation, scrollbar styling and the chat markdown rules, from `src/index.css`. |
-| `src/components/ui/button.tsx` | Button variants and sizes from `src/components/ui/button.tsx`. |
+| `src/index.css` | Theme tokens (light and dark palettes, sidebar, message and composer surfaces), `surface-glass` / `dropdown-glass` / `dialog-glass` / `dialog-backdrop` / `live-tool-shine` utilities, the 2xs/3xs text sizes, status pulse animation, scrollbar styling and the chat markdown rules (including tables, code blocks and nested lists), from `src/index.css`; the task checkbox from `src/components/ui/checkbox.tsx`; showing scrollbar thumbs only on hover, as `src/components/ui/scroll-area.tsx` does. |
+| `src/components/ui/button.tsx` | Button variants and sizes, including `glass`, from `src/components/ui/button.tsx`. |
 | `src/components/ui/primitives.tsx` | Badge, Kbd, Switch and input styling from `src/components/ui/{badge,kbd,switch,input}.tsx`. |
-| `src/components/ui/overlay.tsx` | Tooltip, menu, popover and dialog popup styling from `src/components/ui/{tooltip,menu,dialog,dialog-styles}.tsx`. |
+| `src/components/ui/overlay.tsx` | Tooltip, menu, popover, dialog popup and dialog footer styling from `src/components/ui/{tooltip,menu,dialog,dialog-styles}.tsx`. |
 | `src/components/chat/WorkLog.tsx` | Work-log row layout from `src/components/chat/WorkLog.tsx`. |
 | `src/components/chat/OptionPicker.tsx` | Composer control styling (sizes, typography, icon sizes, hover, open and focus states) from `src/components/chat/ComposerControl.tsx`. |
-| `src/components/chat/Composer.tsx` | Send and stop button styling from `src/components/chat/ComposerPrimaryActions.tsx`; composer surface outline and highlight from `ComposerSurface.tsx`; the strip under the composer from `ComposerSurface.tsx` (`ContextStrip`); the context meter's tones, value styling and tooltip layout from `ThreadDetailsUsage.tsx` (`ThreadDetailsContext`). |
+| `src/components/chat/Composer.tsx` | Send and stop button styling from `src/components/chat/ComposerPrimaryActions.tsx`; composer surface outline and highlight from `ComposerSurface.tsx`; the strip under the composer from `ComposerSurface.tsx` (`ContextStrip`); the context meter's tones, value styling and tooltip layout from `ThreadDetailsUsage.tsx` (`ThreadDetailsContext`); the attachment tile and its remove button from `ComposerAttachmentStrip.tsx` and the `media-close` button variant. |
+| `src/components/chat/Markdown.tsx`, `src/components/chat/MermaidBlock.tsx` | Code block header layout from `src/components/chat/MarkdownCodeBlock.tsx`. |
+| `src/components/chat/Timeline.tsx` | Jump-to-latest button from `src/components/chat/TimelineOverlays.tsx`; the turn fold row from `MessagesTimeline.tsx`. |
+| `src/components/Shell.tsx` | Toast styling from `src/components/ui/toast.tsx`. |
 | `src/components/chat/RateLimits.tsx` | Usage chip, hairline bar, warning/error tones and tooltip rows from `src/components/chat/ThreadDetailsUsage.tsx` (`UsageRow`, `LimitRow`) and `src/components/usage/UsageLimits.tsx` (`LimitWindows`). |
 | `src/components/sidebar/Sidebar.tsx` | Project folder header and thread row styling from `src/components/sidebar/SidebarProjectFolderHeader.tsx` and `SidebarThreadRow.tsx`. |
 | `src/components/chat/Items.tsx` | User message bubble styling from `TimelineUserMessageRow.tsx`. |

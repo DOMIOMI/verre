@@ -2,6 +2,7 @@
 //! `Timeline.tsx`, `Items.tsx`, `diffLines.ts`, `subagent.ts`, `turnMeta.ts`, `historyEdit.ts`.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::{
     cell::RefCell,
     hash::{DefaultHasher, Hash, Hasher},
@@ -9,7 +10,8 @@ use std::{
 
 use serde_json::Value;
 use verre_proto::{
-    Item, ItemKind, NoticeLevel, StopReason, ToolCall, ToolContent, ToolKind, ToolStatus,
+    Item, ItemKind, MessagePhase, NoticeLevel, StopReason, ThreadStatus, ToolCall, ToolContent,
+    ToolKind, ToolStatus,
 };
 
 // --- diffs ---------------------------------------------------------------------------------------
@@ -405,10 +407,121 @@ pub fn subagent_activity(items: &[Item]) -> String {
         .unwrap_or_default()
 }
 
-// --- rows ----------------------------------------------------------------------------------------
+// --- turns ---------------------------------------------------------------------------------------
+// Ported from `turnFold.ts`, which adapts T3 Code's deriveTurnFolds (MIT).
+
+/// Steps of a running turn that one group keeps in view.
+pub const LIVE_STEP_LIMIT: usize = 5;
+/// Intermediate replies wider than this stay on screen. CJK and fullwidth characters take two
+/// columns.
+pub const NARRATION_COLUMNS: usize = 200;
+
+/// How the thread's last turn stands when its history holds no turn end.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TurnTail {
+    Running,
+    Error,
+    #[default]
+    Settled,
+}
+
+impl TurnTail {
+    /// `window` is a view over older history, whose turns have all settled.
+    pub fn of(status: ThreadStatus, window: bool) -> Self {
+        match status {
+            _ if window => Self::Settled,
+            ThreadStatus::Running | ThreadStatus::AwaitingInput => Self::Running,
+            ThreadStatus::Error => Self::Error,
+            _ => Self::Settled,
+        }
+    }
+}
+
+fn wide(c: char) -> bool {
+    matches!(c,
+        '\u{1100}'..='\u{115f}'
+        | '\u{2e80}'..='\u{303e}'
+        | '\u{3041}'..='\u{33ff}'
+        | '\u{3400}'..='\u{4dbf}'
+        | '\u{4e00}'..='\u{9fff}'
+        | '\u{a000}'..='\u{a4cf}'
+        | '\u{ac00}'..='\u{d7a3}'
+        | '\u{f900}'..='\u{faff}'
+        | '\u{fe30}'..='\u{fe4f}'
+        | '\u{ff00}'..='\u{ff60}'
+        | '\u{ffe0}'..='\u{ffe6}'
+        | '\u{1f300}'..='\u{1f64f}'
+        | '\u{1f900}'..='\u{1f9ff}'
+        | '\u{20000}'..='\u{3fffd}')
+}
+
+pub fn display_columns(text: &str) -> usize {
+    text.chars().map(|c| if wide(c) { 2 } else { 1 }).sum()
+}
+
+/// A heading, quote, code fence, list item or table row where `line` starts.
+fn block_marker(line: &str) -> bool {
+    let body = line.trim_start_matches(' ');
+    if line.len() - body.len() > 3 {
+        return false;
+    }
+    let spaced = |rest: &str| rest.starts_with(char::is_whitespace);
+    if ["```", "~~~", ">", "|"].iter().any(|m| body.starts_with(m)) {
+        return true;
+    }
+    let hashes = body.len() - body.trim_start_matches('#').len();
+    if (1..=6).contains(&hashes) && spaced(&body[hashes..]) {
+        return true;
+    }
+    if body.starts_with(['-', '*', '+']) && spaced(&body[1..]) {
+        return true;
+    }
+    let digits = body.len() - body.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    if (1..=9).contains(&digits)
+        && body[digits..].starts_with(['.', ')'])
+        && spaced(&body[digits + 1..])
+    {
+        return true;
+    }
+    // A table rule without outer pipes, as in `--- | ---`.
+    let rule = body.strip_prefix(':').unwrap_or(body);
+    let after = rule.trim_start_matches('-');
+    rule.len() - after.len() >= 3
+        && after
+            .strip_prefix(':')
+            .unwrap_or(after)
+            .trim_start()
+            .starts_with('|')
+}
+
+/// Short process talk such as "Let me check the tests." rather than content worth rereading.
+pub fn is_narration(text: &str) -> bool {
+    let body = text.trim();
+    let block = std::iter::once(0)
+        .chain(body.match_indices('\n').map(|(at, _)| at + 1))
+        .any(|start| block_marker(&body[start..]));
+    let lines: Vec<&str> = body.split('\n').collect();
+    let paragraphs = lines.len() > 2
+        && lines[1..lines.len() - 1]
+            .iter()
+            .any(|line| line.chars().all(|c| matches!(c, ' ' | '\t' | '\r')));
+    !block && !paragraphs && display_columns(body) <= NARRATION_COLUMNS
+}
 
 pub fn is_pending_request(item: &Item) -> bool {
     matches!(&item.kind, ItemKind::Request(request) if request.resolution.is_none())
+}
+
+fn unsettled(item: &Item) -> bool {
+    match &item.kind {
+        ItemKind::AgentMessage { streaming, .. } | ItemKind::Reasoning { streaming, .. } => {
+            *streaming
+        }
+        ItemKind::ToolCall(call) => {
+            matches!(call.status, ToolStatus::InProgress | ToolStatus::Pending)
+        }
+        _ => is_pending_request(item),
+    }
 }
 
 /// Rows drawn as compact log lines.
@@ -426,75 +539,9 @@ fn is_startup_notice(text: &str) -> bool {
         || text.contains("suppress_unstable_features_warning")
 }
 
-fn turn_spans(items: &[&Item]) -> Vec<Vec<usize>> {
-    let mut spans = Vec::new();
-    let mut seen: HashSet<&str> = HashSet::new();
-    let mut current = Vec::new();
-    for (at, item) in items.iter().enumerate() {
-        if matches!(item.kind, ItemKind::UserMessage { .. }) {
-            let opens = item.turn_id.as_deref().is_none_or(|id| !seen.contains(id));
-            if let Some(id) = &item.turn_id {
-                seen.insert(id);
-            }
-            if opens && !current.is_empty() {
-                spans.push(std::mem::take(&mut current));
-            }
-            current.push(at);
-        } else {
-            current.push(at);
-            if matches!(item.kind, ItemKind::TurnEnd { .. }) {
-                spans.push(std::mem::take(&mut current));
-            }
-        }
-    }
-    if !current.is_empty() {
-        spans.push(current);
-    }
-    spans
-}
-
-/// Intermediate narration superseded by later work in the same turn. While a turn runs its
-/// narration stays as progress; it folds once the turn has ended.
-fn folded_preambles<'a>(items: &[&'a Item], running: bool) -> HashSet<&'a str> {
-    let mut folded = HashSet::new();
-    let spans = turn_spans(items);
-    for (s, span) in spans.iter().enumerate() {
-        let ended = span
-            .iter()
-            .any(|&i| matches!(items[i].kind, ItemKind::TurnEnd { .. }));
-        if running && s == spans.len() - 1 && !ended {
-            continue;
-        }
-        let mut last_message = None;
-        let mut last_work = None;
-        for (at, &i) in span.iter().enumerate() {
-            match &items[i].kind {
-                ItemKind::AgentMessage { text, streaming }
-                    if *streaming || !text.trim().is_empty() =>
-                {
-                    last_message = Some(at)
-                }
-                ItemKind::Reasoning { .. } | ItemKind::ToolCall(_) => last_work = Some(at),
-                _ => {}
-            }
-        }
-        for (at, &i) in span.iter().enumerate() {
-            if let ItemKind::AgentMessage {
-                streaming: false, ..
-            } = items[i].kind
-            {
-                if last_work.is_some_and(|work| at < work) && last_message.is_some_and(|m| at < m) {
-                    folded.insert(items[i].id.as_str());
-                }
-            }
-        }
-    }
-    folded
-}
-
-fn foldable(item: &Item, preambles: &HashSet<&str>) -> bool {
+/// Work shown as a compact row. Child threads, warnings and errors keep their own place.
+fn is_step(item: &Item) -> bool {
     match &item.kind {
-        ItemKind::AgentMessage { .. } => preambles.contains(item.id.as_str()),
         ItemKind::Reasoning { .. } => true,
         ItemKind::ToolCall(call) => call.child_thread_ids.is_empty() && !has_subagent(call),
         ItemKind::Notice { level, text, .. } => {
@@ -506,39 +553,199 @@ fn foldable(item: &Item, preambles: &HashSet<&str>) -> bool {
     }
 }
 
+/// Turns as the timeline holds them: a prompt opens one, its turn end closes it, a steer joins
+/// it.
+fn split_turns(items: &[&Item]) -> Vec<Range<usize>> {
+    let mut turns = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut start = 0;
+    for (at, item) in items.iter().enumerate() {
+        match item.kind {
+            ItemKind::UserMessage { .. } => {
+                let opens = item.turn_id.as_deref().is_none_or(|id| !seen.contains(id));
+                if let Some(id) = &item.turn_id {
+                    seen.insert(id);
+                }
+                if opens && at > start {
+                    turns.push(start..at);
+                    start = at;
+                }
+            }
+            ItemKind::TurnEnd { .. } => {
+                turns.push(start..at + 1);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    if start < items.len() {
+        turns.push(start..items.len());
+    }
+    turns
+}
+
+fn turn_end<'a>(turn: &[&'a Item]) -> Option<&'a Item> {
+    turn.last()
+        .copied()
+        .filter(|item| matches!(item.kind, ItemKind::TurnEnd { .. }))
+}
+
+/// Turns still being worked on. A steer whose turn is not yet known keeps the one before it
+/// open.
+fn open_turns(items: &[&Item], turns: &[Range<usize>], tail: TurnTail) -> Vec<bool> {
+    let mut open = vec![false; turns.len()];
+    if tail != TurnTail::Running {
+        return open;
+    }
+    for at in (0..turns.len()).rev() {
+        let continues = turns.get(at + 1).is_none_or(|next| {
+            let first = items[next.start];
+            open[at + 1]
+                && matches!(first.kind, ItemKind::UserMessage { .. })
+                && first.turn_id.is_none()
+        });
+        open[at] = continues && turn_end(&items[turns[at].clone()]).is_none();
+    }
+    open
+}
+
+/// Only a turn that ended normally folds; one the history closed without an end counts as
+/// normal.
+fn can_fold(turn: &[&Item], open: bool, failed_tail: bool) -> bool {
+    if let Some(ItemKind::TurnEnd { stop_reason, .. }) = turn_end(turn).map(|item| &item.kind) {
+        return *stop_reason == StopReason::EndTurn;
+    }
+    !open && !failed_tail && !turn.iter().any(|item| unsettled(item))
+}
+
+fn is_answer_phase(phase: Option<MessagePhase>) -> bool {
+    matches!(
+        phase,
+        Some(MessagePhase::FinalAnswer | MessagePhase::PartialAnswer)
+    )
+}
+
+fn last_reply(turn: &[&Item]) -> Option<usize> {
+    turn.iter().rposition(|item| {
+        matches!(&item.kind, ItemKind::AgentMessage { text, streaming, .. }
+            if *streaming || !text.trim().is_empty())
+    })
+}
+
+/// What a finished turn tucks away: its steps and narration, never its last reply.
+fn folded_items<'a>(turn: &[&'a Item]) -> Vec<&'a Item> {
+    let reply = last_reply(turn);
+    let last_work = turn.iter().rposition(|item| {
+        matches!(
+            item.kind,
+            ItemKind::Reasoning { .. } | ItemKind::ToolCall(_)
+        )
+    });
+    let folded: Vec<&Item> = turn
+        .iter()
+        .enumerate()
+        .filter(|(at, item)| {
+            let ItemKind::AgentMessage {
+                text,
+                streaming,
+                phase,
+            } = &item.kind
+            else {
+                return is_step(item);
+            };
+            if *streaming || reply.is_none_or(|reply| *at >= reply) || is_answer_phase(*phase) {
+                return false;
+            }
+            *phase == Some(MessagePhase::Commentary)
+                || (last_work.is_some_and(|work| *at < work) && is_narration(text))
+        })
+        .map(|(_, item)| *item)
+        .collect();
+    // A lone step is no shorter folded.
+    match folded[..] {
+        [only] if !matches!(only.kind, ItemKind::AgentMessage { .. }) => Vec::new(),
+        _ => folded,
+    }
+}
+
+/// Intermediate replies that later tool calls have moved past. A turn that ended normally keeps
+/// its last reply as the answer.
+fn muted_replies<'a>(turn: &[&'a Item], answered: bool) -> HashSet<&'a str> {
+    let mut muted = HashSet::new();
+    let reply = last_reply(turn);
+    let mut followed_by_tool = false;
+    for (at, item) in turn.iter().enumerate().rev() {
+        match &item.kind {
+            ItemKind::ToolCall(_) => followed_by_tool = true,
+            ItemKind::AgentMessage { phase, .. }
+                if followed_by_tool
+                    && !is_answer_phase(*phase)
+                    && !(answered && reply == Some(at)) =>
+            {
+                muted.insert(item.id.as_str());
+            }
+            _ => {}
+        }
+    }
+    muted
+}
+
+// --- rows ----------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FoldSummary {
+    pub duration_ms: Option<u64>,
+    pub steps: usize,
+    pub notes: usize,
+    pub failed: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Segment {
-    /// Index into the items.
-    Item(usize),
-    /// Consecutive foldable items.
-    Group {
+    /// Index into the items. `muted` replies were moved past by later work.
+    Item { at: usize, muted: bool },
+    /// Consecutive steps outside a fold; `limit` keeps only the latest in view.
+    Steps {
         items: Vec<usize>,
-        /// The latest step stays visible while the turn runs.
-        live: bool,
+        limit: Option<usize>,
+    },
+    /// The line a finished turn's steps and narration are tucked behind. `items` are the folded
+    /// ones; an open fold lists them again after it, in their places.
+    Fold {
+        id: String,
+        items: Vec<usize>,
+        open: bool,
+        summary: FoldSummary,
     },
 }
 
 impl Segment {
-    pub fn first(&self) -> usize {
+    pub fn items(&self) -> &[usize] {
         match self {
-            Segment::Item(i) => *i,
-            Segment::Group { items, .. } => items[0],
+            Segment::Item { at, .. } => std::slice::from_ref(at),
+            Segment::Steps { items, .. } | Segment::Fold { items, .. } => items,
         }
     }
+}
 
-    pub fn last(&self) -> usize {
-        match self {
-            Segment::Item(i) => *i,
-            Segment::Group { items, .. } => *items.last().unwrap_or(&0),
-        }
-    }
+/// The `expanded` entry under which the older steps of a group are shown.
+pub fn earlier_key(first: &str) -> String {
+    format!("earlier:{first}")
+}
 
-    pub fn contains(&self, at: usize) -> bool {
-        match self {
-            Segment::Item(i) => *i == at,
-            Segment::Group { items, .. } => items.binary_search(&at).is_ok(),
-        }
-    }
+/// How many steps a group leaves out above its latest ones.
+pub fn earlier_steps(steps: usize, limit: Option<usize>) -> usize {
+    limit.map_or(0, |limit| steps.saturating_sub(limit))
+}
+
+/// The `expanded` entry that keeps thinking closed while it still streams.
+pub fn closed_thought_key(id: &str) -> String {
+    format!("closed:{id}")
+}
+
+/// Until the reader chooses, thinking shows while it streams and folds to its preview after.
+pub fn thought_open(id: &str, streaming: bool, expanded: &dyn Fn(&str) -> bool) -> bool {
+    expanded(id) || (streaming && !expanded(&closed_thought_key(id)))
 }
 
 /// Space above a row.
@@ -567,22 +774,118 @@ pub fn gap(items: &[Item], previous: Option<&Segment>, current: &Segment) -> Gap
     let Some(previous) = previous else {
         return Gap::None;
     };
-    let before = &items[previous.last()];
-    let item = &items[current.first()];
+    // A fold line stands for no single item.
+    let edge = |segment: &Segment, at: Option<&usize>| match segment {
+        Segment::Fold { .. } => None,
+        _ => at.and_then(|&at| items.get(at)),
+    };
+    let before = edge(previous, previous.items().last());
+    let item = edge(current, current.items().first());
     let turn_end = |item: &Item| matches!(item.kind, ItemKind::TurnEnd { .. });
-    if turn_end(item) {
+    if item.is_some_and(turn_end) {
         return Gap::Tight;
     }
-    if turn_end(before) || matches!(item.kind, ItemKind::UserMessage { .. }) {
+    if before.is_some_and(turn_end)
+        || item.is_some_and(|item| matches!(item.kind, ItemKind::UserMessage { .. }))
+    {
         return Gap::Turn;
     }
-    let previous_log = matches!(previous, Segment::Group { .. }) || is_log_row(before);
-    let current_log = matches!(current, Segment::Group { .. }) || is_log_row(item);
+    let Some(before) = before else {
+        return Gap::Log;
+    };
+    let previous_log = matches!(previous, Segment::Steps { .. }) || is_log_row(before);
+    let current_log =
+        item.is_none_or(|item| matches!(current, Segment::Steps { .. }) || is_log_row(item));
     match (previous_log, current_log) {
-        (true, true) => Gap::None,
+        (true, true) if item.is_some() => Gap::None,
         (false, false) => Gap::Normal,
         _ => Gap::Log,
     }
+}
+
+/// Rows over the shown `items`, where `at[i]` is the loaded index of `items[i]`, and every item
+/// a fold holds, open or not.
+fn segments<'a>(
+    items: &[&'a Item],
+    at: &[usize],
+    tail: TurnTail,
+    expanded: &HashSet<String>,
+) -> (Vec<Segment>, HashSet<&'a str>) {
+    let turns = split_turns(items);
+    let open = open_turns(items, &turns, tail);
+    let mut segments: Vec<Segment> = Vec::new();
+    let mut hidden: HashSet<&str> = HashSet::new();
+    for (index, range) in turns.iter().enumerate() {
+        let turn = &items[range.clone()];
+        let live = open[index];
+        let failed_tail = tail == TurnTail::Error && index + 1 == turns.len();
+        let normal = can_fold(turn, live, failed_tail);
+        let folded = if normal {
+            folded_items(turn)
+        } else {
+            Vec::new()
+        };
+        let folded_ids: HashSet<&str> = folded.iter().map(|item| item.id.as_str()).collect();
+        let muted = muted_replies(turn, normal);
+        let end = turn_end(turn);
+        let fold_id = format!("fold:{}", end.unwrap_or(turn[turn.len() - 1]).id);
+        let is_open = expanded.contains(&fold_id);
+        let mut placed = false;
+        for (position, item) in range.clone().zip(turn) {
+            let is_folded = folded_ids.contains(item.id.as_str());
+            if is_folded {
+                hidden.insert(&item.id);
+                if !placed {
+                    placed = true;
+                    let notes = folded
+                        .iter()
+                        .filter(|item| matches!(item.kind, ItemKind::AgentMessage { .. }))
+                        .count();
+                    segments.push(Segment::Fold {
+                        id: fold_id.clone(),
+                        items: range
+                            .clone()
+                            .filter(|&p| folded_ids.contains(items[p].id.as_str()))
+                            .map(|p| at[p])
+                            .collect(),
+                        open: is_open,
+                        summary: FoldSummary {
+                            duration_ms: match end.map(|end| &end.kind) {
+                                Some(ItemKind::TurnEnd { duration_ms, .. }) => *duration_ms,
+                                _ => None,
+                            },
+                            steps: folded.len() - notes,
+                            notes,
+                            failed: folded
+                                .iter()
+                                .filter(|item| {
+                                    matches!(&item.kind, ItemKind::ToolCall(call)
+                                        if call.status == ToolStatus::Failed)
+                                })
+                                .count(),
+                        },
+                    });
+                }
+                if !is_open {
+                    continue;
+                }
+            }
+            if !is_step(item) {
+                segments.push(Segment::Item {
+                    at: at[position],
+                    muted: is_folded || muted.contains(item.id.as_str()),
+                });
+            } else if let Some(Segment::Steps { items, .. }) = segments.last_mut() {
+                items.push(at[position]);
+            } else {
+                segments.push(Segment::Steps {
+                    items: vec![at[position]],
+                    limit: live.then_some(LIVE_STEP_LIMIT),
+                });
+            }
+        }
+    }
+    (segments, hidden)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -604,72 +907,55 @@ pub struct Timeline {
     pub turns: HashMap<String, TurnMeta>,
 }
 
-fn unsettled(item: &Item) -> bool {
-    match &item.kind {
-        ItemKind::AgentMessage { streaming, .. } | ItemKind::Reasoning { streaming, .. } => {
-            *streaming
-        }
-        ItemKind::ToolCall(call) => {
-            matches!(call.status, ToolStatus::InProgress | ToolStatus::Pending)
-        }
-        _ => is_pending_request(item),
-    }
-}
-
-fn answers(
+/// The replies each turn leaves on screen, for copying. A `turn_end` owns its turn's answer; a
+/// turn that the native history closed without one gets a copy-only footer on its last settled
+/// reply.
+fn answers_by_turn(
     items: &[Item],
     running: bool,
-    preambles: &HashSet<&str>,
+    hidden: &HashSet<&str>,
 ) -> (HashMap<String, String>, HashMap<String, String>) {
     let mut ends = HashMap::new();
     let mut fallbacks = HashMap::new();
-    let mut seen: HashSet<&str> = HashSet::new();
-    let mut texts: Vec<String> = Vec::new();
-    let mut last: Option<&str> = None;
-    let mut busy = false;
-    let mut close =
-        |texts: &mut Vec<String>, last: &mut Option<&str>, busy: &mut bool, end: bool| {
-            if let Some(id) = last.take() {
-                if !texts.is_empty() && !*busy && !(end && running) {
-                    fallbacks.insert(id.to_owned(), texts.join("\n\n"));
-                }
+    let items: Vec<&Item> = items.iter().collect();
+    let turns = split_turns(&items);
+    let tail = if running {
+        TurnTail::Running
+    } else {
+        TurnTail::Settled
+    };
+    let open = open_turns(&items, &turns, tail);
+    for (range, open) in turns.into_iter().zip(open) {
+        let turn = &items[range];
+        let mut texts = Vec::new();
+        let mut last = None;
+        let mut busy = false;
+        for item in turn {
+            if matches!(
+                item.kind,
+                ItemKind::UserMessage { .. } | ItemKind::TurnEnd { .. }
+            ) {
+                continue;
             }
-            texts.clear();
-            *busy = false;
-        };
-    for item in items {
-        match &item.kind {
-            ItemKind::UserMessage { .. } => {
-                let opens = item.turn_id.as_deref().is_none_or(|id| !seen.contains(id));
-                if let Some(id) = &item.turn_id {
-                    seen.insert(id);
-                }
-                if opens {
-                    close(&mut texts, &mut last, &mut busy, false);
-                }
-            }
-            ItemKind::TurnEnd { .. } => {
-                ends.insert(item.id.clone(), texts.join("\n\n"));
-                texts.clear();
-                last = None;
-                busy = false;
-            }
-            kind => {
-                busy |= unsettled(item);
-                if let ItemKind::AgentMessage {
-                    text,
-                    streaming: false,
-                } = kind
-                {
-                    if !preambles.contains(item.id.as_str()) && !text.trim().is_empty() {
-                        texts.push(answer_markdown(text));
-                        last = Some(&item.id);
-                    }
+            busy |= unsettled(item);
+            if let ItemKind::AgentMessage {
+                text,
+                streaming: false,
+                ..
+            } = &item.kind
+            {
+                if !hidden.contains(item.id.as_str()) && !text.trim().is_empty() {
+                    texts.push(answer_markdown(text));
+                    last = Some(&item.id);
                 }
             }
         }
+        if let Some(end) = turn_end(turn) {
+            ends.insert(end.id.clone(), texts.join("\n\n"));
+        } else if let Some(last) = last.filter(|_| !busy && !open) {
+            fallbacks.insert(last.clone(), texts.join("\n\n"));
+        }
     }
-    close(&mut texts, &mut last, &mut busy, true);
     (ends, fallbacks)
 }
 
@@ -710,66 +996,30 @@ fn turn_meta(items: &[Item]) -> HashMap<String, TurnMeta> {
 }
 
 /// Folds every loaded item into rows once, so a row never depends on where the window starts.
-/// `dock_requests` hides unanswered requests, which the composer area shows instead.
-pub fn build(items: &[Item], running: bool, dock_requests: bool) -> Timeline {
-    let mut index = Vec::with_capacity(items.len());
-    let visible: Vec<&Item> = items
+/// `dock_requests` hides unanswered requests, which the composer area shows instead, and
+/// `expanded` holds the folds the reader opened.
+pub fn build(
+    items: &[Item],
+    tail: TurnTail,
+    dock_requests: bool,
+    expanded: &HashSet<String>,
+) -> Timeline {
+    let (at, shown): (Vec<usize>, Vec<&Item>) = items
         .iter()
         .enumerate()
         .filter(|(_, item)| match &item.kind {
-            ItemKind::AgentMessage { text, streaming }
+            ItemKind::AgentMessage {
+                text, streaming, ..
+            }
             | ItemKind::Reasoning { text, streaming } => *streaming || !text.trim().is_empty(),
             _ => !(dock_requests && is_pending_request(item)),
         })
-        .map(|(at, item)| {
-            index.push(at);
-            item
-        })
-        .collect();
-    let preambles = folded_preambles(&visible, running);
-    let mut segments: Vec<Segment> = Vec::new();
-    for (position, item) in visible.iter().enumerate() {
-        let at = index[position];
-        if !foldable(item, &preambles) {
-            segments.push(Segment::Item(at));
-        } else if let Some(Segment::Group { items, .. }) = segments.last_mut() {
-            items.push(at);
-        } else {
-            segments.push(Segment::Group {
-                items: vec![at],
-                live: false,
-            });
-        }
-    }
-    if running {
-        // Only a steer in the same turn may follow a live group.
-        for position in (0..segments.len()).rev() {
-            if let Segment::Group { items: group, .. } = &segments[position] {
-                let turn = items[*group.last().unwrap_or(&0)].turn_id.clone();
-                let is_live = segments[position + 1..].iter().all(|entry| match entry {
-                    Segment::Item(i) => {
-                        matches!(items[*i].kind, ItemKind::UserMessage { .. })
-                            && turn.is_some()
-                            && items[*i].turn_id == turn
-                    }
-                    Segment::Group { .. } => false,
-                });
-                if let Segment::Group { live, .. } = &mut segments[position] {
-                    *live = is_live;
-                }
-                break;
-            }
-            if let Segment::Item(i) = &segments[position] {
-                if !matches!(items[*i].kind, ItemKind::UserMessage { .. }) {
-                    break;
-                }
-            }
-        }
-    }
-    let (answers, fallbacks) = answers(items, running, &preambles);
+        .unzip();
+    let (segments, hidden) = segments(&shown, &at, tail, expanded);
+    let (answers, fallbacks) = answers_by_turn(items, tail == TurnTail::Running, &hidden);
     let last_turn_end = segments.iter().rev().find_map(|segment| match segment {
-        Segment::Item(i) if matches!(items[*i].kind, ItemKind::TurnEnd { .. }) => {
-            Some(items[*i].id.clone())
+        Segment::Item { at, .. } if matches!(items[*at].kind, ItemKind::TurnEnd { .. }) => {
+            Some(items[*at].id.clone())
         }
         _ => None,
     });
@@ -780,45 +1030,6 @@ pub fn build(items: &[Item], running: bool, dock_requests: bool) -> Timeline {
         last_turn_end,
         turns: turn_meta(items),
     }
-}
-
-/// Counts for a finished group's summary line.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct WorkSummary {
-    pub steps: usize,
-    pub failed: usize,
-    pub read: usize,
-    pub edited: usize,
-    pub added: u64,
-    pub removed: u64,
-    pub commands: usize,
-    pub web: usize,
-}
-
-pub fn work_summary<'a>(items: impl Iterator<Item = &'a Item>) -> WorkSummary {
-    let mut summary = WorkSummary::default();
-    for item in items {
-        summary.steps += 1;
-        let ItemKind::ToolCall(call) = &item.kind else {
-            continue;
-        };
-        if call.status == ToolStatus::Failed {
-            summary.failed += 1;
-        }
-        match call.kind {
-            ToolKind::Read | ToolKind::Search => summary.read += 1,
-            ToolKind::Edit | ToolKind::Delete | ToolKind::Move => {
-                summary.edited += 1;
-                let (added, removed) = diff_stats(&call.content);
-                summary.added += added;
-                summary.removed += removed;
-            }
-            ToolKind::Execute => summary.commands += 1,
-            ToolKind::Fetch | ToolKind::Mcp => summary.web += 1,
-            _ => {}
-        }
-    }
-    summary
 }
 
 /// State of the "Working for …" row, which shows only between visible live items.
@@ -1103,26 +1314,6 @@ mod tests {
         item(id, 1, turn, json!({"type": "user_message", "content": []}))
     }
 
-    fn agent(id: &str, turn: &str, text: &str) -> Item {
-        item(
-            id,
-            1,
-            turn,
-            json!({"type": "agent_message", "text": text, "streaming": false}),
-        )
-    }
-
-    fn tool(id: &str, turn: &str, kind: &str, status: &str) -> Item {
-        item(
-            id,
-            1,
-            turn,
-            json!({"type": "tool_call", "callId": id, "kind": kind, "name": null, "title": id,
-                "status": status, "input": null, "output": null, "content": [], "locations": [],
-                "childThreadIds": []}),
-        )
-    }
-
     fn end(id: &str, turn: &str) -> Item {
         item(
             id,
@@ -1133,72 +1324,474 @@ mod tests {
         )
     }
 
+    // The fold rules mirror `turnFold.test.ts`.
+
+    fn prompt(id: &str) -> Item {
+        user(id, "t1")
+    }
+
+    fn reply_in(id: &str, turn: &str, text: &str, phase: Option<&str>) -> Item {
+        let mut kind = json!({"type": "agent_message", "text": text, "streaming": false});
+        if let Some(phase) = phase {
+            kind["phase"] = phase.into();
+        }
+        item(id, 1, turn, kind)
+    }
+
+    fn reply(id: &str, text: &str) -> Item {
+        reply_in(id, "t1", text, None)
+    }
+
+    fn thought(id: &str) -> Item {
+        item(
+            id,
+            1,
+            "t1",
+            json!({"type": "reasoning", "text": "Thinking it over.", "streaming": false}),
+        )
+    }
+
+    fn call_with(id: &str, turn: &str, kind: &str, status: &str, children: &[&str]) -> Item {
+        item(
+            id,
+            1,
+            turn,
+            json!({"type": "tool_call", "callId": id, "kind": kind, "name": null,
+                "title": format!("run {id}"), "status": status, "input": null, "output": null,
+                "content": [], "locations": [], "childThreadIds": children}),
+        )
+    }
+
+    fn call(id: &str) -> Item {
+        call_with(id, "t1", "execute", "completed", &[])
+    }
+
+    fn stopped(id: &str, turn: &str, reason: &str) -> Item {
+        item(
+            id,
+            1,
+            turn,
+            json!({"type": "turn_end", "stopReason": reason, "usage": null,
+                "durationMs": 123_000, "run": {"model": null, "effort": null, "thinkingMs": null}}),
+        )
+    }
+
+    fn done(id: &str) -> Item {
+        stopped(id, "t1", "end_turn")
+    }
+
+    const LONG: &str =
+        "I traced the problem to the sidebar. The project folder suffix uses its own \
+        font size, so its baseline does not match the name. The pinned quick chat row also \
+        squeezes its title behind the time label, which is why only two characters remain.";
+    const SUBSTANTIAL: &str = "Here is what I found so far.\n\nThe config loader ignores the \
+        override when the file is missing.";
+
+    fn folds(items: &[Item], tail: TurnTail, expanded: &[&str]) -> Timeline {
+        let expanded = expanded.iter().map(|id| (*id).to_owned()).collect();
+        build(items, tail, false, &expanded)
+    }
+
+    fn settled(items: &[Item]) -> Timeline {
+        folds(items, TurnTail::Settled, &[])
+    }
+
+    fn hidden(items: &[Item], tail: TurnTail, expanded: &[&str]) -> Vec<String> {
+        let expanded = expanded.iter().map(|id| (*id).to_owned()).collect();
+        let shown: Vec<&Item> = items.iter().collect();
+        let at: Vec<usize> = (0..items.len()).collect();
+        let (_, hidden) = segments(&shown, &at, tail, &expanded);
+        items
+            .iter()
+            .filter(|item| hidden.contains(item.id.as_str()))
+            .map(|item| item.id.clone())
+            .collect()
+    }
+
+    /// Rows as short tags: `id`, `~id` muted, `[a b]` steps, `[a b]/5` capped steps, `fold(a b)`.
+    fn shape(items: &[Item], timeline: &Timeline) -> Vec<String> {
+        let ids = |at: &[usize]| {
+            at.iter()
+                .map(|&at| items[at].id.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        timeline
+            .segments
+            .iter()
+            .map(|segment| match segment {
+                Segment::Item { at, muted } => {
+                    format!("{}{}", if *muted { "~" } else { "" }, items[*at].id)
+                }
+                Segment::Steps { items, limit: None } => format!("[{}]", ids(items)),
+                Segment::Steps {
+                    items,
+                    limit: Some(limit),
+                } => format!("[{}]/{limit}", ids(items)),
+                Segment::Fold { items, .. } => format!("fold({})", ids(items)),
+            })
+            .collect()
+    }
+
+    fn summary(timeline: &Timeline) -> FoldSummary {
+        timeline
+            .segments
+            .iter()
+            .find_map(|segment| match segment {
+                Segment::Fold { summary, .. } => Some(summary.clone()),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    /// The reported loss: reply A, eight tool calls with one failure, reply B.
+    fn user_case() -> Vec<Item> {
+        let mut items = vec![prompt("u"), reply("A", SUBSTANTIAL)];
+        items.extend(["c1", "c2", "c3", "c4"].map(call));
+        items.extend([
+            call_with("r1", "t1", "read", "completed", &[]),
+            call_with("r2", "t1", "read", "failed", &[]),
+            call_with("e1", "t1", "edit", "completed", &[]),
+            call_with("w1", "t1", "fetch", "completed", &[]),
+            reply("B", "All done."),
+            done("end"),
+        ]);
+        items
+    }
+
     #[test]
-    fn narration_folds_into_the_work_group_once_the_turn_ends() {
-        let items = vec![
-            user("u", "t"),
-            agent("a1", "t", "Looking."),
-            tool("r", "t", "read", "completed"),
-            tool("x", "t", "execute", "failed"),
-            agent("a2", "t", "Done."),
-            end("e", "t"),
-        ];
-        let timeline = build(&items, false, false);
+    fn counts_cjk_and_fullwidth_characters_as_two_columns() {
+        assert_eq!(display_columns("abc"), 3);
+        assert_eq!(display_columns("中文，测试。"), 12);
+        assert_eq!(display_columns("한글カナ"), 8);
+    }
+
+    #[test]
+    fn narration_is_short_prose_in_english_and_chinese() {
+        assert!(is_narration(
+            "I'll check the configuration first, then run the tests."
+        ));
+        assert!(is_narration("我先看一下配置文件，然后运行测试。"));
+        assert!(!is_narration(LONG));
+        assert!(is_narration(&"测".repeat(100)));
+        assert!(!is_narration(&"测".repeat(101)));
+        assert!(is_narration(&"a".repeat(200)));
+        assert!(!is_narration(&"a".repeat(201)));
+    }
+
+    #[test]
+    fn narration_never_covers_block_markdown_or_paragraphs() {
+        for text in [
+            "## Plan",
+            "Next:\n- read the file",
+            "1. read the file",
+            "| a | b |\n|---|---|",
+            "a | b\n--- | ---",
+            "Run this:\n```sh\nls\n```",
+            "> from the log",
+            "First.\n\nSecond.",
+            "先说结论。\n\n再说原因。",
+        ] {
+            assert!(!is_narration(text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn keeps_a_substantial_reply_before_eight_tool_calls_and_folds_only_the_steps() {
+        let items = user_case();
+        let timeline = settled(&items);
         assert_eq!(
-            timeline.segments,
-            [
-                Segment::Item(0),
-                Segment::Group {
-                    items: vec![1, 2, 3],
-                    live: false
-                },
-                Segment::Item(4),
-                Segment::Item(5),
-            ]
+            shape(&items, &timeline),
+            ["u", "~A", "fold(c1 c2 c3 c4 r1 r2 e1 w1)", "B", "end"]
         );
-        assert_eq!(timeline.answers["e"], "Done.");
-        let summary = work_summary([1, 2, 3].iter().map(|&i| &items[i]));
+        assert!(!hidden(&items, TurnTail::Settled, &[]).contains(&"A".to_owned()));
         assert_eq!(
-            (
-                summary.steps,
-                summary.failed,
-                summary.read,
-                summary.commands
+            summary(&timeline),
+            FoldSummary {
+                duration_ms: Some(123_000),
+                steps: 8,
+                notes: 0,
+                failed: 1,
+            }
+        );
+        assert_eq!(timeline.last_turn_end.as_deref(), Some("end"));
+    }
+
+    #[test]
+    fn keeps_a_short_answer_phase_before_later_work() {
+        for phase in ["final_answer", "partial_answer"] {
+            let items = vec![
+                prompt("u"),
+                reply_in("A", "t1", "Found it.", Some(phase)),
+                call("c1"),
+                call("c2"),
+                reply("B", "Done."),
+                done("end"),
+            ];
+            assert_eq!(
+                shape(&items, &settled(&items)),
+                ["u", "A", "fold(c1 c2)", "B", "end"]
+            );
+        }
+    }
+
+    #[test]
+    fn folds_short_narration_between_steps_as_notes() {
+        let items = vec![
+            prompt("u"),
+            reply("n1", "Let me look at the config."),
+            thought("r"),
+            call("c1"),
+            reply("n2", "接下来运行测试。"),
+            call("c2"),
+            reply("B", "Done."),
+            done("end"),
+        ];
+        let timeline = settled(&items);
+        assert_eq!(
+            shape(&items, &timeline),
+            ["u", "fold(n1 r c1 n2 c2)", "B", "end"]
+        );
+        let summary = summary(&timeline);
+        assert_eq!((summary.steps, summary.notes), (3, 2));
+    }
+
+    #[test]
+    fn folds_commentary_however_long_but_never_the_last_reply() {
+        let items = vec![
+            prompt("u"),
+            reply_in("n", "t1", LONG, Some("commentary")),
+            call("c1"),
+            reply_in("B", "t1", "Checking.", Some("commentary")),
+            done("end"),
+        ];
+        assert_eq!(
+            shape(&items, &settled(&items)),
+            ["u", "fold(n c1)", "B", "end"]
+        );
+    }
+
+    #[test]
+    fn keeps_an_unphased_reply_that_no_work_follows() {
+        let items = vec![
+            prompt("u"),
+            call("c1"),
+            call("c2"),
+            reply("A", "One."),
+            reply("B", "Two."),
+            done("end"),
+        ];
+        assert_eq!(
+            shape(&items, &settled(&items)),
+            ["u", "fold(c1 c2)", "A", "B", "end"]
+        );
+    }
+
+    #[test]
+    fn shows_an_opened_fold_in_its_original_order_with_muted_notes() {
+        let items = vec![
+            prompt("u"),
+            call("c1"),
+            reply("A", SUBSTANTIAL),
+            reply("n", "Then the tests."),
+            call("c2"),
+            reply("B", "Done."),
+            done("end"),
+        ];
+        assert_eq!(
+            shape(&items, &settled(&items)),
+            ["u", "fold(c1 n c2)", "~A", "B", "end"]
+        );
+        assert_eq!(
+            shape(&items, &folds(&items, TurnTail::Settled, &["fold:end"])),
+            ["u", "fold(c1 n c2)", "[c1]", "~A", "~n", "[c2]", "B", "end"]
+        );
+        assert_eq!(
+            hidden(&items, TurnTail::Settled, &["fold:end"]),
+            ["c1", "n", "c2"]
+        );
+    }
+
+    #[test]
+    fn leaves_a_lone_step_child_threads_and_warnings_in_place() {
+        let lone = vec![prompt("u"), call("c1"), reply("B", "Done."), done("end")];
+        assert_eq!(shape(&lone, &settled(&lone)), ["u", "[c1]", "B", "end"]);
+        let items = vec![
+            prompt("u"),
+            call("c1"),
+            call_with("child", "t1", "agent", "completed", &["codex:child"]),
+            item(
+                "warn",
+                1,
+                "t1",
+                json!({"type": "notice", "level": "warning", "text": "Careful", "detail": null}),
             ),
-            (3, 1, 1, 1)
+            call("c2"),
+            reply("B", "Done."),
+            done("end"),
+        ];
+        assert_eq!(
+            shape(&items, &settled(&items)),
+            ["u", "fold(c1 c2)", "child", "warn", "B", "end"]
         );
-        assert_eq!(timeline.last_turn_end.as_deref(), Some("e"));
     }
 
     #[test]
-    fn narration_stays_while_the_turn_runs_and_the_latest_group_is_live() {
+    fn folds_a_history_turn_that_closed_without_a_turn_end() {
+        let items = vec![
+            prompt("u"),
+            call("c1"),
+            call("c2"),
+            reply("B", "Done."),
+            user("u2", "t2"),
+            reply_in("C", "t2", "Sure.", None),
+        ];
+        assert_eq!(
+            shape(&items, &settled(&items)),
+            ["u", "fold(c1 c2)", "B", "u2", "C"]
+        );
+        let first = &items[..4];
+        assert_eq!(shape(first, &settled(first)), ["u", "fold(c1 c2)", "B"]);
+        assert_eq!(
+            shape(first, &folds(first, TurnTail::Error, &[])),
+            ["u", "[c1 c2]", "B"]
+        );
+    }
+
+    #[test]
+    fn never_folds_a_turn_that_did_not_end_normally() {
+        for reason in ["cancelled", "error", "max_tokens", "refusal"] {
+            let mut items = vec![prompt("u"), reply("n", "Let me look.")];
+            items.extend(["c1", "c2", "c3", "c4", "c5", "c6", "c7"].map(call));
+            items.push(stopped("end", "t1", reason));
+            assert_eq!(
+                shape(&items, &settled(&items)),
+                ["u", "~n", "[c1 c2 c3 c4 c5 c6 c7]", "end"]
+            );
+            assert!(hidden(&items, TurnTail::Settled, &[]).is_empty());
+        }
+    }
+
+    #[test]
+    fn keeps_every_step_of_a_running_turn_and_offers_the_latest_five() {
+        let mut items = vec![prompt("u"), reply("n", "Let me look.")];
+        items.extend(["c1", "c2", "c3", "c4", "c5", "c6"].map(call));
+        let timeline = folds(&items, TurnTail::Running, &[]);
+        assert_eq!(
+            shape(&items, &timeline),
+            ["u", "~n", "[c1 c2 c3 c4 c5 c6]/5"]
+        );
+        assert_eq!(earlier_steps(6, Some(LIVE_STEP_LIMIT)), 1);
+        assert_eq!(earlier_steps(4, Some(LIVE_STEP_LIMIT)), 0);
+        assert_eq!(earlier_steps(9, None), 0);
+    }
+
+    #[test]
+    fn folds_earlier_turns_while_the_latest_runs() {
+        let items = vec![
+            prompt("u"),
+            call("c1"),
+            call("c2"),
+            reply("B", "Done."),
+            done("end"),
+            user("u2", "t2"),
+            call_with("d1", "t2", "execute", "completed", &[]),
+        ];
+        assert_eq!(
+            shape(&items, &folds(&items, TurnTail::Running, &[])),
+            ["u", "fold(c1 c2)", "B", "end", "u2", "[d1]/5"]
+        );
+    }
+
+    #[test]
+    fn keeps_the_turn_open_around_a_steer_whose_turn_is_not_yet_known() {
+        let mut steer = prompt("steer");
+        steer.turn_id = None;
+        let items = vec![prompt("u"), call("c1"), call("c2"), steer, call("c3")];
+        assert_eq!(
+            shape(&items, &folds(&items, TurnTail::Running, &[])),
+            ["u", "[c1 c2]/5", "steer", "[c3]/5"]
+        );
+    }
+
+    #[test]
+    fn waits_for_a_history_turn_without_an_end_to_settle() {
+        let items = vec![
+            prompt("u"),
+            call_with("c1", "t1", "execute", "in_progress", &[]),
+            call("c2"),
+            reply("B", "Done."),
+        ];
+        assert_eq!(shape(&items, &settled(&items)), ["u", "[c1 c2]", "B"]);
+    }
+
+    #[test]
+    fn copies_every_reply_left_on_screen_in_order() {
+        let items = user_case();
+        assert_eq!(
+            settled(&items).answers["end"],
+            format!("{SUBSTANTIAL}\n\nAll done.")
+        );
+        let folded = vec![
+            prompt("u"),
+            reply("n", "Let me look."),
+            call("c1"),
+            reply("B", "Done."),
+        ];
+        let fallbacks = settled(&folded).fallbacks;
+        assert_eq!(fallbacks.len(), 1);
+        assert_eq!(fallbacks["B"], "Done.");
+    }
+
+    #[test]
+    fn gives_a_history_turn_without_an_end_a_copy_footer() {
         let items = vec![
             user("u", "t"),
-            agent("a1", "t", "Looking."),
-            tool("r", "t", "read", "in_progress"),
-            user("steer", "t"),
+            reply_in("a", "t", "Answer", None),
+            user("v", "s"),
         ];
-        let timeline = build(&items, true, false);
-        assert_eq!(
-            timeline.segments,
-            [
-                Segment::Item(0),
-                Segment::Item(1),
-                Segment::Group {
-                    items: vec![2],
-                    live: true
-                },
-                Segment::Item(3),
-            ]
-        );
-        assert!(working(&items).is_none());
+        assert_eq!(settled(&items).fallbacks["a"], "Answer");
+        assert!(working(&items).is_some());
     }
 
     #[test]
-    fn history_without_turn_ends_gets_a_copy_footer() {
-        let items = vec![user("u", "t"), agent("a", "t", "Answer"), user("v", "s")];
-        let timeline = build(&items, false, false);
-        assert_eq!(timeline.fallbacks["a"], "Answer");
+    fn spaces_a_fold_line_like_the_web() {
+        let items = user_case();
+        let timeline = settled(&items);
+        let gaps: Vec<Gap> = (0..timeline.segments.len())
+            .map(|row| {
+                let previous = row.checked_sub(1).map(|at| &timeline.segments[at]);
+                gap(&items, previous, &timeline.segments[row])
+            })
+            .collect();
+        // u, ~A, fold, B, end
+        assert_eq!(
+            gaps,
+            [Gap::None, Gap::Normal, Gap::Log, Gap::Log, Gap::Tight]
+        );
+    }
+
+    #[test]
+    fn shows_streaming_thought_until_the_reader_closes_it() {
+        let open = |streaming, entries: &[&str]| {
+            thought_open("r", streaming, &|key: &str| entries.contains(&key))
+        };
+        assert!(open(true, &[]));
+        assert!(!open(false, &[]));
+        assert!(open(false, &["r"]));
+        assert!(!open(true, &["closed:r"]));
+        assert_eq!(closed_thought_key("r"), "closed:r");
+    }
+
+    #[test]
+    fn treats_awaiting_input_as_running_and_a_history_window_as_settled() {
+        assert_eq!(
+            TurnTail::of(ThreadStatus::AwaitingInput, false),
+            TurnTail::Running
+        );
+        assert_eq!(TurnTail::of(ThreadStatus::Error, false), TurnTail::Error);
+        assert_eq!(TurnTail::of(ThreadStatus::Running, true), TurnTail::Settled);
+        assert_eq!(TurnTail::of(ThreadStatus::Idle, false), TurnTail::Settled);
     }
 
     #[test]

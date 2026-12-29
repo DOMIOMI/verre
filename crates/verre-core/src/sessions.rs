@@ -1428,6 +1428,12 @@ impl Thread {
                 let Some((id, _)) = change else {
                     return Ok(session.clone());
                 };
+                if !session.resumable() {
+                    return Err(AgentError::new(
+                        ErrorCode::NotResumable,
+                        format!("This agent cannot resume a session, so {id} cannot change now"),
+                    ));
+                }
                 if !state.can_release_idle(Duration::ZERO) {
                     return Err(AgentError::new(
                         ErrorCode::Busy,
@@ -1491,7 +1497,8 @@ impl Thread {
                 let _listing = self.listing.lock().unwrap();
                 let mut state = self.state.lock().unwrap();
                 state.summary.resumable = false;
-                state.changed(&core);
+                // A refused resume is not activity, so the thread keeps its place.
+                state.changed_without_bump(&core);
             }
         }
         let session = result?;
@@ -2499,6 +2506,16 @@ impl Thread {
             if idle.is_some_and(|idle| !state.can_release_idle(idle)) {
                 return Ok(());
             }
+            // Releasing a session the agent cannot resume ends the conversation, so only the
+            // user may do it.
+            if matches!(reason, Release::Idle(_))
+                && !state
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| session.resumable())
+            {
+                return Ok(());
+            }
             let Some(session) = state.session.take() else {
                 return Ok(());
             };
@@ -2507,6 +2524,7 @@ impl Thread {
             state.queue_held = true;
             state.cancel_pending(&core, |_| true);
             state.summary.live = false;
+            state.summary.resumable &= session.resumable();
             state.status = ThreadStatus::Idle;
             state.update_status();
             state.changed_without_bump(&core);
@@ -2972,6 +2990,13 @@ impl Timeline {
                         }
                         *stored = merged;
                     }
+                }
+                if let (
+                    ItemKind::AgentMessage { phase, .. },
+                    ItemKind::AgentMessage { phase: old, .. },
+                ) = (&mut draft.kind, &existing.kind)
+                {
+                    *phase = phase.or(*old);
                 }
                 if let (
                     ItemKind::TurnEnd {
@@ -3692,25 +3717,97 @@ fn rollback_reload_error(error: AgentError) -> AgentError {
     )
 }
 
+/// The text a rendered message shows as selectable text, which is what find highlights. Formulas
+/// (drawn by KaTeX) and diagrams are left out, as the web view cannot highlight inside them.
 fn searchable_markdown(text: &str) -> String {
-    use pulldown_cmark::{Event, Options, Parser, TagEnd};
+    use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_MATH;
+    let text = without_bracket_math(text, options);
     let mut visible = String::with_capacity(text.len());
-    for event in Parser::new_ext(
-        text,
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
-    ) {
+    let mut drawn = false;
+    for event in Parser::new_ext(&text, options) {
         match event {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
+                drawn = info
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|lang| matches!(lang.to_lowercase().as_str(), "math" | "mermaid"));
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                drawn = false;
+                visible.push('\n');
+            }
             Event::Text(s) | Event::Code(s) | Event::Html(s) | Event::InlineHtml(s) => {
-                visible.push_str(&s)
+                if !drawn {
+                    visible.push_str(&s)
+                }
             }
             Event::End(
                 TagEnd::Link | TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough,
             ) => (),
-            Event::End(_) | Event::SoftBreak | Event::HardBreak | Event::Rule => visible.push('\n'),
+            Event::End(_)
+            | Event::SoftBreak
+            | Event::HardBreak
+            | Event::Rule
+            | Event::DisplayMath(_) => visible.push('\n'),
             _ => (),
         }
     }
     visible
+}
+
+/// Blanks `\(…\)` and `\[…\]` formulas outside code, which the web view renders as math.
+fn without_bracket_math(text: &str, options: pulldown_cmark::Options) -> std::borrow::Cow<'_, str> {
+    use pulldown_cmark::{Event, Parser, Tag};
+    if !text.contains("\\(") && !text.contains("\\[") {
+        return text.into();
+    }
+    let code: Vec<_> = Parser::new_ext(text, options)
+        .into_offset_iter()
+        .filter(|(event, _)| matches!(event, Event::Code(_) | Event::Start(Tag::CodeBlock(_))))
+        .map(|(_, range)| range)
+        .collect();
+    let in_code = |at: usize| code.iter().any(|range| range.contains(&at));
+    let mut shown = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut from = 0;
+    while let Some(open) = text[from..].find('\\').map(|at| from + at) {
+        from = open + 1;
+        let (close, inline) = match text[open + 1..].chars().next() {
+            Some('(') => ("\\)", true),
+            Some('[') => ("\\]", false),
+            // An escaped backslash does not open a formula.
+            Some('\\') => {
+                from += 1;
+                continue;
+            }
+            _ => continue,
+        };
+        if in_code(open) {
+            continue;
+        }
+        let Some(end) = text[open + 2..].find(close).map(|at| open + 2 + at) else {
+            continue;
+        };
+        let body = &text[open + 2..end];
+        let spans_block = if inline {
+            body.contains('\n')
+        } else {
+            body.lines().skip(1).any(|line| line.trim().is_empty())
+        };
+        if body.trim().is_empty() || spans_block {
+            continue;
+        }
+        shown.push_str(&text[copied..open]);
+        shown.push(' ');
+        copied = end + 2;
+        from = copied;
+    }
+    shown.push_str(&text[copied..]);
+    shown.into()
 }
 
 fn new_summary(
@@ -4244,6 +4341,7 @@ mod tests {
                             kind: ItemKind::AgentMessage {
                                 text: "Done".into(),
                                 streaming: false,
+                                phase: None,
                             },
                         },
                         ItemDraft::turn_end(&turn, StopReason::EndTurn, None, duration_ms, None),
@@ -4283,6 +4381,7 @@ mod tests {
             kind: ItemKind::AgentMessage {
                 text: text.into(),
                 streaming: false,
+                phase: None,
             },
         }
     }
@@ -4469,14 +4568,20 @@ mod tests {
     }
 
     /// A session that does nothing; a stuck one never finishes detaching.
+    #[derive(Default)]
     struct Quiet {
         stuck: bool,
+        unresumable: bool,
     }
 
     #[verre_agent_api::async_trait]
     impl Session for Quiet {
         fn native_id(&self) -> &str {
             "c1"
+        }
+
+        fn resumable(&self) -> bool {
+            !self.unresumable
         }
 
         async fn send(&self, _: Vec<ContentBlock>) -> Result<()> {
@@ -4504,6 +4609,16 @@ mod tests {
         fn wire_log(&self) -> Arc<verre_agent_api::WireLog> {
             Arc::new(verre_agent_api::WireLog::new(1024))
         }
+    }
+
+    #[test]
+    fn find_skips_what_is_drawn_rather_than_written() {
+        let body = searchable_markdown(
+            "x $x^2$ and \\(x\\) costs $5 or $10\n\n$$\nx=1\n$$\n\n\\[\nx\n\\]\n\n\
+             ```mermaid\nx --> y\n```\n\n```math\nx\n```\n\n`\\(x\\)`\n\n```js\nx\n```",
+        );
+        assert_eq!(body.matches('x').count(), 3, "{body:?}");
+        assert!(body.contains("$5 or $10"));
     }
 
     #[test]
@@ -4541,6 +4656,7 @@ mod tests {
                 kind: ItemKind::AgentMessage {
                     text: chunk.clone(),
                     streaming: false,
+                    phase: None,
                 },
             });
         }
@@ -4551,6 +4667,7 @@ mod tests {
             kind: ItemKind::AgentMessage {
                 text: giant,
                 streaming: false,
+                phase: None,
             },
         });
         let thread = Thread::new(&core, state);
@@ -4672,7 +4789,7 @@ mod tests {
 
     /// A thread with a session attached, and the generation its events carry.
     fn attached(core: &Arc<Core>) -> (Arc<Thread>, u64) {
-        attached_to(core, Quiet { stuck: false })
+        attached_to(core, Quiet::default())
     }
 
     fn attached_to(core: &Arc<Core>, session: Quiet) -> (Arc<Thread>, u64) {
@@ -4799,7 +4916,7 @@ mod tests {
             _: Option<&Path>,
             _: verre_agent_api::EventSink,
         ) -> Result<Arc<dyn Session>> {
-            unreachable!()
+            Err(AgentError::new(ErrorCode::NotResumable, "gone"))
         }
         async fn shutdown(&self) {}
     }
@@ -5320,6 +5437,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn idle_release_never_ends_a_session_the_agent_cannot_resume() {
+        let (_root, core) = test_core();
+        let session = Quiet {
+            unresumable: true,
+            ..Quiet::default()
+        };
+        let (thread, _) = attached_to(&core, session);
+        thread.release(Release::Idle(Duration::ZERO)).await.unwrap();
+        assert!(thread.state.lock().unwrap().summary.live);
+        thread
+            .release(Release::Detach { force: false })
+            .await
+            .unwrap();
+        let summary = thread.state.lock().unwrap().summary.clone();
+        assert!(!summary.live);
+        assert!(
+            !summary.resumable,
+            "the ended conversation is read-only at once"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_send_refused_as_not_resumable_keeps_the_thread_in_place() {
+        let (_root, core, thread, _session) = asking(&[]);
+        {
+            let mut state = thread.state.lock().unwrap();
+            state.session = None;
+            state.status = ThreadStatus::Idle;
+            state.summary.live = false;
+            state.summary.updated_at = 1;
+        }
+        core.sessions.insert(thread.clone());
+        let content = vec![ContentBlock::Text { text: "hi".into() }];
+        let error = thread
+            .send(content, None, SendGate::default())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::NotResumable);
+        let summary = thread.state.lock().unwrap().summary.clone();
+        assert!(!summary.resumable);
+        assert_eq!(summary.updated_at, 1);
+    }
+
+    #[tokio::test]
     async fn a_refused_queued_message_stays_queued_with_those_behind_it() {
         let (_root, _core, thread, session) = asking(&[]);
         queue(&thread, &["first", "second"]);
@@ -5500,7 +5661,13 @@ mod tests {
         core.store
             .set_thread_options("antigravity:c1", &full)
             .unwrap();
-        let (thread, generation) = attached_to(&core, Quiet { stuck: true });
+        let (thread, generation) = attached_to(
+            &core,
+            Quiet {
+                stuck: true,
+                ..Quiet::default()
+            },
+        );
         thread.handle(generation, SessionEvent::Options(options(&["mode"], "")));
         let release = thread.release(Release::Detach { force: false });
         assert!(tokio::time::timeout(Duration::from_millis(50), release)
@@ -5848,6 +6015,7 @@ mod tests {
             kind: ItemKind::AgentMessage {
                 text: "hi".into(),
                 streaming: false,
+                phase: None,
             },
         });
         // Live turn fell back to the agent message ID, while enriched replay supplies the canonical turn-end ID.
@@ -5881,6 +6049,7 @@ mod tests {
                 kind: ItemKind::AgentMessage {
                     text: "hi".into(),
                     streaming: false,
+                    phase: None,
                 },
             },
             ItemDraft::turn_end(
@@ -5921,6 +6090,7 @@ mod tests {
                 kind: ItemKind::AgentMessage {
                     text: "hi".into(),
                     streaming: false,
+                    phase: None,
                 },
             },
             ItemDraft::turn_end(
@@ -5961,6 +6131,7 @@ mod tests {
             kind: ItemKind::AgentMessage {
                 text: "working".into(),
                 streaming: false,
+                phase: None,
             },
         });
         timeline.item(ItemDraft {
@@ -5980,6 +6151,7 @@ mod tests {
             kind: ItemKind::AgentMessage {
                 text: "final".into(),
                 streaming: false,
+                phase: None,
             },
         });
         timeline.item(ItemDraft::turn_end(
@@ -6009,6 +6181,7 @@ mod tests {
                 kind: ItemKind::AgentMessage {
                     text: "working".into(),
                     streaming: false,
+                    phase: None,
                 },
             },
             ItemDraft::turn_end("step-1", StopReason::EndTurn, None, None, None),
@@ -6029,6 +6202,7 @@ mod tests {
                 kind: ItemKind::AgentMessage {
                     text: "final".into(),
                     streaming: false,
+                    phase: None,
                 },
             },
             ItemDraft::turn_end("step-4", StopReason::EndTurn, Some(180), Some(80), None),
@@ -6068,6 +6242,7 @@ mod tests {
             kind: ItemKind::AgentMessage {
                 text: "working".into(),
                 streaming: false,
+                phase: None,
             },
         });
         timeline.item(ItemDraft {
@@ -6087,6 +6262,7 @@ mod tests {
             kind: ItemKind::AgentMessage {
                 text: "final".into(),
                 streaming: false,
+                phase: None,
             },
         });
         timeline.item(ItemDraft::turn_end(
@@ -6115,6 +6291,7 @@ mod tests {
                 kind: ItemKind::AgentMessage {
                     text: "working".into(),
                     streaming: false,
+                    phase: None,
                 },
             },
             ItemDraft::turn_end("msg-1", StopReason::EndTurn, None, None, None),
@@ -6135,6 +6312,7 @@ mod tests {
                 kind: ItemKind::AgentMessage {
                     text: "final".into(),
                     streaming: false,
+                    phase: None,
                 },
             },
         ];
@@ -6166,6 +6344,7 @@ mod tests {
             kind: ItemKind::AgentMessage {
                 text: "partial".into(),
                 streaming: false,
+                phase: None,
             },
         });
         cancelled.item(ItemDraft {
@@ -6195,6 +6374,7 @@ mod tests {
                 kind: ItemKind::AgentMessage {
                     text: "partial".into(),
                     streaming: false,
+                    phase: None,
                 },
             },
             ItemDraft::turn_end("step-2", StopReason::EndTurn, None, None, None),

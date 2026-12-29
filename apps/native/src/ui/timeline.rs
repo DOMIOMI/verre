@@ -22,7 +22,7 @@ use verre_client::{
     markdown::Files,
     store::{OpenThread, Paged, Stage},
     thread_state::is_catalog_stub,
-    timeline::{self, EditAction, Segment, Timeline},
+    timeline::{self, EditAction, FoldSummary, Segment, Timeline, TurnTail},
 };
 use verre_proto::{
     ContentBlock, Item, ItemKind, NoticeLevel, PlanStatus, RequestBody, RequestResolution,
@@ -45,6 +45,16 @@ use crate::{
     model::{MenuBuilder, Model, ModelEvent, now_ms},
     theme,
 };
+
+/// How a row is drawn where it is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Look {
+    Plain,
+    /// A reply later work has moved past: muted colour, same layout.
+    Muted,
+    /// A step inside a subagent's own list.
+    Nested,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Entry {
@@ -73,6 +83,12 @@ impl Edits {
         self.seen.2[3]
     }
 }
+
+/// Folds the reader opened, kept in memory like the reading position.
+#[derive(Default)]
+struct OpenFolds(HashMap<String, HashSet<String>>);
+
+impl Global for OpenFolds {}
 
 fn user_content(model: &Model, thread: &str, item: &str) -> Option<Vec<ContentBlock>> {
     let thread = model.store.open.get(thread)?;
@@ -121,8 +137,10 @@ pub struct TimelineView {
     entries: Vec<Entry>,
     pub timeline: Timeline,
     pub markdown: MarkdownCache,
-    /// Expanded rows and groups, by item id.
+    /// Expanded rows and folds, by item or fold id.
     pub expanded: HashSet<String>,
+    /// A fold closed: follow again if that left the reader at the end.
+    refollow: bool,
     seen: (u64, u64, usize),
     /// Whether each user message's text is too tall to show whole, as last laid out.
     tall: Rc<RefCell<HashMap<String, bool>>>,
@@ -204,6 +222,10 @@ impl TimelineView {
                 }
             }
         });
+        let expanded = cx
+            .try_global::<OpenFolds>()
+            .and_then(|folds| folds.0.get(&thread_id).cloned())
+            .unwrap_or_default();
         let mut this = Self {
             model,
             thread_id,
@@ -212,7 +234,8 @@ impl TimelineView {
             entries: Vec::new(),
             timeline: Timeline::default(),
             markdown: MarkdownCache::default(),
-            expanded: HashSet::new(),
+            expanded,
+            refollow: false,
             seen: (u64::MAX, 0, 0),
             follows: HashMap::new(),
             tall: Rc::default(),
@@ -410,7 +433,7 @@ impl TimelineView {
         self.rebuild(cx);
     }
 
-    fn rebuild(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn rebuild(&mut self, cx: &mut Context<Self>) {
         let model = self.model.read(cx);
         let Some(thread) = self.thread(model) else {
             self.list.splice(0..self.keys.len(), 0);
@@ -429,14 +452,16 @@ impl TimelineView {
             .get(&self.thread_id)
             .map_or(thread.summary.status, |t| t.status);
         let running = status == ThreadStatus::Running;
-        let built = timeline::build(items, running, true);
+        let tail = TurnTail::of(status, thread.history.is_some());
+        let built = timeline::build(items, tail, true, &self.expanded);
         let item_rows = Selecting::index(items, &built.segments);
         let mut keys: Vec<String> = built
             .segments
             .iter()
             .map(|segment| match segment {
-                Segment::Item(at) => items[*at].id.clone(),
-                Segment::Group { items: group, .. } => format!("g:{}", items[group[0]].id),
+                Segment::Item { at, .. } => items[*at].id.clone(),
+                Segment::Steps { items: group, .. } => format!("g:{}", items[group[0]].id),
+                Segment::Fold { id, .. } => id.clone(),
             })
             .collect();
         let mut entries: Vec<Entry> = (0..built.segments.len()).map(Entry::Segment).collect();
@@ -561,6 +586,22 @@ impl TimelineView {
         }
     }
 
+    /// Thinking opens by itself while it streams, so closing it is remembered too.
+    fn toggle_thought(&mut self, id: &str, streaming: bool, row: usize, cx: &mut Context<Self>) {
+        let closed = timeline::closed_thought_key(id);
+        if timeline::thought_open(id, streaming, &|key| self.expanded.contains(key)) {
+            self.expanded.remove(id);
+            self.expanded.insert(closed);
+            // Opening again starts at the newest content.
+            self.follows.remove(id);
+        } else {
+            self.expanded.remove(&closed);
+            self.expanded.insert(id.to_owned());
+        }
+        self.list.remeasure_items(row..row + 1);
+        cx.notify();
+    }
+
     pub fn toggle(&mut self, id: &str, row: usize, cx: &mut Context<Self>) {
         if self.expanded.remove(id) {
             // Opening again starts at the newest content.
@@ -626,169 +667,205 @@ impl TimelineView {
         let previous = at.checked_sub(1).map(|p| self.timeline.segments[p].clone());
         let gap = timeline::gap(items, previous.as_ref(), &segment).pixels();
         let element = match &segment {
-            Segment::Item(i) => {
-                let item = items[*i].clone();
-                self.item(row, &item, false, window, cx)
+            Segment::Item { at, muted } => {
+                let item = items[*at].clone();
+                let look = if *muted { Look::Muted } else { Look::Plain };
+                self.item(row, &item, look, window, cx)
             }
-            Segment::Group { items: group, live } => {
+            Segment::Steps {
+                items: group,
+                limit,
+            } => {
                 let steps: Vec<Item> = group.iter().map(|&i| items[i].clone()).collect();
-                if steps.len() == 1 && !matches!(steps[0].kind, ItemKind::AgentMessage { .. }) {
-                    self.item(row, &steps[0], false, window, cx)
-                } else {
-                    self.group(row, &steps, *live, window, cx)
-                }
+                self.steps(row, &steps, *limit, window, cx)
             }
+            Segment::Fold {
+                id, open, summary, ..
+            } => self.fold_row(row, id, *open, summary, cx),
         };
         div().pt(dp(gap)).child(element).into_any_element()
     }
 
-    fn group(
+    /// Consecutive steps, each as its own row; a running turn keeps the latest in view.
+    fn steps(
         &mut self,
         row: usize,
         steps: &[Item],
-        live: bool,
+        limit: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let id = format!("g:{}", steps[0].id);
-        let open = self.expanded.contains(&id);
-        let summary = timeline::work_summary(steps.iter());
-        let store = &self.model.read(cx).store;
-        let said = std::cell::RefCell::new(Vec::new());
-        let plural = |n: usize, one: &str, many: &str| {
-            let words = if n == 1 {
-                store.tr(one).to_owned()
+        let earlier = timeline::earlier_steps(steps.len(), limit);
+        let key = timeline::earlier_key(&steps[0].id);
+        let all = self.expanded.contains(&key);
+        let mut body = div().flex().flex_col();
+        if earlier > 0 {
+            let store = &self.model.read(cx).store;
+            let label = if earlier == 1 {
+                store.tr("fold.earlierOne").to_owned()
             } else {
-                store.trv(many, &[("n", &n.to_string())])
+                store.trv("fold.earlier", &[("n", &earlier.to_string())])
             };
-            said.borrow_mut().push(words.clone());
-            words
-        };
-        let muted = theme::color(cx, "mutedForeground");
-        let error = theme::color(cx, "errorForeground");
-        let mut parts: Vec<AnyElement> = Vec::new();
-        if live {
-            parts.push(
-                div()
-                    .child(plural(
-                        summary.steps,
-                        "group.completedOne",
-                        "group.completed",
-                    ))
-                    .into_any_element(),
-            );
-        } else {
-            parts.push(
-                div()
-                    .child(plural(summary.steps, "group.workedOne", "group.worked"))
-                    .into_any_element(),
-            );
+            let toggle = self.toggler(&key, row, cx);
+            let muted = theme::color(cx, "mutedForeground");
+            let id = key.clone();
+            let header = rows::log_header(
+                SharedString::from(key.clone()),
+                widgets::icon("layers", 16., muted),
+                div().min_w_0().truncate().child(label.clone()),
+                Some(all),
+                cx,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle(&id, row, cx)));
+            body = body.child(div().py(dp(2.)).child(rows::log_name(
+                header,
+                label,
+                Some(all),
+                toggle,
+            )));
         }
-        if summary.failed > 0 {
-            parts.push(
-                div()
-                    .text_color(error)
-                    .child(plural(summary.failed, "group.failedOne", "group.failed"))
-                    .into_any_element(),
-            );
-        }
-        if !live {
-            if summary.read > 0 {
-                parts.push(
-                    div()
-                        .child(plural(summary.read, "group.readOne", "group.read"))
-                        .into_any_element(),
-                );
-            }
-            if summary.edited > 0 {
-                let mut part = div().flex().gap(dp(4.)).child(plural(
-                    summary.edited,
-                    "group.editedOne",
-                    "group.edited",
-                ));
-                if summary.added + summary.removed > 0 {
-                    part = part.child(rows::diff_counts(summary.added, summary.removed, cx));
-                }
-                parts.push(part.into_any_element());
-            }
-            if summary.commands > 0 {
-                parts.push(
-                    div()
-                        .child(plural(summary.commands, "group.ranOne", "group.ran"))
-                        .into_any_element(),
-                );
-            }
-            if summary.web > 0 {
-                parts.push(
-                    div()
-                        .child(plural(summary.web, "group.webOne", "group.web"))
-                        .into_any_element(),
-                );
-            }
-        }
-        let mut label: Vec<AnyElement> = Vec::new();
-        for (i, part) in parts.into_iter().enumerate() {
-            if i > 0 {
-                label.push(div().opacity(0.6).child("·").into_any_element());
-            }
-            label.push(part);
-        }
-        let spoken = said.borrow().join(" · ");
-        let header_id = id.clone();
-        let header = rows::log_header(
-            SharedString::from(format!("group:{id}")),
-            widgets::icon(
-                "layers",
-                16.,
-                if summary.failed > 0 {
-                    theme::color(cx, "error")
-                } else {
-                    muted
-                },
-            ),
-            div()
-                .flex()
-                .gap(dp(6.))
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .children(label),
-            Some(open),
-            cx,
-        )
-        .on_click(cx.listener(move |this, _, _, cx| this.toggle(&header_id, row, cx)));
-        let header = rows::log_name(header, spoken, Some(open), self.toggler(&id, row, cx));
-        let mut body = div().flex().flex_col().child(header);
-        if open {
-            let mut list = div()
-                .flex()
-                .flex_col()
-                .ml(dp(12.))
-                .pl(dp(12.))
-                .border_l_1()
-                .border_color(theme::color(cx, "border"));
-            for step in steps {
-                list = list.child(self.item(row, step, true, window, cx));
-            }
-            body = body.child(list);
-        } else if live && let Some(last) = steps.last() {
-            body = body.child(self.item(row, last, true, window, cx));
+        for step in &steps[if all { 0 } else { earlier }..] {
+            let element = self.item(row, step, Look::Plain, window, cx);
+            body = body.child(div().py(dp(2.)).child(element));
         }
         body.into_any_element()
     }
 
+    /// One line per finished turn for the steps and narration it tucked away.
+    fn fold_row(
+        &mut self,
+        row: usize,
+        id: &str,
+        open: bool,
+        summary: &FoldSummary,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let store = &self.model.read(cx).store;
+        let counted = |n: usize, one: &str, many: &str| {
+            if n == 1 {
+                store.tr(one).to_owned()
+            } else {
+                store.trv(many, &[("n", &n.to_string())])
+            }
+        };
+        let mut text = match summary.duration_ms {
+            Some(ms) => {
+                let spent = duration(ms, |key, vars| store.trv(key, vars));
+                store.trv("fold.worked", &[("duration", &spent)])
+            }
+            None => store.tr("fold.workedUnknown").to_owned(),
+        };
+        let mut failed = None;
+        for (count, one, many) in [
+            (summary.steps, "fold.stepsOne", "fold.steps"),
+            (summary.failed, "group.failedOne", "group.failed"),
+            (summary.notes, "fold.notesOne", "fold.notes"),
+        ] {
+            if count == 0 {
+                continue;
+            }
+            text.push_str(" · ");
+            let start = text.len();
+            text.push_str(&counted(count, one, many));
+            if one == "group.failedOne" {
+                failed = Some(start..text.len());
+            }
+        }
+        let muted = theme::color(cx, "mutedForeground");
+        let foreground = theme::color(cx, "foreground");
+        let ring = theme::color(cx, "ring");
+        let warned = HighlightStyle {
+            color: Some(theme::color(cx, "errorForeground")),
+            ..Default::default()
+        };
+        let label = StyledText::new(text.clone())
+            .with_highlights(failed.clone().map(|range| (range, warned)));
+        let fold = id.to_owned();
+        let toggle = {
+            let (view, fold) = (cx.weak_entity(), id.to_owned());
+            move |cx: &mut App| {
+                let _ = view.update(cx, |this, cx| this.toggle_fold(&fold, row, cx));
+            }
+        };
+        let button = div()
+            .id(SharedString::from(id.to_owned()))
+            .tab_index(0)
+            .flex()
+            .items_center()
+            .gap(dp(4.))
+            .min_w_0()
+            .min_h(dp(24.))
+            .px(dp(1.))
+            .rounded(dp(6.))
+            .border_1()
+            .border_color(transparent_black())
+            .focus_visible(move |s| s.border_color(ring.opacity(0.7)))
+            .cursor_pointer()
+            .text_sm()
+            .text_color(muted)
+            .hover(|s| s.text_color(foreground))
+            // The icon keeps a failure visible even where a narrow row truncates the count.
+            .when(failed.is_some(), |d| {
+                d.child(widgets::icon("circle-x", 14., theme::color(cx, "error")))
+            })
+            .child(div().min_w_0().truncate().child(label))
+            .child(widgets::icon(
+                if open {
+                    "chevron-down"
+                } else {
+                    "chevron-right"
+                },
+                14.,
+                muted,
+            ))
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&fold, row, cx)));
+        div()
+            .flex()
+            .pb(dp(6.))
+            .border_b_1()
+            .border_color(theme::color(cx, "border").opacity(0.6))
+            .child(rows::log_name(button, text, Some(open), toggle))
+            .into_any_element()
+    }
+
+    /// Opening a fold releases following and keeps the clicked line where it is; closing one at
+    /// the end follows again.
+    pub(super) fn toggle_fold(&mut self, id: &str, row: usize, cx: &mut Context<Self>) {
+        let opening = !self.expanded.remove(id);
+        if opening {
+            self.expanded.insert(id.to_owned());
+            self.list.pause_following_tail();
+        }
+        self.refollow = !opening;
+        self.remember_folds(cx);
+        self.list.remeasure_items(row..row + 1);
+        self.rebuild(cx);
+    }
+
+    pub(super) fn remember_folds(&self, cx: &mut App) {
+        let folds = self
+            .expanded
+            .iter()
+            .filter(|id| id.starts_with("fold:"))
+            .cloned()
+            .collect();
+        cx.default_global::<OpenFolds>()
+            .0
+            .insert(self.thread_id.clone(), folds);
+    }
     pub fn item(
         &mut self,
         row: usize,
         item: &Item,
-        grouped: bool,
+        look: Look,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match &item.kind {
             ItemKind::UserMessage { content } => self.user_message(row, item, content, cx),
-            ItemKind::AgentMessage { text, streaming } => {
-                self.agent_message(item, text, *streaming, grouped, cx)
-            }
+            ItemKind::AgentMessage {
+                text, streaming, ..
+            } => self.agent_message(item, text, *streaming, look, cx),
             ItemKind::Reasoning { text, streaming } => {
                 self.reasoning(row, item, text, *streaming, cx)
             }
@@ -971,7 +1048,7 @@ impl TimelineView {
         item: &Item,
         text: &str,
         streaming: bool,
-        grouped: bool,
+        look: Look,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if text.is_empty() && streaming {
@@ -979,8 +1056,9 @@ impl TimelineView {
         }
         let (mut parsed, links) = self.parsed(&item.id, text, true, cx);
         parsed.streaming = streaming;
-        self.mark_message(&item.id, &item.id, "", &parsed.state, cx);
         let muted = theme::color(cx, "mutedForeground");
+        let color = (look != Look::Plain).then_some(muted);
+        self.mark_message(&item.id, &item.id, "", &parsed.state, color, cx);
         let fallback = self.timeline.fallbacks.get(&item.id).cloned();
         let caret = streaming.then(|| {
             let color = theme::color(cx, "foreground");
@@ -988,7 +1066,9 @@ impl TimelineView {
         });
         div()
             .w_full()
-            .when(grouped, |d| d.text_sm().text_color(muted).py(dp(4.)))
+            .when(look == Look::Nested, |d| {
+                d.text_sm().text_color(muted).py(dp(4.))
+            })
             .child(self.selecting.paint.markdown(
                 &item.id,
                 "",
@@ -1040,8 +1120,11 @@ impl TimelineView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = item.id.clone();
-        let open = self.expanded.contains(&id);
         let preview = timeline::reasoning_preview(text, streaming);
+        let expandable = !preview.is_empty();
+        // Thinking shows while it streams and folds to its preview line after.
+        let open = expandable
+            && timeline::thought_open(&id, streaming, &|key| self.expanded.contains(key));
         let store = &self.model.read(cx).store;
         let label = store.tr(if streaming {
             "item.thinking"
@@ -1049,7 +1132,6 @@ impl TimelineView {
             "item.thought"
         });
         let muted = theme::color(cx, "mutedForeground");
-        let expandable = !preview.is_empty();
         let spoken = format!("{label} {preview}");
         let header_id = id.clone();
         let header = rows::log_header(
@@ -1076,18 +1158,32 @@ impl TimelineView {
         .group(SharedString::from(format!("work-row:{id}")))
         .child(row_time(&id, item.ts, muted))
         .when(expandable, |d| {
-            d.on_click(cx.listener(move |this, _, _, cx| this.toggle(&header_id, row, cx)))
+            d.on_click(cx.listener(move |this, _, _, cx| {
+                this.toggle_thought(&header_id, streaming, row, cx)
+            }))
         });
-        let toggle = self.toggler(&id, row, cx);
+        let toggle = {
+            let (view, id) = (cx.weak_entity(), id.clone());
+            move |cx: &mut App| {
+                let _ = view.update(cx, |this, cx| this.toggle_thought(&id, streaming, row, cx));
+            }
+        };
         let header = rows::log_name(header, spoken, expandable.then_some(open), toggle);
         let body = open.then(|| {
             let key = format!("thought:{id}");
             let (parsed, links) = self.parsed(&key, text, false, cx);
-            self.mark_message(&key, &id, "thought", &parsed.state, cx);
+            self.mark_message(&key, &id, "thought", &parsed.state, Some(muted), cx);
             let body = div()
                 .id(ElementId::Name(format!("thought-body:{id}").into()))
                 .ml(dp(32.))
-                .max_h(dp(384.))
+                // Five lines while it streams.
+                .map(|d| {
+                    if streaming {
+                        d.h(dp(112.))
+                    } else {
+                        d.max_h(dp(384.))
+                    }
+                })
                 .overflow_y_scroll()
                 .text_sm()
                 .text_color(muted)
@@ -1097,7 +1193,33 @@ impl TimelineView {
                     &parsed.state,
                     super::markdown::view(&parsed, &links, cx).selectable(false),
                 ));
-            self.follow_box(&id, body, cx)
+            if !streaming {
+                return body.into_any_element();
+            }
+            let body = self.follow_box(&id, body, cx);
+            let scrolled = self.follows.get(&id).is_some_and(|(handle, follow)| {
+                handle.offset().y < px(-1.) || (follow.get() && handle.max_offset().y > px(1.))
+            });
+            let background = theme::color(cx, "background");
+            div()
+                .relative()
+                .child(body)
+                .when(scrolled, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left(dp(32.))
+                            .right_0()
+                            .h(dp(24.))
+                            .bg(linear_gradient(
+                                180.,
+                                linear_color_stop(background, 0.),
+                                linear_color_stop(background.opacity(0.), 1.),
+                            )),
+                    )
+                })
+                .into_any_element()
         });
         div()
             .flex()
@@ -1463,7 +1585,7 @@ impl TimelineView {
             let outer = self.selecting.paint.nest.clone();
             self.selecting.paint.nest = outer.clone().or_else(|| Some(item.id.clone()));
             for step in steps {
-                list = list.child(self.item(row, step, true, window, cx));
+                list = list.child(self.item(row, step, Look::Nested, window, cx));
             }
             self.selecting.paint.nest = outer;
             body = body.child(self.follow_box(&item.id, list, cx));
@@ -1849,7 +1971,12 @@ impl TimelineView {
             });
         let label = model.store.trv(
             "item.working",
-            &[("duration", &duration((now - since).max(0) as u64))],
+            &[(
+                "duration",
+                &duration((now - since).max(0) as u64, |key, vars| {
+                    model.store.trv(key, vars)
+                }),
+            )],
         );
         let muted = theme::color(cx, "mutedForeground");
         div()
@@ -1928,6 +2055,15 @@ impl Render for TimelineView {
         // A frame can be drawn before the model's observers run; its rows must match the items.
         self.refresh(cx);
         self.refresh_edits(cx);
+        if std::mem::take(&mut self.refollow) {
+            // The closed fold's rows are measured once this frame is drawn.
+            cx.on_next_frame(window, |this, _, cx| {
+                if !this.detached() && this.at_bottom() {
+                    this.follow();
+                    cx.notify();
+                }
+            });
+        }
         self.place_selection(cx);
         let rail = self.turn_rail(window, cx);
         // Placed by the texts of the last frame, which the rows then replace.

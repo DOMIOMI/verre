@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AgentSettings } from "~/api/types";
-import { useAgentDraft } from "./agentDraft";
+import { badEnvLines, customAgentId, useAgentDraft } from "./agentDraft";
 
 const container = vi.hoisted(() => {
   const node = { nodeType: 1, nodeName: "DIV", tagName: "DIV", addEventListener: () => undefined };
@@ -46,4 +46,16 @@ it("shows what was saved, and only replaces the field that changed", () => {
   });
   receive({ ...saved, extraArgs: ["--one", "--two"] });
   expect(draft).toMatchObject({ binary: "", args: "--one\n--two", env: "KEY=typed" });
+});
+
+it("gives a name outside ASCII its own stable id", () => {
+  expect(customAgentId("My Agent")).toBe("my-agent");
+  expect(customAgentId("助手")).toMatch(/^agent-[0-9a-z]+$/);
+  expect(customAgentId("助手")).toBe(customAgentId(" 助手 "));
+  expect(customAgentId("写作 agent")).not.toBe(customAgentId("翻译 agent"));
+  expect(customAgentId("  ")).toBe("");
+});
+
+it("names the environment lines that would be dropped", () => {
+  expect(badEnvLines("KEY=value\n\nEXPORT KEY\n=x\n  =y\nA==b")).toEqual([3, 4, 5]);
 });

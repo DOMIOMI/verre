@@ -438,7 +438,7 @@ export function CommandPalette() {
                     keywords: "detach release process 释放 进程",
                     run: () => {
                       close();
-                      void actions.detach(activeThreadId).then((done) => done && toast.info(t("thread.detached")));
+                      actions.requestRelease(activeThreadId);
                     },
                   },
                 ]

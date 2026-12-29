@@ -37,7 +37,7 @@ import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
 import { ariaShortcut, formatShortcut, useBinding } from "~/lib/keyboard";
 import { cn, copyText } from "~/lib/utils";
 import { RpcFailure } from "~/api/protocol";
-import { type SidebarScope, setSidebarGroupOpen, setSidebarScope, THREAD_SOURCES, usePrefs } from "~/state/prefs";
+import { type SidebarScope, setHideDisabledAgentHistory, setSidebarGroupOpen, setSidebarScope, THREAD_SOURCES, usePrefs } from "~/state/prefs";
 import { actions, compareActive, hasUnseenFailure, hiddenProjectKeys, isActiveRootThread, isCatalogStub, needsThreadAttention, threadAttention, useCanManageHost, useIsLocalDesktop, useRemoteDevice, useStore } from "~/state/store";
 import { HostSwitcher, useHasHosts } from "../HostSwitcher";
 import { errorMessage, toast } from "~/state/toast";
@@ -55,6 +55,7 @@ import {
   ContextMenu,
   Dialog,
   DialogDescription,
+  DialogFooter,
   DialogPopup,
   DialogTitle,
   Menu,
@@ -103,14 +104,15 @@ function StatusLabel({ thread, iconOnly }: { thread: ThreadSummary; iconOnly?: b
   );
 }
 
-const ROW_HEIGHT = { project: 40, thread: 37, more: 29, empty: 29, loadall: 37, section: 40, heading: 32, subgroup: 30 } as const;
+const ROW_HEIGHT = { hint: 56, project: 40, thread: 37, more: 29, empty: 29, loadall: 37, section: 40, heading: 32, subgroup: 30 } as const;
 
 type Heading = "active" | "pinned" | "quick" | "projects";
 
 type SidebarRow =
-  | { kind: "project"; key: string; project: Pick<Project, "path" | "name" | "exists" | "pinned" | "hidden">; suffix?: string; count: number; archivable: number; collapsed: boolean; attention: string | null }
-  | { kind: "thread"; key: string; thread: ThreadSummary; inProject: boolean; context?: string; childrenOpen?: boolean; parentId?: string }
+  | { kind: "project"; key: string; project: Pick<Project, "path" | "name" | "exists" | "pinned" | "hidden">; suffix?: string; count: number; archivable: number; nothingToArchive: boolean; collapsed: boolean; attention: string | null }
+  | { kind: "thread"; key: string; thread: ThreadSummary; inProject: boolean; context?: string; childrenOpen?: boolean; parentId?: string; slot?: number; echo?: boolean; inPinned?: boolean }
   | { kind: "more"; key: string; path: string; hidden: number; remote: number; expanded: boolean; flat?: boolean }
+  | { kind: "hint"; key: string; text: string; action: string; onAction: () => void }
   | { kind: "section"; key: string; group: SectionGroup; count: number; open: boolean }
   | { kind: "subgroup"; key: string; group: string; count: number; open: boolean }
   | { kind: "heading"; key: string; heading: Heading; count: number }
@@ -127,6 +129,13 @@ function basename(path: string | null) {
 
 function byPinThenRecent(a: ThreadSummary, b: ThreadSummary) {
   return Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt;
+}
+
+/** Keeps the row the reader just opened where it was in the Active group, although opening it
+ * cleared what put it there: otherwise the next row jumps under the pointer. */
+function holdSlot(list: ThreadSummary[], held: { thread: ThreadSummary; slot: number } | null) {
+  if (!held || list.some((thread) => thread.id === held.thread.id)) return list;
+  return [...list.slice(0, held.slot), held.thread, ...list.slice(held.slot)];
 }
 
 const RenameContext = createContext<(thread: ThreadSummary) => void>(() => undefined);
@@ -212,9 +221,17 @@ const ThreadRow = memo(function ThreadRow({
   childrenOpen,
   onToggleChildren,
   parentId,
+  slot,
+  onHold,
+  inPinned,
 }: {
   thread: ThreadSummary;
   active: boolean;
+  /** Place in the Active group, which the row keeps while its thread is open. */
+  slot?: number;
+  onHold?: (held: { id: string; slot: number }) => void;
+  /** Under the Pinned heading the pin mark would only repeat it. */
+  inPinned?: boolean;
   now: number;
   inProject: boolean;
   context?: string;
@@ -238,6 +255,7 @@ const ThreadRow = memo(function ThreadRow({
         type="button"
         aria-current={active ? "page" : undefined}
         onClick={() => {
+          if (slot !== undefined) onHold?.({ id: thread.id, slot });
           if (!parentId) {
             actions.navigate({ view: "thread", threadId: thread.id });
             return;
@@ -275,7 +293,7 @@ const ThreadRow = memo(function ThreadRow({
           {thread.title}
         </span>
         {context ? <span className="max-w-[35%] shrink truncate text-xs text-sidebar-muted-foreground">{context}</span> : null}
-        {thread.pinned ? <PinIcon className="size-3 shrink-0 text-sidebar-muted-foreground/80" aria-label={t("thread.pinned")} /> : null}
+        {thread.pinned && !inPinned ? <PinIcon className="size-3 shrink-0 text-sidebar-muted-foreground/80" aria-label={t("thread.pinned")} /> : null}
         {thread.childCount > 0 && onToggleChildren ? (
           <span
             role="button"
@@ -402,7 +420,7 @@ function ProjectMenuItems({ project, onArchive, onRemove }: { project: Pick<Proj
 
 const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<SidebarRow, { kind: "project" }> }) {
   const t = useT();
-  const { project, collapsed, count, archivable, attention, suffix } = row;
+  const { project, collapsed, count, archivable, nothingToArchive, attention, suffix } = row;
   const [refusal, setRefusal] = useState<string | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archiving, setArchiving] = useState(false);
@@ -444,6 +462,7 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
     }
   };
   const real = project.path !== "";
+  const askArchive = () => (nothingToArchive ? toast.info(t("sidebar.archiveProjectEmpty")) : setArchiveOpen(true));
   const remove = () =>
     actions
       .removeProject(project.path)
@@ -456,7 +475,7 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
       });
   return (
     <div className="group/project-folder relative pt-2">
-      <ContextMenu disabled={!real} content={() => <ProjectMenuItems project={project} onArchive={() => setArchiveOpen(true)} onRemove={() => void remove()} />}>
+      <ContextMenu disabled={!real} content={() => <ProjectMenuItems project={project} onArchive={askArchive} onRemove={() => void remove()} />}>
         <button
           type="button"
           aria-expanded={!collapsed}
@@ -531,7 +550,7 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
               <MoreHorizontalIcon />
             </MenuTrigger>
             <MenuPopup align="end">
-              <ProjectMenuItems project={project} onArchive={() => setArchiveOpen(true)} onRemove={() => void remove()} />
+              <ProjectMenuItems project={project} onArchive={askArchive} onRemove={() => void remove()} />
             </MenuPopup>
           </Menu>
           {project.exists ? (
@@ -560,7 +579,7 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
                   : t("sidebar.archiveProjectDescription")}
               </DialogDescription>
             </div>
-            <div className="flex justify-end gap-2">
+            <DialogFooter>
               <Button variant="ghost" disabled={archiving} onClick={() => setArchiveOpen(false)}>
                 {t("common.cancel")}
               </Button>
@@ -568,7 +587,7 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
                 <ArchiveIcon />
                 {t("thread.archive")}
               </Button>
-            </div>
+            </DialogFooter>
           </div>
         </DialogPopup>
       </Dialog>
@@ -579,7 +598,7 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
               <DialogTitle>{t("sidebar.removeRefusedTitle", { name: project.name })}</DialogTitle>
               <DialogDescription>{refusal}</DialogDescription>
             </div>
-            <div className="flex justify-end gap-2">
+            <DialogFooter>
               <Button variant="ghost" onClick={() => setRefusal(null)}>
                 {t("common.cancel")}
               </Button>
@@ -592,7 +611,7 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
                 <EyeOffIcon />
                 {t("sidebar.hide")}
               </Button>
-            </div>
+            </DialogFooter>
           </div>
         </DialogPopup>
       </Dialog>
@@ -694,6 +713,7 @@ function VirtualRows({
   onToggleSection,
   onToggleGroup,
   onToggleChildren,
+  onHold,
 }: {
   rows: SidebarRow[];
   activeId: string | null;
@@ -702,6 +722,7 @@ function VirtualRows({
   onToggleSection: (group: SectionGroup, open: boolean) => void;
   onToggleGroup: (group: string, open: boolean) => void;
   onToggleChildren: (threadId: string) => void;
+  onHold: (held: { id: string; slot: number }) => void;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ top: 0, height: 800 });
@@ -739,7 +760,10 @@ function VirtualRows({
               ) : row.kind === "thread" ? (
                 <ThreadRow
                   thread={row.thread}
-                  active={row.thread.id === activeId}
+                  active={row.thread.id === activeId && !row.echo}
+                  slot={row.slot}
+                  inPinned={row.inPinned}
+                  onHold={onHold}
                   now={now}
                   inProject={row.inProject}
                   context={row.context}
@@ -749,6 +773,8 @@ function VirtualRows({
                 />
               ) : row.kind === "more" ? (
                 <MoreRow row={row} onToggle={onToggleMore} />
+              ) : row.kind === "hint" ? (
+                <HintRow row={row} />
               ) : row.kind === "section" ? (
                 <SectionRow row={row} onToggle={onToggleSection} />
               ) : row.kind === "subgroup" ? (
@@ -768,6 +794,17 @@ function VirtualRows({
           ))}
         </div>
       </div>
+    </div>
+  );
+}
+
+function HintRow({ row }: { row: Extract<SidebarRow, { kind: "hint" }> }) {
+  return (
+    <div className="flex h-full flex-col justify-center ps-3 pe-2 text-xs text-sidebar-muted-foreground">
+      <p className="line-clamp-2">{row.text}</p>
+      <button type="button" onClick={row.onAction} className="w-fit cursor-pointer rounded-sm font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+        {row.action}
+      </button>
     </div>
   );
 }
@@ -1010,6 +1047,7 @@ export function SidebarContent() {
 
   const filtering = filters.agentIds.length > 0 || filters.sources.length > 0;
   const scoped = scope === "verre";
+  const [held, setHeld] = useState<{ id: string; slot: number } | null>(null);
   const sidebarOrder = usePrefs((s) => s.sidebarOrder);
 
   useEffect(() => {
@@ -1029,10 +1067,12 @@ export function SidebarContent() {
       .sort((a, b) => b.updatedAt - a.updatedAt);
     const disabled = (agentId: string) =>
       hideDisabled && settings?.agents[agentId]?.enabled === false && !filters.agentIds.includes(agentId);
+    // The open thread shows whatever the filters say, so a thread just started is never missing.
     const baseMatches = (thread: ThreadSummary) =>
-      (scope === "all" || thread.source === "verre") &&
-      (filters.agentIds.length === 0 || filters.agentIds.includes(thread.agentId)) &&
-      (filters.sources.length === 0 || filters.sources.includes(thread.source)) &&
+      (thread.id === activeId ||
+        ((scope === "all" || thread.source === "verre") &&
+          (filters.agentIds.length === 0 || filters.agentIds.includes(thread.agentId)) &&
+          (filters.sources.length === 0 || filters.sources.includes(thread.source)))) &&
       (!thread.internal || filters.showInternal || filters.sources.includes("exec")) &&
       (!isCatalogStub(thread) || filters.showInternal) &&
       !disabled(thread.agentId);
@@ -1079,7 +1119,10 @@ export function SidebarContent() {
     const quickKey = (key: string) => isQuickChatFolder(key, projects, app);
     const visiblePath = (key: string) => filters.showHidden || !hiddenPaths.has(key);
 
-    const attention = all.filter((thread) => isActiveRootThread(thread, filters, unreadCompleted)).sort(compareActive);
+    const attention = holdSlot(
+      all.filter((thread) => isActiveRootThread(thread, filters, unreadCompleted)).sort(compareActive),
+      held && held.id === activeId && threads[held.id]?.archived === false ? { thread: threads[held.id]!, slot: held.slot } : null,
+    );
     const attentionIds = new Set(attention.map((thread) => thread.id));
     const pinnedThreads = all.filter(
       (thread) =>
@@ -1151,8 +1194,9 @@ export function SidebarContent() {
     workspaces.sort((a, b) => Number(b.project.pinned) - Number(a.project.pinned) || b.latest - a.latest);
     older.sort((a, b) => b.latest - a.latest);
     missing.sort((a, b) => b.latest - a.latest);
-    return { workspaces, older, missing, other, quick, attention, pinnedThreads, archivedShelf, worktreeParent, suffixes, loaded };
-  }, [threads, projects, worktrees, unreadCompleted, filters, settings, app, hideDisabled, activityDays, minute, activeId, openSummary, scope, scoped]);
+    const disabledHidden = all.some((thread) => disabled(thread.agentId));
+    return { workspaces, older, missing, other, quick, attention, attentionIds, pinnedThreads, archivedShelf, worktreeParent, suffixes, loaded, all, disabledHidden };
+  }, [threads, projects, worktrees, unreadCompleted, filters, settings, app, hideDisabled, activityDays, minute, activeId, openSummary, scope, scoped, held]);
 
   const projectExpanded = useStore((s) => s.projectExpanded);
   const projectCursors = useStore((s) => s.projectCursors);
@@ -1192,13 +1236,19 @@ export function SidebarContent() {
 
   const rows = useMemo(() => {
     const out: SidebarRow[] = [];
+    // The project a listed thread belongs to. A quick chat has none, and naming the section instead
+    // would only squeeze its title.
+    const contextOf = (thread: ThreadSummary) =>
+      isQuickChatFolder(thread.cwd, projects, app) ? undefined : basename(thread.cwd) || undefined;
     const explicit = (path: string): boolean | undefined => projectExpanded[path] ?? projectExpanded[normalize(path)];
     const activeThread = activeId ? (threads[activeId] ?? openSummary) : undefined;
 
-    const pushThread = (thread: ThreadSummary, section: "active" | "pinned" | "quick" | "project" | "archived", context?: string) => {
+    const pushThread = (thread: ThreadSummary, section: "active" | "pinned" | "quick" | "project" | "archived", context?: string, slot?: number) => {
       const inProject = section === "project";
       const open = thread.childCount > 0 && !!childrenOpen[thread.id];
-      out.push({ kind: "thread", key: `${section}:${thread.id}`, thread, inProject, context, childrenOpen: open });
+      // A thread already listed as Active is highlighted there only.
+      const echo = section !== "active" && groups.attentionIds.has(thread.id);
+      out.push({ kind: "thread", key: `${section}:${thread.id}`, thread, inProject, context, childrenOpen: open, slot, echo, inPinned: section === "pinned" });
       if (!open) return;
       const children = childrenOf.get(thread.id) ?? [];
       if (children.length === 0) {
@@ -1209,15 +1259,15 @@ export function SidebarContent() {
 
     if (groups.attention.length > 0) {
       out.push({ kind: "heading", key: "h:active", heading: "active", count: groups.attention.length });
-      for (const thread of groups.attention) {
-        pushThread(thread, "active", isQuickChatFolder(thread.cwd, projects, app) ? t("sidebar.quickChats") : basename(thread.cwd) || undefined);
+      for (const [slot, thread] of groups.attention.entries()) {
+        pushThread(thread, "active", contextOf(thread), slot);
       }
     }
 
     if (groups.pinnedThreads.length > 0) {
       out.push({ kind: "heading", key: "h:pinned", heading: "pinned", count: groups.pinnedThreads.length });
       for (const thread of groups.pinnedThreads) {
-        pushThread(thread, "pinned", isQuickChatFolder(thread.cwd, projects, app) ? t("sidebar.quickChats") : basename(thread.cwd) || undefined);
+        pushThread(thread, "pinned", contextOf(thread));
       }
     }
 
@@ -1256,17 +1306,18 @@ export function SidebarContent() {
             : list.some((thread) => thread.status === "running" || !!unreadCompleted[thread.id])
               ? "bg-info"
               : null;
-      const archivable = list.filter(
-        (thread) =>
-          normalize(thread.cwd) === entry.key &&
-          !thread.live &&
-          (thread.status === "idle" || thread.status === "error") &&
-          !thread.archived &&
-          !thread.pinned &&
-          !thread.openQuestion &&
-          !thread.internal,
-      ).length;
-      out.push({ kind: "project", key: `p:${project.path}`, project, suffix, count: list.length, archivable, collapsed, attention });
+      const eligible = (thread: ThreadSummary) =>
+        normalize(thread.cwd) === entry.key &&
+        !thread.live &&
+        (thread.status === "idle" || thread.status === "error") &&
+        !thread.archived &&
+        !thread.pinned &&
+        !thread.openQuestion &&
+        !thread.internal;
+      const archivable = list.filter(eligible).length;
+      const unloaded = entry.key !== "" && projectCursors[project.path] !== null && project.rootThreadCount > (groups.loaded.get(entry.key) ?? 0);
+      const nothingToArchive = !unloaded && !groups.all.some(eligible);
+      out.push({ kind: "project", key: `p:${project.path}`, project, suffix, count: list.length, archivable, nothingToArchive, collapsed, attention });
       if (collapsed) return;
       const automated = filters.showInternal ? list.filter((thread) => thread.internal) : [];
       const normal = automated.length > 0 ? list.filter((thread) => !thread.internal) : list;
@@ -1338,7 +1389,18 @@ export function SidebarContent() {
           : null;
       section("missing", groups.missing.filter(listed), otherEntry);
       if (out.length === start && threadsLoaded) {
-        out.push({ kind: "empty", key: "e:projects", text: filtering || scoped ? t("sidebar.noMatches") : t("sidebar.noProjects") });
+        const hiddenProjects = !filters.showHidden && projects.some((project) => project.hidden);
+        if (filtering || scoped) {
+          out.push({ kind: "empty", key: "e:projects", text: t("sidebar.noMatches") });
+        } else if (!hiddenProjects && !groups.disabledHidden) {
+          out.push({ kind: "empty", key: "e:projects", text: t("sidebar.noProjects") });
+        }
+        if (hiddenProjects) {
+          out.push({ kind: "hint", key: "e:hidden", text: t("sidebar.hiddenEmpty"), action: t("sidebar.showHidden"), onAction: () => actions.setFilters({ showHidden: true }) });
+        }
+        if (groups.disabledHidden) {
+          out.push({ kind: "hint", key: "e:disabled", text: t("sidebar.disabledEmpty"), action: t("sidebar.showDisabled"), onAction: () => setHideDisabledAgentHistory(false) });
+        }
       }
     };
 
@@ -1356,7 +1418,7 @@ export function SidebarContent() {
         const expanded = !!expandedMore["\u0000archived"];
         const limit = expanded ? groups.archivedShelf.length : Math.max(PAGE * 2, groups.archivedShelf.findIndex((th) => th.id === activeId) + 1);
         for (const thread of groups.archivedShelf.slice(0, limit)) {
-          pushThread(thread, "archived", isQuickChatFolder(thread.cwd, projects, app) ? t("sidebar.quickChats") : basename(thread.cwd) || undefined);
+          pushThread(thread, "archived", contextOf(thread));
         }
         const hidden = groups.archivedShelf.length - Math.min(limit, groups.archivedShelf.length);
         if (hidden > 0 || expanded) out.push({ kind: "more", key: "m:archived", path: "\u0000archived", hidden, remote: 0, expanded, flat: true });
@@ -1379,6 +1441,7 @@ export function SidebarContent() {
     filtering,
     scoped,
     filters.showInternal,
+    filters.showHidden,
     t,
     app,
     projects,
@@ -1466,6 +1529,7 @@ export function SidebarContent() {
           onToggleSection={toggleSection}
           onToggleGroup={toggleGroup}
           onToggleChildren={toggleChildren}
+          onHold={setHeld}
         />
         <footer className="flex shrink-0 items-center justify-between gap-2 px-2 pt-1 pb-[calc(0.5rem+env(safe-area-inset-bottom))]">
           <div className="flex shrink-0 items-center gap-1">

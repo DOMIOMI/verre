@@ -1,17 +1,17 @@
-import { ArrowDownIcon, LayersIcon } from "lucide-react";
+import { ArrowDownIcon, ChevronDownIcon, ChevronRightIcon, CircleXIcon, LayersIcon } from "lucide-react";
 import { Fragment, memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { ThreadTurn } from "~/api/bindings/ThreadTurn";
-import type { ConfigOption, ContentBlock, Item, ItemOf, RewindFilesResult } from "~/api/types";
+import type { ConfigOption, ContentBlock, Item, RewindFilesResult } from "~/api/types";
 import { type MessageKey, type Translate, useT } from "~/i18n";
 import { formatDuration, samePath } from "~/lib/format";
 import { cn } from "~/lib/utils";
-import { actions, isCatalogStub, newDraftKey, shownOutgoing, timelineThread, useStore } from "~/state/store";
+import { actions, isCatalogStub, newDraftKey, type OpenThread, shownOutgoing, timelineThread, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { useNow } from "../hooks";
 import { isQuickChatFolder } from "~/lib/quickChats";
 import { Button } from "../ui/button";
-import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "../ui/overlay";
+import { Dialog, DialogDescription, DialogFooter, DialogPopup, DialogTitle } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
 import { focusComposer } from "./Composer";
 import { isNativeForkTurnId, resolveMessageEditActions } from "./historyEdit";
@@ -19,12 +19,11 @@ import { ThreadCwdContext, UnobservedCallsContext } from "./threadContext";
 import { AnswerFooter, AgentMessage, NoticeRow, PlanCard, Reasoning, RequestItem, ToolCallRow, TurnEnd, UserMessage } from "./Items";
 import { OutgoingMessage } from "./OutgoingMessage";
 import { SelectionActions } from "./SelectionActions";
-import { answerMarkdown } from "./math";
-import { diffStats } from "./diffLines";
 import {
   MAX_LATEST_PREFILL_PAGES,
   type FollowMode,
   type VisibleAnchor,
+  captureReadingAnchor,
   captureVisibleAnchor,
   clearInteractedScroller,
   findRowByItemId,
@@ -51,14 +50,16 @@ import {
   useTurnStepper,
 } from "./TurnRail";
 import { WorkLogRow } from "./WorkLog";
-import { subagentItems } from "./subagent";
+import { type FoldSummary, type Segment, type TurnTail, answersByTurn, buildSegments, isPendingRequest, isUnsettled } from "./turnFold";
 import { type TurnMeta, turnMeta } from "./turnMeta";
 
-/** The window counts rendered rows, not items: a long run of tool calls folds into one row. */
+/** The window counts rendered rows, not items: a run of tool calls is one row. */
 const INITIAL_ROWS = 60;
 const PAGE_ROWS = 40;
 const WINDOW_ROWS = INITIAL_ROWS + PAGE_ROWS;
 const BOTTOM_SLACK = 48;
+/** What `pt-14` adds over `pt-4`: enough to keep the find bar off the first line. */
+const FIND_ROOM_PX = 40;
 const USER_INTENT_MS = 320;
 const TOUCH_DRAG_PX = 10;
 const MAX_ANCHOR_BACKFILL_PAGES = 3;
@@ -73,6 +74,8 @@ interface ScrollMemory {
 
 /** Where the reader left each thread, so coming back restores their reading position or stays pinned to the bottom. */
 const scrollMemory = new Map<string, ScrollMemory>();
+/** Folds the reader opened, kept like the reading position. */
+const openFoldMemory = new Map<string, ReadonlySet<string>>();
 /** Preserves active-turn elapsed clock across WorkingRow hide/show within the same turn. */
 const activeRunStarts = new Map<string, { turnKey: string; startedAt: number }>();
 
@@ -85,10 +88,6 @@ function resolveWorkingStart(threadId: string, turnKey: string, seedTs: number |
   return startedAt;
 }
 
-export function isPendingRequest(item: Item): item is ItemOf<"request"> {
-  return item.type === "request" && item.resolution === null;
-}
-
 function isLogRow(item: Item) {
   return (
     item.type === "reasoning" ||
@@ -96,155 +95,6 @@ function isLogRow(item: Item) {
     item.type === "notice" ||
     (item.type === "request" && item.resolution !== null)
   );
-}
-
-function isStartupConfigNotice(text: string) {
-  return (
-    text.includes("unrecognized configuration setting") ||
-    text.includes("Under-development features enabled:") ||
-    text.includes("suppress_unstable_features_warning")
-  );
-}
-
-/**
- * Intermediate agent narration superseded by later work in the same turn. While a turn runs its
- * narration stays on the timeline as progress; it folds once the turn has ended.
- */
-export function foldedPreambleIds(items: Item[], running: boolean): Set<string> {
-  const folded = new Set<string>();
-  const spans: Item[][] = [];
-  const seenTurnIds = new Set<string>();
-  let current: Item[] = [];
-  for (const item of items) {
-    if (item.type === "user_message") {
-      const opensTurn = !item.turnId || !seenTurnIds.has(item.turnId);
-      if (item.turnId) seenTurnIds.add(item.turnId);
-      if (opensTurn && current.length > 0) {
-        spans.push(current);
-        current = [item];
-      } else {
-        current.push(item);
-      }
-    } else {
-      current.push(item);
-      if (item.type === "turn_end") {
-        spans.push(current);
-        current = [];
-      }
-    }
-  }
-  if (current.length > 0) spans.push(current);
-
-  for (let s = 0; s < spans.length; s += 1) {
-    const span = spans[s]!;
-    if (running && s === spans.length - 1 && !span.some((it) => it.type === "turn_end")) continue;
-    let lastMsgIdx = -1;
-    let lastWorkIdx = -1;
-    for (let i = 0; i < span.length; i += 1) {
-      const it = span[i]!;
-      if (it.type === "agent_message" && (it.streaming || it.text.trim() !== "")) lastMsgIdx = i;
-      else if (it.type === "reasoning" || it.type === "tool_call") lastWorkIdx = i;
-    }
-    for (let i = 0; i < span.length; i += 1) {
-      const it = span[i]!;
-      if (it.type === "agent_message" && !it.streaming && i < lastWorkIdx && i < lastMsgIdx) {
-        folded.add(it.id);
-      }
-    }
-  }
-  return folded;
-}
-
-/** Intermediate work that folds into a group; everything else stays on the timeline. */
-function isFoldable(item: Item, preambles: Set<string>) {
-  switch (item.type) {
-    case "agent_message":
-      return preambles.has(item.id);
-    case "reasoning":
-      return true;
-    case "tool_call":
-      return item.childThreadIds.length === 0 && !subagentItems(item);
-    case "notice":
-      return item.level === "info" || (item.level === "warning" && isStartupConfigNotice(item.text));
-    case "request":
-      return item.resolution !== null;
-    default:
-      return false;
-  }
-}
-
-type Segment = { kind: "item"; item: Item } | { kind: "group"; id: string; items: Item[]; live: boolean };
-
-function segment(items: Item[], running: boolean, preambles: Set<string>): Segment[] {
-  const segments: Segment[] = [];
-  for (const item of items) {
-    const last = segments.at(-1);
-    if (!isFoldable(item, preambles)) segments.push({ kind: "item", item });
-    else if (last?.kind === "group") last.items.push(item);
-    else segments.push({ kind: "group", id: item.id, items: [item], live: false });
-  }
-  if (!running) return segments;
-  // The group holding the latest step keeps one shape between steps, so that step stays in view
-  // until the next one replaces it. Only a steer in the same turn may follow a live group.
-  for (let index = segments.length - 1; index >= 0; index -= 1) {
-    const current = segments[index]!;
-    if (current.kind === "group") {
-      const turnId = current.items.at(-1)!.turnId;
-      current.live = segments
-        .slice(index + 1)
-        .every((entry) => entry.kind === "item" && entry.item.type === "user_message" && !!turnId && entry.item.turnId === turnId);
-      break;
-    }
-    if (current.item.type !== "user_message") break;
-  }
-  return segments;
-}
-
-function isUnsettled(item: Item) {
-  return (
-    ((item.type === "agent_message" || item.type === "reasoning") && item.streaming) ||
-    (item.type === "tool_call" && (item.status === "in_progress" || item.status === "pending")) ||
-    isPendingRequest(item)
-  );
-}
-
-/**
- * Answer text per turn. A real `turn_end` owns its answer; a turn that the native history
- * closed without one gets a copy-only footer on its last settled answer.
- */
-function answersByTurn(items: Item[], running: boolean, preambles: Set<string>) {
-  const ends = new Map<string, string>();
-  const fallbacks = new Map<string, string>();
-  const seenTurnIds = new Set<string>();
-  let texts: string[] = [];
-  let lastAnswer: string | null = null;
-  let unsettled = false;
-  const close = (final: boolean) => {
-    if (lastAnswer && texts.length && !unsettled && !(final && running)) fallbacks.set(lastAnswer, texts.join("\n\n"));
-    texts = [];
-    lastAnswer = null;
-    unsettled = false;
-  };
-  for (const item of items) {
-    if (item.type === "user_message") {
-      const opensTurn = !item.turnId || !seenTurnIds.has(item.turnId);
-      if (item.turnId) seenTurnIds.add(item.turnId);
-      if (opensTurn) close(false);
-    } else if (item.type === "turn_end") {
-      ends.set(item.id, texts.join("\n\n"));
-      texts = [];
-      lastAnswer = null;
-      unsettled = false;
-    } else {
-      if (isUnsettled(item)) unsettled = true;
-      if (item.type === "agent_message" && !item.streaming && !preambles.has(item.id) && item.text.trim()) {
-        texts.push(answerMarkdown(item.text));
-        lastAnswer = item.id;
-      }
-    }
-  }
-  close(true);
-  return { ends, fallbacks };
 }
 
 function first(segment: Segment) {
@@ -257,14 +107,15 @@ function last(segment: Segment) {
 
 function spacing(previous: Segment | undefined, current: Segment) {
   if (!previous) return "";
-  const before = last(previous);
-  const item = first(current);
-  if (item.type === "turn_end") return "mt-1.5";
-  if (before.type === "turn_end") return "mt-6";
-  if (item.type === "user_message") return "mt-6";
-  const prevLog = previous.kind === "group" || isLogRow(before);
-  const currLog = current.kind === "group" || isLogRow(item);
-  if (prevLog && currLog) return "";
+  const before = previous.kind === "fold" ? null : last(previous);
+  const item = current.kind === "fold" ? null : first(current);
+  if (item?.type === "turn_end") return "mt-1.5";
+  if (before?.type === "turn_end") return "mt-6";
+  if (item?.type === "user_message") return "mt-6";
+  if (!before) return "mt-2";
+  const prevLog = previous.kind === "steps" || isLogRow(before);
+  const currLog = !item || current.kind === "steps" || isLogRow(item);
+  if (prevLog && currLog) return item ? "" : "mt-2";
   if (currLog || prevLog) return "mt-2";
   return "mt-4";
 }
@@ -276,15 +127,14 @@ interface RowModel {
 }
 
 /** Folds every loaded item into rows once, so a row never depends on where the window starts. */
-function buildRows(items: Item[], running: boolean, dockRequests: boolean): RowModel {
+function buildRows(items: Item[], tail: TurnTail, dockRequests: boolean, openFolds: ReadonlySet<string>): RowModel {
   const visibleItems = items.filter(
     (item) =>
       (item.type !== "agent_message" || item.streaming || item.text.trim() !== "") &&
       (item.type !== "reasoning" || item.streaming || item.text.trim() !== "") &&
       !(dockRequests && isPendingRequest(item)),
   );
-  const preambles = foldedPreambleIds(visibleItems, running);
-  const segments = segment(visibleItems, running, preambles);
+  const { segments, hidden } = buildSegments(visibleItems, tail, openFolds);
   let lastTurnEndId: string | null = null;
   for (let index = segments.length - 1; index >= 0; index -= 1) {
     const entry = segments[index]!;
@@ -293,12 +143,16 @@ function buildRows(items: Item[], running: boolean, dockRequests: boolean): RowM
       break;
     }
   }
-  return { segments, answers: answersByTurn(items, running, preambles), lastTurnEndId };
+  return { segments, answers: answersByTurn(items, tail === "running", hidden), lastTurnEndId };
 }
 
 function rowContaining(segments: Segment[], itemId: string) {
   return segments.findIndex((entry) =>
-    entry.kind === "item" ? entry.item.id === itemId : entry.items.some((item) => item.id === itemId),
+    entry.kind === "item"
+      ? entry.item.id === itemId
+      : entry.kind === "steps"
+        ? entry.items.some((item) => item.id === itemId)
+        : entry.id === itemId || (!entry.open && entry.items.some((item) => item.id === itemId)),
   );
 }
 
@@ -306,9 +160,16 @@ function isRunningStatus(status: string | undefined) {
   return status === "running" || status === "awaiting_input";
 }
 
+function turnTail(thread: OpenThread | null | undefined): TurnTail {
+  if (!thread || thread.history) return "settled";
+  if (isRunningStatus(thread.summary.status)) return "running";
+  return thread.summary.status === "error" ? "error" : "settled";
+}
+
 function ItemView({
   item,
   threadId,
+  muted,
   answerText,
   turn,
   options,
@@ -321,6 +182,7 @@ function ItemView({
 }: {
   item: Item;
   threadId: string;
+  muted?: boolean;
   answerText?: string;
   turn?: TurnMeta;
   options?: ConfigOption[];
@@ -335,7 +197,7 @@ function ItemView({
     case "user_message":
       return <UserMessage item={item} onEdit={onEdit} editLabel={editLabel} onRewindFiles={onRewindFiles} />;
     case "agent_message":
-      return <AgentMessage item={item} />;
+      return <AgentMessage item={item} muted={muted} />;
     case "reasoning":
       return <Reasoning item={item} />;
     case "tool_call":
@@ -355,152 +217,90 @@ function plural(t: Translate, n: number, one: MessageKey, many: MessageKey) {
   return n === 1 ? t(one) : t(many, { n });
 }
 
-function workSummary(items: Item[], t: Translate): ReactNode[] {
-  const tools = items.filter((item): item is ItemOf<"tool_call"> => item.type === "tool_call");
-  const count = (kinds: string[]) => tools.filter((tool) => kinds.includes(tool.kind)).length;
-  const read = count(["read", "search"]);
-  const edits = tools.filter((tool) => ["edit", "delete", "move"].includes(tool.kind));
-  const commands = count(["execute"]);
-  const web = count(["fetch", "mcp"]);
-  let additions = 0;
-  let deletions = 0;
-  for (const tool of edits) {
-    const stats = diffStats(tool.content);
-    additions += stats.additions;
-    deletions += stats.deletions;
-  }
-  const parts: ReactNode[] = [plural(t, items.length, "group.workedOne", "group.worked")];
-  const failure = failureSummary(items, t);
-  if (failure) parts.push(failure);
-  if (read) parts.push(plural(t, read, "group.readOne", "group.read"));
-  if (edits.length)
-    parts.push(
-      <span key="edits">
-        {plural(t, edits.length, "group.editedOne", "group.edited")}
-        {additions + deletions > 0 ? (
-          <span className="ms-1 font-mono text-xs tabular-nums">
-            (<span className="text-diff-addition-foreground">+{additions}</span>{" "}
-            <span className="text-diff-deletion-foreground">−{deletions}</span>)
-          </span>
-        ) : null}
-      </span>,
-    );
-  if (commands) parts.push(plural(t, commands, "group.ranOne", "group.ran"));
-  if (web) parts.push(plural(t, web, "group.webOne", "group.web"));
-  return parts;
-}
-
-function failedCount(items: Item[]) {
-  return items.filter((item) => item.type === "tool_call" && item.status === "failed").length;
-}
-
-/** The icon keeps a failure visible even where a narrow row truncates the count. */
-function groupIcon(failed: number) {
-  return <LayersIcon className={cn("size-4", failed > 0 && "text-error")} />;
-}
-
-function failureSummary(items: Item[], t: Translate): ReactNode {
-  const failed = failedCount(items);
-  if (!failed) return null;
-  return (
-    <span key="failed" className="text-destructive-foreground">
-      {plural(t, failed, "group.failedOne", "group.failed")}
-    </span>
+function StepGroup({ items, limit, threadId }: { items: Item[]; limit: number | null; threadId: string }) {
+  const t = useT();
+  const [showAll, setShowAll] = useState(false);
+  const earlier = limit === null ? 0 : Math.max(0, items.length - limit);
+  useFindReveal(
+    (itemId) => items.slice(0, earlier).some((item) => item.id === itemId),
+    () => setShowAll(true),
   );
-}
-
-function GroupItems({ items, threadId }: { items: Item[]; threadId: string }) {
   return (
-    <div className="ms-3 mt-0.5 mb-1 border-l border-border/70 ps-2">
-      {items.map((item) => (
-        <div
-          key={item.id}
-          data-item-id={item.id}
-          className={item.type === "agent_message" ? "py-1 [&_.chat-markdown]:text-xs [&_.chat-markdown]:text-muted-foreground" : undefined}
-        >
+    <>
+      {earlier > 0 ? (
+        <WorkLogRow
+          icon={<LayersIcon className="size-4" />}
+          expanded={showAll}
+          onToggle={() => setShowAll(!showAll)}
+          label={<span className="text-muted-foreground">{plural(t, earlier, "fold.earlierOne", "fold.earlier")}</span>}
+        />
+      ) : null}
+      {items.slice(showAll ? 0 : earlier).map((item) => (
+        <div key={item.id} data-item-id={item.id}>
           <ItemView item={item} threadId={threadId} />
         </div>
       ))}
-    </div>
+    </>
   );
 }
 
-function WorkGroup({ items, live, threadId }: { items: Item[]; live: boolean; threadId: string }) {
+/** One line per finished turn for the steps and narration it tucked away. */
+function FoldRow({
+  id,
+  items,
+  open,
+  summary,
+  onToggle,
+  onReveal,
+}: {
+  id: string;
+  items: Item[];
+  open: boolean;
+  summary: FoldSummary;
+  onToggle: (id: string) => void;
+  onReveal: (id: string) => void;
+}) {
   const t = useT();
-  const [open, setOpen] = useState(false);
   useFindReveal(
-    (itemId) => items.some((item, index) => item.id === itemId && (!live || index < items.length - 1)),
-    () => setOpen(true),
+    (itemId) => items.some((item) => item.id === itemId),
+    () => onReveal(id),
   );
-  if (items.length === 1 && items[0]!.type !== "agent_message") {
-    return (
-      <div data-item-id={items[0]!.id}>
-        <ItemView item={items[0]!} threadId={threadId} />
-      </div>
-    );
-  }
-
-  if (live) {
-    const done = items.slice(0, -1);
-    const current = items.at(-1)!;
-    const failure = failureSummary(done, t);
-    return (
-      <div data-work-group="live">
-        <WorkLogRow
-          icon={groupIcon(failedCount(done))}
-          expanded={open}
-          onToggle={() => setOpen(!open)}
-          label={
-            <span className="text-secondary-label">
-              {plural(t, done.length, "group.completedOne", "group.completed")}
-              {failure ? (
-                <>
-                  <span className="text-muted-foreground/60"> · </span>
-                  {failure}
-                </>
-              ) : null}
-            </span>
-          }
-        >
-          {open ? <GroupItems items={done} threadId={threadId} /> : null}
-        </WorkLogRow>
-        <div data-item-id={current.id}>
-          <ItemView item={current} threadId={threadId} />
-        </div>
-      </div>
-    );
-  }
-
-  const parts = workSummary(items, t);
+  const { durationMs, steps, notes, failed } = summary;
+  const parts: ReactNode[] = [
+    durationMs === null ? t("fold.workedUnknown") : t("fold.worked", { duration: formatDuration(durationMs, t) }),
+  ];
+  if (steps) parts.push(plural(t, steps, "fold.stepsOne", "fold.steps"));
+  if (failed) parts.push(<span className="text-destructive-foreground">{plural(t, failed, "group.failedOne", "group.failed")}</span>);
+  if (notes) parts.push(plural(t, notes, "fold.notesOne", "fold.notes"));
   return (
-    <div data-work-group="done">
-      <WorkLogRow
-        icon={groupIcon(failedCount(items))}
-        expanded={open}
-        onToggle={() => setOpen(!open)}
-        label={
-          <span className="text-secondary-label">
-            {parts.map((part, index) => (
-              <Fragment key={index}>
-                {index > 0 ? <span className="text-muted-foreground/60"> · </span> : null}
-                {part}
-              </Fragment>
-            ))}
-          </span>
-        }
+    <div className="border-b border-border/60 pb-1.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => onToggle(id)}
+        className="flex min-h-6 max-w-full cursor-pointer select-none items-center gap-1 rounded-md px-0.5 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
       >
-        {open ? <GroupItems items={items} threadId={threadId} /> : null}
-      </WorkLogRow>
+        {/* The icon keeps a failure visible even where a narrow row truncates the count. */}
+        {failed ? <CircleXIcon aria-hidden className="size-3.5 shrink-0 text-error" /> : null}
+        <span className="min-w-0 truncate">
+          {parts.map((part, index) => (
+            <Fragment key={index}>
+              {index > 0 ? " · " : null}
+              {part}
+            </Fragment>
+          ))}
+        </span>
+        {open ? <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" /> : <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />}
+      </button>
     </div>
   );
 }
-
 function WorkingRow({ threadId, turnKey, seedTs }: { threadId: string; turnKey: string; seedTs: number | null }) {
   const t = useT();
   const remote = useStore((s) => !!s.app?.remoteClient);
   const now = useNow(1000);
   const [startedAt] = useState(() => resolveWorkingStart(threadId, turnKey, seedTs, remote));
-  const elapsed = formatDuration(Math.max(0, now - startedAt));
+  const elapsed = formatDuration(Math.max(0, now - startedAt), t);
   return (
     <div className="mt-2">
       <WorkLogRow
@@ -511,7 +311,23 @@ function WorkingRow({ threadId, turnKey, seedTs }: { threadId: string; turnKey: 
   );
 }
 
-const TimelineRows = memo(function TimelineRows({ rows, model, items, threadId, isPrimary }: { rows: Segment[]; model: RowModel; items: Item[]; threadId: string; isPrimary: boolean }) {
+const TimelineRows = memo(function TimelineRows({
+  rows,
+  model,
+  items,
+  threadId,
+  isPrimary,
+  onToggleFold,
+  onOpenFold,
+}: {
+  rows: Segment[];
+  model: RowModel;
+  items: Item[];
+  threadId: string;
+  isPrimary: boolean;
+  onToggleFold: (id: string) => void;
+  onOpenFold: (id: string) => void;
+}) {
   const t = useT();
   const cwd = useStore((s) => s.open[threadId]?.summary.cwd ?? null);
   const threadStatus = useStore((s) => s.open[threadId]?.summary.status);
@@ -600,15 +416,36 @@ const TimelineRows = memo(function TimelineRows({ rows, model, items, threadId, 
     <ThreadCwdContext value={cwd}>
       <UnobservedCallsContext value={unobservedBefore}>
         {segments.map((current, index) => {
-          if (current.kind !== "item") {
+          if (current.kind === "fold") {
+            return (
+              <div
+                key={current.id}
+                data-row-id={current.id}
+                data-group-items={current.open ? undefined : current.items.map((entry) => entry.id).join("\n")}
+                data-fold
+                className={spacing(segments[index - 1], current)}
+              >
+                <FoldRow
+                  id={current.id}
+                  items={current.items}
+                  open={current.open}
+                  summary={current.summary}
+                  onToggle={onToggleFold}
+                  onReveal={onOpenFold}
+                />
+              </div>
+            );
+          }
+          if (current.kind === "steps") {
             return (
               <div
                 key={`group:${current.id}`}
                 data-row-id={`group:${current.id}`}
                 data-group-items={current.items.map((entry) => entry.id).join("\n")}
+                data-steps
                 className={spacing(segments[index - 1], current)}
               >
-                <WorkGroup items={current.items} live={current.live} threadId={threadId} />
+                <StepGroup items={current.items} limit={current.limit} threadId={threadId} />
               </div>
             );
           }
@@ -642,6 +479,7 @@ const TimelineRows = memo(function TimelineRows({ rows, model, items, threadId, 
               <ItemView
                 item={item}
                 threadId={threadId}
+                muted={current.muted}
                 answerText={item.type === "turn_end" ? answers.ends.get(item.id) : undefined}
                 turn={turns.get(item.id)}
                 options={item.type === "turn_end" ? options : undefined}
@@ -769,7 +607,7 @@ function EditDialog({ threadId, edit, onClose }: { threadId: string; edit: EditT
             ) : null}
             <DialogDescription>{body}</DialogDescription>
           </div>
-          <div className="flex justify-end gap-2">
+          <DialogFooter>
             <Button variant="ghost" disabled={busy} onClick={onClose}>
               {t("common.cancel")}
             </Button>
@@ -782,7 +620,7 @@ function EditDialog({ threadId, edit, onClose }: { threadId: string; edit: EditT
               {busy ? <Spinner className="size-3.5" /> : null}
               {confirmLabel}
             </Button>
-          </div>
+          </DialogFooter>
         </div>
       </DialogPopup>
     </Dialog>
@@ -865,7 +703,7 @@ function RewindFilesDialog({
           ) : preview ? (
             <RewindPreview result={preview} />
           ) : null}
-          <div className="flex justify-end gap-2">
+          <DialogFooter>
             {ready ? (
               <>
                 <Button variant="ghost" disabled={busy} onClick={onClose}>
@@ -881,7 +719,7 @@ function RewindFilesDialog({
                 {t("common.close")}
               </Button>
             )}
-          </div>
+          </DialogFooter>
         </div>
       </DialogPopup>
     </Dialog>
@@ -990,8 +828,13 @@ function ScrollingTimeline({
   const startOrdinalRef = useRef(startOrdinal);
   startOrdinalRef.current = startOrdinal;
 
-  const running = !thread?.history && isRunningStatus(thread?.summary.status);
-  const model = useMemo(() => buildRows(items, running, dockRequests), [items, running, dockRequests]);
+  const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(() => openFoldMemory.get(threadId) ?? new Set());
+  const openFoldsRef = useRef(openFolds);
+  openFoldsRef.current = openFolds;
+  /** Set while a closing fold shrinks the content, which may leave the reader at the end again. */
+  const refollowRef = useRef(false);
+  const tail = turnTail(thread);
+  const model = useMemo(() => buildRows(items, tail, dockRequests, openFolds), [items, tail, dockRequests, openFolds]);
   const segments = model.segments;
   const segmentsRef = useRef(segments);
   segmentsRef.current = segments;
@@ -1039,7 +882,7 @@ function ScrollingTimeline({
     (scroller: HTMLDivElement | null, following: boolean) => {
       if (!restoredRef.current) return;
       const top = scroller ? scroller.scrollTop : lastScrollRef.current.top;
-      const anchor = following ? null : (scroller ? captureVisibleAnchor(scroller) : lastAnchorRef.current);
+      const anchor = following ? null : (scroller ? captureReadingAnchor(scroller) : lastAnchorRef.current);
       if (anchor) lastAnchorRef.current = anchor;
       else if (following) lastAnchorRef.current = null;
       scrollMemory.set(threadId, {
@@ -1111,7 +954,7 @@ function ScrollingTimeline({
     if (fetched !== "loaded" || !mountedRef.current) return;
     const after = timelineThread(useStore.getState().open[threadId]);
     if (!after) return;
-    const current = buildRows(after.items, !after.history && isRunningStatus(after.summary.status), dockRequests).segments;
+    const current = buildRows(after.items, turnTail(after), dockRequests, openFoldsRef.current).segments;
     const curFirst = startOrdinalRef.current === null
       ? Math.max(0, current.length - INITIAL_ROWS)
       : Math.max(0, current.findIndex((entry) => last(entry).ordinal >= startOrdinalRef.current!));
@@ -1237,7 +1080,7 @@ function ScrollingTimeline({
       setStalled(true);
       return;
     }
-    const rows = buildRows(after.items, !after.history && isRunningStatus(after.summary.status), dockRequests).segments;
+    const rows = buildRows(after.items, turnTail(after), dockRequests, openFoldsRef.current).segments;
     const index = rows.findIndex((entry) => last(entry).ordinal >= start);
     if (index <= 0) return;
     shiftOlder(currentScroller, rows, index);
@@ -1306,12 +1149,61 @@ function ScrollingTimeline({
 
   const loaded = !!thread;
 
+  /** The ordinal of each row id, fold lines included. */
+  const ordinals = useMemo(() => {
+    const map = new Map(items.map((item) => [item.id, item.ordinal]));
+    for (const entry of segments) {
+      if (entry.kind === "fold") map.set(entry.id, entry.items[0]!.ordinal);
+    }
+    return map;
+  }, [items, segments]);
+  const ordinalsRef = useRef(ordinals);
+  ordinalsRef.current = ordinals;
+
+  const openFold = useCallback((id: string) => {
+    setOpenFolds((current) => (current.has(id) ? current : new Set(current).add(id)));
+  }, []);
+
+  const toggleFold = useCallback(
+    (id: string) => {
+      const scroller = scrollerRef.current;
+      const row = scroller ? findRowByItemId(scroller, id) : null;
+      if (scroller && row) {
+        /* The clicked line stays put while its items appear below it. */
+        const opening = !openFoldsRef.current.has(id);
+        if (opening && followRef.current === "following") commitRelease(scroller);
+        refollowRef.current = !opening;
+        windowAnchorRef.current = { itemId: id, offset: row.getBoundingClientRect().top - scroller.getBoundingClientRect().top };
+      }
+      setOpenFolds((current) => {
+        const next = new Set(current);
+        if (!next.delete(id)) next.add(id);
+        return next;
+      });
+    },
+    [commitRelease],
+  );
+
+  useEffect(() => {
+    openFoldMemory.set(threadId, openFolds);
+  }, [threadId, openFolds]);
+
   const findOpen = useStore((s) => isPrimary && s.find?.threadId === threadId);
   const findQuery = useStore((s) => (isPrimary && s.find?.threadId === threadId ? s.find.query : ""));
   const findQueryRef = useRef(findQuery);
   findQueryRef.current = findQuery;
   const [findTarget, setFindTarget] = useState<(FindOccurrence & { nonce: number }) | null>(null);
   const findActive = findOpen ? findTarget : null;
+  const findRoomRef = useRef(findOpen);
+  /** An open find bar gets its own room above the first line, without moving what is being read. */
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller || findOpen === findRoomRef.current) return;
+    findRoomRef.current = findOpen;
+    if (followRef.current === "released" && scroller.scrollTop > 0) {
+      writeScrollTop(scroller, scroller.scrollTop + (findOpen ? FIND_ROOM_PX : -FIND_ROOM_PX));
+    }
+  }, [findOpen, writeScrollTop]);
   const revealSeqRef = useRef(0);
   const [content, setContent] = useState<HTMLDivElement | null>(null);
   const attachContent = useCallback((element: HTMLDivElement | null) => {
@@ -1330,9 +1222,8 @@ function ScrollingTimeline({
   const readingOrdinal = useCallback(() => {
     const scroller = scrollerRef.current;
     const anchor = scroller ? captureVisibleAnchor(scroller) : null;
-    const current = timelineThread(useStore.getState().open[threadId])?.items ?? [];
-    return (anchor && current.find((item) => item.id === anchor.itemId)?.ordinal) ?? Number.MAX_SAFE_INTEGER;
-  }, [threadId]);
+    return (anchor && ordinalsRef.current.get(anchor.itemId)) ?? Number.MAX_SAFE_INTEGER;
+  }, []);
 
   const revealItem = useCallback(
     async (target: { itemId: string; ordinal: number } | null, onReady: (nonce: number) => void) => {
@@ -1347,7 +1238,7 @@ function ScrollingTimeline({
       const scroller = scrollerRef.current;
       const current = timelineThread(useStore.getState().open[threadId]);
       if (seq !== revealSeqRef.current || !mountedRef.current || !scroller || !current) return;
-      const all = buildRows(current.items, !current.history && isRunningStatus(current.summary.status), dockRequests).segments;
+      const all = buildRows(current.items, turnTail(current), dockRequests, openFoldsRef.current).segments;
       const row = rowContaining(all, target.itemId);
       if (row < 0) return;
       if (followRef.current === "following") commitRelease(scroller);
@@ -1393,9 +1284,6 @@ function ScrollingTimeline({
   const turns = useThreadTurns(threadId, live?.items ?? items, isPrimary);
   const turnsRef = useRef(turns);
   turnsRef.current = turns;
-  const ordinals = useMemo(() => new Map(items.map((item) => [item.id, item.ordinal])), [items]);
-  const ordinalsRef = useRef(ordinals);
-  ordinalsRef.current = ordinals;
   const [turnsInView, setTurnsInView] = useState<TurnView | null>(null);
   const turnsInViewRef = useRef(turnsInView);
   turnsInViewRef.current = turnsInView;
@@ -1593,15 +1481,20 @@ function ScrollingTimeline({
         writeScrollTop(scroller, scroller.scrollTop + delta);
         if (followRef.current === "released") persistMemory(scroller, false);
       }
+      const atEnd = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2;
+      if (refollowRef.current && atEnd && followRef.current === "released" && !hasNewerRef.current) enterFollow(false);
+      refollowRef.current = false;
       return;
     }
 
     if (followRef.current === "released") {
-      /** Rows above the reader can shrink, as when a finished turn folds its narration. */
+      /** Rows above the reader can shrink, as when a finished turn folds its steps. */
       const anchor = lastAnchorRef.current;
       const row = anchor ? findRowByItemId(scroller, anchor.itemId) : null;
       if (anchor && row) {
-        const delta = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
+        // A reader inside steps that just folded lands on the line that now holds them.
+        const offset = row.hasAttribute("data-fold") && anchor.offset < -row.offsetHeight ? 0 : anchor.offset;
+        const delta = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - offset;
         if (Math.abs(delta) > 0.5) writeScrollTop(scroller, scroller.scrollTop + delta);
       }
       return;
@@ -1832,6 +1725,7 @@ function ScrollingTimeline({
       ) : null}
       <div
         ref={scrollerRef}
+        data-timeline-scroller
         tabIndex={-1}
         onScroll={(event) => {
           const el = event.currentTarget;
@@ -1896,7 +1790,10 @@ function ScrollingTimeline({
         }}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none [overflow-anchor:none] [scrollbar-gutter:stable]"
       >
-        <div ref={attachContent} className="mx-auto w-full max-w-(--chat-content-max-width) px-(--workspace-gutter) pt-4 pb-8">
+        <div
+          ref={attachContent}
+          className={cn("mx-auto w-full max-w-(--chat-content-max-width) px-(--workspace-gutter) pb-8", findOpen ? "pt-14" : "pt-4")}
+        >
           {canLoadMore ? (
             <div className="mb-4 flex justify-center">
               <Button
@@ -1938,7 +1835,15 @@ function ScrollingTimeline({
           ) : (
             <Fragment>
               <FindRevealContext value={revealContext}>
-                <TimelineRows rows={rows} model={model} items={items} threadId={threadId} isPrimary={isPrimary} />
+                <TimelineRows
+                  rows={rows}
+                  model={model}
+                  items={items}
+                  threadId={threadId}
+                  isPrimary={isPrimary}
+                  onToggleFold={toggleFold}
+                  onOpenFold={openFold}
+                />
               </FindRevealContext>
             </Fragment>
           )}
@@ -1967,8 +1872,8 @@ function ScrollingTimeline({
         <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
           <Button
             size="xs"
-            variant="outline"
-            className="pointer-events-auto rounded-full shadow-md"
+            variant="glass"
+            className="pointer-events-auto"
             onClick={() => {
               revealSeqRef.current += 1;
               latestPrefillPagesRef.current = MAX_LATEST_PREFILL_PAGES;

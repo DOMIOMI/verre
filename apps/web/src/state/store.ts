@@ -177,7 +177,8 @@ export interface LightboxImage {
 interface State {
   connection: ConnectionStatus;
   /** A release request the server refused because the thread still has background processes. */
-  detachPrompt: { threadId: string; message: string } | null;
+  /** A release that asks first: "background" would end processes, "final" ends the conversation. */
+  detachPrompt: { threadId: string; kind: "background" | "final"; message: string } | null;
   /** The host this window shows. */
   app: AppInfo | null;
   /** The core that serves the page: `app`, unless the window shows another host. */
@@ -281,7 +282,9 @@ function saveRecovery(immediate = false) {
     saveTimer = undefined;
     saving = saving.then(async () => {
       await window.__TAURI_INTERNALS__!.invoke!("desktop_recovery", { update: recoveryFile });
-    }).catch((error) => toast.error(errorMessage(error)));
+    }).catch((error) => {
+      toast.error(errorMessage(error));
+    });
   };
   if (immediate) flush();
   else saveTimer = setTimeout(flush, 350);
@@ -510,6 +513,13 @@ function activeOrder(thread: ThreadSummary) {
   return attention ? ACTIVE_ORDER[attention] : 9;
 }
 
+/** Whether releasing the thread's process ends its conversation: the agent cannot resume it. */
+export function releaseEndsConversation(state: Pick<State, "agents" | "threads" | "open">, threadId: string) {
+  const summary = state.threads[threadId] ?? state.open[threadId]?.summary;
+  const agent = state.agents.find((entry) => entry.id === summary?.agentId);
+  return agent?.capabilities.resume === false;
+}
+
 /** Whether a thread takes side questions right now: a resumable thread whose agent has them. */
 export function canAskSide(state: Pick<State, "threads" | "open" | "agents">, threadId: string) {
   const summary = state.threads[threadId] ?? state.open[threadId]?.summary;
@@ -581,6 +591,16 @@ function clearUnread(threadId: string) {
 let summaryVersion = 0;
 const summaryUpdatedAt = new Map<string, number>();
 const summaryRemovedAt = new Map<string, number>();
+
+/** A thread just started must be seen, so its project folder opens in the sidebar. */
+function showProjectOf(cwd: string | null) {
+  if (!cwd) return;
+  const key = normalizePathKey(cwd);
+  const main = Object.values(useStore.getState().worktrees).find((info) => info?.isRepo && info.worktrees.some((wt) => normalizePathKey(wt.path) === key))?.mainRoot;
+  const owner = normalizePathKey(main ?? cwd);
+  const project = useStore.getState().projects.find((entry) => normalizePathKey(entry.path) === owner);
+  if (project) actions.toggleProject(project.path, true);
+}
 
 function mergeSummaries(threads: ThreadSummary[]) {
   threads = threads.filter((thread) => !isExcludedCodexThread(thread));
@@ -924,7 +944,12 @@ export function isActiveRootThread(
 }
 
 export function compareActive(a: ThreadSummary, b: ThreadSummary) {
-  return activeOrder(a) - activeOrder(b) || b.updatedAt - a.updatedAt;
+  return activeOrder(a) - activeOrder(b) || activeTime(b) - activeTime(a) || a.id.localeCompare(b.id);
+}
+
+/** A working thread's `updatedAt` moves with every streamed piece, so it keeps its place by age. */
+function activeTime(thread: ThreadSummary) {
+  return isBusy(thread) ? (thread.createdAt ?? 0) : thread.updatedAt;
 }
 
 /** Sidebar lists hold root threads only, so child sessions never eat into a page. */
@@ -2199,7 +2224,7 @@ export const actions = {
       actions.restoreDraft(threadId, content);
       requestAnimationFrame(() => {
         const area = document.querySelector<HTMLTextAreaElement>(`textarea[data-composer="${CSS.escape(threadId)}"]`);
-        if (area && !area.disabled) {
+        if (area && !area.readOnly) {
           area.focus();
           area.setSelectionRange(area.value.length, area.value.length);
         }
@@ -2216,6 +2241,7 @@ export const actions = {
       client().request("threads.start", { agentId, cwd, content, options, ...receipt }),
     );
     mergeSummaries([thread]);
+    showProjectOf(thread.cwd);
     const sent = get().outgoing[key];
     if (sent) {
       set({ outgoing: { ...get().outgoing, [thread.id]: { ...sent, stage: "delivered", after: -1 } } });
@@ -2462,12 +2488,24 @@ export const actions = {
       return true;
     } catch (error) {
       if (!force && error instanceof RpcFailure && error.code === "background_work") {
-        useStore.setState({ detachPrompt: { threadId, message: error.message } });
+        useStore.setState({ detachPrompt: { threadId, kind: "background", message: errorMessage(error) } });
       } else {
         toast.error(errorMessage(error));
       }
       return false;
     }
+  },
+
+  /** The user's own release, which asks first when the agent cannot resume what it lets go of. */
+  requestRelease(threadId: string) {
+    if (releaseEndsConversation(get(), threadId)) set({ detachPrompt: { threadId, kind: "final", message: "" } });
+    else void actions.releaseThread(threadId);
+  },
+
+  async releaseThread(threadId: string, force = false) {
+    const final = releaseEndsConversation(get(), threadId);
+    if (!(await actions.detach(threadId, force))) return;
+    toast.info(translate(resolvedLanguage(usePrefs.getState().language), final ? "thread.detachedFinal" : "thread.detached"));
   },
 
   dismissDetachPrompt() {

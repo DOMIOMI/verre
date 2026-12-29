@@ -954,6 +954,7 @@ fn text_kind(block: &Value, streaming: bool) -> Option<ItemKind> {
         "text" => Some(ItemKind::AgentMessage {
             text: string(block, "text").unwrap_or_default().into(),
             streaming,
+            phase: None,
         }),
         "thinking" => Some(ItemKind::Reasoning {
             text: string(block, "thinking").unwrap_or_default().into(),

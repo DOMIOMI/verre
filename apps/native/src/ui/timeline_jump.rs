@@ -2,13 +2,20 @@
 //! and reading which rows are in view.
 
 use gpui_kit::*;
-use verre_client::timeline::Segment;
-use verre_proto::ItemKind;
+use verre_client::timeline::{self, Segment};
 
 use super::timeline::TimelineView;
 
 /// A row is in view once more than this much of it shows.
 const SLIVER: f32 = 4.;
+
+/// What keeps an item of a row out of view, by its `expanded` entry.
+pub(super) enum Tucked {
+    /// A closed fold.
+    Fold(String),
+    /// The older steps of a running group.
+    Earlier(String),
+}
 
 impl TimelineView {
     /// Abandons a jump that has not landed.
@@ -56,29 +63,42 @@ impl TimelineView {
         .detach();
     }
 
-    /// The row showing the item, and the group to open when the item is folded inside it.
-    pub(super) fn row_of(&self, item_id: &str, cx: &App) -> Option<(usize, Option<String>)> {
+    /// The row showing the item, and what hides it there.
+    pub(super) fn row_of(&self, item_id: &str, cx: &App) -> Option<(usize, Option<Tucked>)> {
         let (items, _) = self.thread(self.model.read(cx))?.timeline();
+        let is = |at: &usize| items.get(*at).is_some_and(|item| item.id == item_id);
         self.timeline
             .segments
             .iter()
             .enumerate()
             .find_map(|(row, segment)| match segment {
-                Segment::Item(at) => (items.get(*at)?.id == item_id).then_some((row, None)),
-                Segment::Group { items: group, live } => {
-                    let at = group
-                        .iter()
-                        .position(|&i| items.get(i).is_some_and(|item| item.id == item_id))?;
-                    let first = items.get(group[0])?;
-                    // A lone step shows as itself, and a running group shows its latest step.
-                    let shown = (group.len() == 1
-                        && !matches!(first.kind, ItemKind::AgentMessage { .. }))
-                        || (*live && at + 1 == group.len());
-                    Some((row, (!shown).then(|| format!("g:{}", first.id))))
+                Segment::Item { at, .. } => is(at).then_some((row, None)),
+                Segment::Steps {
+                    items: steps,
+                    limit,
+                } => {
+                    let position = steps.iter().position(is)?;
+                    let key = timeline::earlier_key(&items.get(steps[0])?.id);
+                    let earlier = timeline::earlier_steps(steps.len(), *limit);
+                    let tucked = position < earlier && !self.expanded.contains(&key);
+                    Some((row, tucked.then_some(Tucked::Earlier(key))))
+                }
+                // An open fold lists its items in rows of their own.
+                Segment::Fold {
+                    id,
+                    items: folded,
+                    open,
+                    ..
+                } => {
+                    if id == item_id {
+                        Some((row, None))
+                    } else {
+                        (!open && folded.iter().any(is))
+                            .then(|| (row, Some(Tucked::Fold(id.clone()))))
+                    }
                 }
             })
     }
-
     /// The first and last rows with something in view.
     pub(super) fn visible_rows(&self) -> Option<(usize, usize)> {
         let viewport = self.list.viewport_bounds();
@@ -99,10 +119,7 @@ impl TimelineView {
     /// The ordinal a row starts at.
     pub(super) fn row_ordinal(&self, row: usize, cx: &App) -> Option<u64> {
         let (items, _) = self.thread(self.model.read(cx))?.timeline();
-        let at = match self.timeline.segments.get(row)? {
-            Segment::Item(at) => *at,
-            Segment::Group { items: group, .. } => *group.first()?,
-        };
+        let at = *self.timeline.segments.get(row)?.items().first()?;
         items.get(at).map(|item| item.ordinal)
     }
 

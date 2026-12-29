@@ -675,17 +675,11 @@ fn session_record(
     record.title = title
         .or(generated)
         .or(summary)
-        .or(last_prompt)
         .or_else(|| {
-            record.preview.as_ref().map(|preview| {
-                preview
-                    .lines()
-                    .next()
-                    .unwrap_or(preview)
-                    .chars()
-                    .take(100)
-                    .collect()
-            })
+            last_prompt
+                .as_deref()
+                .or(record.preview.as_deref())
+                .map(|prompt| verre_agent_api::derived_title(prompt, 100))
         })
         .unwrap_or_else(|| "Claude session".into());
     record.resumable = record.cwd.is_some();

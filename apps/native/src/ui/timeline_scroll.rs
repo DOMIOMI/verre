@@ -11,6 +11,7 @@ use gpui_kit::*;
 use verre_client::store::Paged;
 
 use super::timeline::TimelineView;
+use super::timeline_jump::Tucked;
 use super::widgets::dp;
 
 /// "At the bottom" means within this many design pixels.
@@ -483,10 +484,14 @@ impl TimelineView {
         if self.key(now.item_ix) == Some(key.as_str()) && !moved_from_first {
             return;
         }
-        let Some((row, _)) = item_of(&key).and_then(|id| self.row_of(id, cx)) else {
+        let Some((row, tucked)) = item_of(&key).and_then(|id| self.row_of(id, cx)) else {
             return;
         };
-        let mut offset = top.offset_in_item;
+        // A reader inside steps that just folded lands on the line that now holds them.
+        let mut offset = match tucked {
+            Some(Tucked::Fold(_)) => px(0.),
+            _ => top.offset_in_item,
+        };
         if had_older && top.item_ix == 0 && row > 0 {
             offset = (offset - px(OLDER_HEADER * self.scroll.zoom)).max(px(0.));
         }

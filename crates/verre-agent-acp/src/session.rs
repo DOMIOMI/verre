@@ -60,6 +60,7 @@ pub(crate) struct AcpSession {
     steering: bool,
     kiro_steering: bool,
     pub can_close: bool,
+    resumable: bool,
     /// The agent's own quota command, read again after each turn.
     quota: Option<(Arc<crate::quota::QuotaReader>, SpawnSpec)>,
     outbound: AsyncMutex<()>,
@@ -177,6 +178,7 @@ impl AcpSession {
             steering: capabilities.steering,
             kiro_steering: capabilities.kiro_steering,
             can_close: capabilities.close,
+            resumable: capabilities.attachable(),
             quota: capabilities.quota.clone(),
             outbound: AsyncMutex::new(()),
             responses: AsyncMutex::new(()),
@@ -846,6 +848,10 @@ impl Session for AcpSession {
 
     fn current_options(&self) -> Option<Vec<ConfigOption>> {
         Some(self.options().options)
+    }
+
+    fn resumable(&self) -> bool {
+        self.resumable
     }
 
     fn can_send_during_turn(&self, content: &[ContentBlock], awaiting_input: bool) -> bool {
@@ -1535,6 +1541,7 @@ impl State {
                 Role::Agent => ItemKind::AgentMessage {
                     text: String::new(),
                     streaming: true,
+                    phase: None,
                 },
                 Role::Thought => ItemKind::Reasoning {
                     text: String::new(),
@@ -1712,7 +1719,9 @@ fn replay_turns(
                 answered = false;
                 pending = false;
             }
-            ItemKind::AgentMessage { text, streaming } => {
+            ItemKind::AgentMessage {
+                text, streaming, ..
+            } => {
                 answered = !streaming && !text.trim().is_empty();
             }
             ItemKind::Reasoning { .. } => answered = false,
@@ -1854,7 +1863,7 @@ mod tests {
             .any(|event| matches!(event, SessionEvent::TurnConfirmed { .. })));
         assert!(drained.iter().any(|event| matches!(
             event,
-            SessionEvent::Item(item) if matches!(&item.kind, ItemKind::AgentMessage { text, streaming: false } if text == "Final.")
+            SessionEvent::Item(item) if matches!(&item.kind, ItemKind::AgentMessage { text, streaming: false, .. } if text == "Final.")
         )));
         assert!(drained.iter().any(|event| matches!(
             event,
@@ -1895,7 +1904,7 @@ mod tests {
             matches!(&thought.kind, ItemKind::Reasoning { text, streaming: false } if text == "Thinking again")
         );
         assert!(
-            matches!(&answer.kind, ItemKind::AgentMessage { text, streaming: false } if text == "First answer")
+            matches!(&answer.kind, ItemKind::AgentMessage { text, streaming: false, .. } if text == "First answer")
         );
         let emitted: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
         assert!(emitted.iter().any(|event| matches!(event,

@@ -156,7 +156,7 @@ export function focusComposer(draftKey: string) {
   requestAnimationFrame(() => {
     if (!pendingFocus || pendingFocus.key !== draftKey || Date.now() > pendingFocus.expiresAt) return;
     const area = document.querySelector<HTMLTextAreaElement>(`textarea[data-composer="${CSS.escape(draftKey)}"]`);
-    if (area && !area.disabled) {
+    if (area && !area.readOnly) {
       pendingFocus = null;
       area.focus();
       area.setSelectionRange(area.value.length, area.value.length);
@@ -267,7 +267,7 @@ export function Composer(props: ComposerProps) {
     setDraft(text);
     caretRef.current = { draftKey: props.draftKey, start: caret, end: caret };
     const area = textareaRef.current;
-    if (!area || area.disabled) return;
+    if (!area || area.readOnly) return;
     area.focus({ preventScroll: true });
     requestAnimationFrame(() => {
       if (document.activeElement === area) area.setSelectionRange(caret, caret);
@@ -347,7 +347,7 @@ export function Composer(props: ComposerProps) {
         const frame = requestAnimationFrame(() => {
           if (!pendingFocus || pendingFocus.key !== key || Date.now() > pendingFocus.expiresAt) return;
           const area = textareaRef.current;
-          if (area && !area.disabled) {
+          if (area && !area.readOnly) {
             pendingFocus = null;
             area.focus();
             area.setSelectionRange(area.value.length, area.value.length);
@@ -547,6 +547,7 @@ export function Composer(props: ComposerProps) {
   }, [props.readOnly]);
 
   const addFiles = (list: FileList | File[]) => {
+    if (props.readOnly) return;
     const all = [...list];
     const images = all.filter(isImageFile);
     if (images.length < all.length) toast.info(host ? t("composer.filesOtherHost", { host }) : t("composer.filesNeedDesktop"));
@@ -785,19 +786,19 @@ export function Composer(props: ComposerProps) {
         {attachments.length > 0 ? (
           <div className="flex flex-wrap gap-2 px-3 pt-3">
             {attachments.map((attachment) => (
-              <div key={attachment.id} className="group/attachment relative">
+              <div key={attachment.id} className="relative size-16 overflow-hidden rounded-lg border border-border/80 bg-background">
                 {attachment.url ? (
                   <button
                     type="button"
                     aria-label={t("image.expand")}
                     aria-busy={!attachment.ref}
                     onClick={() => actions.openLightbox({ src: attachment.url, alt: t("item.image") })}
-                    className="block cursor-zoom-in rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="block size-full cursor-zoom-in rounded-[inherit] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   >
-                    <img src={attachment.url} alt="" className={cn("size-14 rounded-lg border object-cover", !attachment.ref && "opacity-60")} />
+                    <img src={attachment.url} alt="" className={cn("size-full object-cover", !attachment.ref && "opacity-60")} />
                   </button>
                 ) : (
-                  <div role="img" aria-label={t("item.image")} className="size-14 rounded-lg border bg-muted" />
+                  <div role="img" aria-label={t("item.image")} className="size-full bg-muted" />
                 )}
                 <button
                   type="button"
@@ -806,7 +807,7 @@ export function Composer(props: ComposerProps) {
                     ...current,
                     attachments: current.attachments.filter((item) => item.id !== attachment.id),
                   }))}
-                  className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full border bg-popover text-muted-foreground shadow-sm hover:text-foreground"
+                  className="absolute top-1 right-1 flex size-5 cursor-pointer items-center justify-center rounded-md bg-black/65 text-white shadow-sm ring-1 ring-white/20 outline-none hover:bg-black/80 focus-visible:ring-white pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-9 pointer-coarse:after:min-w-9"
                 >
                   <XIcon className="size-3" />
                 </button>
@@ -819,7 +820,8 @@ export function Composer(props: ComposerProps) {
           data-composer={props.draftKey}
           value={draft}
           rows={1}
-          disabled={props.readOnly}
+          // Read-only, not disabled: a draft left in a finished conversation can still be copied out.
+          readOnly={props.readOnly}
           placeholder={props.placeholder}
           onChange={(event) => {
             caretRef.current = {
@@ -893,7 +895,7 @@ export function Composer(props: ComposerProps) {
               submit();
             }
           }}
-          className="block max-h-[calc(var(--verre-viewport-height,100dvh)*0.4)] min-h-[3.25rem] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-base leading-relaxed text-foreground outline-none placeholder:text-placeholder disabled:cursor-not-allowed sm:text-sm"
+          className="block max-h-[calc(var(--verre-viewport-height,100dvh)*0.4)] min-h-[3.25rem] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-base leading-relaxed text-foreground outline-none placeholder:text-placeholder read-only:cursor-default read-only:text-muted-foreground sm:text-sm"
         />
         <div className="flex items-end gap-1.5 px-2 pt-1 pb-2">
           <div className="flex min-w-0 flex-1 items-center gap-x-0.5">

@@ -90,7 +90,7 @@ impl TimelineView {
         .collect::<Vec<_>>()
         .join(" · ");
         let label = timeline::stop_label(reason).map(|key| store.tr(key));
-        let spent = duration_ms.map(duration);
+        let spent = duration_ms.map(|ms| duration(ms, |key, vars| store.trv(key, vars)));
         let took = spent
             .as_ref()
             .map(|spent| store.trv("item.turnEnd", &[("duration", spent)]));
@@ -152,7 +152,10 @@ impl TimelineView {
         let thinking = run.thinking_ms.filter(|ms| *ms > 0).map(|ms| {
             store.trv(
                 "item.turnThinking",
-                &[("duration", &duration(ms.max(1000)))],
+                &[(
+                    "duration",
+                    &duration(ms.max(1000), |key, vars| store.trv(key, vars)),
+                )],
             )
         });
         let details: Vec<String> = [Some(when), thinking, used.clone()]

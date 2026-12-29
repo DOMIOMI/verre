@@ -119,7 +119,7 @@ export function FolderBrowser({ open, onOpenChange, onChoose }: { open: boolean;
             ))
           )}
         </div>
-        <div className="mt-4 flex items-center justify-between gap-2 rounded-b-2xl border-t bg-muted/60 px-5 py-3">
+        <div className="mt-4 flex items-center justify-between gap-2 rounded-b-[calc(var(--radius-2xl)-1px)] border-t bg-muted/72 px-5 py-3">
           <div>
             {canSystemPick ? (
               <Button

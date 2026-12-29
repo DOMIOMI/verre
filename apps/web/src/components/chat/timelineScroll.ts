@@ -184,7 +184,7 @@ export function visibleRowRange(scroller: HTMLElement): { top: string; bottom: s
   return top && bottom ? { top, bottom } : null;
 }
 
-export function captureVisibleAnchor(scroller: HTMLElement, accept?: (itemId: string) => boolean): VisibleAnchor | null {
+export function captureVisibleAnchor(scroller: HTMLElement, accept?: (itemId: string, row: HTMLElement) => boolean): VisibleAnchor | null {
   const rows = scroller.querySelectorAll<HTMLElement>("[data-row-id]");
   if (rows.length === 0) return null;
   const scrollerTop = scroller.getBoundingClientRect().top;
@@ -194,7 +194,7 @@ export function captureVisibleAnchor(scroller: HTMLElement, accept?: (itemId: st
       const rawId = row.dataset.rowId;
       if (!rawId) continue;
       const itemId = rawId.startsWith("group:") ? rawId.slice(6) : rawId;
-      if (accept && !accept(itemId)) continue;
+      if (accept && !accept(itemId, row)) continue;
       return { itemId, offset: rect.top - scrollerTop };
     }
   }
@@ -202,6 +202,12 @@ export function captureVisibleAnchor(scroller: HTMLElement, accept?: (itemId: st
   const rawId = last.dataset.rowId;
   if (!rawId) return null;
   const itemId = rawId.startsWith("group:") ? rawId.slice(6) : rawId;
-  if (accept && !accept(itemId)) return null;
+  if (accept && !accept(itemId, last)) return null;
   return { itemId, offset: last.getBoundingClientRect().top - scrollerTop };
+}
+
+/** Where the reader is, preferring rows that survive a turn folding over runs of steps. */
+export function captureReadingAnchor(scroller: HTMLElement): VisibleAnchor | null {
+  const stable = captureVisibleAnchor(scroller, (_, row) => !row.hasAttribute("data-steps"));
+  return stable && stable.offset < scroller.clientHeight ? stable : captureVisibleAnchor(scroller);
 }

@@ -641,26 +641,28 @@ pub struct Reader<'a> {
 impl Reader<'_> {
     pub fn segment(&mut self, items: &[Item], segment: &Segment) {
         match segment {
-            Segment::Item(at) => {
+            Segment::Item { at, .. } => {
                 if let Some(item) = items.get(*at) {
                     self.item(&item.id, item);
                 }
             }
-            Segment::Group { items: group, live } => {
-                let steps: Vec<&Item> = group.iter().filter_map(|&at| items.get(at)).collect();
-                let Some((first, last)) = steps.first().zip(steps.last()) else {
-                    return;
-                };
-                if steps.len() == 1 && !matches!(first.kind, ItemKind::AgentMessage { .. })
-                    || (self.expanded)(&format!("g:{}", first.id))
-                {
-                    for step in &steps {
+            Segment::Steps {
+                items: steps,
+                limit,
+            } => {
+                let earlier = timeline::earlier_steps(steps.len(), *limit);
+                let all = steps
+                    .first()
+                    .and_then(|&at| items.get(at))
+                    .is_some_and(|first| (self.expanded)(&timeline::earlier_key(&first.id)));
+                for &at in &steps[if all { 0 } else { earlier }..] {
+                    if let Some(step) = items.get(at) {
                         self.item(&step.id, step);
                     }
-                } else if *live {
-                    self.item(&last.id, last);
                 }
             }
+            // The line itself is chrome; an open fold lists its items in rows of their own.
+            Segment::Fold { .. } => {}
         }
     }
 
@@ -709,7 +711,9 @@ impl Reader<'_> {
                     block.answer = true;
                 }
             }
-            ItemKind::Reasoning { text, .. } if (self.expanded)(id) => {
+            ItemKind::Reasoning { text, streaming }
+                if timeline::thought_open(id, *streaming, self.expanded) =>
+            {
                 let files = self.files;
                 self.push(top, id, "thought".into(), Kind::Markdown, || {
                     display(text, false, files)

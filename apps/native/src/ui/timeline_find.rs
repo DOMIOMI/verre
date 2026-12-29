@@ -11,6 +11,7 @@ use verre_proto::ItemKind;
 
 use super::find::{FindBar, FindEvent};
 use super::timeline::TimelineView;
+use super::timeline_jump::Tucked;
 use crate::theme;
 
 /// Frames to wait for a row to be drawn before settling for what is there.
@@ -21,6 +22,7 @@ const FRAMES: u8 = 30;
 #[derive(PartialEq)]
 struct Painted {
     text: RenderedText,
+    muted: Option<Hsla>,
     query: Option<String>,
     active: Option<usize>,
     selected: Option<std::ops::Range<usize>>,
@@ -108,19 +110,21 @@ impl TimelineView {
 
     /// Paints the matches and the selected text of one Markdown view, when its text, the
     /// search or the selection changed. `key` names the view; thoughts are not searched.
+    /// `muted` recolours the whole text: the view does not take its container's colour.
     pub(super) fn mark_message(
         &mut self,
         key: &str,
         item: &str,
         part: &str,
         state: &Entity<TextViewState>,
+        muted: Option<Hsla>,
         cx: &mut Context<Self>,
     ) {
         let query = self.find_query(cx).filter(|_| part.is_empty());
         let text = state.read(cx).rendered_text();
         let selected = self.selecting.paint.range(item, part, text.source().len());
         super::rich::set_selected(state.entity_id(), selected.clone(), cx);
-        if query.is_none() && selected.is_none() {
+        if query.is_none() && selected.is_none() && muted.is_none() {
             if self.matches.painted.remove(key).is_some() {
                 state.update(cx, |state, cx| state.clear_range_highlights(cx));
             }
@@ -128,6 +132,7 @@ impl TimelineView {
         }
         let painted = Painted {
             text,
+            muted,
             active: self.active_in(item).filter(|_| query.is_some()),
             query,
             selected,
@@ -136,6 +141,10 @@ impl TimelineView {
             return;
         }
         let mut highlights = Vec::new();
+        if let Some(color) = painted.muted {
+            let whole = 0..painted.text.as_str().len();
+            highlights.push(RangeHighlight::new(whole, transparent_black()).with_foreground(color));
+        }
         if let Some(query) = &painted.query {
             for (range, background, foreground) in
                 marks(painted.text.as_str(), query, painted.active, cx)
@@ -298,13 +307,22 @@ impl TimelineView {
 
     /// Opens whatever folds the item away, and returns its row.
     fn unfold(&mut self, item_id: &str, cx: &mut Context<Self>) -> Option<usize> {
-        let (row, group) = self.row_of(item_id, cx)?;
+        let (mut row, tucked) = self.row_of(item_id, cx)?;
         let long = self
             .thread(self.model.read(cx))
             .and_then(|thread| thread.timeline().0.iter().find(|item| item.id == item_id))
             .is_some_and(|item| matches!(item.kind, ItemKind::UserMessage { .. }));
-        if let Some(group) = group {
-            self.expanded.insert(group);
+        match tucked {
+            Some(Tucked::Fold(id)) => {
+                self.expanded.insert(id);
+                self.remember_folds(cx);
+                self.rebuild(cx);
+                row = self.row_of(item_id, cx)?.0;
+            }
+            Some(Tucked::Earlier(key)) => {
+                self.expanded.insert(key);
+            }
+            None => {}
         }
         if long {
             self.expanded.insert(item_id.to_owned());

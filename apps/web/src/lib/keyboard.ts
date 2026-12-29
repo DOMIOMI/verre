@@ -84,9 +84,12 @@ export function defaultBinding(id: CommandId): string {
   }
 }
 
-/** The binding in effect; an empty string means the user turned the shortcut off. */
+/** The binding in effect; an empty string means the user turned the shortcut off. A saved choice
+ * of a key that is now reserved, such as Ctrl+C from an older version, falls back to the default. */
 export function binding(id: CommandId, overrides = usePrefs.getState().keybindings): string {
-  return overrides[id] ?? defaultBinding(id);
+  const chosen = overrides[id];
+  const parsed = chosen ? parseShortcut(chosen) : null;
+  return chosen === undefined || (parsed && reservedBy(parsed)) ? defaultBinding(id) : chosen;
 }
 
 export function useBinding(id: CommandId): string {
@@ -246,6 +249,8 @@ export function conflictFor(id: CommandId, shortcut: string): CommandId | null {
 function reservedBy(parsed: Parsed): MessageKey | null {
   if (parsed.key === "enter") return "keys.messageBox";
   const modOnly = parsed.mod && !parsed.ctrl && !parsed.alt;
+  // Copy, cut, paste, select all, undo and redo belong to the text fields.
+  if (modOnly && (parsed.shift ? ["v", "z"] : ["a", "c", "v", "x", "y", "z"]).includes(parsed.key)) return "keys.editing";
   if (modOnly && (parsed.key === "=" || parsed.key === "-" || (parsed.key === "0" && !parsed.shift))) return "keys.zoom";
   if (parsed.alt && !parsed.mod && !parsed.ctrl && !parsed.shift && /^[1-9]$/.test(parsed.key)) return "keys.jumpActive";
   return null;
@@ -258,7 +263,7 @@ export function bindingProblem(id: CommandId, shortcut: string): BindingProblem 
   if (!shortcut) return null;
   const parsed = parseShortcut(shortcut);
   if (!parsed) return { kind: "modifier" };
-  const standsAlone = /^fd+$/.test(parsed.key) || (id === "stop" && parsed.key === "escape");
+  const standsAlone = /^f\d+$/.test(parsed.key) || (id === "stop" && parsed.key === "escape");
   if (!parsed.mod && !parsed.ctrl && !parsed.alt && !standsAlone) return { kind: "modifier" };
   const reserved = reservedBy(parsed);
   if (reserved) return { kind: "taken", by: reserved };

@@ -9,6 +9,7 @@ import { getPrefs, rememberAgentOption, resolveSavedAgentOptions, savePrefs, use
 import { actions, newDraftKey, useStore, shownOutgoing } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { AgentIcon } from "../AgentIcon";
+import { Button } from "../ui/button";
 import { HostTag } from "../HostSwitcher";
 import { ProjectMonogram } from "../ProjectMonogram";
 import { SignInMethods } from "../SignIn";
@@ -66,10 +67,8 @@ export function NewThread({ projectPath, agentId: routeAgent }: { projectPath: s
   const agent =
     agents.find((a) => a.id === agentId && isEnabled(a.id) && usable(a)) ??
     agents.find((a) => isEnabled(a.id) && usable(a) && a.auth.state !== "required") ??
-    agents.find((a) => isEnabled(a.id) && usable(a)) ??
-    agents.find((a) => a.id === agentId && usable(a)) ??
-    agents.find((a) => usable(a) && a.auth.state !== "required") ??
-    agents.find(usable);
+    agents.find((a) => isEnabled(a.id) && usable(a));
+  const noneEnabled = !!settings && !agentsLoading && agents.length > 0 && pickerAgents.length === 0;
   const canPrepare = agent && (agent.kind !== "acp" || agent.capabilities.sessionManagement.delete);
   const optionsRevision = useStore((s) => (agent ? (s.optionsRevision[agent.id] ?? 0) : 0));
   const visibleProjects = useMemo(() => {
@@ -393,6 +392,14 @@ export function NewThread({ projectPath, agentId: routeAgent }: { projectPath: s
             <h1 className="text-2xl font-semibold tracking-tight text-foreground max-sm:text-xl">{t("new.title")}</h1>
           )}
         </div>
+        {noneEnabled ? (
+          <div role="status" className="mx-auto mb-3 flex w-full max-w-(--chat-content-max-width) flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-4 py-3 text-sm">
+            <span>{t("new.noAgentsEnabled")}</span>
+            <Button size="sm" variant="outline" onClick={() => actions.navigate({ view: "settings", section: "agents" })}>
+              {t("new.openAgentSettings")}
+            </Button>
+          </div>
+        ) : null}
         {needsSignIn && agent ? <SignInCard key={agent.id} agent={agent} /> : null}
         <Composer
           key={draftKey}
@@ -422,7 +429,7 @@ export function NewThread({ projectPath, agentId: routeAgent }: { projectPath: s
           leading={
             <>
               <AgentPicker
-                agents={pickerAgents.length > 0 ? pickerAgents : agents}
+                agents={pickerAgents}
                 current={agent}
                 loading={agentsLoading}
                 onChange={setAgentId}

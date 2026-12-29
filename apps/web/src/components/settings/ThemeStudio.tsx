@@ -14,10 +14,10 @@ import {
   type ThemeMode,
   type ThemePaletteTokens,
   SEED_ROLES,
-  contrastRatio,
   customFromBuiltIn,
   customSeed,
   customTokens,
+  lowContrastRatio,
   exportThemeJson,
   isSafeColor,
   newThemeId,
@@ -29,7 +29,7 @@ import {
   withSeedColor,
 } from "~/styles/themes";
 import { Button } from "../ui/button";
-import { Dialog, DialogDescription, DialogPopup, DialogTitle, Tip } from "../ui/overlay";
+import { Dialog, DialogDescription, DialogFooter, DialogPopup, DialogTitle, Tip } from "../ui/overlay";
 import { Input, Textarea } from "../ui/primitives";
 import { Segmented } from "../ui/segmented";
 
@@ -170,7 +170,7 @@ export function ThemeGallery() {
 
   return (
     <>
-      <div className="mt-6 mb-2 flex items-center justify-between gap-3">
+      <div className="mt-6 mb-2 flex items-center justify-between gap-3 ps-4">
         <h3 className="text-sm font-medium text-muted-foreground">{t("settings.themes")}</h3>
         <div className="flex items-center gap-1.5">
           <Button size="xs" variant="ghost-muted" onClick={() => setImportOpen(true)}>
@@ -183,7 +183,7 @@ export function ThemeGallery() {
           </Button>
         </div>
       </div>
-      <div className="flex flex-col gap-5 rounded-xl border bg-card/80 p-4">
+      <div className="flex flex-col gap-5 rounded-xl border border-border/60 bg-card/40 p-4 shadow-xs/5">
         <GalleryGroup title={t("theme.category.paper")}>
           {paper.map((theme) => (
             <ThemeCard key={theme.id} theme={theme} active={activeId === theme.id} mode={mode} actions={builtInActions(theme)} />
@@ -348,9 +348,7 @@ export function ThemeEditorDialog({ initial, onClose }: { initial: CustomTheme; 
   };
 
   const setColor = (role: SeedRole, color: string) => setDraft((current) => withSeedColor(current, mode, role, color));
-  const fg = resolveColorHex(tokens.foreground);
-  const bg = resolveColorHex(tokens.background);
-  const ratio = fg && bg ? contrastRatio(fg, bg) : null;
+  const ratio = lowContrastRatio(tokens);
 
   return (
     <DialogPrimitive.Root open onOpenChange={(open) => (open ? undefined : close())}>
@@ -431,15 +429,10 @@ export function ThemeEditorDialog({ initial, onClose }: { initial: CustomTheme; 
               {SEED_ROLES.map((role) => (
                 <ColorField key={`${mode}:${role}`} role={role} value={seed[role]} onChange={(color) => setColor(role, color)} />
               ))}
-              {ratio !== null && ratio < 4.5 ? (
-                <p className="flex items-start gap-1.5 rounded-md bg-warning-surface px-2 py-1.5 text-xs text-warning-foreground">
-                  <TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
-                  {t("theme.editor.lowContrast", { ratio: ratio.toFixed(1) })}
-                </p>
-              ) : null}
+              {ratio !== null ? <ThemeWarning>{t("theme.editor.lowContrast", { ratio: ratio.toFixed(1) })}</ThemeWarning> : null}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2 border-t px-4 py-3">
+          <div className="flex shrink-0 items-center gap-2 border-t bg-muted/72 px-4 py-3">
             <Button size="sm" variant="ghost-muted" onClick={() => void copyText(exportThemeJson(finalTheme(draft, name))).then(() => toast.success(t("theme.exported")))}>
               <CopyIcon />
               {t("theme.editor.copyJson")}
@@ -458,6 +451,15 @@ export function ThemeEditorDialog({ initial, onClose }: { initial: CustomTheme; 
   );
 }
 
+function ThemeWarning({ children }: { children: ReactNode }) {
+  return (
+    <p className="flex items-start gap-1.5 rounded-md bg-warning-surface px-2 py-1.5 text-xs text-warning-foreground">
+      <TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
+      {children}
+    </p>
+  );
+}
+
 function importError(code: string, t: Translate) {
   if (code.startsWith("invalid:")) return t("theme.error.invalid", { keys: code.slice("invalid:".length) });
   if (code === "json" || code === "shape" || code === "version" || code === "missing") return t(`theme.error.${code}`);
@@ -472,6 +474,12 @@ export function ThemeImportDialog({ open, onOpenChange }: { open: boolean; onOpe
     if (!open) setText("");
   }, [open]);
   const result = useMemo(() => (text.trim() ? parseThemeJson(text) : null), [text]);
+  const contrast = useMemo(() => {
+    if (!result?.ok) return null;
+    const { theme } = result;
+    const modes: ThemeMode[] = theme.appearance === "both" ? ["light", "dark"] : [theme.appearance];
+    return modes.map((mode) => lowContrastRatio(customTokens(theme, mode))).find((ratio) => ratio !== null) ?? null;
+  }, [result]);
 
   const submit = () => {
     if (!result?.ok) return;
@@ -505,6 +513,8 @@ export function ThemeImportDialog({ open, onOpenChange }: { open: boolean; onOpe
             className="font-mono text-xs sm:text-xs"
           />
           {result && !result.ok ? <p className="-mt-2 text-xs text-destructive-foreground">{importError(result.error, t)}</p> : null}
+          {result?.ok && result.ignored ? <ThemeWarning>{t("theme.ignoredColors", { keys: result.ignored.join(", ") })}</ThemeWarning> : null}
+          {contrast !== null ? <ThemeWarning>{t("theme.editor.lowContrast", { ratio: contrast.toFixed(1) })}</ThemeWarning> : null}
           <input
             ref={fileRef}
             type="file"
@@ -516,19 +526,18 @@ export function ThemeImportDialog({ open, onOpenChange }: { open: boolean; onOpe
               if (file) void file.text().then(setText);
             }}
           />
-          <div className="flex items-center gap-2">
-            <Button type="button" size="sm" variant="outline" onClick={() => fileRef.current?.click()}>
+          <DialogFooter className="sm:items-center">
+            <Button type="button" size="sm" variant="outline" className="sm:me-auto" onClick={() => fileRef.current?.click()}>
               <FileUpIcon />
               {t("theme.importFile")}
             </Button>
-            <span className="flex-1" />
             <Button type="button" size="sm" variant="ghost" onClick={() => onOpenChange(false)}>
               {t("common.cancel")}
             </Button>
             <Button type="submit" size="sm" disabled={!result?.ok}>
               {t("theme.importSubmit")}
             </Button>
-          </div>
+          </DialogFooter>
         </form>
       </DialogPopup>
     </Dialog>

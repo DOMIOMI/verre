@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import { RpcFailure } from "~/api/protocol";
+import { translate } from "~/i18n";
+import { resolvedLanguage, usePrefs } from "./prefs";
 
 export interface ToastAction {
   label: string;
@@ -17,11 +19,12 @@ export const useToasts = create<{ toasts: Toast[] }>(() => ({ toasts: [] }));
 
 let nextId = 1;
 
-function push(kind: Toast["kind"], text: string, action?: ToastAction) {
+function push(kind: Toast["kind"], text: string, action?: ToastAction): number | undefined {
   if (kind === "error" && !action && useToasts.getState().toasts.some((toast) => toast.kind === kind && toast.text === text)) return;
   const id = nextId++;
   useToasts.setState((state) => ({ toasts: [...state.toasts.slice(-3), { id, kind, text, action }] }));
   setTimeout(() => dismiss(id), action ? 5500 : kind === "error" ? 6000 : 3000);
+  return id;
 }
 
 export function dismiss(id: number) {
@@ -35,7 +38,16 @@ export const toast = {
 };
 
 export function errorMessage(error: unknown) {
-  if (error instanceof RpcFailure) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
+  if (error instanceof RpcFailure && error.code === "background_work") return backgroundMessage(error.message);
+  const message = error instanceof Error ? error.message : String(error);
+  // The agent's own words, without the protocol's framing.
+  return message.replace(/JSON-RPC error -?\d+: /g, "");
+}
+
+/** The core counts the processes; the wording is the client's. */
+function backgroundMessage(message: string) {
+  const lang = resolvedLanguage(usePrefs.getState().language);
+  const count = /^(\d+) background process/.exec(message)?.[1];
+  if (!count) return translate(lang, "error.backgroundRestart");
+  return translate(lang, count === "1" ? "error.backgroundWorkOne" : "error.backgroundWork", { count });
 }

@@ -36,6 +36,7 @@ A read-only checkout lives at `.orchestra/ref/t3code` during development (not sh
 ### Primary chat & composer
 
 - The conversation canvas belongs to user intent, pending human actions, and final answers. Secondary details (reasoning, tool logs, diffs, raw wire traffic, child threads) stay collapsed or in on-demand drawers by default.
+- A running turn shows its progress: steps add up as compact rows and thinking streams in a short window. Once it ends normally, steps and short narration fold into one line (`turnFold.ts`); substantial replies are never folded.
 - The composer footer has a strict visual budget. Keep option slots in a fixed order across all agents (`agent -> model -> thinking -> permissions/mode -> overflow`) so muscle memory never breaks when switching agents.
 - Agents name their settings in English. Wording that several agents share, or that Verre writes itself, is translated by its text through `optionText` (`option.*` in `apps/web/src/i18n`), whichever agent sends it. Anything else, and every model name, is shown as the agent wrote it.
 - Every control added to the composer must degrade gracefully at narrow widths (wrap, truncate labels cleanly, or fold into an overflow menu) and never overlap neighboring buttons.

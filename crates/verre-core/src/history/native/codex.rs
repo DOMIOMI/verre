@@ -221,7 +221,7 @@ fn read_state(
                         if origin.as_deref() == Some("verre") {
                             verre_agent_api::prompt_title(text)
                         } else {
-                            text.to_owned()
+                            verre_agent_api::derived_title(text, 100)
                         }
                     })
                 })
@@ -476,13 +476,7 @@ pub(super) fn rollout_record(parts: &[PathBuf], id: String) -> Result<Option<Ses
             Some("event_msg") if payload["type"] == "user_message" => {
                 record.preview = first_text(&payload["message"]);
                 if let Some(preview) = &record.preview {
-                    record.title = preview
-                        .lines()
-                        .next()
-                        .unwrap_or(preview)
-                        .chars()
-                        .take(100)
-                        .collect();
+                    record.title = verre_agent_api::derived_title(preview, 100);
                 }
                 break;
             }
@@ -492,13 +486,7 @@ pub(super) fn rollout_record(parts: &[PathBuf], id: String) -> Result<Option<Ses
             {
                 record.preview = first_text(&payload["item"]["content"]);
                 if let Some(preview) = &record.preview {
-                    record.title = preview
-                        .lines()
-                        .next()
-                        .unwrap_or(preview)
-                        .chars()
-                        .take(100)
-                        .collect();
+                    record.title = verre_agent_api::derived_title(preview, 100);
                 }
                 break;
             }
@@ -935,6 +923,7 @@ fn read_rollouts(segments: &[Segment], id: &str, include_items: bool) -> Result<
                 Some("agent_message") if row["type"] == "event_msg" => ItemKind::AgentMessage {
                     text: string(payload, "message").unwrap_or_default(),
                     streaming: false,
+                    phase: serde_json::from_value(payload["phase"].clone()).ok(),
                 },
                 Some("exec_command_begin" | "exec_command_end") => {
                     let Some(id) = string(payload, "call_id") else {
@@ -1034,7 +1023,7 @@ fn rollout_item(event: &Value, ts: Option<i64>) -> Option<ItemDraft> {
         "AgentMessage" if done => {
             let text = string(item, "text")
                 .unwrap_or_else(|| text_blocks(&item["content"]).collect::<Vec<_>>().join("\n"));
-            json!({ "id": native_id, "type": "agentMessage", "text": text })
+            json!({ "id": native_id, "type": "agentMessage", "text": text, "phase": item["phase"] })
         }
         "Reasoning" if done => json!({
             "id": native_id,
@@ -1354,6 +1343,7 @@ fn projected_item(raw: &Value, ts: Option<i64>, turn_id: Option<String>) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+    use verre_proto::MessagePhase;
 
     #[test]
     fn threads_started_under_the_former_name_still_count_as_verre() {
@@ -1705,7 +1695,10 @@ mod tests {
         };
         assert_eq!(first.turn_id, user.turn_id);
         assert_eq!(first.turn_id, answer.turn_id);
-        assert!(matches!(&answer.kind, ItemKind::AgentMessage { text, .. } if text == "Plum."));
+        assert!(matches!(
+            &answer.kind,
+            ItemKind::AgentMessage { text, phase: Some(MessagePhase::FinalAnswer), .. } if text == "Plum."
+        ));
         assert!(matches!(
             &first.kind,
             ItemKind::TurnEnd {

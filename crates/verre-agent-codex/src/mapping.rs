@@ -6,9 +6,9 @@ use std::{
 use serde_json::{json, Value};
 use verre_agent_api::{codex_internal_source, ItemDraft, Result, SessionRecord, Transcript};
 use verre_proto::{
-    ContentBlock, ItemKind, MentionKind, MentionTarget, NoticeLevel, PlanEntry, PlanStatus,
-    RateLimit, StopReason, ThreadSource, TokenUsage, ToolCall, ToolContent, ToolKind, ToolLocation,
-    ToolStatus, TurnRun,
+    ContentBlock, ItemKind, MentionKind, MentionTarget, MessagePhase, NoticeLevel, PlanEntry,
+    PlanStatus, RateLimit, StopReason, ThreadSource, TokenUsage, ToolCall, ToolContent, ToolKind,
+    ToolLocation, ToolStatus, TurnRun,
 };
 
 use crate::bad_request;
@@ -315,6 +315,7 @@ pub(crate) fn item(raw: &Value, turn_id: Option<&str>, streaming: bool) -> Optio
         "agentMessage" => ItemKind::AgentMessage {
             text: string(raw, "text").filter(|text| !text.is_empty())?,
             streaming,
+            phase: phase(raw),
         },
         "reasoning" => ItemKind::Reasoning {
             text: reasoning_text(raw),
@@ -342,6 +343,10 @@ pub(crate) fn item(raw: &Value, turn_id: Option<&str>, streaming: bool) -> Optio
         turn_id: turn_id.map(str::to_owned),
         kind,
     })
+}
+
+pub(crate) fn phase(raw: &Value) -> Option<MessagePhase> {
+    serde_json::from_value(raw["phase"].clone()).ok()
 }
 
 pub(crate) fn reasoning_text(raw: &Value) -> String {
