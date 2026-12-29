@@ -992,7 +992,7 @@ export const en = {
   "sidebar.hiddenEmpty": "Your projects are hidden, not removed.",
   "sidebar.disabledEmpty": "Chats of turned-off agents are hidden.",
   "sidebar.showDisabled": "Show them",
-  "new.noAgentsEnabled": "Every agent is turned off.",
+  "new.noAgentsEnabled": "Every installed agent is turned off.",
   "new.openAgentSettings": "Open agent settings",
   "keys.editing": "Copy, cut, paste and undo in text fields",
   "voice.noLocalModel": "No local speech model runs on this computer. Set a transcription endpoint below, or use system dictation.",

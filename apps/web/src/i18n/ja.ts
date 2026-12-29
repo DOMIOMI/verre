@@ -994,7 +994,7 @@ export const ja: Record<MessageKey, string> = {
   "sidebar.hiddenEmpty": "プロジェクトは非表示になっているだけで、削除されていません。",
   "sidebar.disabledEmpty": "オフにしたエージェントの会話は非表示です。",
   "sidebar.showDisabled": "表示する",
-  "new.noAgentsEnabled": "すべてのエージェントがオフになっています。",
+  "new.noAgentsEnabled": "インストール済みのエージェントはすべてオフになっています。",
   "new.openAgentSettings": "エージェント設定を開く",
   "keys.editing": "テキスト欄でのコピー・切り取り・貼り付け・元に戻す",
   "voice.noLocalModel": "このコンピューターで動くローカル音声モデルはありません。下で文字起こしエンドポイントを設定するか、システムの音声入力を使ってください。",

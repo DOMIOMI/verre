@@ -994,7 +994,7 @@ export const de: Record<MessageKey, string> = {
   "sidebar.hiddenEmpty": "Deine Projekte sind ausgeblendet, nicht entfernt.",
   "sidebar.disabledEmpty": "Chats deaktivierter Agenten sind ausgeblendet.",
   "sidebar.showDisabled": "Anzeigen",
-  "new.noAgentsEnabled": "Alle Agenten sind deaktiviert.",
+  "new.noAgentsEnabled": "Alle installierten Agenten sind deaktiviert.",
   "new.openAgentSettings": "Agenteneinstellungen öffnen",
   "keys.editing": "Kopieren, Ausschneiden, Einfügen und Rückgängig in Textfeldern",
   "voice.noLocalModel": "Auf diesem Computer läuft kein lokales Sprachmodell. Lege unten einen Transkriptions-Endpunkt fest oder nutze das Systemdiktat.",
