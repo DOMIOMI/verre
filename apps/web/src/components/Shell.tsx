@@ -119,7 +119,7 @@ function DetachConfirm() {
           <div className="flex flex-col gap-1.5 pe-8">
             <DialogTitle>{t(final ? "thread.releaseFinalTitle" : "thread.detachBackgroundTitle")}</DialogTitle>
             <DialogDescription>
-              {final ? t("thread.releaseFinalBody", { agent: agentName }) : ` ${t("thread.detachBackgroundBody")}`}
+              {final ? t("thread.releaseFinalBody", { agent: agentName }) : `${prompt.message} ${t("thread.detachBackgroundBody")}`}
             </DialogDescription>
           </div>
           <DialogFooter>
