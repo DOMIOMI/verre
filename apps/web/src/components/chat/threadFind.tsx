@@ -33,6 +33,8 @@ export function useFindReveal(contains: (itemId: string) => boolean, open: () =>
 const HIGHLIGHT = "verre-find";
 const ACTIVE_HIGHLIGHT = "verre-find-active";
 const TEXT_SELECTOR = "[data-find-text]";
+/** Chrome, drawn formulas and diagrams, which the server does not count matches in. */
+const SKIPPED_SELECTOR = "svg, button:not(.chat-file-ref), .katex-mathml, [aria-hidden='true'], [data-find-skip]";
 const BLOCK_TAGS = new Set([
   "address", "article", "aside", "blockquote", "br", "dd", "details", "div", "dl", "dt", "figcaption", "figure",
   "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section",
@@ -99,9 +101,10 @@ export function collectFindRanges(root: ParentNode, query: string): FindRange[] 
         text += value;
         return;
       }
-      if (!(node instanceof Element) || node.matches("svg, button:not(.chat-file-ref), .katex-mathml, [aria-hidden='true']")) return;
+      if (!(node instanceof Element)) return;
       const block = BLOCK_TAGS.has(node.tagName.toLowerCase());
       if (block) flush();
+      if (node.matches(SKIPPED_SELECTOR)) return;
       for (const child of node.childNodes) visit(child);
       if (block) flush();
     };

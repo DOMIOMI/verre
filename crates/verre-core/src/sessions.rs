@@ -3648,11 +3648,9 @@ fn rollback_reload_error(error: AgentError) -> AgentError {
 /// (drawn by KaTeX) and diagrams are left out, as the web view cannot highlight inside them.
 fn searchable_markdown(text: &str) -> String {
     use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
-    let options = Options::ENABLE_TABLES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_MATH;
-    let text = without_bracket_math(text, options);
+    let options =
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let text = without_math(text, options);
     let mut visible = String::with_capacity(text.len());
     let mut drawn = false;
     for event in Parser::new_ext(&text, options) {
@@ -3675,21 +3673,17 @@ fn searchable_markdown(text: &str) -> String {
             Event::End(
                 TagEnd::Link | TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough,
             ) => (),
-            Event::End(_)
-            | Event::SoftBreak
-            | Event::HardBreak
-            | Event::Rule
-            | Event::DisplayMath(_) => visible.push('\n'),
+            Event::End(_) | Event::SoftBreak | Event::HardBreak | Event::Rule => visible.push('\n'),
             _ => (),
         }
     }
     visible
 }
 
-/// Blanks `\(…\)` and `\[…\]` formulas outside code, which the web view renders as math.
-fn without_bracket_math(text: &str, options: pulldown_cmark::Options) -> std::borrow::Cow<'_, str> {
+/// Blanks the formulas outside code, which the clients draw instead of writing.
+fn without_math(text: &str, options: pulldown_cmark::Options) -> std::borrow::Cow<'_, str> {
     use pulldown_cmark::{Event, Parser, Tag};
-    if !text.contains("\\(") && !text.contains("\\[") {
+    if !text.contains('$') && !text.contains("\\(") && !text.contains("\\[") {
         return text.into();
     }
     let code: Vec<_> = Parser::new_ext(text, options)
@@ -3697,44 +3691,44 @@ fn without_bracket_math(text: &str, options: pulldown_cmark::Options) -> std::bo
         .filter(|(event, _)| matches!(event, Event::Code(_) | Event::Start(Tag::CodeBlock(_))))
         .map(|(_, range)| range)
         .collect();
-    let in_code = |at: usize| code.iter().any(|range| range.contains(&at));
     let mut shown = String::with_capacity(text.len());
     let mut copied = 0;
-    let mut from = 0;
-    while let Some(open) = text[from..].find('\\').map(|at| from + at) {
-        from = open + 1;
-        let (close, inline) = match text[open + 1..].chars().next() {
-            Some('(') => ("\\)", true),
-            Some('[') => ("\\]", false),
-            // An escaped backslash does not open a formula.
-            Some('\\') => {
-                from += 1;
-                continue;
-            }
-            _ => continue,
-        };
-        if in_code(open) {
-            continue;
-        }
-        let Some(end) = text[open + 2..].find(close).map(|at| open + 2 + at) else {
-            continue;
-        };
-        let body = &text[open + 2..end];
-        let spans_block = if inline {
-            body.contains('\n')
+    let mut at = 0;
+    while let Some(found) = text[at..].find(['$', '\\']) {
+        at += found;
+        if let Some(range) = code.iter().find(|range| range.contains(&at)) {
+            at = range.end;
+        } else if let Some(len) = formula_len(text, at) {
+            shown.push_str(&text[copied..at]);
+            shown.push(' ');
+            at += len;
+            copied = at;
+        } else if text[at..].starts_with('\\') {
+            // An escaped `$` or backslash does not open a formula.
+            at += 1 + text[at + 1..].chars().next().map_or(0, char::len_utf8);
         } else {
-            body.lines().skip(1).any(|line| line.trim().is_empty())
-        };
-        if body.trim().is_empty() || spans_block {
-            continue;
+            at += 1;
         }
-        shown.push_str(&text[copied..open]);
-        shown.push(' ');
-        copied = end + 2;
-        from = copied;
     }
     shown.push_str(&text[copied..]);
     shown.into()
+}
+
+/// The length of the formula at `at`: a display block on lines of its own, else one within a
+/// paragraph.
+fn formula_len(text: &str, at: usize) -> Option<usize> {
+    let indent = &text[text[..at].rfind('\n').map_or(0, |end| end + 1)..at];
+    if indent.len() <= 3 && indent.bytes().all(|byte| byte == b' ') {
+        if let Some((len, _)) = verre_proto::math::block_len(&text[at..]) {
+            return Some(len);
+        }
+    }
+    let len = verre_proto::math::inline_len(text, at)?;
+    let paragraphs = text[at..at + len]
+        .lines()
+        .skip(1)
+        .any(|line| line.trim().is_empty());
+    (!paragraphs).then_some(len)
 }
 
 fn new_summary(
@@ -4489,6 +4483,22 @@ mod tests {
         );
         assert_eq!(body.matches('x').count(), 3, "{body:?}");
         assert!(body.contains("$5 or $10"));
+
+        for prose in [
+            "echo $PATH:$HOME",
+            "costs $100/$200 per month",
+            "set $A=$B now",
+            "$5,$10",
+            r"a \$x$ and \\(x\\)",
+            "cost $$ here\n\nand $$ there",
+        ] {
+            let body = searchable_markdown(prose);
+            for word in prose.split([' ', '\n', '\\']).filter(|w| !w.is_empty()) {
+                assert!(body.contains(word), "{prose:?} lost {word:?}: {body:?}");
+            }
+        }
+        let quoted = searchable_markdown("> $$\n> y\n> $$\n\n  $$\ny\n\ny\n  $$\n\n- \\(y\\)");
+        assert!(!quoted.contains('y'), "{quoted:?}");
     }
 
     #[test]
