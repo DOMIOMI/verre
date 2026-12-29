@@ -651,6 +651,9 @@ fn built_ins(_settings: &Settings) -> Vec<Arc<dyn Agent>> {
             let mut agent = AcpAgent::new(builtin.id, builtin.name, spec)
                 .with_runtime_scope(builtin.runtime_scope)
                 .with_background_replay();
+            if !explicit_override && legacy_custom.is_some() {
+                agent = agent.with_custom_command();
+            }
             if let Some(command) = builtin.quota {
                 agent = agent.with_quota(command);
             }
@@ -690,7 +693,9 @@ fn built_ins(_settings: &Settings) -> Vec<Arc<dyn Agent>> {
                     .map(|(key, value)| (key.into(), value.into())),
             );
             apply_config(&mut spec, config);
-            agents.push(Arc::new(AcpAgent::new(&custom.id, &custom.name, spec)));
+            agents.push(Arc::new(
+                AcpAgent::new(&custom.id, &custom.name, spec).with_custom_command(),
+            ));
         }
     }
     agents
