@@ -164,20 +164,38 @@ fn strip_block_mark(line: &str) -> Option<&str> {
 fn strip_links(text: &str) -> String {
     let mut plain = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(open) = rest.find('[') {
-        let Some(close) = rest[open..].find("](").map(|at| open + at) else {
-            break;
-        };
-        let Some(end) = rest[close + 2..].find(')').map(|at| close + 2 + at) else {
-            break;
+    while let Some(close) = rest.find("](") {
+        let link = opening_bracket(&rest[..close]).zip(rest[close + 2..].find(')'));
+        let Some((open, end)) = link else {
+            plain.push_str(&rest[..close + 2]);
+            rest = &rest[close + 2..];
+            continue;
         };
         let before = &rest[..open];
         plain.push_str(before.strip_suffix('!').unwrap_or(before));
         plain.push_str(&rest[open + 1..close]);
-        rest = &rest[end + 1..];
+        rest = &rest[close + 3 + end..];
     }
     plain.push_str(rest);
     plain
+}
+
+/// The `[` pairing with a `]` that would follow `head`, unless it indexes a word, as in
+/// `handlers[name](event)`.
+fn opening_bracket(head: &str) -> Option<usize> {
+    let mut depth = 0;
+    for (at, c) in head.char_indices().rev() {
+        match c {
+            ']' => depth += 1,
+            '[' if depth > 0 => depth -= 1,
+            '[' => {
+                let indexes = head[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+                return (!indexes).then_some(at);
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn strip_pairs(text: &str, mark: &str) -> String {
@@ -261,6 +279,15 @@ fn titles_drop_markdown_marks() {
             "See the docs and shot",
         ),
         ("### 修复**导出**按钮", "修复导出按钮"),
+        (
+            "[Bug] crash, see [log](x) and [see [1]](y)",
+            "[Bug] crash, see log and see [1]",
+        ),
+        (
+            "Fix handlers[name](event) in [1] ](2)",
+            "Fix handlers[name](event) in [1] ](2)",
+        ),
+        ("请看[文档](https://x.test)和 [a](b", "请看文档和 [a](b"),
         (
             "Lint *.rs and *.ts files, 2 * 3",
             "Lint *.rs and *.ts files, 2 * 3",

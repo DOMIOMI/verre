@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { client } from "~/api/client";
 import type { AgentInfo, ConfigOption, SlashCommand, WorktreeInfo } from "~/api/types";
 import { useT } from "~/i18n";
+import { allTurnedOff } from "~/lib/agents";
 import { basename, samePath, shortVersion, tildePath } from "~/lib/format";
 import { cn } from "~/lib/utils";
 import { getPrefs, rememberAgentOption, resolveSavedAgentOptions, savePrefs, usePrefs } from "~/state/prefs";
@@ -68,7 +69,7 @@ export function NewThread({ projectPath, agentId: routeAgent }: { projectPath: s
     agents.find((a) => a.id === agentId && isEnabled(a.id) && usable(a)) ??
     agents.find((a) => isEnabled(a.id) && usable(a) && a.auth.state !== "required") ??
     agents.find((a) => isEnabled(a.id) && usable(a));
-  const noneEnabled = !!settings && !agentsLoading && agents.length > 0 && pickerAgents.length === 0;
+  const noneEnabled = !!settings && !agentsLoading && allTurnedOff(agents, isEnabled);
   const canPrepare = agent && (agent.kind !== "acp" || agent.capabilities.sessionManagement.delete);
   const optionsRevision = useStore((s) => (agent ? (s.optionsRevision[agent.id] ?? 0) : 0));
   const visibleProjects = useMemo(() => {

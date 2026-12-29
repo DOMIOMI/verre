@@ -994,7 +994,7 @@ export const ko: Record<MessageKey, string> = {
   "sidebar.hiddenEmpty": "프로젝트는 삭제되지 않고 숨겨져 있습니다.",
   "sidebar.disabledEmpty": "꺼 둔 에이전트의 대화는 숨겨져 있습니다.",
   "sidebar.showDisabled": "표시하기",
-  "new.noAgentsEnabled": "모든 에이전트가 꺼져 있습니다.",
+  "new.noAgentsEnabled": "설치된 에이전트가 모두 꺼져 있습니다.",
   "new.openAgentSettings": "에이전트 설정 열기",
   "keys.editing": "텍스트 입력란의 복사, 잘라내기, 붙여넣기, 실행 취소",
   "voice.noLocalModel": "이 컴퓨터에서 실행되는 로컬 음성 모델이 없습니다. 아래에서 받아쓰기 엔드포인트를 설정하거나 시스템 받아쓰기를 사용하세요.",

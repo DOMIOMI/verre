@@ -25,7 +25,7 @@ function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   const html = useMemo(() => highlight?.(code, lang) ?? null, [highlight, code, lang]);
   return (
     <div className="chat-markdown-codeblock group/code relative" data-wrap={wrapped ? "true" : "false"}>
-      <div className="chat-markdown-codeblock-header">
+      <div className="chat-markdown-codeblock-header" data-find-skip>
         <span className="min-w-0 truncate font-mono text-2xs">{lang || "text"}</span>
         <div className="flex items-center gap-0.5">
           <Tip label={wrapped ? t("code.unwrap") : t("code.wrap")}>
@@ -412,7 +412,7 @@ function MathView({ tex, raw, display, renderMath }: { tex: string; raw: string;
   const t = useT();
   const html = useMemo(() => (renderMath ? renderMath(tex, display) : null), [renderMath, tex, display]);
   if (!html) {
-    return display ? <pre className="chat-math-fallback">{raw}</pre> : <span>{raw}</span>;
+    return display ? <pre className="chat-math-fallback" data-find-skip>{raw}</pre> : <span data-find-skip>{raw}</span>;
   }
   const copy = () => void copyText(tex.trim()).then((ok) => ok && toast.success(t("common.copied")));
   return (
@@ -425,7 +425,7 @@ function MathView({ tex, raw, display, renderMath }: { tex: string; raw: string;
       )}
     >
       <span className={display ? "chat-math-block" : "chat-math-inline"}>
-        <span className="chat-math-source">{raw}</span>
+        <span className="chat-math-source" data-find-skip>{raw}</span>
         <span className="chat-math-render" aria-hidden="true" dangerouslySetInnerHTML={{ __html: html }} />
       </span>
     </ContextMenu>

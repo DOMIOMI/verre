@@ -994,7 +994,7 @@ export const zh: Record<MessageKey, string> = {
   "sidebar.hiddenEmpty": "项目只是被隐藏了，并没有删除。",
   "sidebar.disabledEmpty": "已停用代理的对话已隐藏。",
   "sidebar.showDisabled": "显示出来",
-  "new.noAgentsEnabled": "所有代理都已停用。",
+  "new.noAgentsEnabled": "已安装的代理都已停用。",
   "new.openAgentSettings": "打开代理设置",
   "keys.editing": "文本框中的复制、剪切、粘贴和撤销",
   "voice.noLocalModel": "这台电脑无法运行任何本地语音模型。请在下方设置转写服务地址，或使用系统听写。",

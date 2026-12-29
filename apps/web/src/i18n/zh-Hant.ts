@@ -994,7 +994,7 @@ export const zhHant: Record<MessageKey, string> = {
   "sidebar.hiddenEmpty": "專案只是被隱藏了，並沒有刪除。",
   "sidebar.disabledEmpty": "已停用代理的對話已隱藏。",
   "sidebar.showDisabled": "顯示出來",
-  "new.noAgentsEnabled": "所有代理都已停用。",
+  "new.noAgentsEnabled": "已安裝的代理都已停用。",
   "new.openAgentSettings": "開啟代理設定",
   "keys.editing": "文字欄位中的複製、剪下、貼上與復原",
   "voice.noLocalModel": "這台電腦無法執行任何本機語音模型。請在下方設定轉寫服務位址，或使用系統聽寫。",

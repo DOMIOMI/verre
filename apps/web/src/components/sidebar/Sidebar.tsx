@@ -1051,6 +1051,10 @@ export function SidebarContent() {
   const sidebarOrder = usePrefs((s) => s.sidebarOrder);
 
   useEffect(() => {
+    setHeld((current) => (current?.id === activeId ? current : null));
+  }, [activeId]);
+
+  useEffect(() => {
     const candidates = projects
       .filter((project) => project.exists && !project.hidden && !isQuickChatFolder(project.path, projects, app))
       .slice(0, 24);

@@ -138,7 +138,7 @@ export const MermaidBlock = memo(function MermaidBlock({ code, streaming }: { co
   const toggleLabel = showCode ? t("mermaid.showDiagram") : t("mermaid.showCode");
 
   return (
-    <div className="chat-markdown-codeblock group/code relative">
+    <div className="chat-markdown-codeblock group/code relative" data-find-skip>
       <div className="chat-markdown-codeblock-header">
         <span className="min-w-0 truncate font-mono text-2xs">mermaid</span>
         <div className="flex items-center gap-0.5">

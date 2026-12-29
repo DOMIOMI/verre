@@ -994,7 +994,7 @@ export const fr: Record<MessageKey, string> = {
   "sidebar.hiddenEmpty": "Vos projets sont masqués, pas supprimés.",
   "sidebar.disabledEmpty": "Les discussions des agents désactivés sont masquées.",
   "sidebar.showDisabled": "Les afficher",
-  "new.noAgentsEnabled": "Tous les agents sont désactivés.",
+  "new.noAgentsEnabled": "Tous les agents installés sont désactivés.",
   "new.openAgentSettings": "Ouvrir les réglages des agents",
   "keys.editing": "Copier, couper, coller et annuler dans les champs de texte",
   "voice.noLocalModel": "Aucun modèle vocal local ne fonctionne sur cet ordinateur. Indiquez ci-dessous un service de transcription ou utilisez la dictée du système.",
