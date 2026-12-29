@@ -57,7 +57,8 @@ uses GPUI's own (`TextView::selectable(false)`, no `SelectableText`).
 
 Copied, in reading order: user message text (all of it, also when clipped), agent messages,
 thoughts and tool details that are open (text, command, output, diff lines, input and output
-data), and plan entries. Left out: folded groups and details, row labels, diff file headers,
+data), and plan entries. Left out: fold lines and what a closed fold holds, a running turn's
+steps behind "earlier", closed details, row labels, diff file headers,
 buttons, times, turn footers, notices, request cards and attachments. Output past 1000 lines is
 not drawn, so it is not copied either.
 
