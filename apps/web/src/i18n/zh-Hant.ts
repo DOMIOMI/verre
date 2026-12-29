@@ -62,7 +62,7 @@ export const zhHant: Record<MessageKey, string> = {
   "sidebar.archiveProjectDescription": "未釘選且未連線的對話將被封存。你可以在「顯示已封存」中還原它們。篩選條件隱藏的對話也會封存。支援封存的代理程式也會同步封存自己的紀錄。",
   "sidebar.archiveFailed": "有 {count} 個對話封存失敗。",
   "sidebar.archiveProjectDone": "已封存 {count} 個對話",
-  "sidebar.archiveProjectEmpty": "沒有可封存的閒置對話。",
+  "sidebar.archiveProjectEmpty": "沒有可封存的對話：它們已經封存、已釘選、仍在執行或正在等待你的回答。",
   "sidebar.showArchived": "顯示已封存",
   "sidebar.clearFilters": "清除篩選",
   "sidebar.projects": "專案",
@@ -991,4 +991,9 @@ export const zhHant: Record<MessageKey, string> = {
   "error.backgroundWork": "代理的執行環境（其他對話可能共用）中仍有 {count} 個背景處理程序在執行。",
   "error.backgroundWorkOne": "代理的執行環境（其他對話可能共用）中仍有 1 個背景處理程序在執行。",
   "error.backgroundRestart": "代理的共用執行環境中仍有背景處理程序。等它們結束後再變更此設定。",
+  "sidebar.hiddenEmpty": "專案只是被隱藏了，並沒有刪除。",
+  "sidebar.disabledEmpty": "已停用代理的對話已隱藏。",
+  "sidebar.showDisabled": "顯示出來",
+  "new.noAgentsEnabled": "所有代理都已停用。",
+  "new.openAgentSettings": "開啟代理設定",
 };

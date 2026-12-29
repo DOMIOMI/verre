@@ -62,7 +62,7 @@ export const zh: Record<MessageKey, string> = {
   "sidebar.archiveProjectDescription": "未置顶且未连接的会话将被归档。你可以在「显示已归档」中恢复它们。筛选条件隐藏的会话也会归档。支持归档的代理也会同步归档自己的记录。",
   "sidebar.archiveFailed": "有 {count} 个对话归档失败。",
   "sidebar.archiveProjectDone": "已归档 {count} 个会话",
-  "sidebar.archiveProjectEmpty": "没有可归档的闲置会话。",
+  "sidebar.archiveProjectEmpty": "没有可归档的对话：它们已经归档、已置顶、仍在运行或正在等待你的回答。",
   "sidebar.showArchived": "显示已归档",
   "sidebar.clearFilters": "清除筛选",
   "sidebar.projects": "项目",
@@ -991,4 +991,9 @@ export const zh: Record<MessageKey, string> = {
   "error.backgroundWork": "代理的运行环境（其他对话可能共用）中还有 {count} 个后台进程在运行。",
   "error.backgroundWorkOne": "代理的运行环境（其他对话可能共用）中还有 1 个后台进程在运行。",
   "error.backgroundRestart": "代理的共享运行环境中还有后台进程。等它们结束后再更改此设置。",
+  "sidebar.hiddenEmpty": "项目只是被隐藏了，并没有删除。",
+  "sidebar.disabledEmpty": "已停用代理的对话已隐藏。",
+  "sidebar.showDisabled": "显示出来",
+  "new.noAgentsEnabled": "所有代理都已停用。",
+  "new.openAgentSettings": "打开代理设置",
 };

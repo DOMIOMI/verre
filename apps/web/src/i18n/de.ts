@@ -62,7 +62,7 @@ export const de: Record<MessageKey, string> = {
   "sidebar.archiveProjectDescription": "Nicht angeheftete Chats ohne aktive Sitzung werden archiviert. Du kannst sie unter „Archivierte anzeigen“ wiederherstellen. Das gilt auch für durch Filter ausgeblendete Chats. Unterstützte Agenten archivieren diese Chats auch im eigenen Verlauf.",
   "sidebar.archiveFailed": "{count} Chats konnten nicht archiviert werden.",
   "sidebar.archiveProjectDone": "Archivierte Chats: {count}",
-  "sidebar.archiveProjectEmpty": "Es gibt keine inaktiven Chats zum Archivieren.",
+  "sidebar.archiveProjectEmpty": "Hier gibt es nichts zu archivieren: Die Chats sind bereits archiviert, angeheftet, laufen noch oder warten auf deine Antwort.",
   "sidebar.showArchived": "Archivierte zeigen",
   "sidebar.clearFilters": "Filter löschen",
   "sidebar.projects": "Projekte",
@@ -991,4 +991,9 @@ export const de: Record<MessageKey, string> = {
   "error.backgroundWork": "In der Laufzeit des Agenten, die auch andere Unterhaltungen nutzen können, laufen noch {count} Hintergrundprozesse.",
   "error.backgroundWorkOne": "In der Laufzeit des Agenten, die auch andere Unterhaltungen nutzen können, läuft noch ein Hintergrundprozess.",
   "error.backgroundRestart": "In der gemeinsamen Laufzeit des Agenten laufen noch Hintergrundprozesse. Warte, bis sie fertig sind, bevor du diese Einstellung änderst.",
+  "sidebar.hiddenEmpty": "Deine Projekte sind ausgeblendet, nicht entfernt.",
+  "sidebar.disabledEmpty": "Chats deaktivierter Agenten sind ausgeblendet.",
+  "sidebar.showDisabled": "Anzeigen",
+  "new.noAgentsEnabled": "Alle Agenten sind deaktiviert.",
+  "new.openAgentSettings": "Agenteneinstellungen öffnen",
 };

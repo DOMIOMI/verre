@@ -62,7 +62,7 @@ export const fr: Record<MessageKey, string> = {
   "sidebar.archiveProjectDescription": "Les conversations non épinglées sans session active seront archivées. Vous pouvez les restaurer via « Afficher les conversations archivées ». Les conversations masquées par des filtres sont également concernées. Les agents compatibles les archiveront aussi dans leur historique.",
   "sidebar.archiveFailed": "Échec de l’archivage de {count} conversations.",
   "sidebar.archiveProjectDone": "Conversations archivées : {count}",
-  "sidebar.archiveProjectEmpty": "Aucune conversation inactive à archiver.",
+  "sidebar.archiveProjectEmpty": "Rien à archiver ici : les discussions sont déjà archivées, épinglées, en cours ou en attente de votre réponse.",
   "sidebar.showArchived": "Afficher les archivés",
   "sidebar.clearFilters": "Effacer les filtres",
   "sidebar.projects": "Projets",
@@ -991,4 +991,9 @@ export const fr: Record<MessageKey, string> = {
   "error.backgroundWork": "{count} processus en arrière-plan tournent encore dans l’environnement de l’agent, que ses autres conversations peuvent partager.",
   "error.backgroundWorkOne": "Un processus en arrière-plan tourne encore dans l’environnement de l’agent, que ses autres conversations peuvent partager.",
   "error.backgroundRestart": "L’environnement partagé de l’agent a encore des processus en arrière-plan. Attendez qu’ils se terminent avant de modifier ce réglage.",
+  "sidebar.hiddenEmpty": "Vos projets sont masqués, pas supprimés.",
+  "sidebar.disabledEmpty": "Les discussions des agents désactivés sont masquées.",
+  "sidebar.showDisabled": "Les afficher",
+  "new.noAgentsEnabled": "Tous les agents sont désactivés.",
+  "new.openAgentSettings": "Ouvrir les réglages des agents",
 };

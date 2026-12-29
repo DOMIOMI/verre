@@ -60,7 +60,7 @@ export const en = {
   "sidebar.archiveProjectDescription": "Unpinned chats with no active session will be archived. You can restore them from Show archived. This includes chats hidden by filters. Agents that support archiving will also archive these chats in their own history.",
   "sidebar.archiveFailed": "Could not archive {count} conversations.",
   "sidebar.archiveProjectDone": "Chats archived: {count}",
-  "sidebar.archiveProjectEmpty": "There are no inactive chats to archive.",
+  "sidebar.archiveProjectEmpty": "Nothing to archive here: the chats are already archived, pinned, still running or waiting for your answer.",
   "sidebar.showArchived": "Show archived",
   "sidebar.clearFilters": "Clear filters",
   "sidebar.projects": "Projects",
@@ -989,6 +989,11 @@ export const en = {
   "error.backgroundWork": "{count} background processes are still running in the agent's runtime, which its other conversations may share.",
   "error.backgroundWorkOne": "A background process is still running in the agent's runtime, which its other conversations may share.",
   "error.backgroundRestart": "The agent's shared runtime still has background processes. Wait for them to finish before changing this setting.",
+  "sidebar.hiddenEmpty": "Your projects are hidden, not removed.",
+  "sidebar.disabledEmpty": "Chats of turned-off agents are hidden.",
+  "sidebar.showDisabled": "Show them",
+  "new.noAgentsEnabled": "Every agent is turned off.",
+  "new.openAgentSettings": "Open agent settings",
 } as const;
 
 export type MessageKey = keyof typeof en;

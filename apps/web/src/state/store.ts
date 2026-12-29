@@ -592,6 +592,16 @@ let summaryVersion = 0;
 const summaryUpdatedAt = new Map<string, number>();
 const summaryRemovedAt = new Map<string, number>();
 
+/** A thread just started must be seen, so its project folder opens in the sidebar. */
+function showProjectOf(cwd: string | null) {
+  if (!cwd) return;
+  const key = normalizePathKey(cwd);
+  const main = Object.values(useStore.getState().worktrees).find((info) => info?.isRepo && info.worktrees.some((wt) => normalizePathKey(wt.path) === key))?.mainRoot;
+  const owner = normalizePathKey(main ?? cwd);
+  const project = useStore.getState().projects.find((entry) => normalizePathKey(entry.path) === owner);
+  if (project) actions.toggleProject(project.path, true);
+}
+
 function mergeSummaries(threads: ThreadSummary[]) {
   threads = threads.filter((thread) => !isExcludedCodexThread(thread));
   if (threads.length === 0) return;
@@ -934,7 +944,12 @@ export function isActiveRootThread(
 }
 
 export function compareActive(a: ThreadSummary, b: ThreadSummary) {
-  return activeOrder(a) - activeOrder(b) || b.updatedAt - a.updatedAt;
+  return activeOrder(a) - activeOrder(b) || activeTime(b) - activeTime(a) || a.id.localeCompare(b.id);
+}
+
+/** A working thread's `updatedAt` moves with every streamed piece, so it keeps its place by age. */
+function activeTime(thread: ThreadSummary) {
+  return isBusy(thread) ? (thread.createdAt ?? 0) : thread.updatedAt;
 }
 
 /** Sidebar lists hold root threads only, so child sessions never eat into a page. */
@@ -2226,6 +2241,7 @@ export const actions = {
       client().request("threads.start", { agentId, cwd, content, options, ...receipt }),
     );
     mergeSummaries([thread]);
+    showProjectOf(thread.cwd);
     const sent = get().outgoing[key];
     if (sent) {
       set({ outgoing: { ...get().outgoing, [thread.id]: { ...sent, stage: "delivered", after: -1 } } });

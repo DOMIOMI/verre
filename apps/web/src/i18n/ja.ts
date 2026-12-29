@@ -62,7 +62,7 @@ export const ja: Record<MessageKey, string> = {
   "sidebar.archiveProjectDescription": "ピン留めされておらず、セッションが接続されていないチャットが対象です。「アーカイブ済みを表示」から復元できます。フィルターで非表示のチャットも対象です。対応するエージェント側の履歴でもアーカイブされます。",
   "sidebar.archiveFailed": "{count} 件の会話をアーカイブできませんでした。",
   "sidebar.archiveProjectDone": "{count} 件のチャットをアーカイブしました",
-  "sidebar.archiveProjectEmpty": "アーカイブできるチャットはありません。",
+  "sidebar.archiveProjectEmpty": "アーカイブできる会話はありません。会話はアーカイブ済み、ピン留め、実行中、または回答待ちです。",
   "sidebar.showArchived": "アーカイブを表示",
   "sidebar.clearFilters": "フィルターをクリア",
   "sidebar.projects": "プロジェクト",
@@ -991,4 +991,9 @@ export const ja: Record<MessageKey, string> = {
   "error.backgroundWork": "エージェントの実行環境（他の会話と共有されることがあります）で、{count} 個のバックグラウンドプロセスがまだ実行中です。",
   "error.backgroundWorkOne": "エージェントの実行環境（他の会話と共有されることがあります）で、バックグラウンドプロセスがまだ1個実行中です。",
   "error.backgroundRestart": "エージェントの共有実行環境でバックグラウンドプロセスがまだ実行中です。終了してからこの設定を変更してください。",
+  "sidebar.hiddenEmpty": "プロジェクトは非表示になっているだけで、削除されていません。",
+  "sidebar.disabledEmpty": "オフにしたエージェントの会話は非表示です。",
+  "sidebar.showDisabled": "表示する",
+  "new.noAgentsEnabled": "すべてのエージェントがオフになっています。",
+  "new.openAgentSettings": "エージェント設定を開く",
 };

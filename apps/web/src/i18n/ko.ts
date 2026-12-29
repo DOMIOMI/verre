@@ -62,7 +62,7 @@ export const ko: Record<MessageKey, string> = {
   "sidebar.archiveProjectDescription": "고정되지 않고 연결된 세션이 없는 대화를 보관합니다. ‘보관된 항목 표시’에서 복원할 수 있습니다. 필터로 숨겨진 대화도 포함됩니다. 보관을 지원하는 에이전트의 기록에서도 보관됩니다.",
   "sidebar.archiveFailed": "대화 {count}개를 보관하지 못했습니다.",
   "sidebar.archiveProjectDone": "대화 {count}개를 보관했습니다",
-  "sidebar.archiveProjectEmpty": "보관할 수 있는 대화가 없습니다.",
+  "sidebar.archiveProjectEmpty": "보관할 대화가 없습니다. 대화가 이미 보관되었거나, 고정되었거나, 실행 중이거나, 답변을 기다리는 중입니다.",
   "sidebar.showArchived": "보관함 표시",
   "sidebar.clearFilters": "필터 지우기",
   "sidebar.projects": "프로젝트",
@@ -991,4 +991,9 @@ export const ko: Record<MessageKey, string> = {
   "error.backgroundWork": "다른 대화와 공유될 수 있는 에이전트 런타임에서 백그라운드 프로세스 {count}개가 아직 실행 중입니다.",
   "error.backgroundWorkOne": "다른 대화와 공유될 수 있는 에이전트 런타임에서 백그라운드 프로세스 1개가 아직 실행 중입니다.",
   "error.backgroundRestart": "에이전트의 공유 런타임에서 백그라운드 프로세스가 아직 실행 중입니다. 끝난 뒤에 이 설정을 바꾸세요.",
+  "sidebar.hiddenEmpty": "프로젝트는 삭제되지 않고 숨겨져 있습니다.",
+  "sidebar.disabledEmpty": "꺼 둔 에이전트의 대화는 숨겨져 있습니다.",
+  "sidebar.showDisabled": "표시하기",
+  "new.noAgentsEnabled": "모든 에이전트가 꺼져 있습니다.",
+  "new.openAgentSettings": "에이전트 설정 열기",
 };

@@ -62,7 +62,7 @@ export const es: Record<MessageKey, string> = {
   "sidebar.archiveProjectDescription": "Se archivarán las conversaciones sin fijar y sin una sesión activa. Puedes restaurarlas desde Mostrar archivadas. También se incluyen las conversaciones ocultas por los filtros. Los agentes compatibles también las archivarán en su historial.",
   "sidebar.archiveFailed": "No se pudieron archivar {count} conversaciones.",
   "sidebar.archiveProjectDone": "Conversaciones archivadas: {count}",
-  "sidebar.archiveProjectEmpty": "No hay conversaciones inactivas para archivar.",
+  "sidebar.archiveProjectEmpty": "No hay nada que archivar: los chats ya están archivados, fijados, en curso o esperando tu respuesta.",
   "sidebar.showArchived": "Mostrar archivados",
   "sidebar.clearFilters": "Limpiar filtros",
   "sidebar.projects": "Proyectos",
@@ -991,4 +991,9 @@ export const es: Record<MessageKey, string> = {
   "error.backgroundWork": "Aún hay {count} procesos en segundo plano en el entorno del agente, que pueden compartir sus otras conversaciones.",
   "error.backgroundWorkOne": "Aún hay un proceso en segundo plano en el entorno del agente, que pueden compartir sus otras conversaciones.",
   "error.backgroundRestart": "El entorno compartido del agente aún tiene procesos en segundo plano. Espera a que terminen antes de cambiar este ajuste.",
+  "sidebar.hiddenEmpty": "Tus proyectos están ocultos, no eliminados.",
+  "sidebar.disabledEmpty": "Los chats de agentes desactivados están ocultos.",
+  "sidebar.showDisabled": "Mostrarlos",
+  "new.noAgentsEnabled": "Todos los agentes están desactivados.",
+  "new.openAgentSettings": "Abrir ajustes de agentes",
 };
