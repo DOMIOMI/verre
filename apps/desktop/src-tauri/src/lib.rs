@@ -103,13 +103,9 @@ pub fn run() -> Result<()> {
         }));
     }
     let app = builder
-        .manage(browser::BrowserState::default())
         .manage(terminal::TerminalState::default())
         .invoke_handler(tauri::generate_handler![
             browser::browser_open,
-            browser::browser_bounds,
-            browser::browser_navigate,
-            browser::browser_action,
             browser::browser_close,
             terminal::terminal_start,
             terminal::terminal_write,
@@ -196,9 +192,6 @@ pub fn run() -> Result<()> {
             ..
         } => show_main_window(app),
         RunEvent::ExitRequested { api, code, .. } => {
-            if let Some(browser) = app.try_state::<browser::BrowserState>() {
-                browser.close_all();
-            }
             if let Some(term) = app.try_state::<terminal::TerminalState>() {
                 term.kill_all();
             }
