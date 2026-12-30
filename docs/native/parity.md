@@ -68,8 +68,8 @@ were re-checked against the code, not against a live second core, a microphone o
 - [x] RENDER-166 done: refusal, skipped files and success toast.
 - [x] RENDER-167 done: single newlines break lines.
 - [x] RENDER-168 done: web heading sizes.
-- [x] RENDER-174 done: raw HTML shows as text.
-- [x] RENDER-175 done: images are named, never fetched.
+- [x] RENDER-174 done: raw HTML shows as text, except `<br>`, `<sub>`, `<sup>` and `<kbd>` (both clients since the audit). The native app lets them through only where a block has no other HTML.
+- [x] RENDER-175 done: images from the web are named, never fetched. A picture beside a previewed document is shown (both clients since the audit).
 - [ ] RENDER-179 partial: citations read `[n]` with their sources as a tooltip; the kit draws superscript only for HTML `<sup>` (raw HTML stays off) and footnotes, which would add a list under the message.
 - [x] RENDER-181 done: URL tooltip.
 - [x] RENDER-182 done: web link context menu.
@@ -131,6 +131,13 @@ were re-checked against the code, not against a live second core, a microphone o
 - [x] RENDER-B02 done: plain text laid out as the browser does; HTML too on Windows. Elsewhere the copy is plain text only.
 - [x] RENDER-B03 done: right click on selected text offers Copy; link and file menus take over on those.
 - [ ] RENDER-B23 partial: messages are readable, without table, list or heading structure (see Accessibility).
+
+Added to both clients after the audit, sharing `verre_client` (`outline`, `terminal`, `tables`,
+`chart`, `math`) and `verre_proto` (`diff`, `excerpt`): alert blocks, footnotes, links to headings,
+front matter, relative links and pictures in previewed documents, terminal colours and overwritten
+progress lines, numbered formulas, dragging an enlarged picture. Left different in the native app:
+an alert inside another quote or list stays a plain quote, several numbers in one multi-line formula
+keep their old place, and terminal output that moves the cursor up is shown line after line.
 
 ## Input
 

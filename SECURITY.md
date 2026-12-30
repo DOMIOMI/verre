@@ -54,6 +54,11 @@ the subscribing browser (RFC 8291) and signed with a key Verre keeps in
   token for it, in plaintext**, because Verre needs it to reconnect. The token is
   never sent to the UI. Removing the host asks it to revoke the pairing and
   deletes the token here; if the host is unreachable, revoke this computer there.
+- **`config.invalid.json`**: `config.json` as it was found when Verre last could not
+  read all of it. It can hold the same values, including agent environment
+  overrides. Delete it once the settings are right again.
+- **`queue/<sha256(thread_id)>.json`**: messages queued in Verre that the agent has not
+  taken yet, in plain text. Removed once they are sent or removed.
 - **`desktop-recovery.json`**: the local desktop window's last thread ID, text drafts, file mentions and pending send IDs. Attachments stay in memory. The file is private to the host and unavailable through paired-device APIs.
 - **`index.db`**: SQLite + FTS5 index of thread summaries, parent/child link
   evidence, and searchable message text. Disposable; deleting it rebuilds from
