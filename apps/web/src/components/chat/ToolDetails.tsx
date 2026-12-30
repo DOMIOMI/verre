@@ -1,11 +1,13 @@
-import { useMemo } from "react";
+import { ChevronsUpDownIcon } from "lucide-react";
+import { useMemo, useState } from "react";
 import type { JsonValue, ToolContent } from "~/api/types";
 import { useT } from "~/i18n";
 import { cn } from "~/lib/utils";
 import { relativeToCwd } from "~/lib/format";
 import { revealHidden } from "~/lib/hiddenText";
 import { OpenFileButton } from "../OpenFileButton";
-import { diffLines } from "./diffLines";
+import { LazyRows } from "../ui/LazyRows";
+import { type DiffLine, diffLines, diffRows, diffStats } from "./diffLines";
 import { useHighlighter } from "./highlight";
 import { useThreadCwd } from "./threadContext";
 
@@ -41,43 +43,58 @@ function languageOf(path: string) {
   return path.split(".").at(-1);
 }
 
-export function DiffBlock({ block, bare }: { block: Extract<ToolContent, { type: "diff" }>; bare?: boolean }) {
+const LINE_CLASS: Record<DiffLine["kind"], string> = {
+  add: "bg-diff-addition",
+  del: "bg-diff-deletion",
+  hunk: "my-0.5 bg-info/6 text-info-foreground",
+  ctx: "",
+  end: "text-muted-foreground",
+};
+
+/** The longest line, which keeps the box as wide as all of them while only some are drawn. */
+function widest(lines: DiffLine[]) {
+  return lines.reduce((longest, line) => (line.text.length > longest.length ? line.text : longest), "");
+}
+
+function DiffLines({ lines, lang }: { lines: DiffLine[]; lang: string | undefined }) {
   const t = useT();
   const highlight = useHighlighter();
-  const cwd = useThreadCwd();
-  const lines = useMemo(() => diffLines(block), [block]);
-  const lang = languageOf(block.path);
-  const additions = lines.filter((line) => line.kind === "add").length;
-  const deletions = lines.filter((line) => line.kind === "del").length;
+  const [folds, setFolds] = useState<{ of: DiffLine[]; opened: ReadonlySet<number> }>({ of: lines, opened: new Set() });
+  const opened = folds.of === lines ? folds.opened : null;
+  const rows = useMemo(() => diffRows(lines, opened ?? new Set()), [lines, opened]);
+  const longest = useMemo(() => widest(lines), [lines]);
+  const digits = useMemo(() => lines.reduce((most, line) => Math.max(most, line.number ?? 0), 0), [lines]);
+  const gutter = digits > 0 ? `${String(digits).length + 1}ch` : null;
   return (
-    <div className={bare ? "min-w-0 overflow-hidden" : panel}>
-      {bare ? null : (
-      <div className="group/diff-header flex items-center gap-2 border-b px-3 py-1.5 text-xs">
-        <span className="min-w-0 flex-1 truncate font-mono text-foreground" title={block.path}>
-          {revealHidden(relativeToCwd(block.path, cwd))}
-        </span>
-        <OpenFileButton cwd={cwd} path={block.path} className="opacity-0 group-hover/diff-header:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100" />
-        {block.oldText === null && !block.unified ? <span className="text-muted-foreground">{t("item.newFile")}</span> : null}
-        <span className="shrink-0 font-mono tabular-nums">
-          <span className="text-diff-addition-foreground">+{additions}</span>{" "}
-          <span className="text-diff-deletion-foreground">−{deletions}</span>
-        </span>
+    <div className="max-h-96 overflow-auto py-1 font-mono text-[length:var(--chat-code-size,0.78rem)] leading-relaxed">
+      <div aria-hidden className="code-wrap-block h-0 min-w-max overflow-hidden whitespace-pre ps-12 pe-4">
+        {longest}
       </div>
-      )}
-      <div className="max-h-96 overflow-auto py-1 font-mono text-[length:var(--chat-code-size,0.78rem)] leading-relaxed">
-        {lines.map((line, index) => {
-          const text = revealHidden(line.text);
-          const html = line.kind === "hunk" || !highlight ? null : highlight(text, lang);
+      <LazyRows count={rows.length} rowHeight="1lh">
+        {(index) => {
+          const { at, hidden } = rows[index]!;
+          if (hidden > 0)
+            return (
+              <button
+                key={at}
+                type="button"
+                onClick={() => setFolds({ of: lines, opened: new Set(opened).add(at) })}
+                className="sticky left-0 flex w-full items-center gap-1.5 bg-muted/60 px-1.5 py-0.5 text-start text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <ChevronsUpDownIcon className="size-3 shrink-0" />
+                {t("diff.showHidden", { n: hidden })}
+              </button>
+            );
+          const line = lines[at]!;
+          const text = line.kind === "end" ? t("diff.noEnding") : revealHidden(line.text);
+          const html = line.kind === "hunk" || line.kind === "end" || !highlight ? null : highlight(text, lang);
           return (
-            <div
-              key={index}
-              className={cn(
-                "code-wrap-block flex min-w-max",
-                line.kind === "add" && "bg-diff-addition",
-                line.kind === "del" && "bg-diff-deletion",
-                line.kind === "hunk" && "my-0.5 bg-info/6 text-info-foreground",
-              )}
-            >
+            <div key={at} className={cn("code-wrap-block flex min-w-max", LINE_CLASS[line.kind])}>
+              {gutter ? (
+                <span style={{ minWidth: gutter }} className="shrink-0 select-none ps-1 text-right tabular-nums text-muted-foreground/60 box-content">
+                  {line.number}
+                </span>
+              ) : null}
               <span
                 className={cn(
                   "w-6 shrink-0 select-none text-center",
@@ -93,8 +110,37 @@ export function DiffBlock({ block, bare }: { block: Extract<ToolContent, { type:
               )}
             </div>
           );
-        })}
+        }}
+      </LazyRows>
+    </div>
+  );
+}
+
+export function DiffBlock({ block, bare }: { block: Extract<ToolContent, { type: "diff" }>; bare?: boolean }) {
+  const t = useT();
+  const cwd = useThreadCwd();
+  const lines = useMemo(() => diffLines(block), [block]);
+  const { additions, deletions } = diffStats([block]);
+  return (
+    <div className={bare ? "min-w-0 overflow-hidden" : panel}>
+      {bare ? null : (
+      <div className="group/diff-header flex items-center gap-2 border-b px-3 py-1.5 text-xs">
+        <span className="min-w-0 flex-1 truncate font-mono text-foreground" title={block.path}>
+          {revealHidden(relativeToCwd(block.path, cwd))}
+        </span>
+        <OpenFileButton cwd={cwd} path={block.path} className="opacity-0 group-hover/diff-header:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100" />
+        {block.oldText === null && !block.unified ? <span className="text-muted-foreground">{t("item.newFile")}</span> : null}
+        <span className="shrink-0 font-mono tabular-nums">
+          <span className="text-diff-addition-foreground">+{additions}</span>{" "}
+          <span className="text-diff-deletion-foreground">−{deletions}</span>
+        </span>
       </div>
+      )}
+      {lines.length > 0 ? (
+        <DiffLines lines={lines} lang={languageOf(block.path)} />
+      ) : (
+        <p className="px-3 py-2 text-xs text-muted-foreground">{t("changes.noText")}</p>
+      )}
     </div>
   );
 }

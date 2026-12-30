@@ -392,6 +392,8 @@ pub struct Store {
     history: Vec<Route>,
     history_index: usize,
     pub right_drawer: Option<RightDrawer>,
+    /// Goes up whenever a file is asked to be previewed, also the one already shown.
+    pub preview_asks: u64,
     pub find: Option<Find>,
     pub drafts: HashMap<String, Draft>,
     pub outgoing: HashMap<String, Outgoing>,
@@ -423,6 +425,8 @@ pub struct Store {
     pub git_status: HashMap<String, GitStatusResult>,
     /// Why the latest read of a folder's Git status failed; `git_status` keeps the one before it.
     pub git_status_errors: HashMap<String, String>,
+    /// Goes up with every read of a Git status, so diffs read before it count as old.
+    pub git_reads: u64,
     pub worktrees: HashMap<String, WorktreesResult>,
     pub voice: Option<VoiceStatus>,
     pub voice_progress: Option<VoiceProgress>,

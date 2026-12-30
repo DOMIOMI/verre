@@ -13,7 +13,7 @@ use crate::{
     timeline::{self, Segment},
 };
 
-/// Lines of a tool's output, JSON or diff that are drawn, and so can be selected.
+/// Lines of a tool's output or JSON that are drawn, and so can be selected.
 pub const SHOWN_LINES: usize = 1000;
 
 /// The first lines of `text` that are drawn, and whether some are not.
@@ -619,11 +619,10 @@ pub fn paragraph_at(kind: Kind, text: &str, offset: usize) -> Range<usize> {
     }
 }
 
-/// The lines of a diff as drawn, without the gutter.
+/// The lines of a diff, without the gutter. Those folded away count too.
 pub fn diff_text(content: &ToolContent) -> String {
     timeline::diff_lines(content)
         .iter()
-        .take(SHOWN_LINES)
         .map(|line| line.text.as_str())
         .collect::<Vec<_>>()
         .join("\n")

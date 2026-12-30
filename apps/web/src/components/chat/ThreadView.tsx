@@ -34,7 +34,7 @@ import { rememberAgentOption, usePrefs } from "~/state/prefs";
 import { errorMessage, toast } from "~/state/toast";
 import { AgentIcon } from "../AgentIcon";
 import { DeleteThreadDialog } from "../DeleteThreadDialog";
-import { useEditedFiles } from "../drawer/ChangesPanel";
+import { changedCount, useEditedFiles } from "../drawer/ChangesPanel";
 import { RightDrawer } from "../RightDrawer";
 import { MobileSidebarButton } from "../Shell";
 import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
@@ -348,17 +348,18 @@ function ChangesPill({ threadId, cwd }: { threadId: string; cwd: string | null }
   const active = useStore((s) => s.rightDrawer?.kind === "changes");
   const git = status?.isRepo ? status.files : [];
   const fromGit = git.length > 0;
-  const count = fromGit ? git.length : edited.length;
+  const count = fromGit ? changedCount(status!) : edited.length;
+  const conflicts = git.some((file) => file.status === "conflicted");
   if (count === 0) return null;
   const additions = fromGit ? git.reduce((sum, file) => sum + (file.additions ?? 0), 0) : edited.reduce((sum, file) => sum + file.additions, 0);
   const deletions = fromGit ? git.reduce((sum, file) => sum + (file.deletions ?? 0), 0) : edited.reduce((sum, file) => sum + file.deletions, 0);
   return (
-    <Tip label={changesShortcut ? `${t("changes.pill", { n: count })} · ${changesShortcut}` : t("changes.pill", { n: count })}>
+    <Tip label={[t("changes.pill", { n: count }), conflicts ? t("changes.status.conflicted") : null, changesShortcut].filter(Boolean).join(" · ")}>
       <Button
         size="xs"
         variant="ghost-muted"
         aria-pressed={active}
-        className={cn("tabular-nums", active && "bg-accent text-foreground")}
+        className={cn("tabular-nums", active && "bg-accent text-foreground", conflicts && "text-destructive-foreground")}
         onClick={actions.toggleChangesDrawer}
       >
         <FileDiffIcon />

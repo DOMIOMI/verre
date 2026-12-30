@@ -1,17 +1,16 @@
 //! Tool calls as a client shows them before the user opens one. A timeline page carries these, so
 //! its size follows what is on screen instead of what the tools printed.
 
-use std::collections::HashMap;
-
 use serde_json::Value;
-use verre_proto::*;
+use verre_proto::{
+    diff::{split_lines, text_counts},
+    *,
+};
 
 /// A body up to this size travels with its item: asking for it later would cost more.
 pub(crate) const INLINE_TOOL_BYTES: usize = 1024;
 /// More of a subagent's last step than one row can show.
 const ACTIVITY_CHARS: usize = 200;
-/// Above this many cells the client shows a whole-file replacement instead of a line diff.
-const MAX_DIFF_CELLS: usize = 4_000_000;
 
 /// Which tool bodies travel before the user opens a call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,22 +114,27 @@ fn activity(steps: &[Value]) -> Option<String> {
     })
 }
 
-/// Counts what `diffLines.ts` shows, so a row reads the same before and after its
-/// body arrives.
+/// Counts what the clients draw, so a row reads the same before and after its body arrives.
 fn line_counts(old: Option<&str>, new: &str, unified: Option<&str>) -> (u32, u32) {
     if let Some(unified) = unified.filter(|text| !text.is_empty()) {
-        if !unified.split('\n').any(|line| line.starts_with("@@")) {
-            return (unified.split('\n').count() as u32, 0);
+        let lines = split_lines(unified);
+        if !lines.iter().any(|line| line.starts_with("@@")) {
+            let added = lines.len() as u32;
+            return if unified.starts_with("diff --git") {
+                (0, 0)
+            } else {
+                (added, 0)
+            };
         }
         let mut counts = (0, 0);
         let mut in_hunk = false;
-        for line in unified.split('\n') {
+        for line in lines {
             if line.starts_with("@@") {
                 in_hunk = true;
             } else if line.starts_with("diff --git") {
                 in_hunk = false;
             }
-            if !in_hunk && (line.starts_with("--- ") || line.starts_with("+++ ")) {
+            if !in_hunk {
                 continue;
             }
             match line.as_bytes().first() {
@@ -141,51 +145,10 @@ fn line_counts(old: Option<&str>, new: &str, unified: Option<&str>) -> (u32, u32
         }
         return counts;
     }
-    let new: Vec<_> = new.split('\n').collect();
-    let Some(old) = old else {
-        return (new.len() as u32, 0);
-    };
-    let old: Vec<_> = old.split('\n').collect();
-    let kept = if old.len() * new.len() > MAX_DIFF_CELLS {
-        0
-    } else {
-        common_lines(&old, &new)
-    };
-    ((new.len() - kept) as u32, (old.len() - kept) as u32)
-}
-
-/// Length of the longest common subsequence.
-fn common_lines(old: &[&str], new: &[&str]) -> usize {
-    let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
-    let (old, new) = (&old[head..], &new[head..]);
-    let tail = old
-        .iter()
-        .rev()
-        .zip(new.iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let (old, new) = (&old[..old.len() - tail], &new[..new.len() - tail]);
-    let mut ids = HashMap::new();
-    let mut intern = |line| {
-        let next = ids.len();
-        *ids.entry(line).or_insert(next)
-    };
-    let old: Vec<_> = old.iter().map(|line| intern(*line)).collect();
-    let new: Vec<_> = new.iter().map(|line| intern(*line)).collect();
-    let mut row = vec![0usize; new.len() + 1];
-    for line in &old {
-        let mut diagonal = 0;
-        for (index, other) in new.iter().enumerate() {
-            let above = row[index + 1];
-            row[index + 1] = if line == other {
-                diagonal + 1
-            } else {
-                above.max(row[index])
-            };
-            diagonal = above;
-        }
+    match old {
+        None => (split_lines(new).len() as u32, 0),
+        Some(old) => text_counts(old, new),
     }
-    head + tail + row[new.len()]
 }
 
 #[cfg(test)]
@@ -221,7 +184,10 @@ mod tests {
             "a changed line that begins with -- or ++ is not a file header"
         );
         let long = "line\n".repeat(2500);
-        assert_eq!(line_counts(Some(&long), &long, None), (2501, 2501));
+        assert_eq!(line_counts(Some(&long), &long, None), (0, 0));
+        assert_eq!(line_counts(None, "# hi\n", None), (1, 0));
+        assert_eq!(line_counts(None, "", None), (0, 0));
+        assert_eq!(line_counts(Some("a\nb"), "a\nb\n", None), (1, 1));
     }
 
     #[test]

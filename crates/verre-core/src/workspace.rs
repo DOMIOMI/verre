@@ -1,24 +1,28 @@
 use std::{
+    collections::{HashMap, HashSet},
     ffi::OsString,
     fs,
-    io::{self, Read, Seek, SeekFrom},
+    io::{self, BufRead as _, Read, Seek, SeekFrom},
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
 };
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use tokio::io::{AsyncRead, AsyncReadExt};
+use futures_util::{stream, StreamExt as _};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt as _};
 use verre_agent_api::Result;
 use verre_proto::rpc::{
-    FilePreviewContent, GitDiffResult, GitFileChange, GitStatusResult, OpenExternalParams,
-    OpenTarget, WorkspaceFileResult, WorktreeInfo, WorktreesResult,
+    FilePreviewContent, GitDiffResult, GitFileChange, GitInside, GitStatusResult,
+    OpenExternalParams, OpenTarget, PreviewProblem, WorkspaceFileResult, WorktreeInfo,
+    WorktreesResult,
 };
 
 use crate::{bad_request, files, internal};
 
 #[cfg(target_os = "linux")]
 mod system_open;
+mod text;
 #[cfg(not(target_os = "linux"))]
 use open::that_detached as open_in_system;
 #[cfg(target_os = "linux")]
@@ -27,11 +31,21 @@ use system_open::open_in_system;
 const TEXT_LIMIT: usize = 256 * 1024;
 const IMAGE_LIMIT: usize = 4 * 1024 * 1024;
 pub(crate) const PDF_LIMIT: usize = 16 * 1024 * 1024;
-const GIT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Long enough for a large repository on a slow or remote disk; the clients say it is still busy.
+const GIT_TIMEOUT: Duration = Duration::from_secs(60);
+/// Entries listed at once.
+const MAX_CHANGES: usize = 500;
+/// A new folder with more files than this is listed as one entry.
+const MAX_FOLDER: usize = 50;
+/// How far into a file the preview looks for a line.
+const SCAN_LIMIT: u64 = 512 * 1024 * 1024;
+/// What the preview shows before a line it had to look for.
+const LEAD: u64 = 64 * 1024;
 
 pub(crate) struct Repository {
     root: PathBuf,
     config: Vec<String>,
+    filters: HashSet<String>,
 }
 
 impl Repository {
@@ -42,6 +56,7 @@ impl Repository {
         let repo = Self {
             root: cwd.to_owned(),
             config: Vec::new(),
+            filters: HashSet::new(),
         };
         let Some(output) = repo
             .run(&["rev-parse", "--show-toplevel"], usize::MAX)
@@ -56,6 +71,7 @@ impl Repository {
         Ok(Some(Self {
             root,
             config: Vec::new(),
+            filters: HashSet::new(),
         }))
     }
 
@@ -67,6 +83,7 @@ impl Repository {
         let mut bare = Self {
             root: cwd.to_owned(),
             config: Vec::new(),
+            filters: HashSet::new(),
         };
         let Some(output) = bare
             .run(
@@ -92,6 +109,15 @@ impl Repository {
     }
 
     async fn run(&self, args: &[&str], limit: usize) -> Result<Option<Capture>> {
+        self.run_with(args, None, limit).await
+    }
+
+    async fn run_with(
+        &self,
+        args: &[&str],
+        input: Option<Vec<u8>>,
+        limit: usize,
+    ) -> Result<Option<Capture>> {
         let mut cmd = tokio::process::Command::new("git");
         cmd.current_dir(&self.root)
             .args([
@@ -109,7 +135,11 @@ impl Repository {
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_COMMON_DIR")
             .env_remove("GIT_INDEX_FILE")
-            .stdin(Stdio::null())
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stderr(Stdio::null())
             .stdout(Stdio::piped())
             .kill_on_drop(true);
@@ -123,8 +153,16 @@ impl Repository {
             Err(error) => return Err(internal(error)),
         };
         let stdout = child.stdout.take().expect("piped git stdout");
-        let (status, data) = tokio::time::timeout(GIT_TIMEOUT, async {
-            tokio::try_join!(child.wait(), capture_async(stdout, limit))
+        let stdin = child.stdin.take();
+        let feed = async {
+            if let (Some(mut stdin), Some(input)) = (stdin, input) {
+                // Git may stop reading early; its exit status says whether that was a failure.
+                let _ = stdin.write_all(&input).await;
+            }
+            Ok(())
+        };
+        let (status, data, ()) = tokio::time::timeout(GIT_TIMEOUT, async {
+            tokio::try_join!(child.wait(), capture_async(stdout, limit), feed)
         })
         .await
         .map_err(|_| internal("Git command timed out"))?
@@ -132,6 +170,8 @@ impl Repository {
         Ok(status.success().then_some(data))
     }
 
+    /// Filters are programs the repository names, so none runs just to look at it. The names of
+    /// those switched off are kept: what Git says about their files is then not to be trusted.
     async fn disable_filters(&mut self) -> Result<()> {
         let Some(keys) = self
             .run(
@@ -148,20 +188,47 @@ impl Repository {
         else {
             return Ok(());
         };
-        for key in keys
-            .data
-            .split(|byte| *byte == 0)
-            .filter(|key| !key.is_empty())
-        {
+        for key in fields(&keys.data) {
             let key = std::str::from_utf8(key).map_err(internal)?;
-            let value = if key.ends_with(".required") {
-                "false"
-            } else {
-                ""
-            };
+            let required = key.ends_with(".required");
+            let value = if required { "false" } else { "" };
             self.config.extend(["-c".into(), format!("{key}={value}")]);
+            let name = key.strip_prefix("filter.").and_then(|key| {
+                key.strip_suffix(".clean")
+                    .or_else(|| key.strip_suffix(".process"))
+            });
+            self.filters.extend(name.map(str::to_owned));
         }
         Ok(())
+    }
+
+    /// The switched-off filter of each of `paths` that has one.
+    async fn filtered<'a>(
+        &self,
+        paths: impl Iterator<Item = &'a str>,
+    ) -> Result<HashMap<String, String>> {
+        let mut input = Vec::new();
+        for path in paths {
+            input.extend_from_slice(path.as_bytes());
+            input.push(0);
+        }
+        if self.filters.is_empty() || input.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let output = self
+            .run_with(
+                &["check-attr", "-z", "--stdin", "filter"],
+                Some(input),
+                usize::MAX,
+            )
+            .await?
+            .ok_or_else(|| internal("Could not read Git attributes"))?;
+        let fields: Vec<_> = fields(&output.data).map(String::from_utf8_lossy).collect();
+        Ok(fields
+            .chunks_exact(3)
+            .filter(|entry| self.filters.contains(entry[2].as_ref()))
+            .map(|entry| (entry[0].clone().into_owned(), entry[2].clone().into_owned()))
+            .collect())
     }
 
     async fn head(&self) -> Result<Option<Capture>> {
@@ -174,20 +241,42 @@ impl Repository {
             .ok_or_else(|| internal("Could not resolve Git's empty tree"))
     }
 
+    /// What the work tree is compared with: the last commit, or nothing before the first one.
+    async fn base(&self) -> Result<Capture> {
+        match self.head().await? {
+            Some(head) => Ok(head),
+            None => self.empty_tree().await,
+        }
+    }
+
     pub(crate) async fn status(mut self) -> Result<GitStatusResult> {
-        self.disable_filters().await?;
         let branch = match self.run(&["symbolic-ref", "--short", "HEAD"], 1024).await? {
             Some(branch) => Some(branch),
             None => self.run(&["rev-parse", "--short", "HEAD"], 128).await?,
         }
         .map(|branch| branch.line().to_owned());
+        let GitInside { files, total } = self.changes().await?;
+        let listed: u32 = files.iter().map(|file| file.files.unwrap_or(1)).sum();
+        Ok(GitStatusResult {
+            is_repo: true,
+            root: Some(self.root.to_string_lossy().into_owned()),
+            branch,
+            dirty: !files.is_empty(),
+            files,
+            total: (listed < total).then_some(total),
+        })
+    }
+
+    /// Every change against the last commit: conflicts first, then tracked files, then new ones.
+    async fn changes(&mut self) -> Result<GitInside> {
+        self.disable_filters().await?;
         let status = self
             .run(
                 &[
                     "status",
-                    "--porcelain=v1",
+                    "--porcelain=v2",
                     "-z",
-                    "-uall",
+                    "-unormal",
                     "--ignore-submodules=dirty",
                 ],
                 usize::MAX,
@@ -195,18 +284,35 @@ impl Repository {
             .await?
             .ok_or_else(|| internal("Could not read Git status"))?;
         let mut files = status_files(&status.data);
-        if !files.is_empty() {
-            let base = match self.head().await? {
-                Some(head) => head,
-                None => self.empty_tree().await?,
-            };
+        self.add_dirty_submodules(&mut files).await?;
+        let filtered = self
+            .filtered(
+                files
+                    .iter()
+                    .filter(|file| file.status != "untracked")
+                    .map(|file| file.path.as_str()),
+            )
+            .await?;
+        for file in &mut files {
+            file.filter = filtered.get(&file.path).cloned();
+        }
+        self.open_new_folders(&mut files).await?;
+        files.sort_by_key(|file| match file.status.as_str() {
+            "conflicted" => 0,
+            "untracked" => 2,
+            _ => 1,
+        });
+        let total = files.iter().map(|file| file.files.unwrap_or(1)).sum();
+        files.truncate(MAX_CHANGES);
+        if files.iter().any(|file| file.status != "untracked") {
+            let base = self.base().await?;
             let stats = self
                 .run(
                     &[
                         "diff",
                         "--no-ext-diff",
                         "--no-textconv",
-                        "--ignore-submodules=dirty",
+                        "--ignore-submodules=all",
                         "--numstat",
                         "-z",
                         "--find-renames",
@@ -219,16 +325,180 @@ impl Repository {
                 .ok_or_else(|| internal("Could not read Git change counts"))?;
             apply_stats(&mut files, &stats.data);
         }
-        Ok(GitStatusResult {
-            is_repo: true,
-            root: Some(self.root.to_string_lossy().into_owned()),
-            branch,
-            dirty: !files.is_empty(),
-            files,
-        })
+        Ok(GitInside { files, total })
     }
 
-    pub(crate) async fn diff(mut self, rel_path: &str) -> Result<GitDiffResult> {
+    /// Git would run the filters a submodule names to compare its files, so Verre asks about each
+    /// submodule by itself, with those switched off.
+    async fn add_dirty_submodules(&self, files: &mut Vec<GitFileChange>) -> Result<()> {
+        if !self.root.join(".gitmodules").is_file() {
+            return Ok(());
+        }
+        let Some(paths) = self
+            .run(
+                &[
+                    "config",
+                    "--null",
+                    "--file",
+                    ".gitmodules",
+                    "--get-regexp",
+                    r"^submodule\..*\.path$",
+                ],
+                usize::MAX,
+            )
+            .await?
+        else {
+            return Ok(());
+        };
+        let paths: Vec<String> = fields(&paths.data)
+            .filter_map(|entry| {
+                let value = entry.splitn(2, |byte| *byte == b'\n').nth(1)?;
+                Some(String::from_utf8_lossy(value).into_owned())
+            })
+            .filter(|path| !files.iter().any(|file| file.path == *path))
+            .collect();
+        let dirty: Vec<Result<Option<String>>> = stream::iter(paths)
+            .map(|path| async move {
+                let Some(mut inner) = self.submodule(&path).await? else {
+                    return Ok(None);
+                };
+                let changes = Box::pin(inner.changes()).await?;
+                // What a filter manages may well be unchanged.
+                let changed = changes.files.iter().any(|file| file.filter.is_none());
+                Ok(changed.then_some(path))
+            })
+            .buffered(4)
+            .collect()
+            .await;
+        for path in dirty {
+            if let Some(path) = path? {
+                files.push(GitFileChange {
+                    path,
+                    status: "submodule".into(),
+                    ..Default::default()
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// The checked-out repository of the submodule at `path`.
+    async fn submodule(&self, path: &str) -> Result<Option<Self>> {
+        let Ok(root) = relative_path(path).and_then(|path| contained_path(&self.root, &path))
+        else {
+            return Ok(None);
+        };
+        let inner = Self::discover(&root).await?;
+        Ok(inner.filter(|inner| inner.root == root))
+    }
+
+    async fn new_files(&self, folder: Option<&str>) -> Result<Vec<String>> {
+        let mut args = vec!["ls-files", "-z", "--others", "--exclude-standard", "--"];
+        args.extend(folder);
+        let output = self
+            .run(&args, usize::MAX)
+            .await?
+            .ok_or_else(|| internal("Could not list untracked files"))?;
+        Ok(fields(&output.data)
+            .map(|path| String::from_utf8_lossy(path).into_owned())
+            .collect())
+    }
+
+    /// Lists the files of new folders one by one, except where there are too many to read.
+    async fn open_new_folders(&self, files: &mut Vec<GitFileChange>) -> Result<()> {
+        if !files.iter().any(|file| file.path.ends_with('/')) {
+            return Ok(());
+        }
+        let paths = self.new_files(None).await?;
+        let new = |path: String, files: Option<u32>| GitFileChange {
+            path,
+            status: "untracked".into(),
+            files,
+            ..Default::default()
+        };
+        let mut opened = Vec::with_capacity(files.len());
+        for file in files.drain(..) {
+            if !file.path.ends_with('/') {
+                opened.push(file);
+                continue;
+            }
+            let from = paths.partition_point(|path| path.as_str() < file.path.as_str());
+            let inside: Vec<&String> = paths[from..]
+                .iter()
+                .take_while(|path| path.starts_with(&file.path))
+                .collect();
+            if inside.len() > MAX_FOLDER {
+                opened.push(new(file.path, Some(inside.len() as u32)));
+            } else {
+                opened.extend(inside.into_iter().map(|path| new(path.clone(), None)));
+            }
+        }
+        *files = opened;
+        Ok(())
+    }
+
+    /// The commit recorded for `path` where it is a submodule.
+    async fn link(&self, args: &[&str]) -> Result<Option<String>> {
+        let entry = self.run(args, 4096).await?.unwrap_or_default();
+        Ok(entry
+            .line()
+            .strip_prefix("160000 ")
+            .and_then(|rest| rest.split_whitespace().find(|word| word.len() >= 40))
+            .map(str::to_owned))
+    }
+
+    /// The change of something that is not a file: a submodule or a folder of new files.
+    async fn folder_diff(
+        &self,
+        path: &str,
+        head: Option<&Capture>,
+    ) -> Result<Option<GitDiffResult>> {
+        let old = match head {
+            Some(head) => self.link(&["ls-tree", head.line(), "--", path]).await?,
+            None => None,
+        };
+        let staged = self.link(&["ls-files", "--stage", "--", path]).await?;
+        if old.is_some() || staged.is_some() {
+            let mut result = GitDiffResult {
+                path: path.to_owned(),
+                ..Default::default()
+            };
+            let mut new = staged;
+            if let Some(mut inner) = self.submodule(path).await? {
+                new = inner.head().await?.map(|head| head.line().to_owned());
+                result.inside = Some(inner.changes().await?);
+            }
+            result.commits = (old != new).then_some((old, new));
+            return Ok(Some(result));
+        }
+        if !self.root.join(path).is_dir() {
+            return Ok(None);
+        }
+        let mut files = self.new_files(Some(path)).await?;
+        let total = files.len() as u32;
+        files.truncate(MAX_CHANGES);
+        Ok(Some(GitDiffResult {
+            path: path.to_owned(),
+            inside: Some(GitInside {
+                files: files
+                    .into_iter()
+                    .map(|path| GitFileChange {
+                        path,
+                        status: "untracked".into(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                total,
+            }),
+            ..Default::default()
+        }))
+    }
+
+    pub(crate) async fn diff(
+        mut self,
+        rel_path: &str,
+        old_path: Option<&str>,
+    ) -> Result<GitDiffResult> {
         let path = relative_path(rel_path)?;
         let full_path = contained_path(&self.root, &path)?;
         if full_path
@@ -237,17 +507,37 @@ impl Repository {
         {
             return Err(bad_request("Git metadata is outside the work tree files"));
         }
-        let path = path
-            .iter()
-            .map(|part| part.to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/");
+        let path = preview_relative(&path);
+        let old_path = old_path
+            .map(|path| relative_path(path).map(|path| preview_relative(&path)))
+            .transpose()?;
         self.disable_filters().await?;
         let head = self.head().await?;
+        if !full_path.is_file() {
+            if let Some(result) = self.folder_diff(&path, head.as_ref()).await? {
+                return Ok(result);
+            }
+        }
+        let mut result = GitDiffResult {
+            path: path.clone(),
+            ..Default::default()
+        };
+        result.filter = self
+            .filtered([path.as_str()].into_iter())
+            .await?
+            .remove(&path);
+        if result.filter.is_some() {
+            return Ok(result);
+        }
         let old = match &head {
             Some(head) => {
+                let before = old_path.as_deref().unwrap_or(&path);
                 self.run(
-                    &["show", "--no-textconv", &format!("{}:{path}", head.line())],
+                    &[
+                        "show",
+                        "--no-textconv",
+                        &format!("{}:{before}", head.line()),
+                    ],
                     TEXT_LIMIT,
                 )
                 .await?
@@ -257,38 +547,66 @@ impl Repository {
         let new = tokio::task::spawn_blocking(move || read_diff_file(&full_path))
             .await
             .map_err(internal)??;
-        let mut result = GitDiffResult {
-            path: path.clone(),
-            ..Default::default()
-        };
-        result.binary = old.iter().chain(&new).any(|data| data.binary);
         result.truncated = old.iter().chain(&new).any(|data| data.truncated);
-        if result.binary {
+        let decoded = |side: Option<Capture>| {
+            side.map(|data| {
+                if data.binary && !data.wide() {
+                    return Err(text::Undecodable::Binary);
+                }
+                text::decode(&data.data, data.truncated)
+            })
+            .transpose()
+        };
+        let (Ok(old), Ok(new)) = (decoded(old), decoded(new)) else {
+            result.binary = true;
             return Ok(result);
-        }
+        };
         let base = match head {
             Some(head) => head,
             None => self.empty_tree().await?,
         };
+        let mut args = vec![
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=dirty",
+            "--find-renames",
+            base.line(),
+            "--",
+        ];
+        args.extend(old_path.as_deref());
+        args.push(&path);
         let diff = self
-            .run(
-                &[
-                    "diff",
-                    "--no-color",
-                    "--no-ext-diff",
-                    "--no-textconv",
-                    "--ignore-submodules=dirty",
-                    base.line(),
-                    "--",
-                    &path,
-                ],
-                TEXT_LIMIT,
-            )
+            .run(&args, TEXT_LIMIT)
             .await?
             .ok_or_else(|| internal("Could not read Git diff"))?;
-        result.old_text = old.map(|data| data.text(&mut result.truncated));
-        result.new_text = new.map(|data| data.text(&mut result.truncated));
-        result.diff = (!diff.data.is_empty()).then(|| diff.text(&mut result.truncated));
+        result.encoding = [&new, &old]
+            .into_iter()
+            .flatten()
+            .find_map(|side| side.name());
+        // Git's own text only makes sense when both sides are written the same way.
+        let shared = match (&old, &new) {
+            (Some(a), Some(b)) => (a.encoding == b.encoding && a.ascii()).then_some(a.encoding),
+            (Some(a), None) | (None, Some(a)) => a.ascii().then_some(a.encoding),
+            _ => None,
+        };
+        if let Some(encoding) = shared {
+            let shown = match encoding {
+                Some(encoding) => {
+                    result.truncated |= diff.truncated;
+                    text::decode_as(encoding, &diff.data)
+                }
+                None => diff.text(&mut result.truncated),
+            };
+            result.mode = changed_mode(&shown);
+            result.diff = shown
+                .lines()
+                .any(|line| line.starts_with("@@ "))
+                .then_some(shown);
+        }
+        result.old_text = old.map(|side| capped(side.text, &mut result.truncated));
+        result.new_text = new.map(|side| capped(side.text, &mut result.truncated));
         Ok(result)
     }
 
@@ -308,12 +626,12 @@ pub async fn git_status(cwd: &Path) -> Result<GitStatusResult> {
     }
 }
 
-pub async fn git_diff(cwd: &Path, rel_path: &str) -> Result<GitDiffResult> {
+pub async fn git_diff(cwd: &Path, rel_path: &str, old_path: Option<&str>) -> Result<GitDiffResult> {
     relative_path(rel_path)?;
     Repository::discover(cwd)
         .await?
         .ok_or_else(|| bad_request("Workspace is not inside a Git work tree"))?
-        .diff(rel_path)
+        .diff(rel_path, old_path)
         .await
 }
 
@@ -360,6 +678,7 @@ fn parse_worktrees(data: &[u8], root: &Path) -> WorktreesResult {
 pub(crate) fn read_file(
     cwd: Option<&Path>,
     raw: &str,
+    line: Option<u32>,
     workspace_only: bool,
 ) -> Result<WorkspaceFileResult> {
     let relative = if workspace_only {
@@ -445,21 +764,28 @@ pub(crate) fn read_file(
         TEXT_LIMIT
     };
     let mut data = Vec::new();
-    file.take(limit as u64 + 1)
+    (&file)
+        .take(limit as u64 + 1)
         .read_to_end(&mut data)
         .map_err(internal)?;
     let size_bytes = metadata.len().max(data.len() as u64);
     let content = if is_pdf {
         if size_bytes > PDF_LIMIT as u64 {
-            unsupported("PDF exceeds 16 MB preview limit")
+            unsupported(
+                PreviewProblem::PdfTooLarge,
+                "PDF exceeds 16 MB preview limit",
+            )
         } else if data.starts_with(b"%PDF-") {
             FilePreviewContent::Pdf {}
         } else {
-            unsupported("Binary file cannot be previewed")
+            unsupported(PreviewProblem::Binary, "Binary file cannot be previewed")
         }
     } else if let Some((mime_type, magic)) = image {
         if size_bytes > IMAGE_LIMIT as u64 {
-            unsupported("Image exceeds 4 MB preview limit")
+            unsupported(
+                PreviewProblem::ImageTooLarge,
+                "Image exceeds 4 MB preview limit",
+            )
         } else if data.starts_with(magic)
             && match extension.as_str() {
                 "webp" => data.get(8..12) == Some(b"WEBP"),
@@ -472,10 +798,19 @@ pub(crate) fn read_file(
                 base64: STANDARD.encode(data),
             }
         } else {
-            unsupported("Binary file cannot be previewed")
+            unsupported(PreviewProblem::Binary, "Binary file cannot be previewed")
         }
     } else {
-        text_preview(&data, &extension)
+        let around = match line {
+            Some(line) if data.len() > TEXT_LIMIT => {
+                read_around(&file, &data[..TEXT_LIMIT], line).map_err(internal)?
+            }
+            _ => None,
+        };
+        match around {
+            Some((first, data)) => text_preview(&data, &extension, Some(first)),
+            None => text_preview(&data, &extension, None),
+        }
     };
     let (path, resolved_path) = match (cwd, relative) {
         (Some(cwd), Some(relative)) => (
@@ -698,26 +1033,71 @@ fn opened_file_path(_file: &fs::File) -> io::Result<PathBuf> {
     ))
 }
 
-fn text_preview(data: &[u8], extension: &str) -> FilePreviewContent {
-    let binary = || unsupported("Binary file cannot be previewed");
-    let truncated = data.len() > TEXT_LIMIT;
-    if data
+/// The part of a large file around `line`, which `head` ends before, and the number of the first
+/// line in it. `None` when the file has no such line.
+fn read_around(mut file: &fs::File, head: &[u8], line: u32) -> io::Result<Option<(u32, Vec<u8>)>> {
+    let breaks = |data: &[u8]| data.iter().filter(|byte| **byte == b'\n').count();
+    let mut wanted = line.saturating_sub(1) as usize;
+    if breaks(head) > wanted || head.starts_with(b"\xff\xfe") || head.starts_with(b"\xfe\xff") {
+        return Ok(None);
+    }
+    file.seek(SeekFrom::Start(0))?;
+    let mut reader = io::BufReader::with_capacity(64 * 1024, file.take(SCAN_LIMIT));
+    let mut target = 0;
+    while wanted > 0 {
+        let chunk = reader.fill_buf()?;
+        if chunk.is_empty() {
+            return Ok(None);
+        }
+        let mut used = chunk.len();
+        for (at, _) in chunk.iter().enumerate().filter(|(_, byte)| **byte == b'\n') {
+            wanted -= 1;
+            if wanted == 0 {
+                used = at + 1;
+                break;
+            }
+        }
+        reader.consume(used);
+        target += used as u64;
+    }
+    let from = target.saturating_sub(LEAD);
+    file.seek(SeekFrom::Start(from))?;
+    let mut data = Vec::new();
+    file.take(TEXT_LIMIT as u64).read_to_end(&mut data)?;
+    let lead = ((target - from) as usize).min(data.len());
+    if lead == data.len() {
+        return Ok(None);
+    }
+    let skip = data[..lead]
         .iter()
-        .any(|byte| *byte < b' ' && !matches!(byte, b'\n' | b'\r' | b'\t' | 0x0c))
+        .position(|byte| *byte == b'\n')
+        .map_or(0, |at| at + 1);
+    let first = line - breaks(&data[skip..lead]) as u32;
+    if let Some(end) = data[lead..].iter().rposition(|byte| *byte == b'\n') {
+        data.truncate(lead + end + 1);
+    }
+    data.drain(..skip);
+    Ok(Some((first, data)))
+}
+
+fn text_preview(data: &[u8], extension: &str, first_line: Option<u32>) -> FilePreviewContent {
+    let truncated = first_line.is_some() || data.len() > TEXT_LIMIT;
+    let binary = || unsupported(PreviewProblem::Binary, "Binary file cannot be previewed");
+    let wide = data.starts_with(b"\xff\xfe") || data.starts_with(b"\xfe\xff");
+    if !wide
+        && data
+            .iter()
+            .any(|byte| *byte < b' ' && !matches!(byte, b'\n' | b'\r' | b'\t' | 0x0c))
     {
         return binary();
     }
-    let text = match std::str::from_utf8(data) {
-        Ok(text) => text,
-        Err(error) if truncated && error.error_len().is_none() => {
-            std::str::from_utf8(&data[..error.valid_up_to()]).expect("validated UTF-8 prefix")
+    let decoded = match text::decode(&data[..data.len().min(TEXT_LIMIT)], truncated) {
+        Ok(decoded) => decoded,
+        Err(text::Undecodable::Binary) => return binary(),
+        Err(text::Undecodable::Unknown) => {
+            return unsupported(PreviewProblem::Encoding, "The text is not UTF-8")
         }
-        Err(_) => return binary(),
     };
-    let mut end = text.len().min(TEXT_LIMIT);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
     let language = match extension {
         "rs" => Some("rust"),
         "ts" | "tsx" | "mts" | "cts" => Some("typescript"),
@@ -739,15 +1119,18 @@ fn text_preview(data: &[u8], extension: &str) -> FilePreviewContent {
         _ => None,
     };
     FilePreviewContent::Text {
-        text: text[..end].into(),
+        encoding: decoded.name(),
+        text: decoded.text,
         language: language.map(str::to_owned),
         truncated,
+        first_line,
     }
 }
 
-fn unsupported(reason: &str) -> FilePreviewContent {
+fn unsupported(problem: PreviewProblem, reason: &str) -> FilePreviewContent {
     FilePreviewContent::Unsupported {
         reason: reason.into(),
+        problem: Some(problem),
     }
 }
 
@@ -773,17 +1156,40 @@ impl Capture {
     }
 
     fn text(self, truncated: &mut bool) -> String {
-        let mut text = String::from_utf8_lossy(&self.data).into_owned();
-        *truncated |= self.truncated || text.len() > TEXT_LIMIT;
-        if text.len() > TEXT_LIMIT {
-            let mut end = TEXT_LIMIT;
-            while !text.is_char_boundary(end) {
-                end -= 1;
-            }
-            text.truncate(end);
-        }
-        text
+        *truncated |= self.truncated;
+        capped(String::from_utf8_lossy(&self.data).into_owned(), truncated)
     }
+
+    /// UTF-16, whose zero bytes do not make it binary.
+    fn wide(&self) -> bool {
+        self.data.starts_with(b"\xff\xfe") || self.data.starts_with(b"\xfe\xff")
+    }
+}
+
+fn capped(mut text: String, truncated: &mut bool) -> String {
+    if text.len() > TEXT_LIMIT {
+        *truncated = true;
+        let mut end = TEXT_LIMIT;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+    }
+    text
+}
+
+/// The parts of Git's `-z` output.
+fn fields(data: &[u8]) -> impl Iterator<Item = &[u8]> {
+    data.split(|byte| *byte == 0)
+        .filter(|field| !field.is_empty())
+}
+
+/// The file mode before and after, from the lines above a diff's first hunk.
+fn changed_mode(diff: &str) -> Option<(String, String)> {
+    let mut header = diff.lines().take_while(|line| !line.starts_with("@@ "));
+    let old = header.find_map(|line| line.strip_prefix("old mode "))?;
+    let new = header.find_map(|line| line.strip_prefix("new mode "))?;
+    Some((old.into(), new.into()))
 }
 
 async fn capture_async(mut reader: impl AsyncRead + Unpin, limit: usize) -> io::Result<Capture> {
@@ -819,34 +1225,54 @@ fn read_diff_file(path: &Path) -> Result<Option<Capture>> {
     }
 }
 
+/// Reads `git status --porcelain=v2 -z`.
 fn status_files(data: &[u8]) -> Vec<GitFileChange> {
     let mut records = data.split(|byte| *byte == 0);
     let mut files = Vec::new();
-    while let Some(record) = records.next().filter(|record| record.len() > 3) {
-        let code = &record[..2];
-        let status = if code == b"??" {
-            "untracked"
-        } else if code.contains(&b'R') || code.contains(&b'C') {
-            records.next();
-            "renamed"
-        } else if code.contains(&b'D') {
-            "deleted"
-        } else if code.contains(&b'A') {
-            "added"
-        } else if code.contains(&b'M') {
-            "modified"
-        } else {
-            "other"
+    while let Some(record) = records.next() {
+        // Fields before the path, which may itself hold spaces.
+        let before = match record.first() {
+            Some(b'1') => 8,
+            Some(b'2') => 9,
+            Some(b'u') => 10,
+            Some(b'?') => 1,
+            _ => continue,
+        };
+        let mut parts = record.splitn(before + 1, |byte| *byte == b' ');
+        let head: Vec<&[u8]> = parts.by_ref().take(before).collect();
+        let Some(path) = parts.next() else { continue };
+        let code = head.get(1).copied().unwrap_or_default();
+        let mut old_path = None;
+        let status = match head[0] {
+            b"?" => "untracked",
+            b"u" => "conflicted",
+            kind => {
+                if kind == b"2" {
+                    old_path = records
+                        .next()
+                        .map(|path| String::from_utf8_lossy(path).into_owned());
+                }
+                if head[3..6].contains(&b"160000".as_slice()) {
+                    "submodule"
+                } else if kind == b"2" {
+                    "renamed"
+                } else if code.contains(&b'D') {
+                    "deleted"
+                } else if code.contains(&b'A') {
+                    "added"
+                } else if code.contains(&b'M') {
+                    "modified"
+                } else {
+                    "other"
+                }
+            }
         };
         files.push(GitFileChange {
-            path: String::from_utf8_lossy(&record[3..]).into_owned(),
+            path: String::from_utf8_lossy(path).into_owned(),
             status: status.into(),
-            additions: None,
-            deletions: None,
+            old_path,
+            ..Default::default()
         });
-        if files.len() == 500 {
-            break;
-        }
     }
     files
 }
@@ -854,6 +1280,7 @@ fn status_files(data: &[u8]) -> Vec<GitFileChange> {
 fn apply_stats(files: &mut [GitFileChange], data: &[u8]) {
     let mut by_path = files
         .iter_mut()
+        .filter(|file| file.filter.is_none())
         .map(|file| (file.path.clone(), file))
         .collect::<std::collections::HashMap<_, _>>();
     let mut records = data.split(|byte| *byte == 0);
@@ -1264,7 +1691,7 @@ mod tests {
         let mut source = "x".repeat(TEXT_LIMIT - 1);
         source.push_str("🙂\n");
         fs::write(cwd.join("source.rs"), &source).unwrap();
-        let result = read_file(Some(&cwd), "./source.rs", true).unwrap();
+        let result = read_file(Some(&cwd), "./source.rs", None, true).unwrap();
         assert_eq!(result.path, "source.rs");
         assert_eq!(result.resolved_path, "source.rs");
         assert_eq!(result.size_bytes, source.len() as u64);
@@ -1274,31 +1701,41 @@ mod tests {
                 text: "x".repeat(TEXT_LIMIT - 1),
                 language: Some("rust".into()),
                 truncated: true,
+                first_line: None,
+                encoding: None,
             }
         );
         let svg = "<svg><script>example()</script></svg>";
         fs::write(cwd.join("sample.svg"), svg).unwrap();
         fs::create_dir(cwd.join("looks.js")).unwrap();
-        let folder = read_file(Some(&cwd), "looks.js", true).unwrap();
+        let folder = read_file(Some(&cwd), "looks.js", None, true).unwrap();
         assert_eq!(folder.content, FilePreviewContent::Directory {});
         assert_eq!(folder.resolved_path, "looks.js");
         fs::write(cwd.join("Makefile"), "all:\n").unwrap();
         assert!(matches!(
-            read_file(Some(&cwd), "Makefile", false).unwrap().content,
+            read_file(Some(&cwd), "Makefile", None, false)
+                .unwrap()
+                .content,
             FilePreviewContent::Text { .. }
         ));
         assert_eq!(
-            read_file(Some(&cwd), "sample.svg", false).unwrap().content,
+            read_file(Some(&cwd), "sample.svg", None, false)
+                .unwrap()
+                .content,
             FilePreviewContent::Text {
                 text: svg.into(),
                 language: Some("xml".into()),
                 truncated: false,
+                first_line: None,
+                encoding: None,
             }
         );
         let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1X8AAAAASUVORK5CYII=";
         fs::write(cwd.join("image.png"), STANDARD.decode(png).unwrap()).unwrap();
         assert_eq!(
-            read_file(Some(&cwd), "image.png", true).unwrap().content,
+            read_file(Some(&cwd), "image.png", None, true)
+                .unwrap()
+                .content,
             FilePreviewContent::Image {
                 mime_type: "image/png".into(),
                 base64: png.into()
@@ -1307,14 +1744,20 @@ mod tests {
         for (name, data) in [
             ("invalid.png", b"text in a PNG file".as_slice()),
             ("binary.bin", b"text\0with NUL".as_slice()),
-            ("invalid.txt", b"invalid \xff".as_slice()),
         ] {
             fs::write(cwd.join(name), data).unwrap();
             assert_eq!(
-                read_file(Some(&cwd), name, true).unwrap().content,
-                unsupported("Binary file cannot be previewed"),
+                read_file(Some(&cwd), name, None, true).unwrap().content,
+                unsupported(PreviewProblem::Binary, "Binary file cannot be previewed"),
             );
         }
+        fs::write(cwd.join("invalid.txt"), b"invalid \x81 \x8d").unwrap();
+        assert_eq!(
+            read_file(Some(&cwd), "invalid.txt", None, true)
+                .unwrap()
+                .content,
+            unsupported(PreviewProblem::Encoding, "The text is not UTF-8"),
+        );
         let image = fs::OpenOptions::new()
             .write(true)
             .open(cwd.join("image.png"))
@@ -1322,14 +1765,21 @@ mod tests {
         image.set_len(IMAGE_LIMIT as u64 + 1).unwrap();
         drop(image);
         assert_eq!(
-            read_file(Some(&cwd), "image.png", true).unwrap().content,
-            unsupported("Image exceeds 4 MB preview limit"),
+            read_file(Some(&cwd), "image.png", None, true)
+                .unwrap()
+                .content,
+            unsupported(
+                PreviewProblem::ImageTooLarge,
+                "Image exceeds 4 MB preview limit",
+            ),
         );
 
         let pdf_bytes = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n";
         fs::write(cwd.join("doc.pdf"), pdf_bytes).unwrap();
         assert_eq!(
-            read_file(Some(&cwd), "doc.pdf", true).unwrap().content,
+            read_file(Some(&cwd), "doc.pdf", None, true)
+                .unwrap()
+                .content,
             FilePreviewContent::Pdf {}
         );
         let (mut file, size, name) = open_pdf(Some(&cwd), "doc.pdf", true).unwrap();
@@ -1341,8 +1791,10 @@ mod tests {
 
         fs::write(cwd.join("fake.pdf"), b"not a pdf").unwrap();
         assert_eq!(
-            read_file(Some(&cwd), "fake.pdf", true).unwrap().content,
-            unsupported("Binary file cannot be previewed")
+            read_file(Some(&cwd), "fake.pdf", None, true)
+                .unwrap()
+                .content,
+            unsupported(PreviewProblem::Binary, "Binary file cannot be previewed")
         );
         assert!(open_pdf(Some(&cwd), "fake.pdf", true).is_err());
 
@@ -1353,10 +1805,68 @@ mod tests {
         big_pdf.set_len(PDF_LIMIT as u64 + 1).unwrap();
         drop(big_pdf);
         assert_eq!(
-            read_file(Some(&cwd), "doc.pdf", true).unwrap().content,
-            unsupported("PDF exceeds 16 MB preview limit")
+            read_file(Some(&cwd), "doc.pdf", None, true)
+                .unwrap()
+                .content,
+            unsupported(
+                PreviewProblem::PdfTooLarge,
+                "PDF exceeds 16 MB preview limit",
+            )
         );
         assert!(open_pdf(Some(&cwd), "doc.pdf", true).is_err());
+    }
+
+    #[test]
+    fn a_large_text_is_read_around_the_line_wanted() {
+        let temp = tempfile::tempdir().unwrap();
+        let cwd = files::normalize(temp.path());
+        let log: String = (1..=12_000)
+            .map(|n| format!("line {n} {}\n", "x".repeat(50)))
+            .collect();
+        fs::write(cwd.join("big.log"), &log).unwrap();
+        let read = |line| match read_file(Some(&cwd), "big.log", line, true)
+            .unwrap()
+            .content
+        {
+            FilePreviewContent::Text {
+                text,
+                first_line,
+                truncated: true,
+                ..
+            } => (text, first_line),
+            other => panic!("{other:?}"),
+        };
+        let (text, first) = read(Some(9000));
+        let first = first.unwrap() as usize;
+        assert!(first > 1 && first < 9000 && text.len() <= TEXT_LIMIT);
+        assert!(text.starts_with(&format!("line {first} ")) && text.ends_with('\n'));
+        assert!(text
+            .lines()
+            .nth(9000 - first)
+            .unwrap()
+            .starts_with("line 9000 "));
+        let (text, first) = read(Some(12_000));
+        assert!(text.lines().last().unwrap().starts_with("line 12000 "));
+        assert_eq!(
+            text.lines().count(),
+            12_000 - first.unwrap() as usize + 1,
+            "the last line of the file ends the part"
+        );
+        for line in [None, Some(1), Some(100), Some(12_001), Some(99_999)] {
+            let (text, first) = read(line);
+            assert!(first.is_none() && text.starts_with("line 1 "), "{line:?}");
+        }
+        fs::write(cwd.join("small.txt"), "one\ntwo\n").unwrap();
+        assert!(matches!(
+            read_file(Some(&cwd), "small.txt", Some(2), true)
+                .unwrap()
+                .content,
+            FilePreviewContent::Text {
+                first_line: None,
+                truncated: false,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -1378,7 +1888,7 @@ mod tests {
         ] {
             for remote in [false, true] {
                 assert_eq!(
-                    read_file(Some(&cwd), path, remote).unwrap_err().code,
+                    read_file(Some(&cwd), path, None, remote).unwrap_err().code,
                     ErrorCode::BadRequest
                 );
             }
@@ -1386,29 +1896,31 @@ mod tests {
         let absolute = cwd.join("sample.txt");
         let absolute = absolute.to_str().unwrap();
         assert_eq!(
-            read_file(Some(&cwd), absolute, true).unwrap_err().code,
-            ErrorCode::BadRequest
-        );
-        assert_eq!(
-            read_file(Some(&cwd), absolute, false)
-                .unwrap()
-                .resolved_path,
-            absolute
-        );
-        assert_eq!(
-            read_file(None, outside.to_str().unwrap(), false)
-                .unwrap()
-                .size_bytes,
-            7
-        );
-        assert_eq!(
-            read_file(None, cwd.join(".git/config").to_str().unwrap(), false)
+            read_file(Some(&cwd), absolute, None, true)
                 .unwrap_err()
                 .code,
             ErrorCode::BadRequest
         );
         assert_eq!(
-            read_file(None, "sample.txt", true).unwrap_err().code,
+            read_file(Some(&cwd), absolute, None, false)
+                .unwrap()
+                .resolved_path,
+            absolute
+        );
+        assert_eq!(
+            read_file(None, outside.to_str().unwrap(), None, false)
+                .unwrap()
+                .size_bytes,
+            7
+        );
+        assert_eq!(
+            read_file(None, cwd.join(".git/config").to_str().unwrap(), None, false)
+                .unwrap_err()
+                .code,
+            ErrorCode::BadRequest
+        );
+        assert_eq!(
+            read_file(None, "sample.txt", None, true).unwrap_err().code,
             ErrorCode::BadRequest
         );
 
@@ -1422,7 +1934,7 @@ mod tests {
             ".git./config",
         ] {
             assert_eq!(
-                read_file(Some(&cwd), path, false).unwrap_err().code,
+                read_file(Some(&cwd), path, None, false).unwrap_err().code,
                 ErrorCode::BadRequest
             );
         }
@@ -1436,12 +1948,14 @@ mod tests {
             symlink(cwd.join("sample.txt"), cwd.join("alias")).unwrap();
             for path in ["escape", "metadata"] {
                 assert_eq!(
-                    read_file(Some(&cwd), path, true).unwrap_err().code,
+                    read_file(Some(&cwd), path, None, true).unwrap_err().code,
                     ErrorCode::BadRequest
                 );
             }
             assert_eq!(
-                read_file(Some(&cwd), "alias", true).unwrap().resolved_path,
+                read_file(Some(&cwd), "alias", None, true)
+                    .unwrap()
+                    .resolved_path,
                 "sample.txt"
             );
         }
@@ -1574,7 +2088,10 @@ mod tests {
         assert_eq!(unborn.branch.as_deref(), Some("verre-test"));
         assert_eq!(unborn.files[0].status, "added");
         assert_eq!(unborn.files[0].additions, Some(1));
-        assert_eq!(git_diff(cwd, "tracked.txt").await.unwrap().old_text, None);
+        assert_eq!(
+            git_diff(cwd, "tracked.txt", None).await.unwrap().old_text,
+            None
+        );
 
         git(cwd, &["commit", "-m", "Initial"]);
         fs::write(cwd.join("tracked.txt"), "first\nstaged\n").unwrap();
@@ -1593,7 +2110,7 @@ mod tests {
         assert_eq!(status.files[0].additions, Some(2));
         assert_eq!(status.files[0].deletions, Some(0));
         assert_eq!(status.files[1].status, "untracked");
-        let changed = git_diff(cwd, "tracked.txt").await.unwrap();
+        let changed = git_diff(cwd, "tracked.txt", None).await.unwrap();
         assert_eq!(changed.old_text.as_deref(), Some("first\n"));
         assert_eq!(
             changed.new_text.as_deref(),
@@ -1601,7 +2118,7 @@ mod tests {
         );
         assert!(changed.diff.unwrap().contains("+unstaged"));
         assert_eq!(
-            git_diff(cwd, "untracked.txt")
+            git_diff(cwd, "untracked.txt", None)
                 .await
                 .unwrap()
                 .new_text
@@ -1612,10 +2129,261 @@ mod tests {
         assert!(!cwd.join(".git/index.lock").exists());
         for path in ["../escape", "nested/../tracked.txt", ".git/config"] {
             assert_eq!(
-                git_diff(cwd, path).await.unwrap_err().code,
+                git_diff(cwd, path, None).await.unwrap_err().code,
                 ErrorCode::BadRequest
             );
         }
+    }
+
+    fn commit(cwd: &Path) {
+        git(cwd, &["add", "-A"]);
+        git(
+            cwd,
+            &[
+                "-c",
+                "user.name=Verre",
+                "-c",
+                "user.email=verre@example.invalid",
+                "commit",
+                "-qm",
+                "change",
+            ],
+        );
+    }
+
+    #[tokio::test]
+    async fn renames_modes_and_conflicts_are_told_apart() {
+        let temp = tempfile::tempdir().unwrap();
+        let cwd = temp.path();
+        git(cwd, &["init", "-q", "-b", "main"]);
+        let lines: String = (0..20).map(|n| format!("line {n}\n")).collect();
+        fs::write(cwd.join("old name.txt"), &lines).unwrap();
+        fs::write(cwd.join("run.sh"), "echo\n").unwrap();
+        fs::write(cwd.join("merge.txt"), "base\n").unwrap();
+        commit(cwd);
+        git(cwd, &["checkout", "-q", "-b", "other"]);
+        fs::write(cwd.join("merge.txt"), "theirs\n").unwrap();
+        commit(cwd);
+        git(cwd, &["checkout", "-q", "main"]);
+        fs::write(cwd.join("merge.txt"), "ours\n").unwrap();
+        commit(cwd);
+        let merge = Command::new("git")
+            .current_dir(cwd)
+            .args(["-c", "user.name=V", "-c", "user.email=v@example.invalid"])
+            .args(["merge", "-q", "other"])
+            .output()
+            .unwrap();
+        assert!(!merge.status.success());
+        git(cwd, &["mv", "old name.txt", "new name.txt"]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(cwd.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let status = git_status(cwd).await.unwrap();
+        assert_eq!(status.files[0].path, "merge.txt");
+        assert_eq!(status.files[0].status, "conflicted");
+        let conflict = git_diff(cwd, "merge.txt", None).await.unwrap();
+        assert!(conflict.diff.unwrap().contains("<<<<<<<"));
+        let renamed = status.files.iter().find(|f| f.status == "renamed").unwrap();
+        assert_eq!(renamed.path, "new name.txt");
+        assert_eq!(renamed.old_path.as_deref(), Some("old name.txt"));
+        let diff = git_diff(cwd, "new name.txt", Some("old name.txt"))
+            .await
+            .unwrap();
+        assert_eq!((diff.diff, diff.mode), (None, None));
+        assert_eq!(diff.old_text, diff.new_text);
+        #[cfg(unix)]
+        {
+            let diff = git_diff(cwd, "run.sh", None).await.unwrap();
+            assert_eq!(diff.diff, None);
+            assert_eq!(diff.mode, Some(("100644".into(), "100755".into())));
+        }
+        fs::write(
+            cwd.join("new name.txt"),
+            lines.replace("line 7\n", "seven\n"),
+        )
+        .unwrap();
+        let diff = git_diff(cwd, "new name.txt", Some("old name.txt"))
+            .await
+            .unwrap()
+            .diff
+            .unwrap();
+        assert!(diff.contains("-line 7\n+seven\n") && !diff.contains("+line 1\n"));
+    }
+
+    #[tokio::test]
+    async fn new_folders_fold_and_the_true_total_is_kept() {
+        let temp = tempfile::tempdir().unwrap();
+        let cwd = temp.path();
+        git(cwd, &["init", "-q"]);
+        for (folder, count) in [("node_modules/pkg", 600), ("src/feature", 3)] {
+            fs::create_dir_all(cwd.join(folder)).unwrap();
+            for n in 0..count {
+                fs::write(cwd.join(folder).join(format!("{n}.ts")), "x\n").unwrap();
+            }
+        }
+        fs::write(cwd.join("zz-new-feature.ts"), "x\n").unwrap();
+        let status = git_status(cwd).await.unwrap();
+        let paths: Vec<_> = status
+            .files
+            .iter()
+            .map(|file| (file.path.as_str(), file.files))
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                ("node_modules/", Some(600)),
+                ("src/feature/0.ts", None),
+                ("src/feature/1.ts", None),
+                ("src/feature/2.ts", None),
+                ("zz-new-feature.ts", None),
+            ]
+        );
+        assert_eq!(status.total, None);
+        let inside = git_diff(cwd, "node_modules/", None)
+            .await
+            .unwrap()
+            .inside
+            .unwrap();
+        assert_eq!((inside.files.len(), inside.total), (MAX_CHANGES, 600));
+        assert!(inside.files[0].path.starts_with("node_modules/pkg/"));
+
+        for n in 0..601 {
+            fs::write(cwd.join(format!("top-{n}.txt")), "x\n").unwrap();
+        }
+        let status = git_status(cwd).await.unwrap();
+        assert_eq!(status.files.len(), MAX_CHANGES);
+        assert_eq!(status.total, Some(600 + 3 + 1 + 601));
+    }
+
+    #[tokio::test]
+    async fn a_file_behind_a_filter_is_not_shown_as_rewritten() {
+        let temp = tempfile::tempdir().unwrap();
+        let cwd = temp.path();
+        git(cwd, &["init", "-q"]);
+        let ran = cwd.join("ran");
+        git(
+            cwd,
+            &["config", "filter.pointer.clean", "sh -c 'echo pointer'"],
+        );
+        fs::write(cwd.join(".gitattributes"), "*.csv filter=pointer\n").unwrap();
+        fs::write(cwd.join("data.csv"), "1\n2\n").unwrap();
+        fs::write(cwd.join("plain.txt"), "1\n").unwrap();
+        commit(cwd);
+        git(
+            cwd,
+            &[
+                "config",
+                "filter.pointer.clean",
+                &format!("touch '{}'", ran.display()),
+            ],
+        );
+        fs::write(cwd.join("data.csv"), "1\n2\n3\n").unwrap();
+        fs::write(cwd.join("plain.txt"), "2\n").unwrap();
+        let status = git_status(cwd).await.unwrap();
+        let data = &status.files[0];
+        assert_eq!(data.path, "data.csv");
+        assert_eq!(data.filter.as_deref(), Some("pointer"));
+        assert_eq!((data.additions, data.deletions), (None, None));
+        assert_eq!(status.files[1].filter, None);
+        assert_eq!(status.files[1].additions, Some(1));
+        let diff = git_diff(cwd, "data.csv", None).await.unwrap();
+        assert_eq!(diff.filter.as_deref(), Some("pointer"));
+        assert!(diff.old_text.is_none() && diff.new_text.is_none() && diff.diff.is_none());
+        assert!(!ran.exists(), "looking at changes runs no filter");
+    }
+
+    #[tokio::test]
+    async fn changes_inside_a_submodule_are_listed() {
+        let temp = tempfile::tempdir().unwrap();
+        let (library, cwd) = (temp.path().join("library"), temp.path().join("app"));
+        for repo in [&library, &cwd] {
+            fs::create_dir(repo).unwrap();
+            git(repo, &["init", "-q"]);
+        }
+        fs::write(library.join("lib.rs"), "one\n").unwrap();
+        commit(&library);
+        git(
+            &cwd,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "--quiet",
+                "add",
+                library.to_str().unwrap(),
+                "libs/core",
+            ],
+        );
+        commit(&cwd);
+        assert!(!git_status(&cwd).await.unwrap().dirty);
+
+        let inner = cwd.join("libs/core");
+        let ran = temp.path().join("ran");
+        git(
+            &inner,
+            &[
+                "config",
+                "filter.evil.clean",
+                &format!("touch '{}'", ran.display()),
+            ],
+        );
+        fs::write(inner.join(".gitattributes"), "*.rs filter=evil\n").unwrap();
+        fs::write(inner.join("lib.rs"), "two\n").unwrap();
+        fs::write(inner.join("new.txt"), "x\n").unwrap();
+        let status = git_status(&cwd).await.unwrap();
+        assert_eq!(status.files.len(), 1);
+        assert_eq!(status.files[0].path, "libs/core");
+        assert_eq!(status.files[0].status, "submodule");
+        let diff = git_diff(&cwd, "libs/core", None).await.unwrap();
+        assert_eq!(diff.commits, None);
+        let inside: Vec<_> = diff.inside.unwrap().files;
+        assert_eq!(
+            inside.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+            ["lib.rs", ".gitattributes", "new.txt"]
+        );
+        assert!(!ran.exists(), "a submodule's filters do not run either");
+
+        git(&inner, &["config", "--unset", "filter.evil.clean"]);
+        commit(&inner);
+        let status = git_status(&cwd).await.unwrap();
+        assert_eq!(status.files[0].status, "submodule");
+        assert_eq!(status.files[0].additions, None);
+        let diff = git_diff(&cwd, "libs/core", None).await.unwrap();
+        let (old, new) = diff.commits.unwrap();
+        assert!(old.is_some() && new.is_some() && old != new);
+        assert!(diff.inside.unwrap().files.is_empty());
+    }
+
+    #[tokio::test]
+    async fn diffs_of_other_encodings_show_the_words_that_changed() {
+        let temp = tempfile::tempdir().unwrap();
+        let cwd = temp.path();
+        git(cwd, &["init", "-q"]);
+        let gbk = |text: &str| encoding_rs::GB18030.encode(text).0.into_owned();
+        let wide = |text: &str| -> Vec<u8> {
+            [0xff, 0xfe]
+                .into_iter()
+                .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
+                .collect()
+        };
+        fs::write(cwd.join("gbk.txt"), gbk("客户:张伟\n地址:北京\n")).unwrap();
+        fs::write(cwd.join("wide.csv"), wide("名称,1\n")).unwrap();
+        commit(cwd);
+        fs::write(cwd.join("gbk.txt"), gbk("客户:李娜\n地址:北京\n")).unwrap();
+        fs::write(cwd.join("wide.csv"), wide("名称,2\n")).unwrap();
+        let diff = git_diff(cwd, "gbk.txt", None).await.unwrap();
+        assert_eq!(diff.encoding.as_deref(), Some("gb18030"));
+        assert!(diff
+            .diff
+            .unwrap()
+            .contains("-客户:张伟\n+客户:李娜\n 地址:北京"));
+        let diff = git_diff(cwd, "wide.csv", None).await.unwrap();
+        assert_eq!(diff.encoding.as_deref(), Some("UTF-16LE"));
+        assert!(!diff.binary && diff.diff.is_none());
+        assert_eq!(diff.old_text.as_deref(), Some("名称,1\n"));
+        assert_eq!(diff.new_text.as_deref(), Some("名称,2\n"));
     }
 
     #[tokio::test]
@@ -1639,7 +2407,7 @@ mod tests {
             ],
         );
         fs::write(cwd.join("large.txt"), "changed\n".repeat(TEXT_LIMIT / 2)).unwrap();
-        let large = git_diff(cwd, "large.txt").await.unwrap();
+        let large = git_diff(cwd, "large.txt", None).await.unwrap();
         assert!(large.truncated && !large.binary);
         for text in [large.old_text, large.new_text, large.diff] {
             assert_eq!(text.unwrap().len(), TEXT_LIMIT);
@@ -1647,7 +2415,7 @@ mod tests {
         let mut binary = vec![b'x'; TEXT_LIMIT + 1];
         binary.push(0);
         fs::write(cwd.join("binary.bin"), binary).unwrap();
-        let binary = git_diff(cwd, "binary.bin").await.unwrap();
+        let binary = git_diff(cwd, "binary.bin", None).await.unwrap();
         assert!(binary.binary && binary.truncated);
         assert!(binary.old_text.is_none() && binary.new_text.is_none() && binary.diff.is_none());
     }

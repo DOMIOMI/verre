@@ -46,6 +46,7 @@ beforeEach(() => {
 it("says why the Git status could not be read instead of showing no changes", async () => {
   request.mockRejectedValueOnce(new RpcFailure("internal", "Git command timed out"));
   await actions.refreshGitStatus("/repo");
+  expect(panel()).toContain("Could not read Git status.");
   expect(panel()).toContain("Git command timed out");
   expect(panel()).not.toContain("No edited files");
 });
@@ -62,4 +63,32 @@ it("keeps the last known changes beside the error until a read succeeds", async 
   await actions.refreshGitStatus("/repo");
   expect(panel()).toContain("Working tree is clean.");
   expect(panel()).not.toContain("Could not read Git status");
+});
+
+it("reads again after a read that a newer change may have overtaken", async () => {
+  request.mockReset();
+  let first!: (value: unknown) => void;
+  request.mockReturnValueOnce(new Promise((resolve) => (first = resolve)));
+  request.mockResolvedValueOnce(status(["late.ts"]));
+  const reads = [actions.refreshGitStatus("/repo"), actions.refreshGitStatus("/repo"), actions.refreshGitStatus("/repo")];
+  first(status([]));
+  await Promise.all(reads);
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(panel()).toContain("late.ts");
+  expect(useStore.getState().gitReading).toEqual({});
+});
+
+it("says how many files there really are, conflicts first in red", async () => {
+  request.mockResolvedValueOnce({
+    ...status([]), dirty: true, total: 601,
+    files: [
+      { path: "merge.txt", status: "conflicted", additions: 1, deletions: 1 },
+      { path: "node_modules/", status: "untracked", additions: null, deletions: null, files: 400 },
+    ],
+  });
+  await actions.refreshGitStatus("/repo");
+  const html = panel();
+  expect(html).toContain("401 of 601 files shown");
+  expect(html).toContain("400 files");
+  expect(html).toContain('title="Has conflicts">!');
 });

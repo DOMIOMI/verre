@@ -10,6 +10,8 @@ use std::{
 
 use serde_json::Value;
 use verre_proto::{
+    diff::{line_edits, only_ending_differs, split_lines, text_counts, Edit},
+    rpc::GitStatusResult,
     Item, ItemKind, MessagePhase, NoticeLevel, StopReason, ThreadStatus, ToolCall, ToolContent,
     ToolKind, ToolStatus,
 };
@@ -22,89 +24,113 @@ pub enum LineKind {
     Del,
     Context,
     Hunk,
+    /// The line above it ends the file without a newline.
+    Ending,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffLine {
     pub kind: LineKind,
     pub text: String,
+    /// Where the line is in its file, when that is known: in the old one for a removed line.
+    pub number: Option<u32>,
 }
 
 fn line(kind: LineKind, text: &str) -> DiffLine {
     DiffLine {
         kind,
         text: text.to_owned(),
+        number: None,
     }
 }
 
+/// The first line of each side in `@@ -12,3 +14,4 @@`.
+fn hunk_start(line: &str) -> Option<(u32, u32)> {
+    let mut parts = line.split(' ').skip(1);
+    let mut side = |sign| {
+        let part = parts.next()?.strip_prefix(sign)?;
+        part.split(',').next()?.parse().ok()
+    };
+    Some((side('-')?, side('+')?))
+}
+
 fn parse_unified(unified: &str) -> Vec<DiffLine> {
-    let lines: Vec<&str> = unified.split('\n').collect();
+    let lines = split_lines(unified);
     if !lines.iter().any(|l| l.starts_with("@@")) {
+        if unified.starts_with("diff --git") {
+            return Vec::new();
+        }
         return lines.iter().map(|l| line(LineKind::Add, l)).collect();
     }
     let mut out = Vec::new();
     // Inside a hunk "--- " is a deleted line that begins with "-- ", such as a SQL comment.
     let mut in_hunk = false;
+    let mut at: Option<(u32, u32)> = None;
     for l in lines {
         if l.starts_with("diff --git") {
             in_hunk = false;
         } else if l.starts_with("@@") {
             in_hunk = true;
+            at = hunk_start(l);
             out.push(line(LineKind::Hunk, l));
-        } else if !in_hunk
-            && (l.starts_with("--- ") || l.starts_with("+++ ") || l.starts_with("index "))
-        {
-            continue;
-        } else if let Some(rest) = l.strip_prefix('+') {
-            out.push(line(LineKind::Add, rest));
-        } else if let Some(rest) = l.strip_prefix('-') {
-            out.push(line(LineKind::Del, rest));
-        } else {
-            out.push(line(LineKind::Context, l.strip_prefix(' ').unwrap_or(l)));
         }
+        if !in_hunk || l.starts_with("@@") {
+            continue;
+        }
+        let (kind, text) = match l.as_bytes().first() {
+            Some(b'+') => (LineKind::Add, &l[1..]),
+            Some(b'-') => (LineKind::Del, &l[1..]),
+            Some(b'\\') => (LineKind::Ending, ""),
+            Some(b' ') => (LineKind::Context, &l[1..]),
+            _ => (LineKind::Context, l),
+        };
+        let number = at.as_mut().and_then(|(old, new)| {
+            let number = match kind {
+                LineKind::Del => *old,
+                LineKind::Add | LineKind::Context => *new,
+                _ => return None,
+            };
+            *old += u32::from(kind != LineKind::Add);
+            *new += u32::from(kind != LineKind::Del);
+            Some(number)
+        });
+        out.push(DiffLine {
+            number,
+            ..line(kind, text)
+        });
     }
     out
 }
 
+/// Nothing when no line differs. The texts may be parts of a file, so their lines go unnumbered.
 fn line_diff(old: &str, new: &str) -> Vec<DiffLine> {
-    let a: Vec<&str> = old.split('\n').collect();
-    let b: Vec<&str> = new.split('\n').collect();
-    if a.len().saturating_mul(b.len()) > 4_000_000 {
-        return a
+    let (a, b) = (split_lines(old), split_lines(new));
+    if only_ending_differs(old, new) {
+        let last = a.last().copied().unwrap_or_default();
+        let mut out: Vec<DiffLine> = a[..a.len() - 1]
             .iter()
-            .map(|l| line(LineKind::Del, l))
-            .chain(b.iter().map(|l| line(LineKind::Add, l)))
+            .map(|l| line(LineKind::Context, l))
             .collect();
-    }
-    let width = b.len() + 1;
-    let mut table = vec![0u32; (a.len() + 1) * width];
-    for i in (0..a.len()).rev() {
-        for j in (0..b.len()).rev() {
-            table[i * width + j] = if a[i] == b[j] {
-                table[(i + 1) * width + j + 1] + 1
-            } else {
-                table[(i + 1) * width + j].max(table[i * width + j + 1])
-            };
+        for (kind, text) in [(LineKind::Del, old), (LineKind::Add, new)] {
+            out.push(line(kind, last));
+            if !text.ends_with('\n') {
+                out.push(line(LineKind::Ending, ""));
+            }
         }
+        return out;
     }
-    let mut out = Vec::new();
-    let (mut i, mut j) = (0, 0);
-    while i < a.len() && j < b.len() {
-        if a[i] == b[j] {
-            out.push(line(LineKind::Context, a[i]));
-            i += 1;
-            j += 1;
-        } else if table[(i + 1) * width + j] >= table[i * width + j + 1] {
-            out.push(line(LineKind::Del, a[i]));
-            i += 1;
-        } else {
-            out.push(line(LineKind::Add, b[j]));
-            j += 1;
-        }
+    let edits = line_edits(&a, &b);
+    if edits.iter().all(|edit| matches!(edit, Edit::Keep(_))) {
+        return Vec::new();
     }
-    out.extend(a[i..].iter().map(|l| line(LineKind::Del, l)));
-    out.extend(b[j..].iter().map(|l| line(LineKind::Add, l)));
-    out
+    edits
+        .into_iter()
+        .map(|edit| match edit {
+            Edit::Keep(at) => line(LineKind::Context, a[at]),
+            Edit::Delete(at) => line(LineKind::Del, a[at]),
+            Edit::Insert(at) => line(LineKind::Add, b[at]),
+        })
+        .collect()
 }
 
 pub fn diff_lines(content: &ToolContent) -> Vec<DiffLine> {
@@ -122,9 +148,68 @@ pub fn diff_lines(content: &ToolContent) -> Vec<DiffLine> {
     }
     let new = new_text.as_deref().unwrap_or_default();
     match old_text {
-        None => new.split('\n').map(|l| line(LineKind::Add, l)).collect(),
+        None => split_lines(new)
+            .into_iter()
+            .zip(1..)
+            .map(|(l, number)| DiffLine {
+                number: Some(number),
+                ..line(LineKind::Add, l)
+            })
+            .collect(),
         Some(old) => line_diff(old, new),
     }
+}
+
+/// One row of a drawn diff, by the place of its line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffRow {
+    Line(usize),
+    /// Unchanged lines left out until the reader asks for them.
+    Fold {
+        start: usize,
+        count: usize,
+    },
+}
+
+/// Unchanged lines kept on each side of a change.
+const DIFF_CONTEXT: usize = 3;
+/// Fewer hidden lines than this are not worth a button.
+const DIFF_FOLD: usize = 4;
+
+/// The rows of a diff with long unchanged stretches left out, but for those in `opened`, which
+/// holds where each one starts.
+pub fn diff_rows(lines: &[DiffLine], opened: &HashSet<usize>) -> Vec<DiffRow> {
+    let mut rows = Vec::new();
+    let mut at = 0;
+    while at < lines.len() {
+        if lines[at].kind != LineKind::Context {
+            rows.push(DiffRow::Line(at));
+            at += 1;
+            continue;
+        }
+        let end = lines[at..]
+            .iter()
+            .position(|l| l.kind != LineKind::Context)
+            .map_or(lines.len(), |length| at + length);
+        let start = if at == 0 { 0 } else { at + DIFF_CONTEXT };
+        let stop = if end == lines.len() {
+            end
+        } else {
+            end.saturating_sub(DIFF_CONTEXT)
+        };
+        if stop >= start + DIFF_FOLD && !opened.contains(&start) {
+            rows.extend((at..start).map(DiffRow::Line));
+            rows.push(DiffRow::Fold {
+                start,
+                count: stop - start,
+            });
+            rows.extend((stop..end).map(DiffRow::Line));
+        } else {
+            rows.extend((at..end).map(DiffRow::Line));
+        }
+        at = end;
+    }
+    rows
 }
 
 /// The counts of one diff, kept by its text: rows ask again on every frame.
@@ -146,9 +231,23 @@ fn counted(block: &ToolContent) -> (u64, u64) {
     if let Some(found) = COUNTED.with_borrow(|counted| counted.get(&key).copied()) {
         return found;
     }
-    let lines = diff_lines(block);
-    let count = |kind: LineKind| lines.iter().filter(|line| line.kind == kind).count() as u64;
-    let found = (count(LineKind::Add), count(LineKind::Del));
+    let found = match block {
+        ToolContent::Diff {
+            old_text: Some(old),
+            new_text,
+            unified,
+            ..
+        } if unified.as_deref().is_none_or(str::is_empty) => {
+            let (added, removed) = text_counts(old, new_text.as_deref().unwrap_or_default());
+            (u64::from(added), u64::from(removed))
+        }
+        _ => {
+            let lines = diff_lines(block);
+            let count =
+                |kind: LineKind| lines.iter().filter(|line| line.kind == kind).count() as u64;
+            (count(LineKind::Add), count(LineKind::Del))
+        }
+    };
     COUNTED.with_borrow_mut(|counted| {
         if counted.len() >= 1000 {
             counted.clear();
@@ -187,6 +286,91 @@ pub fn diff_stats(content: &[ToolContent]) -> (u64, u64) {
         }
     }
     (added, removed)
+}
+
+/// A file this thread's own edit calls changed.
+#[derive(Debug, Default, PartialEq)]
+pub struct EditedFile<'a> {
+    pub path: &'a str,
+    pub added: u64,
+    pub removed: u64,
+    /// The edits themselves, as far as their text is here.
+    pub blocks: Vec<&'a ToolContent>,
+    /// Items whose text still has to be read, or read again.
+    pub omitted: Vec<&'a str>,
+}
+
+/// Files this thread's own edit calls changed, aggregated by path.
+pub fn edited_files(items: &[Item]) -> Vec<EditedFile<'_>> {
+    let mut files: Vec<EditedFile> = Vec::new();
+    let mut index: HashMap<&str, usize> = HashMap::new();
+    for item in items {
+        let ItemKind::ToolCall(call) = &item.kind else {
+            continue;
+        };
+        if !matches!(
+            call.kind,
+            ToolKind::Edit | ToolKind::Delete | ToolKind::Move
+        ) || call.status == ToolStatus::Failed
+        {
+            continue;
+        }
+        let diffs: Vec<(&str, &ToolContent)> = body(call)
+            .iter()
+            .filter_map(|block| match block {
+                ToolContent::Diff { path, .. } => Some((path.as_str(), block)),
+                _ => None,
+            })
+            .collect();
+        let mut add = |path, added, removed, block: Option<_>, omitted: Option<_>| {
+            let at = *index.entry(path).or_insert_with(|| {
+                files.push(EditedFile {
+                    path,
+                    ..Default::default()
+                });
+                files.len() - 1
+            });
+            let file = &mut files[at];
+            file.added += added;
+            file.removed += removed;
+            file.blocks.extend(block);
+            if omitted.is_some() && file.omitted.last().copied() != omitted {
+                file.omitted.extend(omitted);
+            }
+        };
+        if let Some(ToolContent::Omitted { files, .. }) = call.content.first() {
+            for (at, file) in files.iter().enumerate() {
+                let older = diffs.get(at).filter(|(path, _)| *path == file.path);
+                add(
+                    file.path.as_str(),
+                    u64::from(file.additions),
+                    u64::from(file.deletions),
+                    older.map(|(_, block)| *block),
+                    Some(item.id.as_str()),
+                );
+            }
+        } else {
+            for (path, block) in diffs {
+                let (added, removed) = diff_stats(std::slice::from_ref(block));
+                add(path, added, removed, Some(block), None);
+            }
+        }
+    }
+    files
+}
+
+/// How many files changed, counting those a folder entry stands for or the list leaves out.
+pub fn changed_count(status: &GitStatusResult) -> u32 {
+    status.total.unwrap_or_else(|| listed_count(status))
+}
+
+/// How many of the changed files the list shows.
+pub fn listed_count(status: &GitStatusResult) -> u32 {
+    status
+        .files
+        .iter()
+        .map(|file| file.files.unwrap_or(1))
+        .sum()
 }
 
 // --- tool titles ---------------------------------------------------------------------------------
@@ -1923,6 +2107,63 @@ mod tests {
             unified: Some("--- a\n+++ b\n@@ -1 +1 @@\n--- x\n+y\n c".into()),
         };
         assert_eq!(diff_stats(&[unified]), (1, 1));
+    }
+
+    #[test]
+    fn numbers_lines_and_folds_what_did_not_change() {
+        let block = |old: Option<String>, new: String, unified: Option<&str>| ToolContent::Diff {
+            path: "a".into(),
+            old_text: old,
+            new_text: Some(new),
+            unified: unified.map(str::to_owned),
+        };
+        let old: Vec<String> = (0..2100).map(|n| format!("line {n}")).collect();
+        let mut new = old.clone();
+        new[700] = "changed".into();
+        let edit = block(Some(old.join("\n") + "\n"), new.join("\n") + "\n", None);
+        assert_eq!(diff_stats(std::slice::from_ref(&edit)), (1, 1));
+        let lines = diff_lines(&edit);
+        let rows = diff_rows(&lines, &HashSet::new());
+        assert_eq!(
+            (rows.first(), rows.last()),
+            (
+                Some(&DiffRow::Fold {
+                    start: 0,
+                    count: 697
+                }),
+                Some(&DiffRow::Fold {
+                    start: 705,
+                    count: 1396
+                })
+            )
+        );
+        assert_eq!(rows.len(), 2 + 3 + 2 + 3);
+        let opened = HashSet::from([0]);
+        assert_eq!(diff_rows(&lines, &opened).len(), 700 + 2 + 3 + 1);
+
+        let same = block(Some("a\nb".into()), "a\nb".into(), None);
+        assert!(diff_lines(&same).is_empty());
+        let numbers = |content: &ToolContent| -> Vec<(LineKind, Option<u32>)> {
+            diff_lines(content)
+                .iter()
+                .map(|line| (line.kind, line.number))
+                .collect()
+        };
+        assert_eq!(
+            numbers(&block(None, "one\ntwo\n".into(), None)),
+            [(LineKind::Add, Some(1)), (LineKind::Add, Some(2))]
+        );
+        let unified = "@@ -7,2 +9,2 @@ fn a()\n kept\n-old\n+new\n\\ No newline at end of file\n";
+        assert_eq!(
+            numbers(&block(None, String::new(), Some(unified))),
+            [
+                (LineKind::Hunk, None),
+                (LineKind::Context, Some(9)),
+                (LineKind::Del, Some(8)),
+                (LineKind::Add, Some(10)),
+                (LineKind::Ending, None),
+            ]
+        );
     }
 
     #[test]

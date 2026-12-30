@@ -2,10 +2,25 @@
 
 export type GitFileChange = { 
 /**
- * Path relative to the repository root, using forward slashes.
+ * Path relative to the repository root, using forward slashes. A folder of untracked files
+ * that is listed as one entry ends with a slash.
  */
 path: string, 
 /**
- * `modified`, `added`, `deleted`, `renamed`, `untracked`, or `other`.
+ * `modified`, `added`, `deleted`, `renamed`, `untracked`, `conflicted`, `submodule`, or
+ * `other`.
  */
-status: string, additions: number | null, deletions: number | null, };
+status: string, additions: number | null, deletions: number | null, 
+/**
+ * Where a renamed file was.
+ */
+oldPath?: string, 
+/**
+ * How many files a folder entry stands for.
+ */
+files?: number, 
+/**
+ * The Git filter, such as `lfs`, that translates this file. Verre does not run filters, so
+ * it cannot tell what changed in it, or whether anything did.
+ */
+filter?: string, };

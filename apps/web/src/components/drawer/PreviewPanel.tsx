@@ -1,22 +1,22 @@
 import { CodeIcon, CopyIcon, DownloadIcon, EyeIcon, FileIcon, FolderOpenIcon, MoreHorizontalIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { client, fetchWorkspacePdf } from "~/api/client";
-import type { WorkspaceFileResult } from "~/api/types";
-import { useT } from "~/i18n";
+import type { PreviewProblem, WorkspaceFileResult } from "~/api/types";
+import { type MessageKey, useT } from "~/i18n";
 import { saveBlob } from "~/lib/download";
 import { basename, formatBytes } from "~/lib/format";
 import { cn, copyText } from "~/lib/utils";
-import { actions, useIsLocalDesktop } from "~/state/store";
+import { actions, useIsLocalDesktop, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { useHighlighter } from "../chat/highlight";
 import { Markdown } from "../chat/Markdown";
 import { Button } from "../ui/button";
+import { LazyRows } from "../ui/LazyRows";
 import { Menu, MenuItem, MenuPopup, MenuTrigger, Tip } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
 import { DrawerCloseButton, DrawerHeader } from "./DrawerHeader";
 
 const EXECUTABLE = /\.(?:exe|msi|dll|dmg|appimage|so|dylib|pkg|deb|rpm|iso)$/i;
-const PER_LINE_LIMIT = 4000;
 
 function supportsInlinePdf(): boolean {
   if (typeof navigator === "undefined") return false;
@@ -184,73 +184,120 @@ function dropTrailingEmpty(lines: string[]) {
   return lines.length > 1 && lines.at(-1) === "" ? lines.slice(0, -1) : lines;
 }
 
-function SourceView({ text, language, line }: { text: string; language: string | undefined; line?: number }) {
+/** Colours the whole text once the page is idle. Null until then, and for text it cannot colour. */
+function useHighlightedLines(text: string, language: string | undefined, count: number) {
   const highlight = useHighlighter();
+  const [done, setDone] = useState<{ text: string; lines: string[] } | null>(null);
+  useEffect(() => {
+    if (!highlight || !language) return;
+    const run = () => {
+      const whole = highlight(text, language);
+      const lines = whole === null ? null : dropTrailingEmpty(splitHighlighted(whole));
+      setDone(lines?.length === count ? { text, lines } : null);
+    };
+    if (typeof requestIdleCallback === "undefined") {
+      const timer = setTimeout(run, 50);
+      return () => clearTimeout(timer);
+    }
+    const handle = requestIdleCallback(run, { timeout: 1000 });
+    return () => cancelIdleCallback(handle);
+  }, [highlight, text, language, count]);
+  return done?.text === text ? done.lines : null;
+}
+
+function SourceView({ text, language, firstLine, target }: { text: string; language: string | undefined; firstLine: number; target: PreviewTarget }) {
   const targetRef = useRef<HTMLDivElement>(null);
   const plain = useMemo(() => dropTrailingEmpty(text.split("\n")), [text]);
-  const html = useMemo(() => {
-    if (!highlight || !language) return null;
-    const whole = highlight(text, language);
-    if (whole !== null) {
-      const lines = dropTrailingEmpty(splitHighlighted(whole));
-      if (lines.length === plain.length) return lines;
-    }
-    if (plain.length > PER_LINE_LIMIT) return null;
-    const perLine = plain.map((source) => highlight(source, language));
-    return perLine.every((entry) => entry !== null) ? (perLine as string[]) : null;
-  }, [highlight, text, language, plain]);
+  const longest = useMemo(() => plain.reduce((most, source) => (source.length > most.length ? source : most), ""), [plain]);
+  const html = useHighlightedLines(text, language, plain.length);
+  const line = target.line;
+  const reveal = line !== undefined && line >= firstLine && line < firstLine + plain.length ? line - firstLine : undefined;
 
   useEffect(() => {
-    if (line) targetRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [line, text]);
+    // The lines around it are drawn once it is in view, and may then be of another height.
+    const show = () => targetRef.current?.scrollIntoView({ block: "center" });
+    show();
+    const frame = requestAnimationFrame(() => requestAnimationFrame(show));
+    return () => cancelAnimationFrame(frame);
+  }, [target, firstLine]);
 
-  const gutter = `${String(plain.length).length + 1}ch`;
+  const gutter = `${String(firstLine + plain.length - 1).length + 1}ch`;
   return (
     <div className="code-wrap-block min-w-max py-2 font-mono text-xs leading-5">
-      {plain.map((source, index) => {
-        const number = index + 1;
-        const target = number === line;
-        const lineHtml = html?.[index];
-        return (
-          <div
-            key={index}
-            ref={target ? targetRef : undefined}
-            className={cn("flex border-l-2 border-transparent", target && "border-info bg-info/15")}
-          >
-            <span style={{ width: gutter }} className="shrink-0 select-none ps-2 pe-3 text-right tabular-nums text-muted-foreground/60 box-content">
-              {number}
-            </span>
-            {lineHtml !== undefined ? (
-              <span className="code-wrap-line min-w-0 whitespace-pre pe-4" dangerouslySetInnerHTML={{ __html: lineHtml || " " }} />
-            ) : (
-              <span className="code-wrap-line min-w-0 whitespace-pre pe-4">{source || " "}</span>
-            )}
-          </div>
-        );
-      })}
+      <div aria-hidden style={{ paddingInlineStart: gutter }} className="code-wrap-block h-0 min-w-max overflow-hidden whitespace-pre pe-8">
+        {longest}
+      </div>
+      <LazyRows count={plain.length} part={100} rowHeight="1.25rem" reveal={reveal}>
+        {(index) => {
+          const source = plain[index]!;
+          const marked = index === reveal;
+          const lineHtml = html?.[index];
+          return (
+            <div
+              key={index}
+              ref={marked ? targetRef : undefined}
+              className={cn("flex border-l-2 border-transparent", marked && "border-info bg-info/15")}
+            >
+              <span style={{ width: gutter }} className="shrink-0 select-none ps-2 pe-3 text-right tabular-nums text-muted-foreground/60 box-content">
+                {firstLine + index}
+              </span>
+              {lineHtml !== undefined ? (
+                <span className="code-wrap-line min-w-0 whitespace-pre pe-4" dangerouslySetInnerHTML={{ __html: lineHtml || " " }} />
+              ) : (
+                <span className="code-wrap-line min-w-0 whitespace-pre pe-4">{source || " "}</span>
+              )}
+            </div>
+          );
+        }}
+      </LazyRows>
     </div>
   );
 }
 
-/** Read-only preview of one workspace file: source with line numbers, rendered Markdown or an image. */
-export function PreviewPanel({ cwd, path, line }: { cwd: string; path: string; line?: number }) {
+type PreviewTarget = { cwd: string; path: string; line?: number };
+
+const PROBLEM: Record<PreviewProblem, MessageKey> = {
+  binary: "preview.binary",
+  encoding: "preview.encoding",
+  image_too_large: "preview.imageTooLarge",
+  pdf_too_large: "preview.pdfTooLarge",
+};
+
+/** Read-only preview of one workspace file: source with line numbers, rendered Markdown or an image.
+ * Read again when its link is opened again and when a turn ends, and until then left as it is. */
+export function PreviewPanel({ threadId, target }: { threadId: string; target: PreviewTarget }) {
+  const { cwd, path, line } = target;
   const t = useT();
+  const settled = useStore((s) => {
+    const status = (s.threads[threadId] ?? s.open[threadId]?.summary)?.status;
+    return status === "idle" || status === "error";
+  });
   const local = useIsLocalDesktop();
   const [state, setState] = useState<LoadState>({ loading: true });
   const [attempt, setAttempt] = useState(0);
   const [mode, setMode] = useState<"preview" | "source">("preview");
 
+  const read = useRef<{ target: PreviewTarget; attempt: number } | null>(null);
+
   useEffect(() => {
+    // A turn that starts has not changed the file yet.
+    if (!settled && read.current?.target === target && read.current.attempt === attempt) return;
+    read.current = { target, attempt };
     let cancelled = false;
-    setState({ loading: true });
+    setState((last) => (last.loading || last.error !== null ? { loading: true } : last));
     client()
-      .request("workspace.readFile", { cwd, path })
-      .then((result) => !cancelled && setState({ loading: false, result, error: null }))
+      .request("workspace.readFile", { cwd, path, ...(line ? { line } : {}) })
+      .then((result) => {
+        if (cancelled) return;
+        setState((last) =>
+          !last.loading && last.result && JSON.stringify(last.result) === JSON.stringify(result) ? last : { loading: false, result, error: null },
+        );
+      })
       .catch((error: unknown) => !cancelled && setState({ loading: false, result: null, error: errorMessage(error) }));
     return () => {
       cancelled = true;
     };
-  }, [cwd, path, attempt]);
+  }, [target, attempt, settled]);
 
   const result = state.loading ? null : state.result;
   const content = result?.content;
@@ -261,7 +308,11 @@ export function PreviewPanel({ cwd, path, line }: { cwd: string; path: string; l
     void actions.openExternal(cwd, "folder", path);
     actions.closeDrawer();
   }, [folder, local, cwd, path]);
-  const isMarkdown = content?.kind === "text" && content.language === "markdown";
+  const text = content?.kind === "text" ? content : null;
+  const firstLine = text?.firstLine ?? 1;
+  const lastLine = text ? firstLine + dropTrailingEmpty(text.text.split("\n")).length - 1 : 0;
+  const outside = text !== null && line !== undefined && (line < firstLine || line > lastLine);
+  const isMarkdown = text?.language === "markdown" && firstLine === 1;
   const isSvg = content?.kind === "text" && /\.svg$/i.test(path) && !content.truncated;
   const hasRenderedView = isMarkdown || isSvg;
   const name = basename(path) || path;
@@ -280,7 +331,7 @@ export function PreviewPanel({ cwd, path, line }: { cwd: string; path: string; l
 
   useEffect(() => {
     if (hasRenderedView && line) setMode("source");
-  }, [hasRenderedView, line]);
+  }, [hasRenderedView, target]);
 
   return (
     <>
@@ -291,7 +342,7 @@ export function PreviewPanel({ cwd, path, line }: { cwd: string; path: string; l
         </span>
         {result ? (
           <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-2xs tabular-nums text-muted-foreground @max-[20rem]:hidden">
-            {formatBytes(result.sizeBytes)}
+            {[formatBytes(result.sizeBytes), text?.encoding].filter(Boolean).join(" · ")}
           </span>
         ) : null}
         <div className="ms-auto flex shrink-0 items-center gap-0.5">
@@ -359,10 +410,20 @@ export function PreviewPanel({ cwd, path, line }: { cwd: string; path: string; l
             ) : isSvg && mode === "preview" ? (
               <SvgPreview text={content.text} name={name} />
             ) : (
-              <SourceView text={content.text} language={language} line={line} />
+              <SourceView text={content.text} language={language} firstLine={firstLine} target={target} />
             )}
-            {content.truncated ? (
-              <p className="sticky bottom-0 border-t bg-background/95 px-4 py-1.5 text-xs text-muted-foreground">{t("preview.truncated")}</p>
+            {content.truncated || outside ? (
+              <div className="sticky bottom-0 left-0 flex items-center gap-2 border-t bg-background/95 px-4 py-1.5 text-xs text-muted-foreground">
+                <span className="min-w-0 flex-1">
+                  {outside ? `${t("preview.lineOutside", { n: line! })} ` : null}
+                  {content.truncated ? t("preview.part", { from: firstLine, to: lastLine }) : null}
+                </span>
+                {local ? (
+                  <Button size="xs" variant="outline" onClick={() => void actions.openExternal(cwd, "editor", path, line)}>
+                    {t("open.editor")}
+                  </Button>
+                ) : null}
+              </div>
             ) : null}
           </>
         ) : content?.kind === "image" ? (
@@ -394,7 +455,14 @@ export function PreviewPanel({ cwd, path, line }: { cwd: string; path: string; l
           </div>
         ) : content?.kind === "unsupported" ? (
           <div className="flex min-h-full items-center justify-center p-6">
-            <div className="max-w-sm rounded-xl border bg-muted/40 px-4 py-6 text-center text-sm text-muted-foreground">{content.reason}</div>
+            <div className="flex max-w-sm flex-col items-center gap-3 rounded-xl border bg-muted/40 px-4 py-6 text-center text-sm text-muted-foreground">
+              {content.problem ? t(PROBLEM[content.problem]) : content.reason}
+              {local && !EXECUTABLE.test(path) ? (
+                <Button size="xs" variant="outline" onClick={() => void actions.openExternal(cwd, "editor", path, line)}>
+                  {t("open.editor")}
+                </Button>
+              ) : null}
+            </div>
           </div>
         ) : null}
       </div>

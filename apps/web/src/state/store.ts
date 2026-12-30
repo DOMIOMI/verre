@@ -241,6 +241,8 @@ interface State {
   gitStatus: Record<string, GitStatusResult>;
   /** Why the latest read of a folder's Git status failed; `gitStatus` keeps the one before it. */
   gitStatusErrors: Record<string, string>;
+  /** Folders whose Git status is being read. */
+  gitReading: Record<string, true>;
   /** Read-only list of Git worktrees per working directory. */
   worktrees: Record<string, WorktreesResult>;
   voice: VoiceStatus | null;
@@ -485,6 +487,7 @@ export const useStore = create<State>(() => ({
   unreadCompleted: getStoredUnreadCompleted(),
   gitStatus: {},
   gitStatusErrors: {},
+  gitReading: {},
   worktrees: {},
   voice: null,
   voiceProgress: null,
@@ -1354,6 +1357,7 @@ function leavesChildDrawer(from: Route, to: Route) {
 }
 
 const gitInflight = new Map<string, Promise<GitStatusResult | null>>();
+const gitNext = new Map<string, Promise<GitStatusResult | null>>();
 const worktreeInflight = new Map<string, Promise<WorktreesResult | null>>();
 
 function applySnapshot(threadId: string, result: ThreadOpenResult) {
@@ -2530,9 +2534,21 @@ export const actions = {
     }
   },
 
+  /** A call during a read asks for another one after it, as that read may have missed the change. */
   refreshGitStatus(cwd: string): Promise<GitStatusResult | null> {
     const inflight = gitInflight.get(cwd);
-    if (inflight) return inflight;
+    if (inflight) {
+      let next = gitNext.get(cwd);
+      if (!next) {
+        next = inflight.then(() => {
+          gitNext.delete(cwd);
+          return actions.refreshGitStatus(cwd);
+        });
+        gitNext.set(cwd, next);
+      }
+      return next;
+    }
+    set({ gitReading: { ...get().gitReading, [cwd]: true } });
     const promise = client()
       .request("workspace.gitStatus", { cwd })
       .then((status) => {
@@ -2544,7 +2560,12 @@ export const actions = {
         set({ gitStatusErrors: { ...get().gitStatusErrors, [cwd]: errorMessage(error) } });
         return null;
       })
-      .finally(() => gitInflight.delete(cwd));
+      .finally(() => {
+        gitInflight.delete(cwd);
+        if (gitNext.has(cwd)) return;
+        const { [cwd]: _, ...gitReading } = get().gitReading;
+        set({ gitReading });
+      });
     gitInflight.set(cwd, promise);
     return promise;
   },

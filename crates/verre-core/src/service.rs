@@ -228,15 +228,16 @@ impl Core {
         &self,
         cwd: &Path,
         path: &str,
+        old_path: Option<&str>,
         remote: bool,
     ) -> Result<GitDiffResult> {
         if !remote {
-            return workspace::git_diff(cwd, path).await;
+            return workspace::git_diff(cwd, path, old_path).await;
         }
         self.remote_repository(cwd)
             .await?
             .ok_or_else(|| bad_request("Workspace is not inside a Git work tree"))?
-            .diff(path)
+            .diff(path, old_path)
             .await
     }
 
@@ -268,6 +269,7 @@ impl Core {
             workspace::read_file(
                 cwd.as_deref(),
                 &params.path,
+                params.line,
                 remote || params.workspace_only == Some(true),
             )
         })

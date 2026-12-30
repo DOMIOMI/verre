@@ -853,6 +853,10 @@ pub struct WorkspaceFileParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub workspace_only: Option<bool>,
+    /// The line wanted. A text too large to send whole is then read around it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -866,7 +870,16 @@ pub enum FilePreviewContent {
     Text {
         text: String,
         language: Option<String>,
+        /// Only a part of the file was read.
         truncated: bool,
+        /// The number of the first line of `text` when it does not start the file.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        first_line: Option<u32>,
+        /// What the text was decoded from, when that is not UTF-8.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        encoding: Option<String>,
     },
     Image {
         mime_type: String,
@@ -876,9 +889,24 @@ pub enum FilePreviewContent {
     Pdf {},
     Unsupported {
         reason: String,
+        /// `reason` in a form clients can translate.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        problem: Option<PreviewProblem>,
     },
     /// The path names a folder; clients open it in the file manager instead.
     Directory {},
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum PreviewProblem {
+    Binary,
+    /// Text in an encoding Verre does not recognise.
+    Encoding,
+    ImageTooLarge,
+    PdfTooLarge,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -915,16 +943,31 @@ pub struct WorktreesResult {
     pub worktrees: Vec<WorktreeInfo>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct GitFileChange {
-    /// Path relative to the repository root, using forward slashes.
+    /// Path relative to the repository root, using forward slashes. A folder of untracked files
+    /// that is listed as one entry ends with a slash.
     pub path: String,
-    /// `modified`, `added`, `deleted`, `renamed`, `untracked`, or `other`.
+    /// `modified`, `added`, `deleted`, `renamed`, `untracked`, `conflicted`, `submodule`, or
+    /// `other`.
     pub status: String,
     pub additions: Option<u32>,
     pub deletions: Option<u32>,
+    /// Where a renamed file was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub old_path: Option<String>,
+    /// How many files a folder entry stands for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub files: Option<u32>,
+    /// The Git filter, such as `lfs`, that translates this file. Verre does not run filters, so
+    /// it cannot tell what changed in it, or whether anything did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub filter: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -936,6 +979,10 @@ pub struct GitStatusResult {
     pub branch: Option<String>,
     pub dirty: bool,
     pub files: Vec<GitFileChange>,
+    /// How many files changed, when `files` leaves some out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub total: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -945,6 +992,10 @@ pub struct GitDiffParams {
     pub cwd: String,
     /// File path relative to the repository root (or `cwd`).
     pub path: String,
+    /// `GitFileChange.oldPath`, to compare a renamed file with what it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub old_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -958,6 +1009,34 @@ pub struct GitDiffResult {
     pub diff: Option<String>,
     pub binary: bool,
     pub truncated: bool,
+    /// The file mode before and after, such as `100644` and `100755`, when it changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mode: Option<(String, String)>,
+    /// What the text was decoded from, when that is not UTF-8.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub encoding: Option<String>,
+    /// See `GitFileChange.filter`; no text is sent for such a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub filter: Option<String>,
+    /// The commits a submodule moved between; one that was added or removed has only one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub commits: Option<(Option<String>, Option<String>)>,
+    /// What is inside a folder of untracked files, or what changed inside a submodule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub inside: Option<GitInside>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GitInside {
+    pub files: Vec<GitFileChange>,
+    pub total: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

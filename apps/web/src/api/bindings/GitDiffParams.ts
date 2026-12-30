@@ -4,4 +4,8 @@ export type GitDiffParams = { cwd: string,
 /**
  * File path relative to the repository root (or `cwd`).
  */
-path: string, };
+path: string, 
+/**
+ * `GitFileChange.oldPath`, to compare a renamed file with what it was.
+ */
+oldPath?: string, };

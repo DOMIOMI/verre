@@ -32,7 +32,8 @@ pub struct SideQuestion {
 
 #[derive(Default)]
 pub(super) struct Inflight {
-    git: HashSet<String>,
+    /// Folders whose Git status is being read, and whether to read it once more after that.
+    git: HashMap<String, bool>,
     worktrees: HashSet<String>,
     side_ids: u64,
     /// What waits on other hosts: (awaiting input, unread) per host.
@@ -120,6 +121,9 @@ impl Store {
         if let RightDrawer::Children { parent } = &drawer {
             let parent = parent.clone();
             self.load_children(&parent);
+        }
+        if matches!(drawer, RightDrawer::Preview { .. }) {
+            self.preview_asks += 1;
         }
         self.right_drawer = Some(drawer);
         self.touch();
@@ -743,27 +747,34 @@ impl Store {
     // --- Git ------------------------------------------------------------------------------------
 
     pub fn git_status_loading(&self, cwd: &str) -> bool {
-        self.actions.git.contains(cwd)
+        self.actions.git.contains_key(cwd)
     }
 
+    /// A call during a read asks for another one after it, as that read may have missed the change.
     pub fn refresh_git_status(&mut self, cwd: &str) {
-        if !self.actions.git.insert(cwd.to_owned()) {
+        if let Some(again) = self.actions.git.get_mut(cwd) {
+            *again = true;
             return;
         }
+        self.actions.git.insert(cwd.to_owned(), false);
         let cwd = cwd.to_owned();
         self.call::<GitStatusResult>(
             "workspace.gitStatus",
             json!({ "cwd": cwd }),
             move |store, result| {
-                store.actions.git.remove(&cwd);
+                let again = store.actions.git.remove(&cwd) == Some(true);
+                store.git_reads += 1;
                 match result {
                     Ok(status) => {
                         store.git_status_errors.remove(&cwd);
-                        store.git_status.insert(cwd, status);
+                        store.git_status.insert(cwd.clone(), status);
                     }
                     Err(error) => {
-                        store.git_status_errors.insert(cwd, error.message);
+                        store.git_status_errors.insert(cwd.clone(), error.message);
                     }
+                }
+                if again {
+                    store.refresh_git_status(&cwd);
                 }
             },
         );

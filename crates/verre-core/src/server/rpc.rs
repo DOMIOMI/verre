@@ -694,7 +694,15 @@ async fn call(
         "workspace.gitDiff" => {
             let params: GitDiffParams = parse(params)?;
             let cwd = workspace_cwd(state, client, &params.cwd)?;
-            output(core.git_diff(&cwd, &params.path, client.remote()).await?)
+            output(
+                core.git_diff(
+                    &cwd,
+                    &params.path,
+                    params.old_path.as_deref(),
+                    client.remote(),
+                )
+                .await?,
+            )
         }
         "workspace.readFile" => output(
             core.read_workspace_file(parse(params)?, client.remote())

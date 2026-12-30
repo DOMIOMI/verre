@@ -131,22 +131,32 @@ pub fn log_chevron(open: Option<bool>, cx: &App) -> Option<Div> {
 }
 
 pub fn diff_counts(added: u64, removed: u64, cx: &App) -> Div {
+    counts(Some(added), Some(removed), cx)
+}
+
+/// The counts beside a listed file, which leave out a side without any lines.
+pub fn file_counts(added: Option<u64>, removed: Option<u64>, cx: &App) -> Div {
+    let some = |count: Option<u64>| count.filter(|count| *count > 0);
+    counts(some(added), some(removed), cx)
+}
+
+fn counts(added: Option<u64>, removed: Option<u64>, cx: &App) -> Div {
     div()
         .flex_none()
         .flex()
         .gap(dp(4.))
         .text_xs()
         .font_family(mono(cx))
-        .child(
+        .children(added.map(|count| {
             div()
                 .text_color(theme::color(cx, "diffAdditionForeground"))
-                .child(format!("+{added}")),
-        )
-        .child(
+                .child(format!("+{count}"))
+        }))
+        .children(removed.map(|count| {
             div()
                 .text_color(theme::color(cx, "diffDeletionForeground"))
-                .child(format!("−{removed}")),
-        )
+                .child(format!("−{count}"))
+        }))
 }
 
 pub fn mono(cx: &App) -> SharedString {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ItemOf } from "~/api/types";
 import { bodyOf, keepBody, omittedBody, subagentActivity, subagentItems } from "./subagent";
-import { diffLines, diffStats } from "./diffLines";
+import { diffLines, diffRows, diffStats } from "./diffLines";
 
 function call(output: unknown): ItemOf<"tool_call"> {
   return {
@@ -75,10 +75,10 @@ describe("a call whose body stayed behind", () => {
   it("shows changed lines that look like file headers", () => {
     const lines = diffLines({ type: "diff", path: "f", oldText: null, newText: null, unified: SQL_COMMENTS });
     expect(lines.filter((line) => line.kind === "add" || line.kind === "del")).toEqual([
-      { kind: "del", text: "-- old note" },
-      { kind: "add", text: "-- new note" },
-      { kind: "del", text: "-- i;" },
-      { kind: "add", text: "++ i;" },
+      { kind: "del", text: "-- old note", number: 1 },
+      { kind: "add", text: "-- new note", number: 1 },
+      { kind: "del", text: "-- i;", number: 9 },
+      { kind: "add", text: "++ i;", number: 9 },
     ]);
     expect(lines.filter((line) => line.kind === "hunk")).toHaveLength(2);
   });
@@ -93,7 +93,10 @@ describe("a call whose body stayed behind", () => {
     expect(stats(null, null, "--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n ctx\n-old\n+new\n+more")).toEqual([2, 1]);
     expect(stats(null, null, SQL_COMMENTS)).toEqual([2, 2]);
     const long = "line\n".repeat(2500);
-    expect(stats(long, long)).toEqual([2501, 2501]);
+    expect(stats(long, long)).toEqual([0, 0]);
+    expect(stats(null, "# hi\n")).toEqual([1, 0]);
+    expect(stats(null, "")).toEqual([0, 0]);
+    expect(stats("a\nb", "a\nb\n")).toEqual([1, 1]);
     const oldLarge = Array.from({ length: 1500 }, (_, i) => `line ${i}`);
     const newLarge = oldLarge.flatMap((line, i) => (i % 7 === 0 ? [`${line} changed`, `extra ${i}`] : [line]));
     const block = { type: "diff" as const, path: "f", oldText: oldLarge.join("\n"), newText: newLarge.join("\n"), unified: null };
@@ -104,5 +107,38 @@ describe("a call whose body stayed behind", () => {
     };
     expect(diffStats([block])).toEqual(expected);
     expect(diffStats([block])).toEqual(expected);
+  });
+
+  it("finds a small change in a long file and folds the rest", () => {
+    const old = Array.from({ length: 9000 }, (_, n) => `line ${n}`);
+    const next = old.with(700, "changed").toSpliced(8000, 0, "added").toSpliced(30, 1);
+    const lines = diffLines({ type: "diff", path: "f", oldText: `${old.join("\n")}\n`, newText: `${next.join("\n")}\n`, unified: null });
+    expect(lines.filter((line) => line.kind !== "add").map((line) => line.text)).toEqual(old);
+    expect(lines.filter((line) => line.kind !== "del").map((line) => line.text)).toEqual(next);
+    const rows = diffRows(lines, new Set());
+    expect(rows.filter((row) => row.hidden > 0)).toEqual([
+      { at: 0, hidden: 27 },
+      { at: 34, hidden: 663 },
+      { at: 705, hidden: 7293 },
+      { at: 8005, hidden: 997 },
+    ]);
+    expect(rows).toHaveLength(4 + 3 * 6 + 4);
+    expect(diffRows(lines, new Set([0]))[0]).toEqual({ at: 0, hidden: 0 });
+  });
+
+  it("keeps a large rewrite correct", () => {
+    const old = Array.from({ length: 6000 }, (_, n) => `old ${n % 50}`);
+    const next = Array.from({ length: 6000 }, (_, n) => `new ${n % 50}`);
+    const lines = diffLines({ type: "diff", path: "f", oldText: old.join("\n"), newText: next.join("\n"), unified: null });
+    expect(lines).toHaveLength(12000);
+  });
+
+  it("marks a file that ends without a newline", () => {
+    const kinds = (oldText: string, newText: string) =>
+      diffLines({ type: "diff", path: "f", oldText, newText, unified: null }).map((line) => line.kind);
+    expect(kinds("a\nb", "a\nb\n")).toEqual(["ctx", "del", "end", "add"]);
+    expect(kinds("a\nb\n", "a\nb\n")).toEqual([]);
+    const unified = "@@ -1 +1 @@\n-a\n\\ No newline at end of file\n+b\n";
+    expect(diffLines({ type: "diff", path: "f", oldText: null, newText: null, unified }).map((line) => line.kind)).toEqual(["hunk", "del", "end", "add"]);
   });
 });

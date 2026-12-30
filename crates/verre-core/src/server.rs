@@ -866,6 +866,7 @@ async fn workspace_file(
         cwd: query.cwd,
         path: query.path,
         workspace_only: None,
+        line: None,
     };
     match state.core.open_workspace_pdf(params, client.remote()).await {
         Ok((file, size, name)) => {

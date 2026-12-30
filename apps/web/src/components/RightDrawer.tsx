@@ -74,7 +74,7 @@ export function RightDrawer({ threadId }: { threadId: string }) {
         ) : drawer.kind === "children" ? (
           <ChildSessionsList key={drawer.parentId} parentId={drawer.parentId} />
         ) : drawer.kind === "preview" ? (
-          <PreviewPanel key={`${drawer.cwd}\n${drawer.path}`} cwd={drawer.cwd} path={drawer.path} line={drawer.line} />
+          <PreviewPanel key={`${drawer.cwd}\n${drawer.path}`} threadId={threadId} target={drawer} />
         ) : drawer.kind === "side" ? (
           <SidePanel key={threadId} threadId={threadId} />
         ) : (

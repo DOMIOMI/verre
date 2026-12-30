@@ -3,8 +3,8 @@
 
 use std::{
     borrow::Cow,
-    cell::RefCell,
-    collections::HashMap,
+    cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     ops::Range,
     rc::Rc,
@@ -13,22 +13,22 @@ use std::{
 };
 
 use super::timeline_select::Slot;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{ActiveTheme as _, button::Button, clipboard::Clipboard};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::Value;
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxSet};
-use verre_client::selection::{SHOWN_LINES, shown};
+use verre_client::selection::shown;
 use verre_client::{
     format::{relative_to_cwd, reveal_hidden},
-    timeline::{DiffLine, LineKind, diff_lines, unwrap_shell},
+    timeline::{DiffLine, DiffRow, LineKind, diff_lines, diff_rows, unwrap_shell},
 };
 use verre_proto::{ToolContent, rpc::OpenTarget};
 
 use super::widgets::{self, dp};
 use crate::{model::Model, theme};
 
-/// Lines drawn in one box; the rest is reached by copying.
 /// Longer code stays plain, as in the web app.
 const HIGHLIGHT_LIMIT: usize = 60_000;
 /// Highlighted lines and parsed diffs kept before starting over.
@@ -42,6 +42,7 @@ type Spans = Rc<[(Range<usize>, &'static str)]>;
 thread_local! {
     static LINES: RefCell<HashMap<u64, Spans>> = RefCell::default();
     static DIFFS: RefCell<HashMap<u64, Rc<Diff>>> = RefCell::default();
+    static BOXES: RefCell<HashMap<String, Rc<DiffBox>>> = RefCell::default();
 }
 
 /// The languages the web highlights, by the name a file or a fence gives them.
@@ -166,6 +167,50 @@ pub struct Diff {
     pub lines: Vec<DiffLine>,
     added: usize,
     removed: usize,
+    /// The longest line, which keeps a box as wide as all of them while only some are drawn.
+    longest: SharedString,
+}
+
+/// Rows of a diff drawn or left out together, and how tall one line is before it is measured.
+const PART: usize = 20;
+const LINE_HEIGHT: f32 = 18.;
+/// Drawn beyond each edge of a box, so that scrolling does not show it empty.
+const MARGIN: f32 = 240.;
+const KEPT_BOXES: usize = 400;
+
+/// What one diff on screen remembers between frames.
+struct DiffBox {
+    diff: Rc<Diff>,
+    scroll: ScrollHandle,
+    /// Unchanged stretches the reader opened, by where they start.
+    opened: RefCell<HashSet<usize>>,
+    /// Measured heights of the parts drawn so far.
+    heights: RefCell<HashMap<usize, Pixels>>,
+    rem: Cell<Pixels>,
+}
+
+fn diff_box(key: &str, diff: &Rc<Diff>) -> Rc<DiffBox> {
+    BOXES.with_borrow_mut(|boxes| {
+        if let Some(found) = boxes.get(key)
+            && Rc::ptr_eq(&found.diff, diff)
+        {
+            return found.clone();
+        }
+        // A newer version of the same diff keeps the place the reader is at.
+        let scroll = boxes.remove(key).map(|old| old.scroll.clone());
+        if boxes.len() >= KEPT_BOXES {
+            boxes.clear();
+        }
+        let new = Rc::new(DiffBox {
+            diff: diff.clone(),
+            scroll: scroll.unwrap_or_default(),
+            opened: RefCell::default(),
+            heights: RefCell::default(),
+            rem: Cell::new(px(16.)),
+        });
+        boxes.insert(key.to_owned(), new.clone());
+        new
+    })
 }
 
 /// The lines of a diff, computed once.
@@ -194,6 +239,13 @@ pub fn diff(content: &ToolContent) -> Rc<Diff> {
     let found = Rc::new(Diff {
         added: count(LineKind::Add),
         removed: count(LineKind::Del),
+        longest: lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .max_by_key(|text| text.len())
+            .unwrap_or_default()
+            .to_owned()
+            .into(),
         lines,
     });
     DIFFS.with_borrow_mut(|diffs| {
@@ -314,7 +366,6 @@ pub fn diff_block(
     let added = theme::color(cx, "diffAdditionForeground");
     let removed = theme::color(cx, "diffDeletionForeground");
     let language = path.rsplit('.').next().and_then(grammar);
-    let truncated = diff.lines.len() > SHOWN_LINES;
     let head = (!bare).then(|| {
         let group = SharedString::from(format!("diff-head:{key}"));
         let new_file = old_text.is_none() && unified.as_deref().is_none_or(str::is_empty);
@@ -362,105 +413,243 @@ pub fn diff_block(
                             .child(format!("−{}", diff.removed)),
                     ),
             )
-            .children(copy_whole(
-                key,
-                || {
-                    diff.lines
-                        .iter()
-                        .map(|line| {
-                            let mark = match line.kind {
-                                LineKind::Add => "+",
-                                LineKind::Del => "-",
-                                LineKind::Context => " ",
-                                LineKind::Hunk => "",
-                            };
-                            format!("{mark}{}", line.text)
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                },
-                truncated,
-            ))
     });
-    // Each line's place in the block's text, which joins them without the gutter.
-    let mut next = 0;
-    let lines: Vec<(usize, &DiffLine)> = diff
-        .lines
-        .iter()
-        .take(SHOWN_LINES)
-        .map(|line| {
-            let base = next;
-            next += line.text.len() + 1;
-            (base, line)
-        })
-        .collect();
-    let total = next.saturating_sub(1);
-    let body = mono_text(cx)
-        .flex()
-        .flex_col()
-        .when(!wrap, |d| d.items_start())
-        .py(dp(4.))
-        .children(lines.into_iter().map(|(base, line)| {
-            let (mark, background, color) = match line.kind {
-                LineKind::Add => ("+", Some(theme::color(cx, "diffAddition")), added),
-                LineKind::Del => ("−", Some(theme::color(cx, "diffDeletion")), removed),
-                LineKind::Context => ("", None, muted.opacity(0.5)),
-                LineKind::Hunk => ("", Some(theme::color(cx, "info").opacity(0.06)), muted),
-            };
-            let hunk = line.kind == LineKind::Hunk;
-            let text = if line.text.is_empty() {
-                " ".to_owned()
-            } else {
-                line.text.clone()
-            };
-            let highlights = language
-                .filter(|_| !hunk && text.len() <= HIGHLIGHT_LIMIT)
-                .map(|language| styles(language, &text, 0, cx))
-                .unwrap_or_default();
-            div()
-                .flex()
-                .min_w_full()
-                .when_some(background, |d, background| d.bg(background))
-                .when(hunk, |d| {
-                    d.my(dp(2.)).text_color(theme::color(cx, "infoForeground"))
-                })
-                .child(
-                    div()
-                        .w(dp(24.))
-                        .flex_none()
-                        .flex()
-                        .justify_center()
-                        .text_color(color)
-                        .child(mark),
-                )
-                .child(
-                    div()
-                        .pr(dp(16.))
-                        .map(|d| {
-                            if wrap {
-                                d.flex_1().min_w_0()
-                            } else {
-                                d.whitespace_nowrap()
-                            }
-                        })
-                        .child(match &select {
-                            Some(slot) => slot
-                                .run(base, line.text.len(), total, text.into(), highlights)
-                                .0
-                                .into_any_element(),
-                            None => StyledText::new(text)
-                                .with_highlights(highlights)
-                                .into_any_element(),
-                        }),
-                )
-        }));
-    let body = scroll_box(format!("diff:{key}"), 384.)
-        .when(!wrap, |d| d.overflow_x_scroll())
-        .child(body);
+    let body = if diff.lines.is_empty() {
+        div()
+            .px(dp(12.))
+            .py(dp(8.))
+            .text_xs()
+            .text_color(muted)
+            .child(model.read(cx).store.tr("changes.noText"))
+            .into_any_element()
+    } else {
+        diff_lines_box(key, &diff, language, wrap, model, select, cx)
+    };
     if bare {
         return div().min_w_0().child(body).into_any_element();
     }
     panel(cx).children(head).child(body).into_any_element()
+}
+
+fn diff_lines_box(
+    key: &str,
+    diff: &Rc<Diff>,
+    language: Option<&'static str>,
+    wrap: bool,
+    model: &Entity<Model>,
+    select: Option<Slot>,
+    cx: &App,
+) -> AnyElement {
+    let kept = diff_box(key, diff);
+    let rows = diff_rows(&diff.lines, &kept.opened.borrow());
+    // Each line's place in the block's text, which joins them without the gutter.
+    let mut next = 0;
+    let bases: Vec<usize> = diff
+        .lines
+        .iter()
+        .map(|line| {
+            let base = next;
+            next += line.text.len() + 1;
+            base
+        })
+        .collect();
+    let total = next.saturating_sub(1);
+    let last = diff.lines.iter().filter_map(|line| line.number).max();
+    let digits = last.map(|last| last.to_string().len());
+    let muted = theme::color(cx, "mutedForeground");
+
+    // Only the parts near the visible stretch are built: a frame draws every box again.
+    let rem = kept.rem.get();
+    let from = -kept.scroll.offset().y - dp(MARGIN).to_pixels(rem);
+    let height = kept
+        .scroll
+        .bounds()
+        .size
+        .height
+        .max(dp(384.).to_pixels(rem));
+    let to = from + height + dp(MARGIN * 2.).to_pixels(rem);
+    let mut top = px(0.);
+    let parts = rows.chunks(PART).enumerate().map(|(index, part)| {
+        let measured = kept.heights.borrow().get(&index).copied();
+        let tall = measured.unwrap_or_else(|| dp(LINE_HEIGHT * part.len() as f32).to_pixels(rem));
+        let near = top + tall >= from && top <= to;
+        top += tall;
+        if !near {
+            return div().h(tall).flex_none().into_any_element();
+        }
+        let measure = kept.clone();
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .min_w_full()
+            .when(!wrap, |d| d.items_start())
+            .children(part.iter().map(|row| match *row {
+                DiffRow::Line(at) => {
+                    let line = &diff.lines[at];
+                    diff_row(
+                        line,
+                        (bases[at], total),
+                        digits,
+                        language,
+                        wrap,
+                        model,
+                        &select,
+                        cx,
+                    )
+                }
+                DiffRow::Fold { start, count } => {
+                    let label = model
+                        .read(cx)
+                        .store
+                        .trv("diff.showHidden", &[("n", &count.to_string())]);
+                    let opened = kept.clone();
+                    div()
+                        .id(ElementId::Name(format!("fold:{key}:{start}").into()))
+                        .role(Role::Button)
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap(dp(6.))
+                        .px(dp(6.))
+                        .py(dp(2.))
+                        .cursor_pointer()
+                        .bg(theme::color(cx, "muted").opacity(0.6))
+                        .text_color(muted)
+                        .hover(|s| s.text_color(theme::color(cx, "foreground")))
+                        .child(widgets::icon("chevrons-up-down", 12., muted))
+                        .child(label)
+                        .on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            opened.opened.borrow_mut().insert(start);
+                            opened.heights.borrow_mut().clear();
+                            window.refresh();
+                        })
+                        .into_any_element()
+                }
+            }))
+            .on_prepaint(move |bounds, window, _| {
+                let tall = bounds.size.height;
+                measure.rem.set(window.rem_size());
+                let old = measure.heights.borrow_mut().insert(index, tall);
+                if old.is_some_and(|old| old != tall) || old.is_none() && wrap {
+                    window.request_animation_frame();
+                }
+            })
+            .into_any_element()
+    });
+    let body = mono_text(cx)
+        .flex()
+        .flex_col()
+        .when(!wrap, |d| {
+            d.items_start().child(
+                div()
+                    .h_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .pl(dp(48.))
+                    .pr(dp(16.))
+                    .child(diff.longest.clone()),
+            )
+        })
+        .py(dp(4.))
+        .children(parts);
+    scroll_box(format!("diff:{key}"), 384.)
+        .track_scroll(&kept.scroll)
+        .when(!wrap, |d| d.overflow_x_scroll())
+        .child(body)
+        .into_any_element()
+}
+
+/// One line of a diff; `place` is where its text starts in the block's, and how long that is.
+#[allow(clippy::too_many_arguments)]
+fn diff_row(
+    line: &DiffLine,
+    place: (usize, usize),
+    digits: Option<usize>,
+    language: Option<&'static str>,
+    wrap: bool,
+    model: &Entity<Model>,
+    select: &Option<Slot>,
+    cx: &App,
+) -> AnyElement {
+    let muted = theme::color(cx, "mutedForeground");
+    let (mark, background, color) = match line.kind {
+        LineKind::Add => (
+            "+",
+            Some(theme::color(cx, "diffAddition")),
+            theme::color(cx, "diffAdditionForeground"),
+        ),
+        LineKind::Del => (
+            "−",
+            Some(theme::color(cx, "diffDeletion")),
+            theme::color(cx, "diffDeletionForeground"),
+        ),
+        LineKind::Context | LineKind::Ending => ("", None, muted.opacity(0.5)),
+        LineKind::Hunk => ("", Some(theme::color(cx, "info").opacity(0.06)), muted),
+    };
+    let hunk = line.kind == LineKind::Hunk;
+    let ending = line.kind == LineKind::Ending;
+    let text = if ending {
+        model.read(cx).store.tr("diff.noEnding").to_owned()
+    } else if line.text.is_empty() {
+        " ".to_owned()
+    } else {
+        line.text.clone()
+    };
+    let highlights = language
+        .filter(|_| !hunk && !ending && text.len() <= HIGHLIGHT_LIMIT)
+        .map(|language| styles(language, &text, 0, cx))
+        .unwrap_or_default();
+    div()
+        .flex()
+        .min_w_full()
+        .when_some(background, |d, background| d.bg(background))
+        .when(ending, |d| d.text_color(muted))
+        .when(hunk, |d| {
+            d.my(dp(2.)).text_color(theme::color(cx, "infoForeground"))
+        })
+        .when_some(digits, |d, digits| {
+            d.child(
+                div()
+                    .w(dp(7.5 * digits as f32 + 8.))
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .text_color(muted.opacity(0.6))
+                    .children(line.number.map(|number| number.to_string())),
+            )
+        })
+        .child(
+            div()
+                .w(dp(24.))
+                .flex_none()
+                .flex()
+                .justify_center()
+                .text_color(color)
+                .child(mark),
+        )
+        .child(
+            div()
+                .pr(dp(16.))
+                .map(|d| {
+                    if wrap {
+                        d.flex_1().min_w_0()
+                    } else {
+                        d.whitespace_nowrap()
+                    }
+                })
+                .child(match select {
+                    Some(slot) if !ending => slot
+                        .run(place.0, line.text.len(), place.1, text.into(), highlights)
+                        .0
+                        .into_any_element(),
+                    _ => StyledText::new(text)
+                        .with_highlights(highlights)
+                        .into_any_element(),
+                }),
+        )
+        .into_any_element()
 }
 
 /// A block that pulses after the output of a running command.

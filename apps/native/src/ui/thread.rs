@@ -16,6 +16,7 @@ use verre_client::{
     keyboard::Command,
     sidebar::is_quick_chat_folder,
     store::{AgentGone, RightDrawer, Route, SendKind, Status, Store},
+    timeline::{changed_count, edited_files},
     updates,
 };
 use verre_proto::{ConfigCategory, ThreadSource, ThreadStatus, ThreadSummary, rpc::OpenTarget};
@@ -803,7 +804,7 @@ impl ThreadView {
         let open = store.right_drawer == Some(RightDrawer::Changes);
         let (count, added, removed) = match status.filter(|s| s.is_repo && s.dirty) {
             Some(status) => (
-                status.files.len(),
+                changed_count(status) as usize,
                 status
                     .files
                     .iter()
@@ -821,7 +822,7 @@ impl ThreadView {
                 let edited = store
                     .open
                     .get(&self.thread_id)
-                    .map(|thread| super::drawer::edited_files(&thread.items))?;
+                    .map(|thread| edited_files(&thread.items))?;
                 let added = edited.iter().map(|f| f.added).sum();
                 let removed = edited.iter().map(|f| f.removed).sum();
                 (edited.len(), added, removed)
@@ -830,12 +831,22 @@ impl ThreadView {
         if count == 0 {
             return None;
         }
-        let label = keys::hint(
-            self.model.read(cx),
-            &store.trv("changes.pill", &[("n", &count.to_string())]),
-            Command::Changes,
-        );
+        let conflicts = status
+            .is_some_and(|status| status.files.iter().any(|file| file.status == "conflicted"));
+        let mut label = store.trv("changes.pill", &[("n", &count.to_string())]);
+        if conflicts {
+            label = format!("{label} · {}", store.tr("changes.status.conflicted"));
+        }
+        let label = keys::hint(self.model.read(cx), &label, Command::Changes);
         let model = self.model.clone();
+        let tone = theme::color(
+            cx,
+            if conflicts {
+                "errorForeground"
+            } else {
+                "mutedForeground"
+            },
+        );
         Some(
             Button::new("changes")
                 .ghost()
@@ -848,12 +859,8 @@ impl ThreadView {
                         .items_center()
                         .gap(dp(6.))
                         .text_xs()
-                        .text_color(theme::color(cx, "mutedForeground"))
-                        .child(widgets::icon(
-                            "file-diff",
-                            14.,
-                            theme::color(cx, "mutedForeground"),
-                        ))
+                        .text_color(tone)
+                        .child(widgets::icon("file-diff", 14., tone))
                         .child(count.to_string())
                         .when(added + removed > 0, |d| {
                             d.child(rows::diff_counts(added, removed, cx))

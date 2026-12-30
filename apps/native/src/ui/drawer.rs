@@ -5,10 +5,12 @@ use std::{
     path::Path,
     rc::Rc,
     sync::Arc,
+    time::{Duration, Instant},
 };
 
+use gpui_kit::base::input::{EditorLineNumberRenderer, InputEditorStyle};
 use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     input::{Editor, EditorState, InputEvent, Textarea, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -18,13 +20,16 @@ use gpui_kit::*;
 use verre_client::{
     format::{basename, bytes, relative_to_cwd, split_name},
     markdown::Files,
-    store::{RightDrawer, Route},
+    store::{RightDrawer, Route, Store},
     thread_state,
-    timeline::diff_stats,
+    timeline::{changed_count, edited_files, listed_count},
 };
 use verre_proto::{
-    Item, ItemKind, RawDirection, RawEntry, ThreadStatus, ToolContent, ToolKind, ToolStatus,
-    rpc::{FilePreviewContent, GitDiffResult, OpenTarget, ThreadRawResult, WorkspaceFileResult},
+    Item, ItemKind, RawDirection, RawEntry, ThreadStatus, ToolContent, ToolStatus,
+    rpc::{
+        FilePreviewContent, GitDiffResult, GitFileChange, GitInside, GitStatusResult, OpenTarget,
+        PreviewProblem, ThreadRawResult, WorkspaceFileResult,
+    },
 };
 
 use super::widgets::dp;
@@ -40,12 +45,6 @@ use crate::{
     model::{Model, ModelEvent},
     theme,
 };
-
-pub struct EditedFile {
-    pub path: String,
-    pub added: u64,
-    pub removed: u64,
-}
 
 /// One thing to do with a previewed file: its id, icon, name and what it does.
 type FileAction = (
@@ -87,7 +86,6 @@ fn running_mark(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Files this thread's own edit calls changed, aggregated by path.
 /// How the last call that started a linked session ended, with its exit code.
 fn launch_of(items: &[Item], child: &str) -> Option<(ToolStatus, Option<i32>)> {
     items.iter().rev().find_map(|item| match &item.kind {
@@ -103,67 +101,64 @@ fn launch_of(items: &[Item], child: &str) -> Option<(ToolStatus, Option<i32>)> {
     })
 }
 
-pub fn edited_files(items: &[Item]) -> Vec<EditedFile> {
-    let mut files: Vec<EditedFile> = Vec::new();
-    let mut index: HashMap<String, usize> = HashMap::new();
-    for item in items {
-        let ItemKind::ToolCall(call) = &item.kind else {
-            continue;
-        };
-        if !matches!(
-            call.kind,
-            ToolKind::Edit | ToolKind::Delete | ToolKind::Move
-        ) || call.status == ToolStatus::Failed
-        {
-            continue;
-        }
-        let mut changes: Vec<(String, u64, u64)> = Vec::new();
-        for content in verre_client::timeline::summed(&call.content) {
-            match content {
-                ToolContent::Diff { path, .. } => {
-                    let (added, removed) = diff_stats(std::slice::from_ref(content));
-                    changes.push((path.clone(), added, removed));
-                }
-                ToolContent::Omitted { files, .. } => {
-                    for file in files {
-                        changes.push((
-                            file.path.clone(),
-                            u64::from(file.additions),
-                            u64::from(file.deletions),
-                        ));
-                    }
-                }
-                _ => {}
-            }
-        }
-        for (path, added, removed) in changes {
-            let at = *index.entry(path.clone()).or_insert_with(|| {
-                files.push(EditedFile {
-                    path,
-                    added: 0,
-                    removed: 0,
-                });
-                files.len() - 1
-            });
-            files[at].added += added;
-            files[at].removed += removed;
-        }
-    }
-    files
-}
-
 enum Loaded<T> {
     Loading,
     Ready(T),
     Failed(String),
 }
 
-#[derive(Default)]
+/// A line of the changes list.
+#[derive(Clone, PartialEq)]
+enum ChangeRow {
+    Git(GitFileChange),
+    Edited {
+        path: String,
+        added: u64,
+        removed: u64,
+    },
+}
+
+impl ChangeRow {
+    fn path(&self) -> &str {
+        match self {
+            Self::Git(file) => &file.path,
+            Self::Edited { path, .. } => path,
+        }
+    }
+}
+
+/// The diff of an open file, kept on screen while a newer one is read.
+struct ShownDiff {
+    /// `Store::git_reads` when it was asked for.
+    asked: u64,
+    result: Option<Result<GitDiffResult, String>>,
+}
+
 struct Changes {
     cwd: String,
     expanded: HashSet<String>,
-    diffs: HashMap<String, Loaded<GitDiffResult>>,
+    diffs: HashMap<String, ShownDiff>,
+    rows: Vec<ChangeRow>,
+    list: ListState,
+    /// Since when the Git status is being read.
+    busy: Option<Instant>,
 }
+
+impl Default for Changes {
+    fn default() -> Self {
+        Self {
+            cwd: String::new(),
+            expanded: HashSet::new(),
+            diffs: HashMap::new(),
+            rows: Vec::new(),
+            list: ListState::new(0, ListAlignment::Top, px(400.)),
+            busy: None,
+        }
+    }
+}
+
+/// How long a read takes before the panel says that it is still going on.
+const SLOW: Duration = Duration::from_secs(5);
 
 struct Raw {
     thread: String,
@@ -181,54 +176,104 @@ struct Preview {
     picture: Option<Arc<Image>>,
     /// The read-only source view, with the wrap setting it was given.
     editor: Option<(Entity<EditorState>, bool)>,
+    /// A line to bring into view once the text it was asked with is here.
+    reveal: Option<u32>,
+    /// Reads asked for so far, and whether the last one is still out.
+    asked: u64,
+    pending: bool,
+    /// The source view still holds the text of an older read.
+    stale: bool,
 }
 
 impl Preview {
-    /// The text and language of the source view, unless a rendered view shows instead. A line
-    /// to point at always shows the source.
-    fn source_text(&self, line: Option<u32>) -> Option<(&str, &str)> {
+    /// The text and language of the source view, unless a rendered view shows instead.
+    fn source_text(&self) -> Option<(&str, &str)> {
         let Loaded::Ready(result) = &self.result else {
             return None;
         };
         let FilePreviewContent::Text { text, language, .. } = &result.content else {
             return None;
         };
-        let markdown = language.as_deref() == Some("markdown") || self.path.ends_with(".md");
-        let rendered = !self.source && line.is_none() && (markdown || self.picture.is_some());
+        let rendered = !self.source && (self.markdown() || self.picture.is_some());
         (!rendered).then(|| (text.as_str(), language.as_deref().unwrap_or("plaintext")))
     }
 
-    /// Builds the source view once it shows, and keeps its wrapping up to date.
-    fn sync_editor(
-        &mut self,
-        line: Option<u32>,
-        wrap: bool,
-        window: &mut Window,
-        cx: &mut Context<Drawer>,
-    ) {
-        if let Some((editor, wrapped)) = &mut self.editor {
-            if *wrapped != wrap {
-                *wrapped = wrap;
-                editor.update(cx, |state, cx| state.set_soft_wrap(wrap, window, cx));
-            }
-            return;
-        }
-        let Some((text, language)) = self.source_text(line) else {
+    /// Whether the text can be shown as rendered Markdown, which a part from its middle cannot.
+    fn markdown(&self) -> bool {
+        matches!(&self.result, Loaded::Ready(WorkspaceFileResult {
+            content: FilePreviewContent::Text { language, first_line: None, .. },
+            ..
+        }) if language.as_deref() == Some("markdown") || self.path.ends_with(".md"))
+    }
+
+    /// The first and last line of the file that the text holds.
+    fn lines(&self) -> Option<(u32, u32)> {
+        let Loaded::Ready(WorkspaceFileResult {
+            content: FilePreviewContent::Text {
+                text, first_line, ..
+            },
+            ..
+        }) = &self.result
+        else {
+            return None;
+        };
+        let first = first_line.unwrap_or(1);
+        Some((first, first + (text.lines().count() as u32).max(1) - 1))
+    }
+
+    /// Builds the source view once it shows, and keeps its text and wrapping up to date.
+    fn sync_editor(&mut self, wrap: bool, window: &mut Window, cx: &mut Context<Drawer>) {
+        let Some((text, language)) = self.source_text() else {
             return;
         };
-        let (text, language) = (text.to_owned(), language.to_owned());
-        let editor = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .language(language)
-                .line_number(true)
-                .folding(false)
-                .soft_wrap(wrap)
-                .default_value(text)
-        });
-        if let Some(line) = line {
-            reveal_line(&editor, line, window);
+        match &self.editor {
+            None => {
+                let (text, language) = (text.to_owned(), language.to_owned());
+                let editor = cx.new(|cx| {
+                    EditorState::new(window, cx)
+                        .language(language)
+                        .line_number(true)
+                        .folding(false)
+                        .soft_wrap(wrap)
+                        .default_value(text)
+                });
+                self.editor = Some((editor, wrap));
+            }
+            Some((editor, wrapped)) => {
+                if self.stale {
+                    let text = text.to_owned();
+                    editor.update(cx, |state, cx| {
+                        let place = state.scroll_offset();
+                        state.set_value(text, window, cx);
+                        state.set_scroll_offset(place, cx);
+                    });
+                }
+                if *wrapped != wrap {
+                    editor.update(cx, |state, cx| state.set_soft_wrap(wrap, window, cx));
+                }
+                let editor = editor.clone();
+                self.editor = Some((editor, wrap));
+            }
         }
-        self.editor = Some((editor, wrap));
+        self.stale = false;
+        if let (Some((editor, _)), Some((2.., _))) = (&self.editor, self.lines()) {
+            // Drawn without the component that styles the ordinary source view.
+            let line = cx.theme().highlight_theme.style.editor_active_line;
+            editor.update(cx, |state, _| {
+                state.set_editor_style(InputEditorStyle {
+                    editor_active_line: line,
+                    ..Default::default()
+                })
+            });
+        }
+        if !self.pending
+            && let Some(line) = self.reveal.take()
+            && let Some((first, last)) = self.lines()
+            && let Some((editor, _)) = &self.editor
+            && (first..=last).contains(&line)
+        {
+            reveal_line(editor, line - first + 1, window);
+        }
     }
 
     fn decode_picture(&self) -> Option<Arc<Image>> {
@@ -249,6 +294,124 @@ impl Preview {
             _ => None,
         }
     }
+}
+
+/// The mark Git's own listing would give a change.
+fn status_letter(status: &str, cx: &App) -> Div {
+    let (letter, role) = match status {
+        "conflicted" => ("!", "errorForeground"),
+        "modified" => ("M", "warningForeground"),
+        "added" => ("A", "successForeground"),
+        "deleted" => ("D", "errorForeground"),
+        "renamed" => ("R", "infoForeground"),
+        "untracked" => ("U", "successForeground"),
+        "submodule" => ("S", "infoForeground"),
+        _ => ("?", "mutedForeground"),
+    };
+    div()
+        .w(dp(12.))
+        .flex_none()
+        .text_center()
+        .font_family(rows::mono(cx))
+        .text_size(rems(11. / 16.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme::color(cx, role))
+        .child(letter)
+}
+
+/// A path whose folder gives way entirely before the name does.
+fn path_label(path: &str, old: Option<&str>, cx: &App) -> Div {
+    let folder = path.ends_with('/');
+    let whole = path.trim_end_matches('/');
+    let name = basename(whole);
+    let mut directory = whole[..whole.len().saturating_sub(name.len())].to_owned();
+    if let Some(old) = old {
+        directory.insert_str(0, &format!("{old} → "));
+    }
+    let (stem, tail) = split_name(name);
+    let tail = if folder {
+        format!("{tail}/")
+    } else {
+        tail.to_owned()
+    };
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .font_family(rows::mono(cx))
+        .child(
+            div()
+                .min_w_0()
+                .flex_shrink(9999.)
+                .truncate()
+                .text_color(theme::color(cx, "mutedForeground"))
+                .child(directory),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .child(div().min_w_0().truncate().child(stem.to_owned()))
+                .child(div().flex_none().child(tail)),
+        )
+}
+
+/// What a folder of new files or a submodule holds, by name.
+fn inside_list(path: &str, inside: &GitInside, store: &Store, cx: &App) -> AnyElement {
+    let files: Rc<[GitFileChange]> = inside.files.clone().into();
+    let height = 24. * files.len().min(16) as f32;
+    let muted = theme::color(cx, "mutedForeground");
+    let shown = files.len();
+    let rest = (shown < inside.total as usize).then(|| {
+        store.trv(
+            "changes.insideMore",
+            &[
+                ("shown", &shown.to_string()),
+                ("n", &inside.total.to_string()),
+            ],
+        )
+    });
+    div()
+        .py(dp(4.))
+        .child(
+            uniform_list(
+                ElementId::Name(format!("inside:{path}").into()),
+                shown,
+                move |range, _, cx| {
+                    range
+                        .map(|at| {
+                            let file = &files[at];
+                            div()
+                                .h(dp(24.))
+                                .px(dp(12.))
+                                .flex()
+                                .items_center()
+                                .gap(dp(8.))
+                                .text_xs()
+                                .child(status_letter(&file.status, cx))
+                                .child(path_label(&file.path, file.old_path.as_deref(), cx))
+                                .child(rows::file_counts(
+                                    file.additions.map(u64::from),
+                                    file.deletions.map(u64::from),
+                                    cx,
+                                ))
+                        })
+                        .collect::<Vec<_>>()
+                },
+            )
+            .h(dp(height)),
+        )
+        .children(rest.map(|rest| {
+            div()
+                .px(dp(12.))
+                .py(dp(6.))
+                .text_xs()
+                .text_color(muted)
+                .child(rest)
+        }))
+        .into_any_element()
 }
 
 /// Selects line `line` (from 1) and brings it near the middle, once the view has been laid out.
@@ -287,11 +450,56 @@ fn reveal_line(editor: &Entity<EditorState>, line: u32, window: &mut Window) {
         });
     });
 }
+
+/// The line numbers of a text that starts further down in its file.
+struct NumbersFrom {
+    first: u32,
+    color: Hsla,
+}
+
+impl EditorLineNumberRenderer for NumbersFrom {
+    fn measure_line_numbers(
+        &self,
+        digits: usize,
+        body: &TextStyle,
+        window: &Window,
+    ) -> (Pixels, Pixels) {
+        let shown = (self.first.to_string().len() + 1).max(digits);
+        let size = body.font_size.to_pixels(window.rem_size());
+        let font = window.text_system().resolve_font(&body.font());
+        let digit = window.text_system().layout_width(font, size, '0');
+        (digit * shown, px(12.))
+    }
+
+    fn shape_line_number(
+        &self,
+        number: usize,
+        _active: bool,
+        body: &TextStyle,
+        window: &Window,
+        _cx: &App,
+    ) -> ShapedLine {
+        let label: SharedString = (number + self.first as usize - 1).to_string().into();
+        let run = TextRun {
+            len: label.len(),
+            font: body.font(),
+            color: self.color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let size = body.font_size.to_pixels(window.rem_size());
+        window.text_system().shape_line(label, size, &[run], None)
+    }
+}
+
 pub struct Drawer {
     model: Entity<Model>,
     changes: Changes,
     raw: Option<Raw>,
     preview: Option<Preview>,
+    /// `Store::preview_asks` and whether the thread was at rest, when last looked at.
+    preview_seen: (u64, bool),
     child: Option<Entity<TimelineView>>,
     /// The linked session's pending requests, which its timeline leaves out.
     child_requests: Option<Entity<RequestDock>>,
@@ -316,6 +524,7 @@ impl Drawer {
             changes: Changes::default(),
             raw: None,
             preview: None,
+            preview_seen: (0, true),
             child: None,
             child_requests: None,
             side_input: None,
@@ -353,9 +562,6 @@ impl Drawer {
                     self.child_requests =
                         Some(cx.new(|cx| RequestDock::new(self.model.clone(), id.clone(), cx)));
                 }
-                Some(RightDrawer::Preview { cwd, path, line }) => {
-                    self.load_preview(cwd.clone(), path.clone(), line.is_some(), cx)
-                }
                 Some(RightDrawer::Changes) => {
                     self.changes = Changes::default();
                 }
@@ -366,6 +572,7 @@ impl Drawer {
             Some(RightDrawer::Changes) => self.sync_changes(cx),
             Some(RightDrawer::Raw) => self.sync_raw(cx),
             Some(RightDrawer::Side) => self.sync_side(window, cx),
+            Some(RightDrawer::Preview { .. }) => self.sync_preview(cx),
             _ => {}
         }
         cx.notify();
@@ -399,46 +606,131 @@ impl Drawer {
                 self.refresh_status(cx);
             }
         }
+        let store = &self.model.read(cx).store;
+        let files = store
+            .git_status
+            .get(&cwd)
+            .filter(|status| status.is_repo)
+            .map_or(&[][..], |status| &status.files);
+        let rows: Vec<ChangeRow> = if files.is_empty() {
+            self.thread_id(cx)
+                .and_then(|id| store.open.get(&id))
+                .map(|thread| edited_files(&thread.items))
+                .unwrap_or_default()
+                .into_iter()
+                .map(|file| ChangeRow::Edited {
+                    path: file.path.to_owned(),
+                    added: file.added,
+                    removed: file.removed,
+                })
+                .collect()
+        } else {
+            files.iter().cloned().map(ChangeRow::Git).collect()
+        };
+        let reading = store.git_status_loading(&cwd);
+        if reading && self.changes.busy.is_none() {
+            self.changes.busy = Some(Instant::now());
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SLOW).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        } else if !reading {
+            self.changes.busy = None;
+        }
+        let changes = &mut self.changes;
+        if rows != changes.rows {
+            // Only the changed middle is remeasured, so the scroll position holds.
+            let same = |pair: &(&ChangeRow, &ChangeRow)| pair.0.path() == pair.1.path();
+            let prefix = changes.rows.iter().zip(&rows).take_while(same).count();
+            let suffix = changes.rows[prefix..]
+                .iter()
+                .rev()
+                .zip(rows[prefix..].iter().rev())
+                .take_while(same)
+                .count();
+            let old = changes.rows.len() - suffix;
+            changes
+                .list
+                .splice(prefix..old, rows.len() - suffix - prefix);
+            changes.rows = rows;
+            let paths: HashSet<&str> = changes.rows.iter().map(ChangeRow::path).collect();
+            changes
+                .expanded
+                .retain(|path| paths.contains(path.as_str()));
+            changes
+                .diffs
+                .retain(|path, _| paths.contains(path.as_str()));
+        }
     }
 
     fn refresh_status(&mut self, cx: &mut Context<Self>) {
         let cwd = self.changes.cwd.clone();
-        self.changes.diffs.clear();
         self.model.update(cx, |model, cx| {
             model.act(cx, |store| store.refresh_git_status(&cwd))
         });
     }
 
-    fn toggle_file(&mut self, path: String, cx: &mut Context<Self>) {
-        if !self.changes.expanded.remove(&path) {
-            self.changes.expanded.insert(path.clone());
-            if !self.changes.diffs.contains_key(&path) {
-                self.load_diff(path, cx);
-            }
+    fn toggle_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        let changes = &mut self.changes;
+        if changes.expanded.remove(path) {
+            changes.diffs.remove(path);
+        } else {
+            changes.expanded.insert(path.to_owned());
+        }
+        if let Some(row) = changes.rows.iter().position(|row| row.path() == path) {
+            changes.list.remeasure_items(row..row + 1);
         }
         cx.notify();
     }
 
-    fn load_diff(&mut self, path: String, cx: &mut Context<Self>) {
-        self.changes.diffs.insert(path.clone(), Loaded::Loading);
-        let cwd = self.changes.cwd.clone();
-        let receiver = self.model.update(cx, |model, cx| {
-            model.ask::<GitDiffResult>(
-                cx,
-                "workspace.gitDiff",
-                serde_json::json!({"cwd": cwd, "path": path}),
-            )
+    /// Reads the diff of an open file that is on screen, unless the one shown is as new as the
+    /// list it belongs to.
+    fn want_diff(&mut self, file: &GitFileChange, cx: &mut Context<Self>) {
+        let reads = self.model.read(cx).store.git_reads;
+        let shown = self
+            .changes
+            .diffs
+            .entry(file.path.clone())
+            .or_insert(ShownDiff {
+                asked: u64::MAX,
+                result: None,
+            });
+        if shown.asked == reads {
+            return;
+        }
+        shown.asked = reads;
+        let this = cx.weak_entity();
+        let file = file.clone();
+        cx.defer(move |cx| {
+            let _ = this.update(cx, |this, cx| this.load_diff(file, reads, cx));
         });
+    }
+
+    fn load_diff(&mut self, file: GitFileChange, asked: u64, cx: &mut Context<Self>) {
+        let mut params = serde_json::json!({"cwd": self.changes.cwd, "path": file.path});
+        if let Some(old) = file.old_path {
+            params["oldPath"] = old.into();
+        }
+        let receiver = self.model.update(cx, |model, cx| {
+            model.ask::<GitDiffResult>(cx, "workspace.gitDiff", params)
+        });
+        let (path, cwd) = (file.path, self.changes.cwd.clone());
         cx.spawn(async move |this, cx| {
-            let result = receiver.await;
+            let result = match receiver.await {
+                Ok(Ok(diff)) => Ok(diff),
+                Ok(Err(error)) => Err(error.message),
+                Err(_) => Err("Connection lost".into()),
+            };
             let _ = this.update(cx, |this, cx| {
-                let loaded = match result {
-                    Ok(Ok(diff)) => Loaded::Ready(diff),
-                    Ok(Err(error)) => Loaded::Failed(error.message),
-                    Err(_) => Loaded::Failed("Connection lost".into()),
-                };
-                this.changes.diffs.insert(path, loaded);
-                cx.notify();
+                let current = this.changes.cwd == cwd;
+                if let Some(shown) = this.changes.diffs.get_mut(&path)
+                    && current
+                    && shown.asked == asked
+                {
+                    shown.result = Some(result);
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -506,36 +798,92 @@ impl Drawer {
         .detach();
     }
 
-    fn load_preview(&mut self, cwd: String, path: String, source: bool, cx: &mut Context<Self>) {
-        self.preview = Some(Preview {
-            cwd: cwd.clone(),
-            path: path.clone(),
-            result: Loaded::Loading,
-            source,
-            picture: None,
-            editor: None,
+    /// Reads the previewed file. One already shown stays, with its place, until the newer text is
+    /// here.
+    fn load_preview(
+        &mut self,
+        cwd: String,
+        path: String,
+        line: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
+        let kept = self.preview.as_ref().is_some_and(|preview| {
+            preview.cwd == cwd && preview.path == path && matches!(preview.result, Loaded::Ready(_))
         });
+        if !kept {
+            self.preview = Some(Preview {
+                cwd: cwd.clone(),
+                path: path.clone(),
+                result: Loaded::Loading,
+                source: false,
+                picture: None,
+                editor: None,
+                reveal: None,
+                asked: 0,
+                pending: false,
+                stale: false,
+            });
+        }
+        let Some(preview) = &mut self.preview else {
+            return;
+        };
+        preview.asked += 1;
+        preview.pending = true;
+        let asked = preview.asked;
+        let mut params = serde_json::json!({"cwd": cwd, "path": path});
+        if let Some(line) = line {
+            params["line"] = line.into();
+        }
         let receiver = self.model.update(cx, |model, cx| {
-            model.ask::<WorkspaceFileResult>(
-                cx,
-                "workspace.readFile",
-                serde_json::json!({"cwd": cwd, "path": path}),
-            )
+            model.ask::<WorkspaceFileResult>(cx, "workspace.readFile", params)
         });
         cx.spawn(async move |this, cx| {
-            let result = receiver.await;
+            let result = match receiver.await {
+                Ok(Ok(result)) => Loaded::Ready(result),
+                Ok(Err(error)) => Loaded::Failed(error.message),
+                Err(_) => Loaded::Failed("Connection lost".into()),
+            };
             let _ = this.update(cx, |this, cx| {
-                if let Some(preview) = &mut this.preview {
-                    preview.result = match result {
-                        Ok(Ok(result)) => Loaded::Ready(result),
-                        Ok(Err(error)) => Loaded::Failed(error.message),
-                        Err(_) => Loaded::Failed("Connection lost".into()),
-                    };
-                    cx.notify();
+                let Some(preview) = &mut this.preview else {
+                    return;
+                };
+                if (&preview.cwd, &preview.path, preview.asked) != (&cwd, &path, asked) {
+                    return;
                 }
+                preview.pending = false;
+                let same = matches!((&preview.result, &result), (Loaded::Ready(old), Loaded::Ready(new)) if old == new);
+                if !same {
+                    preview.result = result;
+                    preview.picture = None;
+                    preview.stale = true;
+                }
+                cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Opens what the drawer now points at, and reads it again when a turn has ended.
+    fn sync_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(RightDrawer::Preview { cwd, path, line }) = self.drawer.clone() else {
+            return;
+        };
+        let store = &self.model.read(cx).store;
+        let settled = self
+            .thread_id(cx)
+            .and_then(|id| store.threads.get(&id))
+            .is_some_and(|t| matches!(t.status, ThreadStatus::Idle | ThreadStatus::Error));
+        let asks = store.preview_asks;
+        let (asked, was_settled) = std::mem::replace(&mut self.preview_seen, (asks, settled));
+        if asked != asks {
+            self.load_preview(cwd, path, line, cx);
+            if let Some(preview) = &mut self.preview {
+                preview.reveal = line;
+                preview.source |= line.is_some();
+            }
+        } else if settled && !was_settled {
+            self.load_preview(cwd, path, line, cx);
+        }
     }
 
     fn sync_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -704,42 +1052,18 @@ impl Drawer {
         let model = self.model.read(cx);
         let store = &model.store;
         let cwd = self.changes.cwd.clone();
-        let status = store.git_status.get(&cwd).cloned();
+        let status = store.git_status.get(&cwd);
+        let repo = status.filter(|s| s.is_repo);
         let error = store.git_status_errors.get(&cwd).cloned();
-        let title = store.tr("changes.title").to_owned();
+        let loading = store.git_status_loading(&cwd);
         let refresh = store.tr("changes.refresh");
-        let resumable = self
-            .thread_id(cx)
-            .and_then(|id| store.threads.get(&id).map(|t| t.resumable))
-            .unwrap_or(false);
-        let edited = self
-            .thread_id(cx)
-            .and_then(|id| store.open.get(&id))
-            .map(|t| edited_files(&t.items))
-            .unwrap_or_default();
         let muted = theme::color(cx, "mutedForeground");
-        let texts = (
-            store.tr("changes.noFolder"),
-            store.tr("changes.clean"),
-            store.tr("changes.cleanEdited"),
-            store.trv(
-                "changes.workingTree",
-                &[(
-                    "n",
-                    &status.as_ref().map_or(0, |s| s.files.len()).to_string(),
-                )],
-            ),
-            store.tr("changes.notRepo"),
-            store.tr("changes.notRepoEmpty"),
-        );
-        let diffable: Vec<String> = status
-            .as_ref()
-            .filter(|s| s.is_repo)
-            .map(|s| s.files.iter().map(|f| f.path.clone()).collect())
-            .unwrap_or_default();
+        let rows = &self.changes.rows;
         let mut actions = Vec::new();
-        if diffable.len() >= 2 {
-            let all_open = diffable.iter().all(|p| self.changes.expanded.contains(p));
+        if rows.len() >= 2 {
+            let all_open = rows
+                .iter()
+                .all(|row| self.changes.expanded.contains(row.path()));
             let (icon, label) = if all_open {
                 ("chevrons-down-up", store.tr("changes.collapseAll"))
             } else {
@@ -748,185 +1072,243 @@ impl Drawer {
             actions.push(
                 widgets::icon_button("expand-changes", icon, label, cx)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if all_open {
-                            this.changes.expanded.clear();
-                            cx.notify();
-                            return;
+                        let changes = &mut this.changes;
+                        changes.expanded.clear();
+                        if !all_open {
+                            let paths = changes.rows.iter().map(|row| row.path().to_owned());
+                            changes.expanded.extend(paths);
                         }
-                        for path in &diffable {
-                            if !this.changes.expanded.contains(path) {
-                                this.toggle_file(path.clone(), cx);
-                            }
-                        }
+                        changes
+                            .diffs
+                            .retain(|path, _| changes.expanded.contains(path));
+                        changes.list.remeasure();
+                        cx.notify();
                     }))
                     .into_any_element(),
             );
         }
         actions.push(
             widgets::icon_button("refresh-changes", "refresh-cw", refresh, cx)
-                .loading(store.git_status_loading(&cwd))
+                .loading(loading)
                 .disabled(cwd.is_empty())
                 .on_click(cx.listener(|this, _, _, cx| this.refresh_status(cx)))
                 .into_any_element(),
         );
         let room = self.header_room(controls, cx);
         let branch = status
-            .as_ref()
             .and_then(|s| s.branch.clone())
             .filter(|_| room >= 256.);
-        let title = heading("file-diff", title, cx).when_some(branch, |d, b| {
-            d.child(
-                div()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(dp(4.))
-                    .text_xs()
-                    .font_weight(FontWeight::NORMAL)
-                    .text_color(muted)
-                    .child(widgets::icon("git-branch", 12., muted))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .font_family(rows::mono(cx))
-                            .child(b),
-                    ),
-            )
-        });
-        let title = title.into_any_element();
-        let mut body = div().flex().flex_col().p(dp(8.));
+        let title = heading("file-diff", store.tr("changes.title").to_owned(), cx)
+            .when_some(branch, |d, b| {
+                d.child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(dp(4.))
+                        .text_xs()
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(muted)
+                        .child(widgets::icon("git-branch", 12., muted))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_family(rows::mono(cx))
+                                .child(b),
+                        ),
+                )
+            })
+            .into_any_element();
         let label = |text: String| {
             div()
-                .mb(dp(4.))
-                .px(dp(8.))
-                .pt(dp(4.))
+                .flex_none()
+                .px(dp(16.))
+                .pt(dp(12.))
                 .pb(dp(6.))
                 .text_xs()
                 .text_color(muted)
                 .child(text)
         };
-        let blank = |text: String| {
+        let blank = |text: &str| {
             div()
-                .px(dp(8.))
-                .py(dp(24.))
+                .px(dp(16.))
+                .py(dp(32.))
                 .text_center()
                 .text_sm()
                 .text_color(muted)
-                .child(text)
+                .child(text.to_owned())
+                .into_any_element()
         };
-        let failed = error.is_some();
-        if let Some(error) = error {
-            body = body.child(label(error).text_color(theme::color(cx, "errorForeground")));
-        }
-        if cwd.is_empty() {
-            body = body.child(blank(texts.0.into()));
-        } else if let Some(status) = &status {
-            if status.is_repo && !status.files.is_empty() {
-                body = body.child(label(texts.3.clone()));
-                for file in &status.files {
-                    let letter = match file.status.as_str() {
-                        "modified" => ("M", "warningForeground"),
-                        "added" => ("A", "successForeground"),
-                        "deleted" => ("D", "errorForeground"),
-                        "renamed" => ("R", "infoForeground"),
-                        "untracked" => ("U", "successForeground"),
-                        _ => ("?", "mutedForeground"),
-                    };
-                    let full = status.root.as_ref().map_or_else(
-                        || file.path.clone(),
-                        |root| {
-                            Path::new(root)
-                                .join(&file.path)
-                                .to_string_lossy()
-                                .into_owned()
-                        },
-                    );
-                    body = body.child(self.file_row(
-                        &file.path,
-                        &full,
-                        Some(letter),
-                        file.additions.map(u64::from),
-                        file.deletions.map(u64::from),
-                        true,
-                        resumable,
-                        cx,
-                    ));
-                }
-            } else if !edited.is_empty() {
-                let note = if status.is_repo { texts.2 } else { texts.4 };
-                body = body.child(label(note.into()));
-                for file in &edited {
-                    body = body.child(self.file_row(
-                        &file.path,
-                        &file.path,
-                        None,
-                        Some(file.added),
-                        Some(file.removed),
-                        false,
-                        resumable,
-                        cx,
-                    ));
-                }
-            } else if !failed {
-                let note = if status.is_repo { texts.1 } else { texts.5 };
-                body = body.child(blank(note.into()));
+        let slow = self
+            .changes
+            .busy
+            .is_some_and(|since| loading && since.elapsed() >= SLOW);
+        let listed_edits = matches!(rows.first(), Some(ChangeRow::Edited { .. }));
+        let body = if cwd.is_empty() {
+            blank(store.tr("changes.noFolder"))
+        } else if status.is_none() && error.is_none() {
+            loading_block(cx).into_any_element()
+        } else if rows.is_empty() {
+            if error.is_some() {
+                div().into_any_element()
+            } else if repo.is_some() {
+                blank(store.tr("changes.clean"))
+            } else {
+                blank(store.tr("changes.notRepoEmpty"))
             }
         } else {
-            body = body.child(loading_block(cx));
-        }
+            let heading = if listed_edits {
+                let clean = repo.is_some() && error.is_none();
+                store
+                    .tr(if clean {
+                        "changes.cleanEdited"
+                    } else {
+                        "changes.notRepo"
+                    })
+                    .to_owned()
+            } else {
+                let count = |f: fn(&GitStatusResult) -> u32| repo.map_or(0, f).to_string();
+                let (shown, all) = (count(listed_count), count(changed_count));
+                if shown == all {
+                    store.trv("changes.workingTree", &[("n", &all)])
+                } else {
+                    store.trv("changes.showing", &[("shown", &shown), ("n", &all)])
+                }
+            };
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(label(heading))
+                .child(div().flex_1().min_h_0().px(dp(8.)).child(
+                    list(self.changes.list.clone(), cx.processor(Self::change_row)).size_full(),
+                ))
+                .into_any_element()
+        };
+        let failed = error.map(|error| {
+            let model = &self.model.read(cx).store;
+            div()
+                .flex_none()
+                .flex()
+                .items_start()
+                .gap(dp(8.))
+                .px(dp(16.))
+                .pt(dp(12.))
+                .text_xs()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_color(theme::color(cx, "errorForeground"))
+                                .child(model.tr("changes.failed")),
+                        )
+                        .child(div().text_color(muted).child(error)),
+                )
+                .child(
+                    Button::new("retry-changes")
+                        .outline()
+                        .xsmall()
+                        .icon(widgets::lucide("refresh-cw"))
+                        .label(model.tr("common.retry"))
+                        .disabled(loading)
+                        .on_click(cx.listener(|this, _, _, cx| this.refresh_status(cx))),
+                )
+        });
+        let slow = slow.then(|| label(self.model.read(cx).store.tr("changes.slow").to_owned()));
         self.frame(title, actions, controls, cx)
-            .child(
-                div()
-                    .id("changes-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(body),
-            )
+            .children(slow)
+            .children(failed)
+            .child(body)
             .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn file_row(
+    fn change_row(
         &mut self,
-        path: &str,
-        full: &str,
-        letter: Option<(&'static str, &'static str)>,
-        added: Option<u64>,
-        removed: Option<u64>,
-        diffable: bool,
-        resumable: bool,
+        index: usize,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let Some(row) = self.changes.rows.get(index).cloned() else {
+            return div().into_any_element();
+        };
+        let open = self.changes.expanded.contains(row.path());
+        let body = open.then(|| match &row {
+            ChangeRow::Git(file) => {
+                self.want_diff(file, cx);
+                self.git_diff(file, cx)
+            }
+            ChangeRow::Edited { path, .. } => self.edits(path, cx),
+        });
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .when(index + 1 == self.changes.rows.len(), |d| d.pb(dp(8.)))
+            .child(self.file_row(&row, open, cx))
+            .children(body.map(|body| {
+                div()
+                    .mx(dp(8.))
+                    .mt(dp(2.))
+                    .mb(dp(8.))
+                    .min_w_0()
+                    .rounded(dp(10.))
+                    .border_1()
+                    .border_color(theme::color(cx, "border"))
+                    .bg(theme::color(cx, "codeBackground"))
+                    .overflow_hidden()
+                    .child(body)
+            }))
+            .into_any_element()
+    }
+
+    fn file_row(&self, row: &ChangeRow, open: bool, cx: &mut Context<Self>) -> AnyElement {
         let store = &self.model.read(cx).store;
         let mention = store.tr("changes.mentionFile");
-        let copy = store.tr("open.copyPath");
-        let labels = (
-            store.tr("changes.binary"),
-            store.tr("changes.noText"),
-            store.tr("changes.truncated"),
-        );
+        let copy = store.tr("open.copyFilePath");
+        let resumable = self
+            .thread_id(cx)
+            .and_then(|id| store.threads.get(&id).map(|t| t.resumable))
+            .unwrap_or(false);
         let muted = theme::color(cx, "mutedForeground");
-        let open = self.changes.expanded.contains(path);
-        let name = basename(path);
-        let directory = path[..path.len().saturating_sub(name.len())].to_owned();
-        let (stem, tail) = split_name(name);
+        let cwd = self.changes.cwd.clone();
+        let path = row.path();
+        let (file, added, removed) = match row {
+            ChangeRow::Git(file) => (
+                Some(file),
+                file.additions.map(u64::from),
+                file.deletions.map(u64::from),
+            ),
+            ChangeRow::Edited { added, removed, .. } => (None, Some(*added), Some(*removed)),
+        };
+        let root = file.and_then(|_| store.git_status.get(&cwd)?.root.as_deref());
+        let full = root.map_or_else(
+            || path.to_owned(),
+            |root| Path::new(root).join(path).to_string_lossy().into_owned(),
+        );
+        let old = file.and_then(|file| file.old_path.as_deref());
+        let count = file
+            .and_then(|file| file.files)
+            .map(|files| store.trv("changes.folderFiles", &[("n", &files.to_string())]));
         let group = SharedString::from(format!("change:{path}"));
         let toggle = path.to_owned();
-        let cwd = self.changes.cwd.clone();
-        let relative = relative_to_cwd(full, &cwd);
         let thread = self.thread_id(cx);
-        let (mention_model, mention_path) = (self.model.clone(), relative.clone());
-        let (copy_model, copy_path) = (self.model.clone(), full.to_owned());
+        let (mention_model, mention_path) = (self.model.clone(), relative_to_cwd(&full, &cwd));
+        let (copy_model, copy_path) = (self.model.clone(), full.clone());
         let local = store.host.is_none() && !cwd.is_empty();
         let open_label = store.tr(if local {
             "open.editor"
         } else {
             "open.copyPath"
         });
-        let (open_model, open_cwd, open_path) = (self.model.clone(), cwd.clone(), full.to_owned());
-        let full_path = SharedString::from(full.to_owned());
+        let (open_model, open_cwd, open_path) = (self.model.clone(), cwd.clone(), full.clone());
+        let hint = SharedString::from(match old {
+            Some(old) => format!("{old} → {path}"),
+            None => full,
+        });
         let row = div()
             .id(ElementId::Name(format!("file:{path}").into()))
             .group(group.clone())
@@ -938,62 +1320,20 @@ impl Drawer {
             .rounded(dp(6.))
             .text_xs()
             .hover(|s| s.bg(theme::color(cx, "accent")))
-            .when(diffable, |d| {
-                d.cursor_pointer().child(widgets::icon(
-                    if open {
-                        "chevron-down"
-                    } else {
-                        "chevron-right"
-                    },
-                    14.,
-                    muted,
-                ))
-            })
-            .when_some(letter, |d, (letter, role)| {
-                d.child(
-                    div()
-                        .w(dp(12.))
-                        .flex_none()
-                        .text_center()
-                        .font_family(rows::mono(cx))
-                        .text_size(rems(11. / 16.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::color(cx, role))
-                        .child(letter),
-                )
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .font_family(rows::mono(cx))
-                    // The folder gives way entirely before the name does.
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_shrink(9999.)
-                            .truncate()
-                            .text_color(muted)
-                            .child(directory),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex()
-                            .child(div().min_w_0().truncate().child(stem.to_owned()))
-                            .child(div().flex_none().child(tail.to_owned())),
-                    ),
-            )
-            .when(added.is_some() || removed.is_some(), |d| {
-                d.child(rows::diff_counts(
-                    added.unwrap_or(0),
-                    removed.unwrap_or(0),
-                    cx,
-                ))
-            })
+            .cursor_pointer()
+            .child(widgets::icon(
+                if open {
+                    "chevron-down"
+                } else {
+                    "chevron-right"
+                },
+                14.,
+                muted,
+            ))
+            .children(file.map(|file| status_letter(&file.status, cx)))
+            .child(path_label(path, old, cx))
+            .children(count.map(|count| div().flex_none().text_color(muted).child(count)))
+            .child(rows::file_counts(added, removed, cx))
             .child(
                 div()
                     .flex()
@@ -1043,99 +1383,216 @@ impl Drawer {
                             app_actions::copy(&copy_model, &copy_path, cx)
                         }),
                     )
-                    .child(
-                        widgets::icon_button_xs(
-                            SharedString::from(format!("open:{path}")),
-                            if local {
-                                "square-arrow-out-up-right"
-                            } else {
-                                "copy"
-                            },
-                            open_label,
-                            cx,
-                        )
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            if !local {
-                                return app_actions::copy(&open_model, &open_path, cx);
-                            }
-                            open_model.update(cx, |model, cx| {
-                                model.act(cx, |store| {
-                                    store.open_external(
-                                        &open_cwd,
-                                        OpenTarget::Editor,
-                                        Some(&open_path),
-                                        None,
-                                    )
-                                })
-                            });
-                        }),
-                    ),
-            )
-            .when(diffable, |d| {
-                d.on_click(cx.listener(move |this, _, _, cx| this.toggle_file(toggle.clone(), cx)))
-            });
-        let row = widgets::with_tooltip(row, full_path);
-        let body = (diffable && open).then(|| match self.changes.diffs.get(path) {
-            Some(Loaded::Ready(diff)) => {
-                if diff.binary {
-                    div()
-                        .p(dp(8.))
-                        .text_xs()
-                        .text_color(muted)
-                        .child(labels.0)
-                        .into_any_element()
-                } else {
-                    let content = ToolContent::Diff {
-                        path: diff.path.clone(),
-                        old_text: diff.old_text.clone(),
-                        new_text: diff.new_text.clone(),
-                        unified: diff.diff.clone(),
-                    };
-                    if code::diff(&content).lines.is_empty() {
-                        div()
-                            .p(dp(8.))
-                            .text_xs()
-                            .text_color(muted)
-                            .child(labels.1)
-                            .into_any_element()
-                    } else {
-                        div()
-                            .child(code::diff_block(
-                                &format!("git:{path}"),
-                                &content,
-                                None,
-                                &self.model,
-                                true,
-                                None,
+                    .when(local, |d| {
+                        d.child(
+                            widgets::icon_button_xs(
+                                SharedString::from(format!("open:{path}")),
+                                "square-arrow-out-up-right",
+                                open_label,
                                 cx,
-                            ))
-                            .when(diff.truncated, |d| {
-                                d.child(div().text_xs().text_color(muted).child(labels.2))
-                            })
-                            .into_any_element()
+                            )
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                open_model.update(cx, |model, cx| {
+                                    model.act(cx, |store| {
+                                        store.open_external(
+                                            &open_cwd,
+                                            OpenTarget::Editor,
+                                            Some(&open_path),
+                                            None,
+                                        )
+                                    })
+                                });
+                            }),
+                        )
+                    }),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_file(&toggle, cx)));
+        widgets::with_tooltip(row, hint).into_any_element()
+    }
+
+    /// The diff of one Git change, as last read.
+    fn git_diff(&self, file: &GitFileChange, cx: &mut Context<Self>) -> AnyElement {
+        let muted = theme::color(cx, "mutedForeground");
+        let line = || div().px(dp(12.)).py(dp(6.)).text_xs().text_color(muted);
+        let diff = match self
+            .changes
+            .diffs
+            .get(&file.path)
+            .and_then(|shown| shown.result.as_ref())
+        {
+            Some(Ok(diff)) => diff,
+            Some(Err(error)) => {
+                return line()
+                    .text_color(theme::color(cx, "errorForeground"))
+                    .child(error.clone())
+                    .into_any_element();
+            }
+            None => {
+                return div()
+                    .flex()
+                    .justify_center()
+                    .py(dp(12.))
+                    .child(widgets::spinner().small().color(muted))
+                    .into_any_element();
+            }
+        };
+        let store = &self.model.read(cx).store;
+        let mut notes: Vec<String> = Vec::new();
+        if let Some(name) = &diff.filter {
+            notes.push(store.trv("changes.filter", &[("name", name)]));
+        }
+        if let Some((from, to)) = &diff.mode {
+            notes.push(store.trv("changes.mode", &[("from", from), ("to", to)]));
+        }
+        if let Some(name) = &diff.encoding {
+            notes.push(store.trv("changes.encoding", &[("name", name)]));
+        }
+        if let Some((from, to)) = &diff.commits {
+            let short = |commit: &Option<String>| {
+                commit
+                    .as_deref()
+                    .map_or("—".to_owned(), |commit| commit.chars().take(10).collect())
+            };
+            notes.push(store.trv(
+                "changes.submoduleCommit",
+                &[("from", &short(from)), ("to", &short(to))],
+            ));
+        }
+        let inside = diff
+            .inside
+            .as_ref()
+            .filter(|inside| !inside.files.is_empty());
+        if file.status == "submodule" && inside.is_some() {
+            notes.push(store.tr("changes.submoduleDirty").into());
+        }
+        if diff.binary {
+            notes.push(store.tr("changes.binary").into());
+        }
+        let text = !diff.binary
+            && diff.filter.is_none()
+            && diff.commits.is_none()
+            && diff.inside.is_none()
+            && (diff.mode.is_none() || diff.diff.is_some());
+        let truncated = (diff.truncated && !diff.binary).then(|| store.tr("changes.truncated"));
+        div()
+            .children(notes.into_iter().map(|note| line().child(note)))
+            .children(inside.map(|inside| inside_list(&file.path, inside, store, cx)))
+            .when(text, |d| {
+                let content = ToolContent::Diff {
+                    path: diff.path.clone(),
+                    old_text: diff.old_text.clone(),
+                    new_text: diff.new_text.clone(),
+                    unified: diff.diff.clone(),
+                };
+                d.child(code::diff_block(
+                    &format!("git:{}", file.path),
+                    &content,
+                    None,
+                    &self.model,
+                    true,
+                    None,
+                    cx,
+                ))
+            })
+            .children(truncated.map(|note| line().child(note)))
+            .into_any_element()
+    }
+
+    /// This thread's own edits of one file.
+    fn edits(&self, path: &str, cx: &mut Context<Self>) -> AnyElement {
+        let Some(id) = self.thread_id(cx) else {
+            return div().into_any_element();
+        };
+        let store = &self.model.read(cx).store;
+        let files = store
+            .open
+            .get(&id)
+            .map(|thread| edited_files(&thread.items))
+            .unwrap_or_default();
+        let Some(file) = files.into_iter().find(|file| file.path == path) else {
+            return div().into_any_element();
+        };
+        let muted = theme::color(cx, "mutedForeground");
+        let border = theme::color(cx, "border");
+        let blocks = file.blocks.iter().enumerate().map(|(index, block)| {
+            div()
+                .when(index > 0, |d| d.border_t_1().border_color(border))
+                .child(code::diff_block(
+                    &format!("edited:{path}:{index}"),
+                    block,
+                    None,
+                    &self.model,
+                    true,
+                    None,
+                    cx,
+                ))
+        });
+        let mut waiting = false;
+        let mut failed = None;
+        let mut wanted = Vec::new();
+        for item in &file.omitted {
+            match store.tool_body_error(&id, item) {
+                Some(error) => failed = Some((error.to_owned(), (*item).to_owned())),
+                None => {
+                    waiting = true;
+                    if !store.loading_tool_body(&id, item) {
+                        wanted.push((*item).to_owned());
                     }
                 }
             }
-            Some(Loaded::Failed(error)) => div()
-                .p(dp(8.))
-                .text_xs()
-                .text_color(theme::color(cx, "errorForeground"))
-                .child(error.clone())
-                .into_any_element(),
-            _ => div()
+        }
+        let thread = id.clone();
+        let failed = failed.map(|(error, item)| {
+            let model = self.model.clone();
+            div()
                 .flex()
-                .justify_center()
-                .py(dp(12.))
-                .child(widgets::spinner().small().color(muted))
-                .into_any_element(),
+                .items_center()
+                .gap(dp(8.))
+                .px(dp(12.))
+                .py(dp(6.))
+                .text_xs()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(theme::color(cx, "errorForeground"))
+                        .child(error),
+                )
+                .child(
+                    Button::new("retry-edits")
+                        .outline()
+                        .xsmall()
+                        .label(store.tr("common.retry"))
+                        .on_click(move |_, _, cx| {
+                            model.update(cx, |model, cx| {
+                                model.act(cx, |store| store.retry_tool_body(&id, &item))
+                            });
+                        }),
+                )
         });
-        div()
-            .flex()
-            .flex_col()
-            .child(row)
-            .children(body)
-            .into_any_element()
+        let edits = div()
+            .children(blocks)
+            .children(failed)
+            .when(waiting, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .justify_center()
+                        .py(dp(8.))
+                        .child(widgets::spinner().small().color(muted)),
+                )
+            })
+            .into_any_element();
+        if !wanted.is_empty() {
+            let (model, id) = (self.model.clone(), thread);
+            cx.defer(move |cx| {
+                model.update(cx, |model, cx| {
+                    model.act(cx, |store| store.load_tool_bodies(&id, &wanted))
+                });
+            });
+        }
+        edits
     }
 
     fn children_view(&mut self, parent: &str, controls: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -1778,7 +2235,7 @@ impl Drawer {
             if preview.picture.is_none() {
                 preview.picture = preview.decode_picture();
             }
-            preview.sync_editor(line, wrap, window, cx);
+            preview.sync_editor(wrap, window, cx);
         }
         let Some(preview) = &self.preview else {
             return div().into_any_element();
@@ -1790,7 +2247,28 @@ impl Drawer {
         let local = store.host.is_none();
         let copy: SharedString = store.tr("open.copyFilePath").into();
         let more = store.tr("thread.more");
-        let truncated_note = store.tr("preview.truncated");
+        let lines = preview.lines();
+        let truncated_note = lines.map(|(from, to)| {
+            let outside = line.filter(|line| !(from..=to).contains(line));
+            let note = store.trv(
+                "preview.part",
+                &[("from", &from.to_string()), ("to", &to.to_string())],
+            );
+            (
+                outside.map(|line| store.trv("preview.lineOutside", &[("n", &line.to_string())])),
+                note,
+            )
+        });
+        let problem = |problem: Option<PreviewProblem>| {
+            problem.map(|problem| {
+                store.tr(match problem {
+                    PreviewProblem::Binary => "preview.binary",
+                    PreviewProblem::Encoding => "preview.encoding",
+                    PreviewProblem::ImageTooLarge => "preview.imageTooLarge",
+                    PreviewProblem::PdfTooLarge => "preview.pdfTooLarge",
+                })
+            })
+        };
         let failed = store.tr("preview.loadFailed");
         let retry = store.tr("common.retry");
         let source_label = store.tr("preview.rendered");
@@ -1803,7 +2281,7 @@ impl Drawer {
         let mut rendered_view = false;
         // The source view scrolls by itself, in the room the drawer leaves it.
         let source_view = preview
-            .source_text(line)
+            .source_text()
             .and(preview.editor.as_ref())
             .map(|(editor, _)| editor.clone());
         let fills = source_view.is_some();
@@ -1833,39 +2311,69 @@ impl Drawer {
                             .icon(widgets::lucide("refresh-cw"))
                             .label(retry)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.load_preview(cwd.clone(), path.clone(), source, cx)
+                                this.load_preview(cwd.clone(), path.clone(), line, cx)
                             })),
                     )
                     .into_any_element()
             }
             Loaded::Ready(result) => {
-                size = Some(bytes(result.size_bytes));
+                size = Some(match &result.content {
+                    FilePreviewContent::Text {
+                        encoding: Some(encoding),
+                        ..
+                    } => format!("{} · {encoding}", bytes(result.size_bytes)),
+                    _ => bytes(result.size_bytes),
+                });
                 resolved = Some(result.resolved_path.clone());
                 match result.content.clone() {
                     FilePreviewContent::Text {
                         text,
-                        language,
                         truncated,
+                        first_line,
+                        ..
                     } => {
-                        let is_markdown =
-                            language.as_deref() == Some("markdown") || path.ends_with(".md");
+                        let is_markdown = preview.markdown();
                         let is_svg = !truncated && picture.is_some();
                         rendered_view = is_markdown || is_svg;
                         let mut column = div().flex().flex_col().p(dp(12.));
-                        if truncated {
-                            column = column
-                                .child(div().text_xs().text_color(muted).child(truncated_note));
+                        if let Some((outside, part)) = truncated_note {
+                            let note: Vec<String> = outside
+                                .into_iter()
+                                .chain(truncated.then_some(part))
+                                .collect();
+                            if !note.is_empty() {
+                                column = column.child(
+                                    div()
+                                        .flex_none()
+                                        .pb(dp(6.))
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(note.join(" ")),
+                                );
+                            }
                         }
                         if let Some(editor) = &source_view {
-                            column = column.size_full().child(
-                                div().flex_1().min_h_0().text_xs().child(
-                                    Editor::new(editor)
-                                        .readonly(true)
-                                        .appearance(false)
-                                        .bordered(false)
-                                        .h(relative(1.)),
-                                ),
-                            );
+                            column =
+                                column
+                                    .size_full()
+                                    .child(div().flex_1().min_h_0().text_xs().map(|d| {
+                                        match first_line {
+                                            Some(first) => d.font_family(rows::mono(cx)).child(
+                                                gpui_kit::base::input::Editor::new(editor)
+                                                    .with_line_number_renderer(NumbersFrom {
+                                                        first,
+                                                        color: muted,
+                                                    }),
+                                            ),
+                                            None => d.child(
+                                                Editor::new(editor)
+                                                    .readonly(true)
+                                                    .appearance(false)
+                                                    .bordered(false)
+                                                    .h(relative(1.)),
+                                            ),
+                                        }
+                                    }));
                         } else if let Some(picture) = picture.clone().filter(|_| !source) {
                             column = column.child(self.preview_picture(picture, &name));
                         } else {
@@ -1896,11 +2404,14 @@ impl Drawer {
                                 .map(|picture| self.preview_picture(picture, &name)),
                         )
                         .into_any_element(),
-                    FilePreviewContent::Unsupported { reason } => div()
+                    FilePreviewContent::Unsupported {
+                        reason,
+                        problem: kind,
+                    } => div()
                         .p(dp(16.))
                         .text_sm()
                         .text_color(muted)
-                        .child(reason)
+                        .child(problem(kind).map_or(reason, str::to_owned))
                         .into_any_element(),
                     FilePreviewContent::Directory {} => {
                         let cwd = cwd.clone();
