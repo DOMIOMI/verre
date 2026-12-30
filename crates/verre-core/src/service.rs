@@ -54,6 +54,9 @@ pub struct Core {
     pub(crate) events: broadcast::Sender<Arc<ServerEvent>>,
     detection: RwLock<Detection>,
     detection_refresh: Mutex<()>,
+    /// Ends a detection that is under way, so a settings change need not wait for an agent that
+    /// does not answer.
+    detection_stop: watch::Sender<()>,
     pub(crate) history_requested: Notify,
     pub(crate) watches: crate::watch::Watches,
     /// Bumped when the user asks for fresh history; watchers then also ask the agents themselves.
@@ -136,6 +139,7 @@ impl Core {
                 ..Detection::default()
             }),
             detection_refresh: Mutex::new(()),
+            detection_stop: watch::Sender::new(()),
             history_requested: Notify::new(),
             watches: Default::default(),
             history_epoch: AtomicU64::new(0),
@@ -248,7 +252,45 @@ impl Core {
         if remote {
             check_project_path(repo.root(), &self.projects()?)?;
         }
-        repo.worktrees().await
+        let found = repo.worktrees().await?;
+        self.remember_worktrees(&found)?;
+        Ok(found)
+    }
+
+    /// Git forgets a worktree once it is removed, while its sessions stay. What Verre saw of it
+    /// keeps those sessions under their repository.
+    fn remember_worktrees(&self, found: &WorktreesResult) -> Result<()> {
+        let Some(main) = &found.main_root else {
+            return Ok(());
+        };
+        let seen: BTreeMap<_, _> = found
+            .worktrees
+            .iter()
+            .filter(|worktree| !worktree.is_main)
+            .map(|worktree| {
+                let kept = crate::home::Worktree {
+                    main: main.clone(),
+                    branch: worktree.branch.clone(),
+                };
+                (worktree.path.clone(), kept)
+            })
+            .collect();
+        let known = self.home.read_state(|state| {
+            seen.iter()
+                .all(|(path, worktree)| state.worktrees.get(path) == Some(worktree))
+        });
+        if known {
+            return Ok(());
+        }
+        let projects: BTreeSet<_> = self.projects()?.into_iter().map(|p| p.path).collect();
+        self.home.change_state(|state| {
+            state
+                .worktrees
+                .retain(|path, _| projects.contains(path) || Path::new(path).is_dir());
+            state.worktrees.extend(seen);
+        })?;
+        self.publish_projects();
+        Ok(())
     }
 
     pub(crate) async fn read_workspace_file(
@@ -631,6 +673,7 @@ impl Core {
             },
             remote_client,
             index_error: self.index_error.clone(),
+            settings_problem: self.home.settings_problem(),
             self_update: self.updater().can_install(),
             popups: self.notify_tx.receiver_count() > 0,
             host_time: crate::now(),
@@ -659,13 +702,16 @@ impl Core {
                 return self.current_auth(agents.clone());
             }
         }
+        // From before the wait, so one that queued ahead of a settings change ends too.
+        let stop = self.detection_stop.subscribe();
         let guard = self.detection_refresh.lock().await;
-        self.agents_with_lock(refresh, guard).await
+        self.agents_with_lock(refresh, stop, guard).await
     }
 
     async fn agents_with_lock(
         self: &Arc<Self>,
         refresh: bool,
+        mut stop: watch::Receiver<()>,
         _lock: tokio::sync::MutexGuard<'_, ()>,
     ) -> Vec<AgentInfo> {
         if !refresh {
@@ -725,11 +771,8 @@ impl Core {
                 agent.info().await
             });
         }
-        let stream_progress = !refresh
-            && previous.is_empty()
-            && tasks.len() > 1
-            && seed_map.values().any(|info| info.installed);
-        if stream_progress {
+        let stream_progress = tasks.len() > 1 && seed_map.values().any(|info| info.installed);
+        if stream_progress && previous.is_empty() && !refresh {
             let mut seeded: Vec<_> = seed_map.values().cloned().collect();
             for info in &mut seeded {
                 if !disabled_ids.contains(&info.id) {
@@ -740,12 +783,28 @@ impl Core {
             self.publish(ServerEvent::AgentsUpdated { agents: seeded });
         }
         let mut agents = disabled_agents;
-        while let Some(result) = tasks.join_next().await {
+        loop {
+            let result = tokio::select! {
+                result = tasks.join_next() => result,
+                _ = stop.changed() => return self.current_auth(seed_map.into_values().collect()),
+            };
+            let Some(result) = result else { break };
             match result {
                 Ok(info) => {
                     if stream_progress && !tasks.is_empty() && info.installed {
                         seed_map.insert(info.id.clone(), info.clone());
-                        let mut partial: Vec<_> = seed_map.values().cloned().collect();
+                        // An agent that is new stays out until it has answered.
+                        let mut partial: Vec<_> = seed_map
+                            .values()
+                            .filter(|entry| {
+                                let same = |known: &AgentInfo| known.id == entry.id;
+                                previous.is_empty()
+                                    || previous.iter().any(same)
+                                    || agents.iter().any(same)
+                                    || info.id == entry.id
+                            })
+                            .cloned()
+                            .collect();
                         for entry in &mut partial {
                             if !disabled_ids.contains(&entry.id) {
                                 self.merge_agent_rate_limits(entry);
@@ -972,7 +1031,7 @@ impl Core {
         }
         if let Ok(guard) = self.detection_refresh.try_lock() {
             return self
-                .agents_with_lock(false, guard)
+                .agents_with_lock(false, self.detection_stop.subscribe(), guard)
                 .await
                 .into_iter()
                 .find(|agent| agent.id == id)
@@ -1629,30 +1688,48 @@ impl Core {
         let agents_changed =
             params.patch.get("agents").is_some() || params.patch.get("customAcpAgents").is_some();
         let stop_active = params.stop_active == Some(true);
-        let refresh = self.detection_refresh.lock().await;
+        let detecting = self.detection_refresh.try_lock().is_err();
+        let refresh = if agents_changed {
+            if detecting {
+                self.detection_stop.send_replace(());
+            }
+            Some(self.detection_refresh.lock().await)
+        } else {
+            None
+        };
         let active = self.sessions.active();
-        let (updated, (voice_changed, replacement, reconfigured)) =
-            self.home
-                .update_settings(params.patch, |previous, current| {
-                    crate::voice::validate_settings(&previous.voice, &current.voice)?;
-                    let voice_changed =
-                        crate::voice::engine_changed(&previous.voice, &current.voice);
-                    let replacement = agents_changed
-                        .then(|| self.registry().reconfigure(previous, current))
-                        .transpose()?;
-                    let reconfigured = reconfigured_agents(previous, current);
-                    let interrupted = active
-                        .iter()
-                        .filter(|agent_id| reconfigured.contains(*agent_id))
-                        .count();
-                    if interrupted > 0 && !stop_active {
-                        return Err(AgentError::new(
-                            ErrorCode::BackgroundWork,
-                            format!("{interrupted} active conversation(s) would be stopped"),
-                        ));
-                    }
-                    Ok((voice_changed, replacement, reconfigured))
-                })?;
+        let outcome = self
+            .home
+            .update_settings(params.patch, |previous, current| {
+                crate::voice::validate_settings(&previous.voice, &current.voice)?;
+                let voice_changed = crate::voice::engine_changed(&previous.voice, &current.voice);
+                let replacement = agents_changed
+                    .then(|| self.registry().reconfigure(previous, current))
+                    .transpose()?;
+                let reconfigured = reconfigured_agents(previous, current);
+                let interrupted = active
+                    .iter()
+                    .filter(|agent_id| reconfigured.contains(*agent_id))
+                    .count();
+                if interrupted > 0 && !stop_active {
+                    return Err(AgentError::new(
+                        ErrorCode::BackgroundWork,
+                        format!("{interrupted} active conversation(s) would be stopped"),
+                    ));
+                }
+                Ok((voice_changed, replacement, reconfigured))
+            });
+        let (updated, (voice_changed, replacement, reconfigured)) = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                if agents_changed && detecting {
+                    drop(refresh);
+                    self.detect_later();
+                }
+                return Err(error);
+            }
+        };
+        self.publish(ServerEvent::SettingsChanged {});
         if voice_changed {
             self.voice.unload().await;
         }
@@ -1692,9 +1769,14 @@ impl Core {
             self.registry_changed.send_replace(());
             tokio::spawn(async move { retired.shutdown().await });
             drop(refresh);
-            self.agents(true).await;
+            self.detect_later();
         }
         Ok(updated)
+    }
+
+    fn detect_later(self: &Arc<Self>) {
+        let core = Arc::clone(self);
+        tokio::spawn(async move { core.agents(true).await });
     }
 
     pub(crate) fn overlay(&self, thread: ThreadSummary) -> ThreadSummary {
@@ -1937,7 +2019,6 @@ impl Core {
                     .thread_ids
                     .as_ref()
                     .is_none_or(|ids| ids.contains(&thread.id))
-                    && !thread.live
                     && matches!(thread.status, ThreadStatus::Idle | ThreadStatus::Error)
                     && !thread.archived
                     && !thread.pinned
@@ -2192,6 +2273,12 @@ impl Core {
                     project.added = overlay.added;
                 }
             }
+            for (path, worktree) in &state.worktrees {
+                if let Some(project) = projects.get_mut(path) {
+                    project.worktree_of = Some(worktree.main.clone());
+                    project.branch.clone_from(&worktree.branch);
+                }
+            }
         });
         let mut projects: Vec<_> = projects.into_values().collect();
         projects.sort_by(|left, right| {
@@ -2206,7 +2293,7 @@ impl Core {
     }
 
     pub(crate) fn add_project(&self, params: ProjectAddParams) -> Result<Project> {
-        let path = files::directory(Path::new(&params.path))?
+        let path = files::directory(&files::expand_tilde(&params.path)?)?
             .to_string_lossy()
             .into_owned();
         self.home.change_state(|state| {
@@ -2718,6 +2805,8 @@ fn project_at(path: String) -> Project {
         last_activity_at: None,
         root_thread_count: 0,
         last_root_activity_at: None,
+        worktree_of: None,
+        branch: None,
     }
 }
 
@@ -3053,12 +3142,13 @@ mod tests {
         }
         let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
         let core = Core::new(home, Registry::default());
-        for (native_id, cwd, live, pinned) in [
-            ("first", &project, false, false),
-            ("second", &project, false, false),
-            ("active", &project, true, false),
-            ("pinned", &project, false, true),
-            ("elsewhere", &other, false, false),
+        use ThreadStatus::{Idle, Running};
+        for (native_id, cwd, live, status, pinned) in [
+            ("first", &project, false, Idle, false),
+            ("second", &project, true, Idle, false),
+            ("active", &project, true, Running, false),
+            ("pinned", &project, false, Idle, true),
+            ("elsewhere", &other, false, Idle, false),
         ] {
             let mut thread = summary(
                 "deepseek",
@@ -3078,6 +3168,7 @@ mod tests {
                 },
             );
             thread.live = live;
+            thread.status = status;
             core.store.attached(&thread, &thread.title).unwrap();
             if pinned {
                 core.update_thread(ThreadUpdateParams {
@@ -3163,6 +3254,106 @@ mod tests {
         }
         core.prefs_set("local", json!({})).unwrap();
         assert_eq!(*theme.borrow_and_update(), WindowTheme::default());
+    }
+
+    #[tokio::test]
+    async fn a_removed_worktree_stays_with_its_repository() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("app");
+        let tree = root.path().join("app-fix");
+        std::fs::create_dir(&main).unwrap();
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git")
+                .current_dir(&main)
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "{args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        git(&[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "fix",
+            &tree.to_string_lossy(),
+        ]);
+        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let core = Core::new(home, Registry::default());
+        for path in [&main, &tree] {
+            core.add_project(ProjectAddParams {
+                path: path.to_string_lossy().into_owned(),
+            })
+            .unwrap();
+        }
+        core.worktrees(&main, false).await.unwrap();
+        git(&["worktree", "remove", &tree.to_string_lossy()]);
+        core.worktrees(&main, false).await.unwrap();
+        let projects = core.projects().unwrap();
+        let of = |path: &Path| {
+            let path = files::normalize(path.parent().unwrap()).join(path.file_name().unwrap());
+            let project = projects
+                .iter()
+                .find(|project| Path::new(&project.path) == path)
+                .unwrap();
+            (project.worktree_of.clone(), project.branch.clone())
+        };
+        let kept = files::normalize(&main).to_string_lossy().into_owned();
+        assert_eq!(of(&tree), (Some(kept), Some("fix".into())));
+        assert_eq!(of(&main), (None, None));
+    }
+
+    #[cfg(all(unix, feature = "acp"))]
+    #[tokio::test]
+    async fn saving_settings_does_not_wait_for_an_agent_that_never_answers() {
+        let root = tempfile::tempdir().unwrap();
+        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let core = Core::new(home, Registry::default());
+        let mut events = core.events.subscribe();
+        let off: serde_json::Map<_, _> = core
+            .app_info(false)
+            .builtin_agent_ids
+            .into_iter()
+            .map(|id| (id, json!({"enabled": false})))
+            .collect();
+        let save = |patch: Value| {
+            let core = core.clone();
+            async move {
+                let params = SettingsUpdateParams {
+                    patch,
+                    stop_active: None,
+                };
+                tokio::time::timeout(Duration::from_secs(5), core.update_settings(params))
+                    .await
+                    .expect("saving waited for the agent")
+                    .unwrap()
+            }
+        };
+        save(json!({ "agents": off })).await;
+        let stuck = json!({"name": "Stuck", "command": "sleep", "args": ["300"]});
+        let saved = save(json!({"customAcpAgents": {"stuck": stuck}})).await;
+        assert_eq!(saved.custom_acp_agents.len(), 1);
+        assert!(matches!(
+            &*events.recv().await.unwrap(),
+            ServerEvent::SettingsChanged {}
+        ));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let saved = save(json!({"customAcpAgents": {"stuck": null}})).await;
+        assert!(saved.custom_acp_agents.is_empty());
+        let agents = tokio::time::timeout(Duration::from_secs(5), core.agents(true))
+            .await
+            .unwrap();
+        assert!(agents.iter().all(|agent| agent.id != "stuck"));
     }
 
     #[test]
@@ -3539,9 +3730,14 @@ mod tests {
         .await
         .unwrap();
         assert!(core.registry().get("custom").is_ok());
-        let event = events.recv().await.unwrap();
-        assert!(matches!(&*event, ServerEvent::AgentsUpdated { agents }
-            if agents.iter().any(|agent| agent.id == "custom")));
+        let mut listed = async |shown: bool| loop {
+            if let ServerEvent::AgentsUpdated { agents } = &*events.recv().await.unwrap() {
+                if agents.iter().any(|agent| agent.id == "custom") == shown {
+                    break;
+                }
+            }
+        };
+        listed(true).await;
         core.update_settings(SettingsUpdateParams {
             patch: json!({"customAcpAgents": []}),
             stop_active: None,
@@ -3549,9 +3745,7 @@ mod tests {
         .await
         .unwrap();
         assert!(core.registry().get("custom").is_err());
-        let event = events.recv().await.unwrap();
-        assert!(matches!(&*event, ServerEvent::AgentsUpdated { agents }
-            if agents.iter().all(|agent| agent.id != "custom")));
+        listed(false).await;
     }
 
     #[cfg(feature = "acp")]

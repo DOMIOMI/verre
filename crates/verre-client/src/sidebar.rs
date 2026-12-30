@@ -480,6 +480,33 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
             worktree_parent.insert(own, (main_key.clone(), label));
         }
     }
+    // Git forgets a removed worktree; its sessions stay with the repository they were part of.
+    let own_roots: HashSet<String> = store
+        .worktrees
+        .values()
+        .filter_map(|info| info.main_root.as_deref().map(path_key))
+        .collect();
+    for project in projects {
+        let key = path_key(&project.path);
+        let Some(main_root) = project.worktree_of.as_deref().map(path_key) else {
+            continue;
+        };
+        let joins = known
+            .get(&main_root)
+            .is_some_and(|main| !project.pinned && project.hidden == main.hidden);
+        if !joins
+            || main_root == key
+            || worktree_parent.contains_key(&key)
+            || own_roots.contains(&key)
+        {
+            continue;
+        }
+        let label = project
+            .branch
+            .clone()
+            .unwrap_or_else(|| basename(&project.path).to_owned());
+        worktree_parent.insert(key, (main_root, label));
+    }
     let main_key = |thread: &ThreadSummary| {
         let key = path_key(thread.cwd.as_deref().unwrap_or_default());
         worktree_parent
@@ -608,6 +635,11 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
         })
         .collect();
 
+    let turned_off: HashSet<String> = all
+        .iter()
+        .filter(|thread| store.agent_disabled(&thread.agent_id))
+        .map(|thread| path_key(thread.cwd.as_deref().unwrap_or_default()))
+        .collect();
     let active_thread = active.and_then(|id| {
         store
             .threads
@@ -633,7 +665,9 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
             .any(|t| thread_state::needs_attention(t) || store.unread.contains_key(&t.id));
         let contains_active = active_key.as_deref() == Some(key.as_str())
             || list.iter().any(|t| Some(t.id.as_str()) == active);
-        let manual = project.pinned || (project.thread_count == 0 && !scoped);
+        // "No threads" would not be true of a project whose agents are turned off.
+        let emptied = project.added && list.is_empty() && !turned_off.contains(&key);
+        let manual = project.pinned || ((emptied || project.thread_count == 0) && !scoped);
         let entry = Entry {
             project,
             key,
@@ -650,7 +684,7 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
                 missing.push(entry);
             }
         } else if (!entry.list.is_empty() || manual)
-            && cutoff.is_none_or(|cutoff| latest.is_none_or(|latest| latest >= cutoff))
+            && (emptied || cutoff.is_none_or(|cutoff| latest.is_none_or(|latest| latest >= cutoff)))
         {
             workspaces.push(entry);
         } else {
@@ -813,7 +847,6 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
             };
             let eligible = |t: &ThreadSummary| {
                 path_key(t.cwd.as_deref().unwrap_or_default()) == entry.key
-                    && !t.live
                     && matches!(t.status, ThreadStatus::Idle | ThreadStatus::Error)
                     && !t.archived
                     && !t.pinned
@@ -957,6 +990,8 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
             last_activity_at: None,
             root_thread_count: 0,
             last_root_activity_at: None,
+            worktree_of: None,
+            branch: None,
         };
         let other_entry = (!other.is_empty()).then(|| Entry {
             project: &other_project,
@@ -1181,6 +1216,8 @@ mod folder_choice_tests {
             last_activity_at: Some(at),
             root_thread_count: threads,
             last_root_activity_at: Some(at),
+            worktree_of: None,
+            branch: None,
         }
     }
 
@@ -1240,6 +1277,8 @@ mod tests {
             last_activity_at: Some(0),
             root_thread_count: 1,
             last_root_activity_at: Some(0),
+            worktree_of: None,
+            branch: None,
         }
     }
 
@@ -1313,6 +1352,33 @@ mod tests {
                 "s Archived false",
             ]
         );
+    }
+
+    #[test]
+    fn an_added_project_stays_when_empty_and_a_lost_worktree_keeps_its_repository() {
+        let mut store = listed_store();
+        let mut added = project("/code/emptied");
+        added.added = true;
+        let mut lost = project("/code/app-fix");
+        lost.worktree_of = Some("/code/app".into());
+        lost.branch = Some("fix".into());
+        store.projects = vec![added, project("/code/other"), project("/code/app"), lost];
+        add(&mut store, "done", "/code/emptied", |t| t.archived = true);
+        add(&mut store, "gone", "/code/other", |t| t.archived = true);
+        add(&mut store, "side", "/code/app-fix", |_| {});
+        let rows = rows(&store, &ViewState::default(), 100 * DAY);
+        let projects: Vec<_> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Project { path, .. } => Some(path.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(projects, ["/code/app", "/code/emptied"]);
+        assert!(rows.iter().any(|row| matches!(
+            row,
+            Row::Thread { id, context, .. } if id == "side" && context.as_deref() == Some("fix")
+        )));
     }
 
     #[test]

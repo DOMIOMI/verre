@@ -1277,6 +1277,7 @@ impl Shell {
                     toast.undo.as_ref().map(|undo| match undo {
                         Undo::RetryArchive { .. } => retry_label,
                         Undo::OpenBranch(_) => open_label,
+                        Undo::Copy { label, .. } => store.tr(label),
                         _ => undo_label,
                     }),
                 )

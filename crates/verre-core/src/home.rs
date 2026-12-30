@@ -14,6 +14,7 @@ use verre_agent_api::{AgentError, Result};
 use verre_proto::{
     rpc::{
         AgentOptionsResult, ErrorCode, NotificationMode, RemoteDevice, RemoteSetParams, Settings,
+        SettingsProblem,
     },
     QueuedMessage, RateLimit, RawEntry, SideAnswer,
 };
@@ -27,6 +28,7 @@ pub struct Home {
     root: PathBuf,
     user_home: PathBuf,
     settings: Mutex<Settings>,
+    settings_problem: Option<SettingsProblem>,
     state: Mutex<State>,
     recovery_lock: Mutex<()>,
     log_lock: Mutex<()>,
@@ -70,6 +72,17 @@ pub(crate) struct State {
     pub update_tried: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowPlacement>,
+    /// Git worktrees by path, kept after Git has forgotten them while a session still runs there.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub worktrees: BTreeMap<String, Worktree>,
+}
+
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
+pub(crate) struct Worktree {
+    /// The repository's main folder.
+    pub main: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 /// Where the desktop window was last. The position is in the desktop shell's own units, the size
@@ -166,21 +179,22 @@ pub(crate) struct ProjectOverlay {
 }
 
 impl Home {
-    pub fn discover() -> Result<Self> {
-        let user_home =
-            std::env::home_dir().ok_or_else(|| internal("Home directory unavailable"))?;
-        let root = std::env::var_os("VERRE_HOME")
+    /// The data folder Verre uses unless it is started with another.
+    pub fn default_root() -> Option<PathBuf> {
+        std::env::var_os("VERRE_HOME")
             .map(PathBuf::from)
-            .unwrap_or_else(|| user_home.join(".verre"));
-        Self::open(root, user_home)
+            .or_else(|| Some(std::env::home_dir()?.join(".verre")))
+    }
+
+    pub fn discover() -> Result<Self> {
+        let missing = || internal("Home directory unavailable");
+        let user_home = std::env::home_dir().ok_or_else(missing)?;
+        Self::open(Self::default_root().ok_or_else(missing)?, user_home)
     }
 
     /// The port and local token of the core that is running on the default data folder.
     pub fn running() -> Result<(u16, String)> {
-        let root = std::env::var_os("VERRE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| Some(std::env::home_dir()?.join(".verre")))
-            .ok_or_else(|| internal("Home directory unavailable"))?;
+        let root = Self::default_root().ok_or_else(|| internal("Home directory unavailable"))?;
         Self::running_at(&root)
     }
 
@@ -221,11 +235,9 @@ impl Home {
         }
 
         let config = root.join("config.json");
-        let settings = match read::<serde_json::Value>(&config)? {
-            Some(raw) => {
-                let has_notifications = raw.get("notifications").is_some();
-                let mut settings: Settings = serde_json::from_value(raw)
-                    .map_err(|error| internal(format!("{}: {error}", config.display())))?;
+        let (stored, settings_problem) = read_config(&config)?;
+        let settings = match stored {
+            Some((mut settings, has_notifications)) => {
                 if !has_notifications && !settings.notifications_enabled {
                     settings.notifications.mode = NotificationMode::Off;
                 }
@@ -257,6 +269,7 @@ impl Home {
             root,
             user_home,
             settings: Mutex::new(settings),
+            settings_problem,
             state: Mutex::new(state),
             recovery_lock: Mutex::new(()),
             log_lock: Mutex::new(()),
@@ -315,6 +328,10 @@ impl Home {
 
     pub fn settings(&self) -> Settings {
         self.settings.lock().unwrap().clone()
+    }
+
+    pub(crate) fn settings_problem(&self) -> Option<SettingsProblem> {
+        self.settings_problem.clone()
     }
 
     pub fn close_to_tray(&self) -> bool {
@@ -421,9 +438,11 @@ impl Home {
         self.change_state(|state| {
             let locations = &mut state.locations;
             if let Some(previous) = locations.quick_chats.take() {
-                let holds_chats =
-                    fs::read_dir(&previous).is_ok_and(|mut entries| entries.next().is_some());
-                if holds_chats
+                // A folder that cannot be read right now, such as one on a drive that is not
+                // connected, may still hold chats.
+                let empty =
+                    fs::read_dir(&previous).is_ok_and(|mut entries| entries.next().is_none());
+                if !empty
                     && dir.as_ref() != Some(&previous)
                     && !locations.earlier_quick_chats.contains(&previous)
                 {
@@ -539,6 +558,7 @@ impl Home {
             .and_then(|value| value.get("mode"))
             .is_some();
         let patched_legacy = patch.get("notificationsEnabled").is_some();
+        let patch = custom_agents_by_id(&settings, patch);
         merge(&mut value, patch);
         let mut next: Settings = serde_json::from_value(value)
             .map_err(|error| crate::bad_request(format!("Invalid settings: {error}")))?;
@@ -912,11 +932,177 @@ fn write(path: &Path, value: &impl Serialize) -> Result<()> {
 }
 
 pub(crate) fn atomic(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> Result<()> {
-    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(internal)?;
-    write(tmp.as_file_mut()).map_err(internal)?;
-    tmp.as_file().sync_all().map_err(internal)?;
-    tmp.persist(path).map_err(internal)?;
-    Ok(())
+    let save = || {
+        let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+        write(tmp.as_file_mut())?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(path)?;
+        Ok(())
+    };
+    save().map_err(|error: io::Error| save_error(path, &error))
+}
+
+fn save_error(path: &Path, error: &io::Error) -> AgentError {
+    use io::ErrorKind::{PermissionDenied, QuotaExceeded, ReadOnlyFilesystem, StorageFull};
+    let code = match error.kind() {
+        StorageFull | QuotaExceeded => ErrorCode::DiskFull,
+        PermissionDenied | ReadOnlyFilesystem => ErrorCode::SaveFailed,
+        _ => ErrorCode::Internal,
+    };
+    AgentError::new(
+        code,
+        format!(
+            "Could not save {}: {error}",
+            crate::files::normalize(path).display()
+        ),
+    )
+}
+
+/// Reads `config.json` as far as it can be used: a setting Verre cannot read is left out rather
+/// than keeping it from starting, and the file as it was found stays next to it. The flag says
+/// whether the file has the `notifications` setting of today's versions.
+#[allow(clippy::type_complexity)]
+fn read_config(path: &Path) -> Result<(Option<(Settings, bool)>, Option<SettingsProblem>)> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((None, None)),
+        Err(error) => return Err(internal(format!("{}: {error}", path.display()))),
+    };
+    let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    let raw = serde_json::from_slice::<serde_json::Value>(text)
+        .ok()
+        .filter(serde_json::Value::is_object);
+    let unreadable = raw.is_none();
+    let mut fields = Vec::new();
+    let usable = raw.and_then(|raw| {
+        let fits = |value: &serde_json::Value| Settings::deserialize(value).is_ok();
+        keep_usable(&raw, "", &fits, &mut fields)
+    });
+    let (settings, has_notifications) = match usable {
+        Some(raw) => (
+            Settings::deserialize(&raw).map_err(internal)?,
+            raw.get("notifications").is_some(),
+        ),
+        None => (Settings::default(), true),
+    };
+    let problem = (unreadable || !fields.is_empty()).then(|| {
+        let backup = path.with_file_name("config.invalid.json");
+        let copied = atomic(&backup, |file| file.write_all(&bytes)).is_ok();
+        SettingsProblem {
+            fields,
+            backup: copied.then(|| {
+                crate::files::normalize(&backup)
+                    .to_string_lossy()
+                    .into_owned()
+            }),
+        }
+    });
+    Ok((Some((settings, has_notifications)), problem))
+}
+
+/// The part of `value` that `fits` accepts, with the paths of what was left out in `dropped`.
+/// `None` when nothing of it can stay.
+fn keep_usable(
+    value: &serde_json::Value,
+    path: &str,
+    fits: &dyn Fn(&serde_json::Value) -> bool,
+    dropped: &mut Vec<String>,
+) -> Option<serde_json::Value> {
+    use serde_json::Value;
+    if fits(value) {
+        return Some(value.clone());
+    }
+    let below = |key: &str| {
+        if path.is_empty() {
+            key.to_owned()
+        } else {
+            format!("{path}.{key}")
+        }
+    };
+    match value {
+        Value::Object(fields) => {
+            if !fits(&Value::Object(Default::default())) {
+                // Some field is required, so the others are only judged together.
+                return fields.keys().find_map(|key| {
+                    let mut rest = fields.clone();
+                    rest.remove(key);
+                    let rest = Value::Object(rest);
+                    fits(&rest).then(|| {
+                        dropped.push(below(key));
+                        rest
+                    })
+                });
+            }
+            let mut kept = serde_json::Map::new();
+            for (key, child) in fields {
+                let with = |child: &Value| {
+                    let mut next = kept.clone();
+                    next.insert(key.clone(), child.clone());
+                    fits(&Value::Object(next))
+                };
+                match keep_usable(child, &below(key), &with, dropped) {
+                    Some(child) => {
+                        kept.insert(key.clone(), child);
+                    }
+                    None => dropped.push(below(key)),
+                }
+            }
+            Some(Value::Object(kept))
+        }
+        Value::Array(items) => {
+            if !fits(&Value::Array(Vec::new())) {
+                return None;
+            }
+            let mut kept = Vec::new();
+            for (index, child) in items.iter().enumerate() {
+                let with = |child: &Value| {
+                    let mut next = kept.clone();
+                    next.push(child.clone());
+                    fits(&Value::Array(next))
+                };
+                let key = below(&index.to_string());
+                match keep_usable(child, &key, &with, dropped) {
+                    Some(child) => kept.push(child),
+                    None => dropped.push(key),
+                }
+            }
+            Some(Value::Array(kept))
+        }
+        _ => None,
+    }
+}
+
+/// `customAcpAgents` may be patched by id, `{"<id>": {...} | null}`, so two windows that each
+/// change one agent do not undo each other. An entry replaces the agent as a whole.
+fn custom_agents_by_id(settings: &Settings, mut patch: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    let Some(field) = patch.get_mut("customAcpAgents") else {
+        return patch;
+    };
+    let Value::Object(changes) = field else {
+        return patch;
+    };
+    let mut agents: Vec<Value> = settings
+        .custom_acp_agents
+        .iter()
+        .filter_map(|agent| serde_json::to_value(agent).ok())
+        .collect();
+    for (id, mut change) in std::mem::take(changes) {
+        let at = agents.iter().position(|agent| agent["id"] == id.as_str());
+        if let Value::Object(agent) = &mut change {
+            agent.insert("id".into(), id.into());
+        }
+        match (at, change.is_null()) {
+            (Some(at), true) => {
+                agents.remove(at);
+            }
+            (Some(at), false) => agents[at] = change,
+            (None, true) => {}
+            (None, false) => agents.push(change),
+        }
+    }
+    *field = Value::Array(agents);
+    patch
 }
 
 fn merge(target: &mut serde_json::Value, patch: serde_json::Value) {
@@ -951,6 +1137,24 @@ fn utc_date(millis: i64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = y + i64::from(m <= 2);
     format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Whether a folder name is one `create_scratch_dir` gives.
+pub(crate) fn is_scratch_name(name: &str) -> bool {
+    let digits = |part: &str, len: usize| {
+        part.len() == len && part.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    let mut parts = name.split('-');
+    let dated = [4, 2, 2]
+        .iter()
+        .all(|len| parts.next().is_some_and(|part| digits(part, *len)));
+    dated
+        && parts.next_back().is_some_and(|suffix| {
+            suffix.len() == 6
+                && suffix
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        })
 }
 
 fn scratch_slug(title: &str) -> String {
@@ -1006,6 +1210,107 @@ fn data_directory_has_one_owner_until_closed() {
 
 #[cfg(test)]
 #[test]
+fn a_bad_setting_is_left_out_and_the_file_kept() {
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join(".verre");
+    let open = || Home::open(root.clone(), parent.path().into()).unwrap();
+    drop(open());
+    let config = root.join("config.json");
+    let backup = root.join("config.invalid.json");
+    assert!(!backup.exists());
+
+    let edited = r#"{
+        "idleReleaseMinutes": "soon", "autoTitle": true,
+        "notifications": {"mode": "loud", "sound": "classic"},
+        "customAcpAgents": [
+            {"id": "a", "name": "A", "command": "a"},
+            {"id": "b", "name": "B", "command": "b", "args": 3},
+            {"name": "C"}
+        ]
+    }"#;
+    fs::write(&config, edited).unwrap();
+    let home = open();
+    let settings = home.settings();
+    let problem = home.settings_problem().unwrap();
+    assert_eq!(
+        problem.fields,
+        [
+            "idleReleaseMinutes",
+            "notifications.mode",
+            "customAcpAgents.1.args",
+            "customAcpAgents.2"
+        ]
+    );
+    assert!(settings.auto_title);
+    assert_eq!(
+        settings.idle_release_minutes,
+        Settings::default().idle_release_minutes
+    );
+    let ids: Vec<_> = settings
+        .custom_acp_agents
+        .iter()
+        .map(|a| a.id.as_str())
+        .collect();
+    assert_eq!(ids, ["a", "b"]);
+    assert_eq!(fs::read_to_string(&config).unwrap(), edited);
+    assert_eq!(fs::read_to_string(&backup).unwrap(), edited);
+    home.update_settings(serde_json::json!({"autoTitle": false}), |_, _| Ok(()))
+        .unwrap();
+    drop(home);
+
+    assert!(open().settings_problem().is_none());
+    for broken in ["{\"autoTitle\": true,", "[]", ""] {
+        fs::write(&config, broken).unwrap();
+        let home = open();
+        assert_eq!(
+            home.settings_problem().unwrap().fields,
+            Vec::<String>::new()
+        );
+        assert_eq!(fs::read_to_string(&backup).unwrap(), broken);
+    }
+    fs::write(&config, "\u{feff}{\"autoTitle\": true}").unwrap();
+    let home = open();
+    assert!(home.settings().auto_title && home.settings_problem().is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn custom_agents_change_one_at_a_time() {
+    use serde_json::json;
+    let parent = tempfile::tempdir().unwrap();
+    let home = Home::open(parent.path().join(".verre"), parent.path().into()).unwrap();
+    let save = |patch: serde_json::Value| {
+        let (settings, ()) = home
+            .update_settings(json!({ "customAcpAgents": patch }), |_, _| Ok(()))
+            .unwrap();
+        settings
+            .custom_acp_agents
+            .iter()
+            .map(|agent| format!("{}={}{}", agent.id, agent.command, agent.env.len()))
+            .collect::<Vec<_>>()
+    };
+    let agent = |command: &str| json!({"name": "x", "command": command});
+    save(json!({"a": {"name": "x", "command": "one", "env": {"K": "v"}}}));
+    assert_eq!(save(json!({ "b": agent("two") })), ["a=one1", "b=two0"]);
+    assert_eq!(save(json!({ "a": agent("three") })), ["a=three0", "b=two0"]);
+    assert_eq!(save(json!({"a": null, "gone": null})), ["b=two0"]);
+    assert_eq!(save(json!([])), Vec::<String>::new());
+}
+
+#[cfg(test)]
+#[test]
+fn a_save_says_when_the_disk_or_the_rights_are_the_reason() {
+    let code = |kind: io::ErrorKind| save_error(Path::new("x"), &kind.into()).code;
+    assert_eq!(code(io::ErrorKind::StorageFull), ErrorCode::DiskFull);
+    assert_eq!(
+        code(io::ErrorKind::ReadOnlyFilesystem),
+        ErrorCode::SaveFailed
+    );
+    assert_eq!(code(io::ErrorKind::TimedOut), ErrorCode::Internal);
+}
+
+#[cfg(test)]
+#[test]
 fn scratch_dir_creates_isolated_folders_inside_verre_home() {
     assert_eq!(utc_date(0), "1970-01-01");
     assert_eq!(utc_date(1_795_520_000_000), "2026-11-24");
@@ -1023,6 +1328,17 @@ fn scratch_dir_creates_isolated_folders_inside_verre_home() {
     assert!(first.is_dir());
     assert!(second.is_dir());
     assert_ne!(first, second);
+    for dir in [&first, &second] {
+        assert!(is_scratch_name(&dir.file_name().unwrap().to_string_lossy()));
+    }
+    for other in [
+        "2026-11-24",
+        "2026-11-24-notes",
+        "photos-abc123",
+        "2026-1-24-abc123",
+    ] {
+        assert!(!is_scratch_name(other), "{other}");
+    }
     assert_eq!(first.parent(), Some(root.as_path()));
     assert_eq!(second.parent(), Some(root.as_path()));
     assert!(first
@@ -1092,6 +1408,7 @@ fn windows_uninstaller_recognises_everything_in_the_data_directory() {
         .unwrap();
     home.desktop_recovery(Some(serde_json::json!({}))).unwrap();
     home.log("line");
+    fs::write(root.join("config.invalid.json"), "").unwrap();
     home.create_scratch_dir("Quick question").unwrap();
     fs::create_dir_all(home.voice_root().unwrap()).unwrap();
     assert!(crate::attachments::store(&home, "local", b"GIF89a")

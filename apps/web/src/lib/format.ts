@@ -21,7 +21,9 @@ export function relativeTime(ts: number | null | undefined, t: Translate, now = 
   if (days < 7) return t("time.days", { n: days });
   const weeks = Math.round(days / 7);
   if (days < 30) return t("time.weeks", { n: weeks });
-  return new Date(ts).toLocaleDateString(activeLocale(locale), { month: "short", day: "numeric" });
+  const date = new Date(ts);
+  const rest = date.getFullYear() === new Date(now).getFullYear() ? ({ day: "numeric" } as const) : ({ year: "numeric" } as const);
+  return date.toLocaleDateString(activeLocale(locale), { month: "short", ...rest });
 }
 
 export function clockTime(ts: number | null | undefined, withMs = false, locale?: string) {

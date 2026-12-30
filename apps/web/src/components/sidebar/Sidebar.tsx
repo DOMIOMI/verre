@@ -32,7 +32,7 @@ import {
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { Project, ThreadSummary } from "~/api/types";
 import { useT } from "~/i18n";
-import { normalizePathKey as normalize, relativeTime } from "~/lib/format";
+import { normalizePathKey as normalize, relativeTime, startTime } from "~/lib/format";
 import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
 import { ariaShortcut, formatShortcut, useBinding } from "~/lib/keyboard";
 import { cn, copyText } from "~/lib/utils";
@@ -275,7 +275,7 @@ const ThreadRow = memo(function ThreadRow({
           actions.navigate({ view: "thread", threadId: parentId });
           actions.openChildDrawer(thread.id, parentId);
         }}
-        title={context ? `${thread.title} · ${thread.cwd ?? context}` : thread.title}
+        title={[thread.title, context && (thread.cwd ?? context), thread.updatedAt && startTime(thread.updatedAt)].filter(Boolean).join(" · ")}
         className={cn(
           rowBase,
           "@container h-9 pe-2.5",
@@ -1131,6 +1131,17 @@ export function SidebarContent() {
       }
     }
 
+    // Git forgets a removed worktree; its sessions stay with the repository they were part of.
+    const ownRoots = new Set(Object.values(worktrees).flatMap((info) => (info?.mainRoot ? [normalize(info.mainRoot)] : [])));
+    for (const project of projects) {
+      const key = normalize(project.path);
+      const mainKey = normalize(project.worktreeOf);
+      const mainProj = project.worktreeOf ? knownByKey.get(mainKey) : undefined;
+      if (!mainProj || mainKey === key || worktreeParent.has(key) || ownRoots.has(key)) continue;
+      if (project.pinned || project.hidden !== mainProj.hidden) continue;
+      worktreeParent.set(key, { mainKey, label: project.branch ?? basename(project.path) });
+    }
+
     const loaded = new Map<string, number>();
     for (const thread of all) {
       const rawKey = normalize(thread.cwd);
@@ -1204,6 +1215,7 @@ export function SidebarContent() {
     const activeThread = activeId ? (threads[activeId] ?? openSummary) : undefined;
     const rawActiveKey = activeThread ? normalize(activeThread.cwd) : null;
     const activeKey = rawActiveKey ? (worktreeParent.get(rawActiveKey)?.mainKey ?? rawActiveKey) : null;
+    const turnedOff = new Set(all.filter((thread) => disabled(thread.agentId)).map((thread) => normalize(thread.cwd)));
     const cutoff = activityDays === 0 ? null : minute * 60_000 - activityDays * DAY;
     const workspaces: ProjectEntry[] = [];
     const older: ProjectEntry[] = [];
@@ -1216,19 +1228,20 @@ export function SidebarContent() {
       const busy = list.some((thread) => needsThreadAttention(thread) || !!unreadCompleted[thread.id]);
       const containsActive = key === activeKey || list.some((thread) => thread.id === activeId);
       // Folders the user added (no sessions of their own yet) or pinned stay listed even when empty.
-      const manual = project.pinned || (project.threadCount === 0 && !scoped);
+      // "No threads" would not be true of a project whose agents are turned off.
+      const emptied = project.added && list.length === 0 && !turnedOff.has(key);
+      const manual = project.pinned || ((emptied || project.threadCount === 0) && !scoped);
       const entry = { project, key, list, latest: latest ?? 0, containsActive, manual, sticky: project.pinned || busy || containsActive };
       if (entry.sticky) workspaces.push(entry);
       else if (!project.exists || isScratchOrTempPath(project.path)) {
         if (list.length > 0) missing.push(entry);
-      } else if ((list.length > 0 || manual) && (cutoff === null || latest === null || latest >= cutoff)) workspaces.push(entry);
+      } else if ((list.length > 0 || manual) && (cutoff === null || latest === null || latest >= cutoff || emptied)) workspaces.push(entry);
       else older.push(entry);
     }
     workspaces.sort((a, b) => Number(b.project.pinned) - Number(a.project.pinned) || b.latest - a.latest);
     older.sort((a, b) => b.latest - a.latest);
     missing.sort((a, b) => b.latest - a.latest);
-    const disabledHidden = all.some((thread) => disabled(thread.agentId));
-    return { workspaces, older, missing, other, quick, attention, attentionIds, pinnedThreads, archivedShelf, worktreeParent, suffixes, loaded, all, disabledHidden };
+    return { workspaces, older, missing, other, quick, attention, attentionIds, pinnedThreads, archivedShelf, worktreeParent, suffixes, loaded, all, disabledHidden: turnedOff.size > 0 };
   }, [threads, projects, worktrees, unreadCompleted, filters, settings, app, hideDisabled, activityDays, minute, activeId, openSummary, scope, scoped, held, frozen]);
   const freeze = () => {
     clearTimeout(aiming.current);
@@ -1346,7 +1359,6 @@ export function SidebarContent() {
               : null;
       const eligible = (thread: ThreadSummary) =>
         normalize(thread.cwd) === entry.key &&
-        !thread.live &&
         (thread.status === "idle" || thread.status === "error") &&
         !thread.archived &&
         !thread.pinned &&

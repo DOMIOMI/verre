@@ -47,6 +47,16 @@ pub enum ErrorCode {
     PermissionsWidened,
     /// The user took the message back before it reached the agent.
     Cancelled,
+    FolderMissing,
+    NotAFolder,
+    FileMissing,
+    /// The system does not let Verre read this file or folder.
+    AccessDenied,
+    /// Verre may not write to its own data folder.
+    SaveFailed,
+    DiskFull,
+    /// The system has nothing that could open this, or what it started failed at once.
+    NoOpener,
     Internal,
 }
 
@@ -100,6 +110,10 @@ pub enum ServerEvent {
     /// already returned by `agents.options`; clients showing that agent's options ask again.
     #[serde(rename = "agents.optionsChanged")]
     AgentOptionsChanged { agent_id: String },
+    /// Another window or device changed the settings. Carries nothing, as they may hold secrets;
+    /// clients read them again.
+    #[serde(rename = "settings.changed")]
+    SettingsChanged {},
     #[serde(rename = "projects.updated")]
     ProjectsUpdated { projects: Vec<Project> },
     /// Background history indexing progress for one agent.
@@ -223,6 +237,10 @@ pub struct AppInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub index_error: Option<String>,
+    /// Part of `config.json` could not be used, so defaults stand in for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub settings_problem: Option<SettingsProblem>,
     /// This copy of Verre can replace itself with a newer signed release, so `autoUpdate` works.
     #[serde(default)]
     pub self_update: bool,
@@ -234,6 +252,18 @@ pub struct AppInfo {
     #[serde(default)]
     #[ts(type = "number")]
     pub host_time: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SettingsProblem {
+    /// The settings left out, such as `customAcpAgents.1`. Empty when the whole file was unreadable.
+    pub fields: Vec<String>,
+    /// A copy of the file as it was found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub backup: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

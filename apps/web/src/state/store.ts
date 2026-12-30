@@ -30,12 +30,13 @@ import type {
   VoiceStatus,
   WorktreesResult,
 } from "~/api/types";
-import { translate } from "~/i18n";
+import type { SettingsProblem } from "~/api/bindings/SettingsProblem";
+import { type Translate, translate } from "~/i18n";
 import { getDesktopChrome, subscribeDesktopChrome } from "~/lib/desktopChrome";
 import { basename, normalizePathKey } from "~/lib/format";
 import { syncPush } from "~/lib/push";
 import { insertBlock } from "~/lib/quote";
-import { randomId } from "~/lib/utils";
+import { copyText, randomId } from "~/lib/utils";
 import {
   type NotificationKind,
   addBadge,
@@ -824,6 +825,9 @@ function handleEvent(event: ServerEvent) {
       set({ agents });
       break;
     }
+    case "settings.changed":
+      void client().request("settings.get", {}).then(actions.setSettings).catch(() => undefined);
+      break;
     case "projects.updated":
       set({ projects: event.data.projects });
       break;
@@ -1160,7 +1164,13 @@ async function syncLists(): Promise<boolean> {
 let started = false;
 let badgeClearedOnFocus = false;
 let lastBadgeKey: string | null = null;
+export function settingsProblemText({ fields, backup }: SettingsProblem, t: Translate) {
+  const file = backup ?? "config.json";
+  return fields.length > 0 ? t("settings.problemSome", { fields: fields.join(", "), file }) : t("settings.problemAll", { file });
+}
+
 let indexErrorShown = false;
+let settingsProblemShown = false;
 
 function syncBadge() {
   const { device, threads, unreadCompleted, deviceSettings } = get();
@@ -1263,6 +1273,15 @@ export function startSync() {
     if (info?.indexError && !indexErrorShown) {
       indexErrorShown = true;
       toast.error(translate(resolvedLanguage(usePrefs.getState().language), "storage.indexUnavailable"));
+    }
+    if (info?.settingsProblem && !settingsProblemShown) {
+      settingsProblemShown = true;
+      const { backup } = info.settingsProblem;
+      const lang = resolvedLanguage(usePrefs.getState().language);
+      toast.error(
+        settingsProblemText(info.settingsProblem, (key, vars) => translate(lang, key, vars)),
+        backup ? { label: translate(lang, "common.copy"), onClick: () => void copyText(backup) } : undefined,
+      );
     }
     if (!reconnected) return;
     void actions.refreshStorage().catch(() => undefined);
@@ -2781,7 +2800,13 @@ export const actions = {
   async openExternal(cwd: string, target: OpenTarget, path?: string, line?: number) {
     await client()
       .request("workspace.openExternal", { cwd, target, ...(path ? { path } : {}), ...(line ? { line } : {}) })
-      .catch((error) => toast.error(errorMessage(error)));
+      .catch((error) => {
+        const copyPath = {
+          label: translate(resolvedLanguage(usePrefs.getState().language), path ? "common.copy" : "open.copyPath"),
+          onClick: () => void copyText(path ?? cwd),
+        };
+        toast.error(errorMessage(error), error instanceof RpcFailure && error.code === "no_opener" ? copyPath : undefined);
+      });
   },
 
   async attach(threadId: string) {

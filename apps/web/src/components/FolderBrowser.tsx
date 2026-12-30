@@ -6,7 +6,7 @@ import { useT } from "~/i18n";
 import { pickSystemFolder, useDesktopChrome } from "~/lib/desktopChrome";
 import { cn } from "~/lib/utils";
 import { useIsLocalDesktop } from "~/state/store";
-import { errorMessage, toast } from "~/state/toast";
+import { errorMessage } from "~/state/toast";
 import { Button } from "./ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "./ui/overlay";
 import { Input, Spinner } from "./ui/primitives";
@@ -18,12 +18,14 @@ export function FolderBrowser({ open, onOpenChange, onChoose }: { open: boolean;
   const [listing, setListing] = useState<FsListResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [typed, setTyped] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
   const latest = useRef(0);
 
   /** Shows a folder. Resolves to null when it cannot be read or something else was asked for since. */
   const show = async (path: string | undefined) => {
     const id = ++latest.current;
     setLoading(true);
+    setProblem(null);
     try {
       const result = await client().request("fs.list", path === undefined ? {} : { path });
       if (id !== latest.current) return null;
@@ -31,7 +33,7 @@ export function FolderBrowser({ open, onOpenChange, onChoose }: { open: boolean;
       setTyped(result.path);
       return result;
     } catch (error) {
-      if (id === latest.current) toast.error(errorMessage(error));
+      if (id === latest.current) setProblem(errorMessage(error));
       return null;
     } finally {
       if (id === latest.current) setLoading(false);
@@ -83,10 +85,20 @@ export function FolderBrowser({ open, onOpenChange, onChoose }: { open: boolean;
             aria-label={t("folder.path")}
             value={typed}
             placeholder={t("folder.drives")}
-            onChange={(event) => setTyped(event.target.value)}
+            aria-invalid={problem !== null}
+            aria-describedby={problem === null ? undefined : "folder-problem"}
+            onChange={(event) => {
+              setTyped(event.target.value);
+              setProblem(null);
+            }}
             className="font-mono text-xs sm:text-xs"
           />
         </form>
+        {problem === null ? null : (
+          <p id="folder-problem" role="alert" className="px-5 pt-2 text-xs text-destructive-foreground">
+            {problem}
+          </p>
+        )}
         <div className="mx-5 mt-3 h-80 overflow-y-auto rounded-lg border bg-background/50 p-1">
           {loading ? (
             <div className="flex h-full items-center justify-center">

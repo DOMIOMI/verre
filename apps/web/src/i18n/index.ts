@@ -88,9 +88,22 @@ export function loadedTranslations(key: MessageKey): string[] {
   return [...out];
 }
 
+const pluralRules = new Map<Locale, Intl.PluralRules>();
+
+/** The key of the wording for one, `<key>One`, where a message has it and the language wants it. */
+function counted(lang: Locale, key: MessageKey, vars?: Record<string, string | number>): MessageKey {
+  const one = `${key}One` as MessageKey;
+  const count = vars?.n ?? vars?.count;
+  if (count === undefined || !(one in en)) return key;
+  let rules = pluralRules.get(lang);
+  if (!rules) pluralRules.set(lang, (rules = new Intl.PluralRules(lang)));
+  return rules.select(Number(count)) === "one" ? one : key;
+}
+
 export function translate(lang: Locale, key: MessageKey, vars?: Record<string, string | number>) {
   const dict = loaded[lang];
   if (!dict && lang !== "en") void ensureLocale(lang);
+  key = counted(dict ? lang : "en", key, vars);
   const template: string = dict?.[key] ?? en[key];
   if (!vars) return template;
   return template.replace(/\{(\w+)\}/g, (match, name: string) => (name in vars ? String(vars[name]) : match));

@@ -2,6 +2,7 @@
   "en": {
     "native.draftUnsaved": "Drafts are not being saved: {error}. Verre keeps trying.",
     "native.noMicrophone": "No microphone was found.",
+    "native.openDataFolder": "Open data folder",
     "native.openVerre": "Open Verre",
     "native.quit": "Quit",
     "native.quitBody": "Sessions or background processes are still running. Quitting stops them.",
@@ -12,6 +13,7 @@
   "zh": {
     "native.draftUnsaved": "草稿暂时存不进磁盘：{error}。Verre 会继续重试。",
     "native.noMicrophone": "没有找到麦克风。",
+    "native.openDataFolder": "打开数据文件夹",
     "native.openVerre": "打开 Verre",
     "native.quit": "退出",
     "native.quitBody": "还有会话或后台进程在运行，退出会停止它们。",
@@ -22,6 +24,7 @@
   "zh-Hant": {
     "native.draftUnsaved": "草稿暫時無法寫入磁碟：{error}。Verre 會繼續重試。",
     "native.noMicrophone": "找不到麥克風。",
+    "native.openDataFolder": "開啟資料夾",
     "native.openVerre": "開啟 Verre",
     "native.quit": "結束",
     "native.quitBody": "仍有工作階段或背景程序在執行，結束會停止它們。",
@@ -32,6 +35,7 @@
   "ja": {
     "native.draftUnsaved": "下書きを保存できません: {error}。Verre は再試行を続けます。",
     "native.noMicrophone": "マイクが見つかりません。",
+    "native.openDataFolder": "データフォルダーを開く",
     "native.openVerre": "Verre を開く",
     "native.quit": "終了",
     "native.quitBody": "セッションまたはバックグラウンドプロセスがまだ実行中です。終了すると停止します。",
@@ -42,6 +46,7 @@
   "ko": {
     "native.draftUnsaved": "초안을 저장하지 못했습니다: {error}. Verre가 계속 다시 시도합니다.",
     "native.noMicrophone": "마이크를 찾을 수 없습니다.",
+    "native.openDataFolder": "데이터 폴더 열기",
     "native.openVerre": "Verre 열기",
     "native.quit": "종료",
     "native.quitBody": "세션이나 백그라운드 프로세스가 아직 실행 중입니다. 종료하면 중지됩니다.",
@@ -52,6 +57,7 @@
   "es": {
     "native.draftUnsaved": "Los borradores no se están guardando: {error}. Verre sigue intentándolo.",
     "native.noMicrophone": "No se encontró ningún micrófono.",
+    "native.openDataFolder": "Abrir la carpeta de datos",
     "native.openVerre": "Abrir Verre",
     "native.quit": "Salir",
     "native.quitBody": "Todavía hay sesiones o procesos en segundo plano en ejecución. Al salir se detendrán.",
@@ -62,6 +68,7 @@
   "de": {
     "native.draftUnsaved": "Entwürfe werden nicht gespeichert: {error}. Verre versucht es weiter.",
     "native.noMicrophone": "Kein Mikrofon gefunden.",
+    "native.openDataFolder": "Datenordner öffnen",
     "native.openVerre": "Verre öffnen",
     "native.quit": "Beenden",
     "native.quitBody": "Sitzungen oder Hintergrundprozesse laufen noch. Beim Beenden werden sie gestoppt.",
@@ -72,6 +79,7 @@
   "fr": {
     "native.draftUnsaved": "Les brouillons ne sont pas enregistrés : {error}. Verre continue d’essayer.",
     "native.noMicrophone": "Aucun microphone trouvé.",
+    "native.openDataFolder": "Ouvrir le dossier de données",
     "native.openVerre": "Ouvrir Verre",
     "native.quit": "Quitter",
     "native.quitBody": "Des sessions ou des processus en arrière-plan sont encore en cours. Quitter les arrête.",

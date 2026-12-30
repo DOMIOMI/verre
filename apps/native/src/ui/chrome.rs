@@ -81,7 +81,6 @@ pub fn expand_button(model: &Entity<Model>, cx: &App) -> Option<Div> {
     let label = keys::hint(state, store.tr(key), Command::Sidebar);
     let spoken = match waiting {
         0 => None,
-        1 => Some(store.tr("sidebar.waitingOne").to_owned()),
         n => Some(store.trv("sidebar.waiting", &[("n", &n.to_string())])),
     }
     .map(|waiting| format!("{}, {waiting}", store.tr(key)));

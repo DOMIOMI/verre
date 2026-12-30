@@ -59,6 +59,24 @@ it("says chats of turned-off agents are hidden", () => {
   expect(html).not.toContain("No projects yet");
 });
 
+it("keeps an added project whose chats are all archived", () => {
+  const state = (added: boolean) => useStore.setState({ projects: [{ ...project, added }], threads: { a: thread("a", { archived: true }) } } as never);
+  state(true);
+  expect(sidebar()).toContain("No threads");
+  state(false);
+  expect(sidebar()).not.toContain('title="/repo"');
+});
+
+it("keeps the chats of a removed worktree with their repository", () => {
+  const app = { ...project, path: "/app", name: "app", added: false };
+  const lost = { ...project, path: "/app-fix", name: "app-fix", added: false, worktreeOf: "/app", branch: "fix" };
+  useStore.setState({ projects: [app, lost], threads: { a: thread("a", { cwd: "/app-fix", updatedAt: Date.now() }) } } as never);
+  const html = sidebar();
+  expect(html).toContain('title="/app"');
+  expect(html).not.toContain('title="/app-fix"');
+  expect(html).toContain(">fix<");
+});
+
 it("still says there are no projects when there are none", () => {
   expect(sidebar()).toContain("No projects yet");
 });

@@ -11,6 +11,7 @@ export type { NotificationSound } from "./bindings/NotificationSound";
 export type { AppInfo } from "./bindings/AppInfo";
 export type { ConfigOption } from "./bindings/ConfigOption";
 export type { ContentBlock } from "./bindings/ContentBlock";
+export type { ErrorCode } from "./bindings/ErrorCode";
 export type { FsEntry } from "./bindings/FsEntry";
 export type { ForkCapabilities } from "./bindings/ForkCapabilities";
 export type { FilePreviewContent } from "./bindings/FilePreviewContent";

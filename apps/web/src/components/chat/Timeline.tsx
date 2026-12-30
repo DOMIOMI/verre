@@ -3,7 +3,7 @@ import { Fragment, memo, type ReactNode, useCallback, useEffect, useLayoutEffect
 import { flushSync } from "react-dom";
 import type { ThreadTurn } from "~/api/bindings/ThreadTurn";
 import type { ConfigOption, ContentBlock, Item, RewindFilesResult } from "~/api/types";
-import { type MessageKey, type Translate, useT } from "~/i18n";
+import { useT } from "~/i18n";
 import { formatDuration, samePath } from "~/lib/format";
 import { cn } from "~/lib/utils";
 import { actions, isCatalogStub, newDraftKey, type OpenThread, shownOutgoing, timelineThread, useStore } from "~/state/store";
@@ -218,10 +218,6 @@ function ItemView({
   }
 }
 
-function plural(t: Translate, n: number, one: MessageKey, many: MessageKey) {
-  return n === 1 ? t(one) : t(many, { n });
-}
-
 function StepGroup({ items, limit, threadId }: { items: Item[]; limit: number | null; threadId: string }) {
   const t = useT();
   const [showAll, setShowAll] = useState(false);
@@ -237,7 +233,7 @@ function StepGroup({ items, limit, threadId }: { items: Item[]; limit: number | 
           icon={<LayersIcon className="size-4" />}
           expanded={showAll}
           onToggle={() => setShowAll(!showAll)}
-          label={<span className="text-muted-foreground">{plural(t, earlier, "fold.earlierOne", "fold.earlier")}</span>}
+          label={<span className="text-muted-foreground">{t("fold.earlier", { n: earlier })}</span>}
         />
       ) : null}
       {items.slice(showAll ? 0 : earlier).map((item) => (
@@ -274,9 +270,9 @@ function FoldRow({
   const parts: ReactNode[] = [
     durationMs === null ? t("fold.workedUnknown") : t("fold.worked", { duration: formatDuration(durationMs, t) }),
   ];
-  if (steps) parts.push(plural(t, steps, "fold.stepsOne", "fold.steps"));
-  if (failed) parts.push(<span className="text-destructive-foreground">{plural(t, failed, "group.failedOne", "group.failed")}</span>);
-  if (notes) parts.push(plural(t, notes, "fold.notesOne", "fold.notes"));
+  if (steps) parts.push(t("fold.steps", { n: steps }));
+  if (failed) parts.push(<span className="text-destructive-foreground">{t("group.failed", { n: failed })}</span>);
+  if (notes) parts.push(t("fold.notes", { n: notes }));
   return (
     <div className="border-b border-border/60 pb-1.5">
       <button

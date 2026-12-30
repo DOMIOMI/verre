@@ -61,7 +61,7 @@ export function MobileSidebarButton({ className }: { className?: string }) {
   const collapsed = useSidebarCollapsed();
   const shortcut = formatShortcut(useBinding("sidebar"));
   const { waiting, dot } = useHiddenAttention();
-  const named = (label: string) => (waiting ? `${label}, ${t(waiting === 1 ? "sidebar.waitingOne" : "sidebar.waiting", { n: waiting })}` : label);
+  const named = (label: string) => (waiting ? `${label}, ${t("sidebar.waiting", { n: waiting })}` : label);
   const mark = dot ? <span aria-hidden className={cn("absolute top-1 right-1 size-2 rounded-full ring-2 ring-background", dot)} /> : null;
   return (
     <>

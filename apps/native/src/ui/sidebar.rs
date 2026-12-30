@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use chrono::Datelike as _;
 use gpui_kit::component::{
     Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -84,9 +85,10 @@ pub fn ago(model: &Model, ts: i64) -> String {
         RelativeTime::Weeks(n) => count("time.weeks", n),
         RelativeTime::Date => chrono::DateTime::from_timestamp_millis(ts)
             .map(|date| {
-                date.with_timezone(&chrono::Local)
-                    .format("%m/%d")
-                    .to_string()
+                let date = date.with_timezone(&chrono::Local);
+                let this_year = date.year() == chrono::Local::now().year();
+                let format = if this_year { "%m/%d" } else { "%Y/%m" };
+                date.format(format).to_string()
             })
             .unwrap_or_default(),
     }
@@ -616,14 +618,16 @@ impl SidebarView {
         } else {
             "thread.archive"
         });
-        let tooltip = match &context {
-            Some(context) => format!(
-                "{} · {}",
-                thread.title,
-                thread.cwd.as_deref().unwrap_or(context)
-            ),
-            None => thread.title.clone(),
-        };
+        let mut tooltip = thread.title.clone();
+        if let Some(context) = &context {
+            let folder = thread.cwd.as_deref().unwrap_or(context);
+            tooltip = format!("{tooltip} · {folder}");
+        }
+        if thread.updated_at > 0 {
+            let chinese = store.language().starts_with("zh");
+            let when = super::turn_footer::start_time(thread.updated_at, chinese);
+            tooltip = format!("{tooltip} · {when}");
+        }
         let title = thread.title.clone();
         let spoken_title = match status {
             Some((word, ..)) => format!("{title}, {}", store.tr(word)),

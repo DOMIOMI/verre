@@ -285,6 +285,14 @@ pub struct Project {
     #[serde(default)]
     #[ts(type = "number | null")]
     pub last_root_activity_at: Option<i64>,
+    /// The main folder of the repository this one was last seen as a worktree of, and the branch
+    /// it had then. Known even when Git has since forgotten the worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub worktree_of: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub branch: Option<String>,
 }
 
 /// Where a session was created.

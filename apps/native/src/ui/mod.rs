@@ -149,11 +149,18 @@ pub fn open_main_window(
 struct StartupError {
     title: &'static str,
     detail: String,
+    /// The data folder, the word for opening it, and the word for trying again.
+    folder: Option<std::path::PathBuf>,
+    open: &'static str,
+    retry: &'static str,
 }
 
 impl Render for StartupError {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use gpui_kit::component::ActiveTheme as _;
+        use gpui_kit::component::{
+            ActiveTheme as _,
+            button::{Button, ButtonVariants as _},
+        };
         let theme = cx.theme();
         div()
             .size_full()
@@ -175,17 +182,34 @@ impl Render for StartupError {
                 div()
                     .max_w(px(560.))
                     .text_sm()
-                    .text_color(theme.warning)
+                    .whitespace_normal()
+                    .text_color(theme.muted_foreground)
                     .child(self.detail.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .children(self.folder.clone().map(|folder| {
+                        Button::new("open-data-folder")
+                            .outline()
+                            .label(self.open)
+                            .on_click(move |_, _, cx| cx.open_with_system(&folder))
+                    }))
+                    .child(
+                        Button::new("start-again")
+                            .primary()
+                            .label(self.retry)
+                            .on_click(|_, _, cx| cx.restart()),
+                    ),
             )
     }
 }
 
 /// The language chosen in Verre, else the system's, read without a running core.
 fn error_language() -> &'static str {
-    let saved = verre_core::home::Home::discover()
-        .ok()
-        .and_then(|home| std::fs::read(home.root().join("state.json")).ok())
+    let saved = verre_core::home::Home::default_root()
+        .and_then(|root| std::fs::read(root.join("state.json")).ok())
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .and_then(|state| {
             state
@@ -199,7 +223,10 @@ fn error_language() -> &'static str {
 /// Says why the core could not start; closing the window quits.
 pub fn startup_error(error: String) {
     eprintln!("{error}");
-    let title = i18n::lookup(error_language(), "native.startFailed");
+    let word = |key| i18n::lookup(error_language(), key);
+    let title = word("native.startFailed");
+    let (open, retry) = (word("native.openDataFolder"), word("common.retry"));
+    let folder = verre_core::home::Home::default_root().filter(|root| root.is_dir());
     gpui_kit::application()
         .with_assets(crate::assets::Assets)
         .run(move |cx| {
@@ -217,6 +244,9 @@ pub fn startup_error(error: String) {
                 cx.new(|_| StartupError {
                     title,
                     detail: error,
+                    folder,
+                    open,
+                    retry,
                 })
             })
             .detach();

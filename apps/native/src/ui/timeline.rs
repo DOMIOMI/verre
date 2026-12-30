@@ -759,11 +759,7 @@ impl TimelineView {
         let mut body = div().flex().flex_col();
         if earlier > 0 {
             let store = &self.model.read(cx).store;
-            let label = if earlier == 1 {
-                store.tr("fold.earlierOne").to_owned()
-            } else {
-                store.trv("fold.earlier", &[("n", &earlier.to_string())])
-            };
+            let label = store.trv("fold.earlier", &[("n", &earlier.to_string())]);
             let toggle = self.toggler(&key, row, cx);
             let muted = theme::color(cx, "mutedForeground");
             let id = key.clone();
@@ -800,13 +796,6 @@ impl TimelineView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let store = &self.model.read(cx).store;
-        let counted = |n: usize, one: &str, many: &str| {
-            if n == 1 {
-                store.tr(one).to_owned()
-            } else {
-                store.trv(many, &[("n", &n.to_string())])
-            }
-        };
         let mut text = match summary.duration_ms {
             Some(ms) => {
                 let spent = duration(ms, |key, vars| store.trv(key, vars));
@@ -815,18 +804,18 @@ impl TimelineView {
             None => store.tr("fold.workedUnknown").to_owned(),
         };
         let mut failed = None;
-        for (count, one, many) in [
-            (summary.steps, "fold.stepsOne", "fold.steps"),
-            (summary.failed, "group.failedOne", "group.failed"),
-            (summary.notes, "fold.notesOne", "fold.notes"),
+        for (count, key) in [
+            (summary.steps, "fold.steps"),
+            (summary.failed, "group.failed"),
+            (summary.notes, "fold.notes"),
         ] {
             if count == 0 {
                 continue;
             }
             text.push_str(" · ");
             let start = text.len();
-            text.push_str(&counted(count, one, many));
-            if one == "group.failedOne" {
+            text.push_str(&store.trv(key, &[("n", &count.to_string())]));
+            if key == "group.failed" {
                 failed = Some(start..text.len());
             }
         }

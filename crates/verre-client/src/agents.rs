@@ -251,27 +251,15 @@ impl CustomDraft {
             && bad_env_lines(&self.env).is_empty()
     }
 
-    /// The list with this agent added or replaced.
-    pub fn applied(&self, list: &[CustomAcpAgent]) -> Vec<CustomAcpAgent> {
-        let entry = CustomAcpAgent {
+    /// The agent as it is saved.
+    pub fn entry(&self) -> CustomAcpAgent {
+        CustomAcpAgent {
             id: self.id(),
             name: self.name.trim().to_owned(),
             command: self.command.trim().to_owned(),
             args: parse_args(&self.args),
             env: parse_env(&self.env),
-        };
-        let mut next = list.to_vec();
-        match &self.original {
-            None => next.push(entry),
-            Some(original) => {
-                for agent in &mut next {
-                    if agent.id == *original {
-                        *agent = entry.clone();
-                    }
-                }
-            }
         }
-        next
     }
 }
 
@@ -432,14 +420,15 @@ mod tests {
         assert!(!draft.is_valid(&reserved, &list));
         draft.name = "Other".into();
         assert!(draft.is_valid(&reserved, &list));
-        assert_eq!(draft.applied(&list).len(), 2);
-        assert_eq!(draft.applied(&list)[1].args, ["acp"]);
+        assert_eq!(draft.entry().args, ["acp"]);
 
         let mut edit = CustomDraft::edit(&list[0]);
         edit.name = "Renamed".into();
         assert_eq!(edit.id(), "mine");
         assert!(edit.is_valid(&reserved, &list));
-        assert_eq!(edit.applied(&list)[0].name, "Renamed");
-        assert_eq!(edit.applied(&list).len(), 1);
+        assert_eq!(
+            (edit.entry().id, edit.entry().name),
+            ("mine".into(), "Renamed".into())
+        );
     }
 }

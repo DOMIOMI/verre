@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { basename, contextLevel, formatBytes, formatCountdown, normalizePathKey, relativeToCwd, samePath, shortVersion, tildePath, formatWait } from "./format";
+import { basename, contextLevel, formatBytes, formatCountdown, normalizePathKey, relativeTime, relativeToCwd, samePath, shortVersion, tildePath, formatWait } from "./format";
 
 describe("contextLevel", () => {
   const usage = { input: 9, cachedInput: null, output: null, reasoning: null, contextUsed: null, contextWindow: null };
@@ -10,6 +10,16 @@ describe("contextLevel", () => {
     expect(contextLevel({ ...usage, contextPercent: 42 })).toEqual({ percent: 42 });
     expect(contextLevel({ ...usage, contextWindow: 200 })).toBeNull();
     expect(contextLevel(null)).toBeNull();
+  });
+});
+
+describe("relativeTime", () => {
+  const now = new Date(2026, 11, 29).getTime();
+  const at = (days: number, locale: string) => relativeTime(now - days * 86_400_000, (key) => key, now, locale);
+  it("names the year once it is another one", () => {
+    expect(at(200, "en")).toBe("Jun 12");
+    expect(at(370, "en")).toBe("Dec 2025");
+    expect(at(370, "zh")).toBe("2025年12月");
   });
 });
 

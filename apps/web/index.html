@@ -60,7 +60,23 @@
     </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- Shown only while the scripts are still on their way over a slow network. -->
+      <style>
+        #root > .boot {
+          position: fixed;
+          inset: 0;
+          margin: auto;
+          animation: boot 0.2s 0.4s both;
+        }
+        @keyframes boot {
+          from {
+            opacity: 0;
+          }
+        }
+      </style>
+      <img class="boot" src="/favicon.svg" alt="Verre" width="56" height="56" />
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

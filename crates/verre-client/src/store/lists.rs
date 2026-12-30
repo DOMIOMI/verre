@@ -56,6 +56,7 @@ pub(super) struct Lists {
     children_in_flight: HashMap<String, bool>,
     missing_children: HashMap<String, HashSet<String>>,
     pub(super) index_error_shown: bool,
+    pub(super) settings_problem_shown: bool,
     pub(super) badge_cleared_on_focus: bool,
     pub(super) kept_unread: Option<String>,
     storage_writes: u64,
@@ -363,6 +364,7 @@ impl Store {
         self.reparse_prefs();
         self.lists_revision += 1;
         self.flush_prefs();
+        self.startup_problems();
     }
 
     fn load_prefs(&mut self, then: impl FnOnce(&mut Store, bool) + 'static) {

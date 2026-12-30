@@ -81,8 +81,24 @@ pub fn fill(template: &str, vars: &[(&str, &str)]) -> String {
     out
 }
 
+/// Whether the language words this count as it words one.
+fn singular(locale: &str, count: &str) -> bool {
+    match locale {
+        "en" | "de" | "es" => count == "1",
+        "fr" => matches!(count, "0" | "1"),
+        _ => false,
+    }
+}
+
+/// A message whose count, `n` or `count`, is one takes the wording of `<key>One` where it has it.
 pub fn translate(locale: &str, key: &str, vars: &[(&str, &str)]) -> String {
-    let template = lookup(locale, key);
+    let count = |name| vars.iter().find(|(key, _)| *key == name);
+    let one = count("n")
+        .or_else(|| count("count"))
+        .filter(|(_, count)| singular(locale, count))
+        .map(|_| format!("{key}One"))
+        .filter(|one| known(one));
+    let template = lookup(locale, one.as_deref().unwrap_or(key));
     if vars.is_empty() {
         template.to_owned()
     } else {
@@ -115,6 +131,16 @@ mod tests {
         );
         assert_eq!(fill("{x} {} { n}", &[("n", "1")]), "{x} {} { n}");
         assert_eq!(translate("zh", "common.copy", &[]), "复制");
+        let files = |locale, n| translate(locale, "changes.folderFiles", &[("n", n)]);
+        assert_eq!(
+            (files("en", "1"), files("en", "0")),
+            ("1 file".into(), "0 files".into())
+        );
+        assert_eq!(
+            (files("fr", "0"), files("fr", "2")),
+            ("0 fichier".into(), "2 fichiers".into())
+        );
+        assert_eq!(files("zh", "1"), files("zh", "2").replace('2', "1"));
         assert_eq!(translate("xx", "app.name", &[]), "Verre");
     }
 }

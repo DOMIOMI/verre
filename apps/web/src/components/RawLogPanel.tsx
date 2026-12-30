@@ -1,4 +1,4 @@
-import { CopyIcon, RefreshCwIcon } from "lucide-react";
+import { ArrowDownIcon, CopyIcon, RefreshCwIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { client } from "~/api/client";
 import type { RawEntry } from "~/api/types";
@@ -54,6 +54,7 @@ export function RawLogPanel({ threadId }: { threadId: string }) {
   const [loading, setLoading] = useState(false);
   const version = useStore((s) => `${s.open[threadId]?.items.length ?? 0}:${s.open[threadId]?.summary.status ?? ""}`);
   const listRef = useRef<HTMLDivElement>(null);
+  const [atEnd, setAtEnd] = useState(true);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -69,6 +70,7 @@ export function RawLogPanel({ threadId }: { threadId: string }) {
 
   useEffect(() => {
     setEntries(null);
+    setAtEnd(true);
   }, [threadId]);
 
   useEffect(() => {
@@ -78,8 +80,8 @@ export function RawLogPanel({ threadId }: { threadId: string }) {
 
   useEffect(() => {
     const list = listRef.current;
-    if (list) list.scrollTop = list.scrollHeight;
-  }, [entries]);
+    if (list && atEnd) list.scrollTop = list.scrollHeight;
+  }, [entries, atEnd]);
 
   const shown = (entries ?? []).filter((entry) => !filter || entry.direction === filter);
   return (
@@ -125,7 +127,12 @@ export function RawLogPanel({ threadId }: { threadId: string }) {
         ))}
         <span className="ms-auto text-xs tabular-nums text-muted-foreground">{t("raw.entries", { n: shown.length })}</span>
       </div>
-      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto font-mono text-[11.5px] leading-relaxed">
+      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div
+        ref={listRef}
+        onScroll={({ currentTarget: list }) => setAtEnd(list.scrollHeight - list.scrollTop - list.clientHeight < 24)}
+        className="min-h-0 flex-1 overflow-y-auto font-mono text-[11.5px] leading-relaxed"
+      >
         {entries === null ? (
           <div className="flex justify-center py-10">
             <Spinner className="text-muted-foreground" />
@@ -139,6 +146,15 @@ export function RawLogPanel({ threadId }: { threadId: string }) {
             ) : null}
             {shown.map((entry, index) => <RawLine key={`${entry.ts}-${index}`} entry={entry} />)}
           </>
+        )}
+      </div>
+        {atEnd || !entries?.length ? null : (
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+            <Button size="xs" variant="glass" className="pointer-events-auto" onClick={() => setAtEnd(true)}>
+              <ArrowDownIcon />
+              {t("thread.jumpLatest")}
+            </Button>
+          </div>
         )}
       </div>
     </>

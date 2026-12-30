@@ -974,6 +974,14 @@ async fn static_ui(State(state): State<Arc<HttpState>>, request: Request) -> Res
         }
     }
     let mime = mime_guess::from_path(name).first_or_octet_stream();
+    // The files of a build never change under their names, so a browser asks for each only once.
+    let compress = name.starts_with("assets/")
+        && (mime.type_() == mime_guess::mime::TEXT
+            || mime.subtype() == mime_guess::mime::JAVASCRIPT)
+        && accepts_gzip(&request);
+    if compress && request.method() == Method::GET {
+        body = gzip_body(body).await;
+    }
     let body = if request.method() == Method::HEAD {
         Body::empty()
     } else {
@@ -996,6 +1004,16 @@ async fn static_ui(State(state): State<Arc<HttpState>>, request: Request) -> Res
     response
         .headers_mut()
         .insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    if compress {
+        response
+            .headers_mut()
+            .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    }
+    if name.starts_with("assets/") {
+        response
+            .headers_mut()
+            .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    }
     let cache_control = if name.starts_with("assets/") {
         HeaderValue::from_static("public, max-age=31536000, immutable")
     } else {
@@ -1005,6 +1023,38 @@ async fn static_ui(State(state): State<Arc<HttpState>>, request: Request) -> Res
         .headers_mut()
         .insert(header::CACHE_CONTROL, cache_control);
     response
+}
+
+/// Whether the page goes over a network to a browser that takes gzip.
+fn accepts_gzip(request: &Request) -> bool {
+    let away = !matches!(
+        request.extensions().get::<RequestHost>(),
+        None | Some(RequestHost::Local)
+    );
+    away && request
+        .headers()
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value.split(',').any(|coding| {
+                let (name, weight) = coding.split_once(';').unwrap_or((coding, ""));
+                name.trim() == "gzip" && !matches!(weight.trim(), "q=0" | "q=0.0" | "q=0.00")
+            })
+        })
+}
+
+async fn gzip_body(body: Body) -> Body {
+    let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {
+        return Body::empty();
+    };
+    let compressed = tokio::task::spawn_blocking(move || {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(&bytes).and_then(|()| encoder.finish())
+    });
+    match compressed.await {
+        Ok(Ok(bytes)) => Body::from(bytes),
+        _ => Body::empty(),
+    }
 }
 
 /// The first label of a DNS name, for telling hosts apart. An IP address has none.

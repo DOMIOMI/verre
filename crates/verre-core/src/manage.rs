@@ -193,7 +193,10 @@ impl Core {
             let attempt = async {
                 let current = self.overlay(self.known_summary(&id)?);
                 if current.pinned
-                    || current.live
+                    || !matches!(
+                        current.status,
+                        verre_proto::ThreadStatus::Idle | verre_proto::ThreadStatus::Error
+                    )
                     || current.archived
                     || current.updated_at != candidate.updated_at
                 {

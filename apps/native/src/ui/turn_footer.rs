@@ -22,7 +22,7 @@ use super::{rows, widgets};
 use crate::theme;
 
 /// When a turn began: the time today, else the date too.
-fn start_time(ts: i64, chinese: bool) -> String {
+pub(super) fn start_time(ts: i64, chinese: bool) -> String {
     let Some(date) = chrono::DateTime::from_timestamp_millis(ts) else {
         return String::new();
     };

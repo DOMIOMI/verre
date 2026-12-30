@@ -295,6 +295,11 @@ impl SettingsView {
         let remote = store.app.as_ref().is_some_and(|app| app.remote_client);
         let local = store.app.is_some() && !remote && store.host.is_none();
         let index_error = store.app.as_ref().and_then(|app| app.index_error.clone());
+        let settings_problem = store
+            .app
+            .as_ref()
+            .and_then(|app| app.settings_problem.as_ref())
+            .map(|problem| store.settings_problem_text(problem));
         let moving = store
             .voice_progress
             .clone()
@@ -414,6 +419,16 @@ impl SettingsView {
                         .text_xs()
                         .text_color(failed)
                         .child(format!("{index_unavailable} {error}")),
+                )
+            })
+            .when_some(settings_problem, |d, problem| {
+                d.child(
+                    div()
+                        .mt(dp(12.))
+                        .text_xs()
+                        .whitespace_normal()
+                        .text_color(failed)
+                        .child(problem),
                 )
             })
             .into_any_element()

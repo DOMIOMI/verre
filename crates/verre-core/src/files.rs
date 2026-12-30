@@ -4,8 +4,8 @@ use std::{
 };
 
 use ignore::WalkBuilder;
-use verre_agent_api::Result;
-use verre_proto::rpc::{FsEntry, FsFindParams, FsFindResult, FsListResult};
+use verre_agent_api::{AgentError, Result};
+use verre_proto::rpc::{ErrorCode, FsEntry, FsFindParams, FsFindResult, FsListResult};
 
 use crate::{bad_request, internal, page_limit};
 
@@ -204,13 +204,43 @@ pub(crate) fn lexical(path: &Path) -> Option<Vec<String>> {
 }
 
 pub(crate) fn directory(path: &Path) -> Result<PathBuf> {
-    if !path.is_absolute() || !path.is_dir() {
+    if !path.is_absolute() {
         return Err(bad_request(format!(
-            "Expected an existing absolute directory: {}",
+            "Expected a full path: {}",
             path.display()
         )));
     }
+    let metadata = fs::metadata(path).map_err(|error| cannot_read(path, &error, true))?;
+    if !metadata.is_dir() {
+        return Err(AgentError::new(
+            ErrorCode::NotAFolder,
+            format!("Not a folder: {}", path.display()),
+        ));
+    }
     Ok(normalize(path))
+}
+
+/// Says why a path the user named cannot be used.
+pub(crate) fn cannot_read(path: &Path, error: &io::Error, folder: bool) -> AgentError {
+    let code = match error.kind() {
+        io::ErrorKind::NotFound if folder => ErrorCode::FolderMissing,
+        io::ErrorKind::NotFound => ErrorCode::FileMissing,
+        io::ErrorKind::NotADirectory => ErrorCode::NotAFolder,
+        io::ErrorKind::PermissionDenied => ErrorCode::AccessDenied,
+        _ => ErrorCode::BadRequest,
+    };
+    AgentError::new(code, format!("Could not open {}: {error}", path.display()))
+}
+
+pub(crate) fn expand_tilde(raw: &str) -> Result<PathBuf> {
+    let home = || std::env::home_dir().ok_or_else(|| bad_request("Home directory unavailable"));
+    if raw == "~" {
+        return home();
+    }
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        return Ok(home()?.join(rest));
+    }
+    Ok(PathBuf::from(raw))
 }
 
 pub fn list(path: &Path) -> Result<FsListResult> {
@@ -236,7 +266,7 @@ pub fn list_with_options(path: &Path, follow_links: bool) -> Result<FsListResult
     }
     let path = directory(path)?;
     let mut entries = Vec::new();
-    for entry in fs::read_dir(&path).map_err(internal)? {
+    for entry in fs::read_dir(&path).map_err(|error| cannot_read(&path, &error, true))? {
         let entry = entry.map_err(internal)?;
         let entry_path = entry.path();
         let is_dir = if follow_links {

@@ -180,6 +180,9 @@ impl Model {
                     attachment,
                     reference,
                 } => self.backend.read_attachment(attachment, reference),
+                Effect::Copy(text) => {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text))
+                }
                 Effect::FocusComposer(key) => cx.emit(ModelEvent::FocusComposer(key)),
                 Effect::Chime(kind, sound) => drop(desktop::chime::play(kind, sound)),
                 Effect::Badge(badge) => desktop::set_badge(badge, cx),

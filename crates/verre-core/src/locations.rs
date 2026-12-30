@@ -98,13 +98,14 @@ pub(crate) fn chosen(
             }
         }
     }
-    unused(&path)?;
+    unused(&path, kind)?;
     Ok(dir)
 }
 
-/// Accepts a folder only while it is missing or empty. A link is refused, as files written
-/// through it would land somewhere else.
-fn unused(path: &Path) -> Result<()> {
+/// Accepts a folder only while it is missing or empty, or for quick chats while it holds nothing
+/// but earlier quick chats. A link is refused, as files written through it would land somewhere
+/// else.
+fn unused(path: &Path, kind: StorageKind) -> Result<()> {
     let cannot = |error: io::Error| bad_request(format!("Cannot use {}: {error}", path.display()));
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -114,13 +115,26 @@ fn unused(path: &Path) -> Result<()> {
     if !metadata.is_dir() {
         return Err(bad_request(format!("{} is not a folder", path.display())));
     }
-    if entries(path).map_err(cannot)? == Some(true) {
+    let own = kind == StorageKind::QuickChats && only_quick_chats(path).map_err(cannot)?;
+    if !own && entries(path).map_err(cannot)? == Some(true) {
         return Err(bad_request(format!(
             "{} is not empty. Choose an empty or new folder.",
             path.display()
         )));
     }
     Ok(())
+}
+
+fn only_quick_chats(path: &Path) -> io::Result<bool> {
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir()
+            || !crate::home::is_scratch_name(&entry.file_name().to_string_lossy())
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The resolved form of `path`, which may not exist yet: links in the part that exists are
@@ -271,7 +285,7 @@ pub(crate) fn move_voice(
     to: &Path,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<Option<Moved>> {
-    unused(to)?;
+    unused(to, StorageKind::Voice)?;
     let dir = (to != home.default_dir("voice")).then(|| to.to_path_buf());
     if entries(from).map_err(internal)? != Some(true) {
         home.set_voice_dir(dir)?;
@@ -654,6 +668,16 @@ mod tests {
             [default.clone(), first_dir.clone().unwrap()]
         );
         assert!(in_first.is_dir() && before.is_dir());
+
+        let old = parent.path().join("old chats");
+        fs::create_dir_all(old.join("2026-11-24-fix-abc123")).unwrap();
+        assert!(chosen(&home, StorageKind::Voice, Some(&text(&old))).is_err());
+        assert!(
+            pick(&home, &old).is_some(),
+            "a folder of quick chats is ours"
+        );
+        fs::create_dir(old.join("photos")).unwrap();
+        assert!(chosen(&home, StorageKind::QuickChats, Some(&text(&old))).is_err());
 
         let voice = files::normalize(parent.path()).join("voice models");
         home.set_voice_dir(Some(voice.clone())).unwrap();

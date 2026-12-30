@@ -186,6 +186,7 @@ Function un.IsVerreDataEntry
   StrCpy $2 0
   ${If} $0 == "core.lock"
   ${OrIf} $0 == "config.json"
+  ${OrIf} $0 == "config.invalid.json"
   ${OrIf} $0 == "state.json"
   ${OrIf} $0 == "desktop-recovery.json"
   ${OrIf} $0 == "index.db"

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { RpcFailure } from "~/api/protocol";
-import { translate } from "~/i18n";
+import type { ErrorCode } from "~/api/types";
+import { type MessageKey, translate } from "~/i18n";
 import { resolvedLanguage, usePrefs } from "./prefs";
 
 export interface ToastAction {
@@ -37,10 +38,22 @@ export const toast = {
   success: (text: string, action?: ToastAction) => push("success", text, action),
 };
 
+/** Failures the core names, so they read in the user's language. */
+const WORDED: Partial<Record<ErrorCode, MessageKey>> = {
+  permissions_widened: "error.permissionsWidened",
+  folder_missing: "error.folderMissing",
+  not_a_folder: "error.notAFolder",
+  file_missing: "error.fileMissing",
+  access_denied: "error.accessDenied",
+  save_failed: "error.saveFailed",
+  disk_full: "error.diskFull",
+  no_opener: "error.noOpener",
+};
+
 export function errorMessage(error: unknown) {
   if (error instanceof RpcFailure && error.code === "background_work") return backgroundMessage(error.message);
-  if (error instanceof RpcFailure && error.code === "permissions_widened")
-    return translate(resolvedLanguage(usePrefs.getState().language), "error.permissionsWidened");
+  const worded = error instanceof RpcFailure ? WORDED[error.code as ErrorCode] : undefined;
+  if (worded) return translate(resolvedLanguage(usePrefs.getState().language), worded);
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof RpcFailure && error.code === "busy" && message === "Thread input queue is full")
     return translate(resolvedLanguage(usePrefs.getState().language), "error.queueFull");
@@ -56,7 +69,7 @@ function backgroundMessage(message: string) {
   const lang = resolvedLanguage(usePrefs.getState().language);
   const count = /^(\d+) background process/.exec(message)?.[1];
   const active = /^(\d+) active conversation/.exec(message)?.[1];
-  if (active) return translate(lang, active === "1" ? "error.activeConversationsOne" : "error.activeConversations", { count: active });
+  if (active) return translate(lang, "error.activeConversations", { count: active });
   if (!count) return translate(lang, "error.backgroundRestart");
-  return translate(lang, count === "1" ? "error.backgroundWorkOne" : "error.backgroundWork", { count });
+  return translate(lang, "error.backgroundWork", { count });
 }

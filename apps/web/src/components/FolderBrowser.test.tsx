@@ -5,15 +5,15 @@ import { FolderBrowser } from "./FolderBrowser";
 import { Button } from "./ui/button";
 import { Input } from "./ui/primitives";
 
-const { container, popup, request, error } = vi.hoisted(() => {
+const { container, popup, request } = vi.hoisted(() => {
   const document = { nodeType: 9, addEventListener: () => undefined, activeElement: null };
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, document, window: globalThis, HTMLIFrameElement: class {} });
   const node = { nodeType: 1, nodeName: "DIV", tagName: "DIV", addEventListener: () => undefined, ownerDocument: document };
-  return { container: node as unknown as Element, popup: { children: null as ReactNode }, request: vi.fn(), error: vi.fn() };
+  return { container: node as unknown as Element, popup: { children: null as ReactNode }, request: vi.fn() };
 });
 vi.mock("~/api/client", () => ({ client: () => ({ request }) }));
 vi.mock("~/state/store", () => ({ useIsLocalDesktop: () => false }));
-vi.mock("~/state/toast", () => ({ toast: { error }, errorMessage: (failure: Error) => failure.message }));
+vi.mock("~/state/toast", () => ({ errorMessage: (failure: Error) => failure.message }));
 vi.mock("~/lib/desktopChrome", () => ({ useDesktopChrome: () => ({ chrome: "web" }), pickSystemFolder: vi.fn() }));
 vi.mock("~/i18n", () => ({ useT: () => (key: string) => key }));
 vi.mock("./ui/overlay", () => ({
@@ -26,7 +26,7 @@ vi.mock("./ui/overlay", () => ({
   },
 }));
 
-type Props = { children?: ReactNode; onClick?: () => void; onChange?: (event: unknown) => void; disabled?: boolean; value?: string };
+type Props = { children?: ReactNode; onClick?: () => void; onChange?: (event: unknown) => void; disabled?: boolean; value?: string; "aria-invalid"?: boolean };
 function find(node: ReactNode, type: unknown, label?: string): ReactElement<Props> | null {
   if (Array.isArray(node)) {
     for (const child of node) {
@@ -78,7 +78,8 @@ it("selects a typed path that was not opened first", async () => {
 it("selects nothing when the typed path cannot be opened, and tries again when asked", async () => {
   await type("/work/new");
   await press();
-  expect(error).toHaveBeenCalledWith("not found");
+  expect(find(popup.children, "p", "not found")).not.toBeNull();
+  expect(field()["aria-invalid"]).toBe(true);
   expect(onChoose).not.toHaveBeenCalled();
   expect(field().value).toBe("/work/new");
   expect(select().disabled).toBe(false);

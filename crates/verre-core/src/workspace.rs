@@ -11,9 +11,9 @@ use std::{
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use futures_util::{stream, StreamExt as _};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt as _};
-use verre_agent_api::Result;
+use verre_agent_api::{AgentError, Result};
 use verre_proto::rpc::{
-    FilePreviewContent, GitDiffResult, GitFileChange, GitInside, GitStatusResult,
+    ErrorCode, FilePreviewContent, GitDiffResult, GitFileChange, GitInside, GitStatusResult,
     OpenExternalParams, OpenTarget, PreviewProblem, WorkspaceFileResult, WorktreeInfo,
     WorktreesResult,
 };
@@ -688,7 +688,7 @@ pub(crate) fn read_file(
     };
     let path = match &relative {
         Some(path) => path.clone(),
-        None => expand_tilde(raw)?,
+        None => files::expand_tilde(raw)?,
     };
     if !valid_preview_path(&path) {
         return Err(bad_request("Invalid file preview path"));
@@ -707,7 +707,7 @@ pub(crate) fn read_file(
     };
     let canonical = fs::canonicalize(&target)
         .map(files::display_path)
-        .map_err(|_| bad_request("File does not exist or cannot be opened"))?;
+        .map_err(|error| files::cannot_read(&target, &error, false))?;
     check_preview_target(&canonical, cwd)?;
     if canonical.is_dir() {
         let (path, resolved_path) = match (cwd, relative) {
@@ -839,7 +839,7 @@ pub(crate) fn open_pdf(
     };
     let path = match &relative {
         Some(path) => path.clone(),
-        None => expand_tilde(raw)?,
+        None => files::expand_tilde(raw)?,
     };
     if !valid_preview_path(&path) {
         return Err(bad_request("Invalid file preview path"));
@@ -866,7 +866,7 @@ pub(crate) fn open_pdf(
     }
     let canonical = fs::canonicalize(&target)
         .map(files::display_path)
-        .map_err(|_| bad_request("File does not exist or cannot be opened"))?;
+        .map_err(|error| files::cannot_read(&target, &error, false))?;
     check_preview_target(&canonical, cwd)?;
     if !canonical.is_file() {
         return Err(bad_request("Expected a regular file"));
@@ -1374,13 +1374,13 @@ pub(crate) fn open_external(params: OpenExternalParams, editor: Option<&str>) ->
             .map(str::trim)
             .filter(|path| !path.is_empty())
             .ok_or_else(|| bad_request("Expected a workspace directory or absolute path"))?;
-        let expanded = expand_tilde(raw_path)?;
+        let expanded = files::expand_tilde(raw_path)?;
         if !expanded.is_absolute() {
             return Err(bad_request("Relative path requires a workspace directory"));
         }
         let resolved = fs::canonicalize(&expanded)
             .map(files::display_path)
-            .map_err(|_| bad_request("Path does not exist"))?;
+            .map_err(|error| files::cannot_read(&expanded, &error, false))?;
         let base = if resolved.is_dir() {
             resolved.clone()
         } else {
@@ -1396,7 +1396,7 @@ pub(crate) fn open_external(params: OpenExternalParams, editor: Option<&str>) ->
             .path
             .as_deref()
             .map(|raw| {
-                let path = expand_tilde(raw)?;
+                let path = files::expand_tilde(raw)?;
                 if !path.is_absolute()
                     && (path.has_root()
                         || matches!(path.components().next(), Some(Component::Prefix(_))))
@@ -1405,7 +1405,7 @@ pub(crate) fn open_external(params: OpenExternalParams, editor: Option<&str>) ->
                 }
                 let resolved = fs::canonicalize(cwd.join(&path))
                     .map(files::display_path)
-                    .map_err(|_| bad_request("Workspace path does not exist"))?;
+                    .map_err(|error| files::cannot_read(&path, &error, false))?;
                 if !resolved.starts_with(&cwd) {
                     return Err(bad_request("Path is outside the workspace"));
                 }
@@ -1416,11 +1416,11 @@ pub(crate) fn open_external(params: OpenExternalParams, editor: Option<&str>) ->
     };
     match params.target {
         OpenTarget::Folder => match path.as_deref() {
-            Some(target) if target.is_file() => reveal_file(target, &cwd).map_err(internal),
-            Some(target) if target.is_dir() => open_folder(target).map_err(internal),
-            _ => open_folder(&cwd).map_err(internal),
+            Some(target) if target.is_file() => reveal_file(target, &cwd).map_err(no_opener),
+            Some(target) if target.is_dir() => open_folder(target).map_err(no_opener),
+            _ => open_folder(&cwd).map_err(no_opener),
         },
-        OpenTarget::Terminal => open_terminal(&cwd).map_err(internal),
+        OpenTarget::Terminal => open_terminal(&cwd).map_err(no_opener),
         OpenTarget::Editor => {
             let target = path.as_deref().unwrap_or(&cwd);
             let editors: &[&str] = match editor.unwrap_or("auto") {
@@ -1446,30 +1446,23 @@ pub(crate) fn open_external(params: OpenExternalParams, editor: Option<&str>) ->
                     }
                 }
                 args.push(location);
-                return launch(&program, &args, &cwd).map_err(internal);
+                return launch(&program, &args, &cwd).map_err(no_opener);
             }
             if !editors.is_empty() && editor.is_some_and(|name| name != "auto") {
-                return Err(bad_request("Configured external editor was not found"));
+                return Err(no_opener("Configured external editor was not found"));
             }
             if path.is_some() && is_executable_file(target) {
                 return Err(bad_request(
                     "Refusing to launch an executable with the system opener; choose an editor in Settings",
                 ));
             }
-            open_in_system(target).map_err(internal)
+            open_in_system(target).map_err(no_opener)
         }
     }
 }
 
-fn expand_tilde(raw: &str) -> Result<PathBuf> {
-    if raw == "~" {
-        return std::env::home_dir().ok_or_else(|| bad_request("Home directory unavailable"));
-    }
-    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
-        let home = std::env::home_dir().ok_or_else(|| bad_request("Home directory unavailable"))?;
-        return Ok(home.join(rest));
-    }
-    Ok(PathBuf::from(raw))
+fn no_opener(error: impl std::fmt::Display) -> AgentError {
+    AgentError::new(ErrorCode::NoOpener, error.to_string())
 }
 
 fn is_executable_file(path: &Path) -> bool {
@@ -1613,6 +1606,7 @@ fn open_terminal(cwd: &Path) -> io::Result<()> {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn open_terminal(cwd: &Path) -> io::Result<()> {
+    let mut failed = None;
     for (program, directory_flag) in [
         ("x-terminal-emulator", None),
         ("gnome-terminal", Some("--working-directory")),
@@ -1629,30 +1623,43 @@ fn open_terminal(cwd: &Path) -> io::Result<()> {
         ) {
             Ok(()) => return Ok(()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+            Err(error) => failed = Some(error),
         }
     }
-    Err(io::Error::new(
-        io::ErrorKind::NotFound,
-        "No terminal application found",
-    ))
+    Err(failed.unwrap_or_else(|| {
+        io::Error::new(io::ErrorKind::NotFound, "No terminal application found")
+    }))
 }
 
 fn launch(program: &Path, args: &[OsString], cwd: &Path) -> io::Result<()> {
     let mut command = Command::new(program);
     #[cfg(target_os = "linux")]
     verre_agent_api::process::remove_appimage_environment(&mut command);
-    let child = command
+    #[cfg_attr(windows, allow(unused_mut))]
+    let mut child = command
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
+    // Explorer answers 1 even when it worked, so only Unix openers are asked how they did.
     #[cfg(unix)]
-    std::thread::spawn(move || {
-        let _ = { child }.wait();
-    });
+    {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1000);
+        while std::time::Instant::now() < deadline {
+            match child.try_wait()? {
+                Some(status) if status.success() => return Ok(()),
+                Some(status) => {
+                    return Err(io::Error::other(format!("{}: {status}", program.display())))
+                }
+                None => std::thread::sleep(std::time::Duration::from_millis(20)),
+            }
+        }
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
     #[cfg(windows)]
     drop(child);
     Ok(())
@@ -1661,7 +1668,6 @@ fn launch(program: &Path, args: &[OsString], cwd: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use verre_proto::rpc::ErrorCode;
 
     fn git(cwd: &Path, args: &[&str]) {
         let output = Command::new("git")
@@ -1884,13 +1890,14 @@ mod tests {
             ".GIT/config",
             "../outside.txt",
             "any/../sample.txt",
-            "missing",
         ] {
             for remote in [false, true] {
                 assert_eq!(
                     read_file(Some(&cwd), path, None, remote).unwrap_err().code,
                     ErrorCode::BadRequest
                 );
+                let missing = read_file(Some(&cwd), "missing", None, remote);
+                assert_eq!(missing.unwrap_err().code, ErrorCode::FileMissing);
             }
         }
         let absolute = cwd.join("sample.txt");
@@ -2457,6 +2464,23 @@ mod tests {
             open_external(missing, None).unwrap_err().code,
             ErrorCode::BadRequest
         );
+        let gone = OpenExternalParams {
+            cwd: cwd.join("gone").to_string_lossy().into_owned(),
+            target: OpenTarget::Folder,
+            path: None,
+            line: None,
+        };
+        assert_eq!(
+            open_external(gone, None).unwrap_err().code,
+            ErrorCode::FolderMissing
+        );
+        #[cfg(unix)]
+        {
+            let run =
+                |script: &str| launch(Path::new("sh"), &["-c".into(), script.into()], &cwd).is_ok();
+            assert!(run("exit 0"));
+            assert!(!run("exit 3"));
+        }
         let exe = root.path().join("demo.exe");
         fs::write(&exe, "").unwrap();
         let blocked_exe = OpenExternalParams {

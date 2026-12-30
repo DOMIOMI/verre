@@ -564,7 +564,20 @@ impl Store {
         if let Some(line) = line {
             params["line"] = line.into();
         }
-        self.send_or_toast("workspace.openExternal", params);
+        let copy = path.unwrap_or(cwd).to_owned();
+        let label = match path {
+            Some(_) => "common.copy",
+            None => "open.copyPath",
+        };
+        self.call::<Value>("workspace.openExternal", params, move |store, result| {
+            let Err(error) = result else { return };
+            if error.is(ErrorCode::NoOpener) {
+                let copy = Undo::Copy { text: copy, label };
+                store.toast_action(ToastKind::Error, error.message, copy);
+            } else {
+                store.toast_error(error.message);
+            }
+        });
     }
 
     /// What a thread's history may be edited or branched with right now: nothing while it runs,

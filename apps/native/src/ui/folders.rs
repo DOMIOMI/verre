@@ -29,6 +29,8 @@ struct FolderBrowser {
     input: Entity<InputState>,
     listing: Option<FsListResult>,
     loading: bool,
+    /// Why the folder asked for last cannot be shown.
+    problem: Option<SharedString>,
     /// Late answers lose to newer requests.
     latest: u64,
     choose: Choose,
@@ -72,7 +74,10 @@ impl FolderBrowser {
                     let typed = this.typed(cx);
                     this.show(Some(typed), false, window, cx);
                 }
-                InputEvent::Change => cx.notify(),
+                InputEvent::Change => {
+                    this.problem = None;
+                    cx.notify();
+                }
                 _ => {}
             },
         );
@@ -82,6 +87,7 @@ impl FolderBrowser {
             input,
             listing: None,
             loading: false,
+            problem: None,
             latest: 0,
             choose,
             _subscription: subscription,
@@ -106,6 +112,7 @@ impl FolderBrowser {
         self.latest += 1;
         let id = self.latest;
         self.loading = true;
+        self.problem = None;
         let params = match &path {
             Some(path) => serde_json::json!({ "path": path }),
             None => serde_json::json!({}),
@@ -134,9 +141,7 @@ impl FolderBrowser {
                             this.pick(chosen, window, cx);
                         }
                     }
-                    Ok(Err(error)) => this.model.update(cx, |model, cx| {
-                        model.act(cx, |store| store.toast_error(error.message))
-                    }),
+                    Ok(Err(error)) => this.problem = Some(error.message.into()),
                     Err(_) => {}
                 }
                 cx.notify();
@@ -292,6 +297,16 @@ impl Render for FolderBrowser {
                             .child(Input::new(&self.input)),
                     ),
             )
+            .children(self.problem.clone().map(|problem| {
+                div()
+                    .id("folder-problem")
+                    .role(Role::Alert)
+                    .aria_label(problem.clone())
+                    .text_xs()
+                    .whitespace_normal()
+                    .text_color(theme::color(cx, "errorForeground"))
+                    .child(problem)
+            }))
             .child(
                 div()
                     .h(dp(320.))

@@ -155,15 +155,14 @@ impl SettingsView {
         }));
     }
 
-    /// Saves custom agents, detects them again, and closes the form if that was what saved.
-    fn save_custom(&mut self, list: Vec<CustomAcpAgent>, close: bool, cx: &mut Context<Self>) {
+    /// Saves one custom agent, or removes it, and closes the form if that was what saved. Each is
+    /// saved on its own, so two windows never undo each other.
+    fn save_custom(&mut self, id: &str, entry: Option<CustomAcpAgent>, cx: &mut Context<Self>) {
         let (sender, saved) = oneshot::channel();
-        let patch = json!({ "customAcpAgents": list });
+        let close = entry.is_some();
+        let patch = json!({ "customAcpAgents": { id: entry } });
         self.act(cx, |store| {
-            store.update_settings(patch, move |store, ok| {
-                if ok {
-                    store.fetch_agents(true);
-                }
+            store.update_settings(patch, move |_, ok| {
                 let _ = sender.send(ok);
             })
         });
@@ -189,7 +188,7 @@ impl SettingsView {
         let draft = form.draft(cx);
         let (list, reserved) = custom_context(&self.model.read(cx).store);
         if draft.is_valid(&reserved, &list) {
-            self.save_custom(draft.applied(&list), true, cx);
+            self.save_custom(&draft.id(), Some(draft.entry()), cx);
         }
     }
 
@@ -223,6 +222,10 @@ impl SettingsView {
             }));
         }
         name.update(cx, |input, cx| input.focus(window, cx));
+        if draft.original.is_none() {
+            // The form opens at the end of the page.
+            self.scroll.scroll_to_bottom();
+        }
         self.agents.custom = Some(CustomForm {
             original: draft.original,
             name,
@@ -775,7 +778,7 @@ impl SettingsView {
     fn ask_remove_custom(
         &mut self,
         name: &str,
-        rest: Vec<CustomAcpAgent>,
+        id: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -793,8 +796,7 @@ impl SettingsView {
             window,
             cx,
             move |_, cx| {
-                let rest = rest.clone();
-                let _ = view.update(cx, |this, cx| this.save_custom(rest, false, cx));
+                let _ = view.update(cx, |this, cx| this.save_custom(&id, None, cx));
             },
         );
     }
@@ -922,7 +924,8 @@ impl SettingsView {
             .filter(|agent| !agents::is_custom(&agent.id, &builtin, store.settings.as_ref()))
             .map(|agent| agent.id.clone())
             .collect();
-        let [title, hint, add, none, shadowed, rename, remove] = [
+        let detected: Vec<String> = store.agents.iter().map(|a| a.id.clone()).collect();
+        let [title, hint, add, none, shadowed, rename, remove, checking] = [
             "custom.title",
             "custom.hint",
             "custom.add",
@@ -930,6 +933,7 @@ impl SettingsView {
             "custom.shadowed",
             "thread.rename",
             "custom.remove",
+            "update.checking",
         ]
         .map(t);
         let muted = theme::color(cx, "mutedForeground");
@@ -964,7 +968,6 @@ impl SettingsView {
                 let edit = agent.clone();
                 let id = agent.id.clone();
                 let name = agent.name.clone();
-                let rest = list.clone();
                 div()
                     .flex()
                     .gap(dp(4.))
@@ -990,8 +993,7 @@ impl SettingsView {
                         )
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
-                                let next = rest.iter().filter(|a| a.id != id).cloned().collect();
-                                this.ask_remove_custom(&name, next, window, cx);
+                                this.ask_remove_custom(&name, id.clone(), window, cx);
                             },
                         )),
                     )
@@ -1017,6 +1019,9 @@ impl SettingsView {
                                     .child(agent.name.clone())
                                     .when(taken, |d| {
                                         d.child(badge(Tone::Warning, cx).child(shadowed.clone()))
+                                    })
+                                    .when(!detected.contains(&agent.id), |d| {
+                                        d.child(badge(Tone::Secondary, cx).child(checking.clone()))
                                     }),
                             )
                             .child(

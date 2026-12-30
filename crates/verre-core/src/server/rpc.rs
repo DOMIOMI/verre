@@ -647,10 +647,10 @@ async fn call(
         "search.threads" => output(core.search(parse(params)?)?),
         "fs.list" => {
             let params: FsListParams = parse(params)?;
-            let path = params
-                .path
-                .map(PathBuf::from)
-                .unwrap_or_else(|| core.home.user_home().to_owned());
+            let path = match params.path {
+                Some(path) => files::expand_tilde(&path)?,
+                None => core.home.user_home().to_owned(),
+            };
             if !client.manages_host(&core.home) {
                 let path = remote_path(state, &path)?;
                 let roots = core.projects()?;
@@ -930,6 +930,7 @@ fn management_never_accepts_launch_configuration() {
     assert!(management_patch(&json!({"autoDenySeconds":30})));
     assert!(!management_patch(&json!({"autoDenySeconds":"30"})));
     assert!(!management_patch(&json!({"customAcpAgents":[]})));
+    assert!(!management_patch(&json!({"customAcpAgents":{"a":null}})));
     assert!(!management_patch(
         &json!({"idleReleaseMinutes":5, "port":5})
     ));

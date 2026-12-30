@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), "../src/i18n");
 const files = readdirSync(dir)
-  .filter((name) => name.endsWith(".ts") && name !== "index.ts")
+  .filter((name) => name.endsWith(".ts") && !name.startsWith("index."))
   .sort((a, b) => (a === "en.ts" ? -1 : b === "en.ts" ? 1 : a.localeCompare(b)));
 
 if (!files.includes("en.ts")) {

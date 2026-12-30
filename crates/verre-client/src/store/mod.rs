@@ -26,7 +26,8 @@ use serde_json::{json, Value};
 use verre_proto::{
     rpc::{
         AppInfo, ErrorCode, GitStatusResult, NotificationSettings, NotificationSound, RemoteStatus,
-        RpcResponse, SavedHost, ServerEvent, Settings, StorageStatus, VoiceStatus, WorktreesResult,
+        RpcResponse, SavedHost, ServerEvent, Settings, SettingsProblem, StorageStatus, VoiceStatus,
+        WorktreesResult,
     },
     AgentInfo, ConfigOption, Item, ItemKind, Project, QueuedMessage, RequestResolution, SideAnswer,
     SlashCommand, ThreadEvent, ThreadSummary, ThreadUsage,
@@ -95,6 +96,8 @@ pub enum Effect {
         attachment: u64,
         reference: String,
     },
+    /// Put text on the clipboard.
+    Copy(String),
     /// Put the caret at the end of the composer for this draft.
     FocusComposer(String),
     SwitchHost {
@@ -281,6 +284,8 @@ pub enum Undo {
     RetryArchive { path: String, ids: Vec<String> },
     /// Opens a branch that was made while the user was busy elsewhere.
     OpenBranch(String),
+    /// Copies text; the message for its button comes with it.
+    Copy { text: String, label: &'static str },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -615,23 +620,32 @@ impl Store {
     /// A failure in the words shown, as the web words it: the core counts background processes
     /// and the client names them, and the protocol's framing around an agent's message goes.
     fn worded(&self, mut error: RequestError) -> RequestError {
-        error.message = if error.is(ErrorCode::BackgroundWork) {
+        let named = match error.code {
+            Some(ErrorCode::PermissionsWidened) => Some("error.permissionsWidened"),
+            Some(ErrorCode::FolderMissing) => Some("error.folderMissing"),
+            Some(ErrorCode::NotAFolder) => Some("error.notAFolder"),
+            Some(ErrorCode::FileMissing) => Some("error.fileMissing"),
+            Some(ErrorCode::AccessDenied) => Some("error.accessDenied"),
+            Some(ErrorCode::SaveFailed) => Some("error.saveFailed"),
+            Some(ErrorCode::DiskFull) => Some("error.diskFull"),
+            Some(ErrorCode::NoOpener) => Some("error.noOpener"),
+            _ => None,
+        };
+        error.message = if let Some(key) = named {
+            self.tr(key).to_owned()
+        } else if error.is(ErrorCode::BackgroundWork) {
             let count = error
                 .message
                 .split_once(" background process")
                 .map(|(count, _)| count)
                 .filter(|count| !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit()));
             match count {
-                Some("1") => self.tr("error.backgroundWorkOne").to_owned(),
                 Some(count) => self.trv("error.backgroundWork", &[("count", count)]),
                 None => match error.message.split_once(" active conversation") {
-                    Some(("1", _)) => self.tr("error.activeConversationsOne").to_owned(),
                     Some((count, _)) => self.trv("error.activeConversations", &[("count", count)]),
                     None => self.tr("error.backgroundRestart").to_owned(),
                 },
             }
-        } else if error.is(ErrorCode::PermissionsWidened) {
-            self.tr("error.permissionsWidened").to_owned()
         } else if error.is(ErrorCode::Busy) && error.message == "Thread input queue is full" {
             self.tr("error.queueFull").to_owned()
         } else if error.is(ErrorCode::AuthRequired) && !error.message.starts_with("JSON-RPC") {
@@ -679,15 +693,6 @@ impl Store {
     /// A request whose answer changes nothing.
     pub(crate) fn send_quietly(&mut self, method: &'static str, params: impl Serialize) {
         self.call::<Value>(method, params, |_, _| {});
-    }
-
-    /// A request whose failure is only worth a message.
-    pub(crate) fn send_or_toast(&mut self, method: &'static str, params: impl Serialize) {
-        self.call::<Value>(method, params, |store, result| {
-            if let Err(error) = result {
-                store.toast_error(error.message);
-            }
-        });
     }
 
     // --- frames ---------------------------------------------------------------------------------
@@ -842,12 +847,8 @@ impl Store {
         self.opened_before = true;
         self.report_presence();
         self.load_lists();
-        if let Some(error) = info.as_ref().and_then(|info| info.index_error.clone()) {
-            if !self.lists.index_error_shown {
-                self.lists.index_error_shown = true;
-                let _ = error;
-                self.toast_error(self.tr("storage.indexUnavailable").to_owned());
-            }
+        if self.lists.prefs_loaded {
+            self.startup_problems();
         }
         if !reconnected {
             return;
@@ -856,6 +857,40 @@ impl Store {
         let open: Vec<String> = self.open.keys().cloned().collect();
         for id in open {
             self.open_thread(&id, true);
+        }
+    }
+
+    /// Says once what the core could not read at its start, when the language to say it in is known.
+    fn startup_problems(&mut self) {
+        let Some(app) = &self.app else { return };
+        let (index_failed, problem) = (app.index_error.is_some(), app.settings_problem.clone());
+        if index_failed && !std::mem::replace(&mut self.lists.index_error_shown, true) {
+            self.toast_error(self.tr("storage.indexUnavailable").to_owned());
+        }
+        let Some(problem) = problem else { return };
+        if std::mem::replace(&mut self.lists.settings_problem_shown, true) {
+            return;
+        }
+        let (text, label) = (self.settings_problem_text(&problem), "common.copy");
+        match problem.backup {
+            Some(file) => {
+                let copy = Undo::Copy { text: file, label };
+                self.toast_action(ToastKind::Error, text, copy);
+            }
+            None => self.toast_error(text),
+        }
+    }
+
+    pub fn settings_problem_text(&self, problem: &SettingsProblem) -> String {
+        let file = problem.backup.as_deref().unwrap_or("config.json");
+        let fields = problem.fields.join(", ");
+        if fields.is_empty() {
+            self.trv("settings.problemAll", &[("file", file)])
+        } else {
+            self.trv(
+                "settings.problemSome",
+                &[("fields", &fields), ("file", file)],
+            )
         }
     }
 
@@ -961,6 +996,7 @@ impl Store {
                     None => self.agents.push(agent.clone()),
                 }
             }
+            ServerEvent::SettingsChanged {} => self.fetch_settings(),
             ServerEvent::ProjectsUpdated { projects } => {
                 self.projects = projects.clone();
                 self.touch_lists();
@@ -1365,6 +1401,7 @@ impl Store {
             }),
             Undo::RetryArchive { path, ids } => self.archive_project(&path, Some(ids)),
             Undo::OpenBranch(id) => self.navigate(Route::Thread(id), false),
+            Undo::Copy { text, .. } => self.effects.push(Effect::Copy(text)),
         }
     }
 

@@ -115,7 +115,7 @@ import {
   usePrefs,
 } from "~/state/prefs";
 import { activityOf, useHostName, useHosts } from "~/state/hosts";
-import { type SettingsSection, actions, switchHost, useCanManageHost, useIsLocalDesktop, useRemoteDevice, useStore } from "~/state/store";
+import { type SettingsSection, actions, switchHost, useCanManageHost, useIsLocalDesktop, useRemoteDevice, settingsProblemText, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { checkUpdate, dismissUpdateConfirm, installUpdate, loadAutomatic, type Machine, managesUpdates, offeredUpdate, setAutomatic, setBeta, useUpdates } from "~/state/updates";
 import { AgentIcon } from "../AgentIcon";
@@ -361,14 +361,7 @@ function AgentsSection() {
         settings={settings}
         readOnly={remoteClient}
         reservedIds={[...new Set([...builtinIds, ...listed.filter((agent) => !isCustom(agent.id)).map((agent) => agent.id)])]}
-        onSave={async (patch) => {
-          const next = await update(patch);
-          if (next) {
-            const refreshed = await client().request("agents.refresh", {}).catch(() => null);
-            if (refreshed) useStore.setState({ agents: refreshed.agents });
-          }
-          return next;
-        }}
+        onSave={update}
       />
     </section>
   );
@@ -442,7 +435,7 @@ function AgentCard({
           </div>
           {agent.error ? <div className="mt-0.5 text-xs text-destructive-foreground">{agent.error}</div> : null}
         </div>
-        <Switch checked={current.enabled} disabled={!canManage} aria-label={t("settings.enabled")} onCheckedChange={(enabled) => void onSave({ agents: { [agent.id]: { enabled } } })} />
+        <Switch checked={current.enabled} disabled={!canManage} aria-label={`${t("settings.enabled")} ${agent.name}`} onCheckedChange={(enabled) => void onSave({ agents: { [agent.id]: { enabled } } })} />
       </div>
       {agent.installed && agent.rateLimits && agent.rateLimits.length > 0 ? <AgentRateLimits agent={agent} /> : null}
       {agent.installed && (agent.auth.state === "required" || (agent.auth.state !== "ok" && agent.auth.methods.length > 0)) ? (
@@ -2700,6 +2693,7 @@ function StorageSection() {
   const [browsing, setBrowsing] = useState<StorageKind | null>(null);
   const [clearing, setClearing] = useState(false);
   const indexError = useStore((s) => s.app?.indexError);
+  const settingsProblem = useStore((s) => s.app?.settingsProblem);
 
   const refresh = () => {
     setError(null);
@@ -2821,6 +2815,11 @@ function StorageSection() {
       {indexError ? (
         <p role="alert" className="mt-3 text-xs text-destructive-foreground [overflow-wrap:anywhere]">
           {t("storage.indexUnavailable")} {indexError}
+        </p>
+      ) : null}
+      {settingsProblem ? (
+        <p role="alert" className="mt-3 text-xs text-destructive-foreground [overflow-wrap:anywhere]">
+          {settingsProblemText(settingsProblem, t)}
         </p>
       ) : null}
       <FolderBrowser

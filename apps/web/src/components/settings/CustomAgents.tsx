@@ -2,6 +2,7 @@ import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import type { CustomAcpAgent, Settings } from "~/api/types";
 import { useT } from "~/i18n";
+import { useStore } from "~/state/store";
 import { Button } from "../ui/button";
 import { Dialog, DialogDescription, DialogFooter, DialogPopup, DialogTitle } from "../ui/overlay";
 import { Badge, Input, Label, Textarea } from "../ui/primitives";
@@ -10,7 +11,7 @@ import { EnvField } from "./EnvField";
 
 const EMPTY: CustomAcpAgent = { id: "", name: "", command: "", args: [], env: {} };
 
-/** User-defined ACP agents: any command that speaks ACP on stdio. Saved as the whole list. */
+/** User-defined ACP agents: any command that speaks ACP on stdio. Each is saved on its own, so two windows never undo each other. */
 export function CustomAgents({
   settings,
   readOnly,
@@ -26,6 +27,7 @@ export function CustomAgents({
   const [editing, setEditing] = useState<{ original: string | null; draft: CustomAcpAgent; args: string; env: string } | null>(null);
   const [removing, setRemoving] = useState<CustomAcpAgent | null>(null);
   const list = settings?.customAcpAgents ?? [];
+  const agents = useStore((s) => s.agents);
 
   const save = async () => {
     if (!editing) return;
@@ -37,8 +39,7 @@ export function CustomAgents({
       args: editing.args.split("\n").map((arg) => arg.trim()).filter(Boolean),
       env: parseEnv(editing.env),
     };
-    const next = editing.original === null ? [...list, entry] : list.map((agent) => (agent.id === editing.original ? entry : agent));
-    if (await onSave({ customAcpAgents: next })) setEditing(null);
+    if (await onSave({ customAcpAgents: { [id]: entry } })) setEditing(null);
   };
 
   const id = editing ? editing.draft.id || customAgentId(editing.draft.name) : "";
@@ -77,6 +78,7 @@ export function CustomAgents({
                 <div className="flex items-center gap-2 text-sm font-medium">
                   {agent.name}
                   {reservedIds.includes(agent.id) ? <Badge variant="warning">{t("custom.shadowed")}</Badge> : null}
+                  {agents.some((known) => known.id === agent.id) ? null : <Badge variant="secondary">{t("update.checking")}</Badge>}
                 </div>
                 <div className="truncate font-mono text-[11px] text-muted-foreground">{[agent.command, ...agent.args].join(" ")}</div>
               </div>
@@ -172,7 +174,7 @@ export function CustomAgents({
                 onClick={() => {
                   const gone = removing?.id;
                   setRemoving(null);
-                  void onSave({ customAcpAgents: list.filter((entry) => entry.id !== gone) });
+                  if (gone) void onSave({ customAcpAgents: { [gone]: null } });
                 }}
               >
                 <Trash2Icon />

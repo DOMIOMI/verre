@@ -20,4 +20,9 @@ rootThreadCount: number,
 /**
  * Latest update time among human-initiated root threads in this directory.
  */
-lastRootActivityAt: number | null, };
+lastRootActivityAt: number | null, 
+/**
+ * The main folder of the repository this one was last seen as a worktree of, and the branch
+ * it had then. Known even when Git has since forgotten the worktree.
+ */
+worktreeOf?: string, branch?: string, };

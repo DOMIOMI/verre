@@ -573,6 +573,9 @@ impl Core {
             .any(|draft| draft.id == crate::history::HISTORY_UNAVAILABLE)
         {
             state.history_part = Some(format!("part:{}", now()));
+        } else if !unknown && !state.from_disk {
+            // The agent hands its history out only on request, so this is when search learns it.
+            state.index_dirty = !transcript.items.is_empty();
         }
         for draft in transcript.items {
             state.item(draft);
