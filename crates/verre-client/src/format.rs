@@ -67,7 +67,7 @@ pub fn duration(ms: u64, trv: impl Fn(&str, &[(&str, &str)]) -> String) -> Strin
 
 /// How long a tool approval waits before it is declined.
 pub fn wait(seconds: u32, trv: impl Fn(&str, &[(&str, &str)]) -> String) -> String {
-    if seconds >= 60 && seconds % 60 == 0 {
+    if seconds >= 60 && seconds.is_multiple_of(60) {
         trv("time.minutes", &[("n", &(seconds / 60).to_string())])
     } else {
         duration(u64::from(seconds) * 1000, trv)
