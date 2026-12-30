@@ -734,6 +734,7 @@ impl PaletteView {
                 .text_xs()
                 .text_color(muted)
                 .line_clamp(2)
+                .text_ellipsis()
                 .child(StyledText::new(text).with_highlights(highlights))
         });
         let spoken = match &entry.context {

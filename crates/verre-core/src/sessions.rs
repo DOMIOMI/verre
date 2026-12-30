@@ -746,6 +746,7 @@ impl Core {
                 json!({ "agent": name }),
             );
         }
+        state.unanswered = Some(params.content.clone());
         state.session = Some(session.clone());
         let summary = state.summary.clone();
         let candidate = Arc::new(Thread::new(self, state));
@@ -6288,6 +6289,30 @@ mod tests {
         assert_eq!(core.home.read_queue(&id).len(), 1);
         assert!(thread.cancel_queued("q:2").is_some());
         assert!(core.home.read_queue(&id).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_message_refused_for_a_sign_in_goes_out_once_after_it() {
+        let (_root, core, thread, session) = asking(&[]);
+        let agent = thread.summary().agent_id;
+        let refuse = || {
+            let mut state = thread.state.lock().unwrap();
+            state.unanswered = Some(vec![ContentBlock::Text {
+                text: "hello".into(),
+            }]);
+            state.hold_unanswered(&core);
+            state.status = ThreadStatus::Idle;
+        };
+        refuse();
+        assert_eq!(queued(&thread), ["hello"]);
+        thread.signed_in(&agent);
+        settle().await;
+        assert_eq!(*session.sent.lock().unwrap(), ["hello"]);
+        refuse();
+        thread.signed_in(&agent);
+        settle().await;
+        assert_eq!(session.sent.lock().unwrap().len(), 1, "it must not loop");
+        assert_eq!(queued(&thread), ["hello"]);
     }
 
     #[test]

@@ -2204,6 +2204,7 @@ impl Drawer {
                 div()
                     .whitespace_normal()
                     .line_clamp(2)
+                    .text_ellipsis()
                     .text_xs()
                     .line_height(rems(1.))
                     .font_weight(FontWeight::NORMAL)

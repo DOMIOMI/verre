@@ -397,6 +397,7 @@ impl TimelineView {
                         div()
                             .mt(dp(4.))
                             .line_clamp(3)
+                            .text_ellipsis()
                             .text_color(muted)
                             .child(reply),
                     )

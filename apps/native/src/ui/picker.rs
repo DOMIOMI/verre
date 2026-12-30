@@ -226,7 +226,11 @@ impl Render for Picker {
                 }
             }
             let checked = choice.value == self.current;
-            let label = div().min_w_0().line_clamp(2).child(choice.label.clone());
+            let label = div()
+                .min_w_0()
+                .line_clamp(2)
+                .text_ellipsis()
+                .child(choice.label.clone());
             let long = choice.label.chars().count() > 48;
             let spoken = match &choice.description {
                 Some(more) if !more.is_empty() => format!("{}. {more}", choice.label),

@@ -73,8 +73,11 @@ fn update_pill(store: &verre_client::store::Store) -> Option<(bool, String)> {
     Some((update.installing, label))
 }
 
-/// A localised label for how long ago something happened.
+/// A localised label for how long ago something happened. Empty when the agent gave no time.
 pub fn ago(model: &Model, ts: i64) -> String {
+    if ts == 0 {
+        return String::new();
+    }
     let store = &model.store;
     let count = |key: &str, n: u64| store.trv(key, &[("n", &n.to_string())]);
     match relative_time(ts, now_ms()) {
@@ -531,7 +534,7 @@ impl SidebarView {
             .pr(dp(8.))
             .text_xs()
             .text_color(theme::color(cx, "sidebarMutedForeground"))
-            .child(div().line_clamp(2).child(text))
+            .child(div().line_clamp(2).text_ellipsis().child(text))
             .child(
                 div()
                     .id(ElementId::Name(format!("hint:{hint:?}").into()))

@@ -798,15 +798,21 @@ impl Core {
             let previous = known.remove(&entry.thread.id).unwrap_or_default();
             if previous.0.as_ref() != Some(&entry.mark) {
                 entry.resolve_folder();
-                if entry.thread.title.trim().is_empty() {
-                    entry.thread.title = self
-                        .store
-                        .get(&entry.thread.id)?
-                        .map(|known| known.title)
-                        .filter(|title| {
-                            !title.trim().is_empty() && *title != entry.thread.native_id
-                        })
-                        .unwrap_or_else(|| UNTITLED.into());
+                let untitled = entry.thread.title.trim().is_empty();
+                if untitled || entry.thread.updated_at == 0 {
+                    let known = self.store.get(&entry.thread.id)?;
+                    if entry.thread.updated_at == 0 {
+                        entry.thread.updated_at =
+                            known.as_ref().map_or(0, |known| known.updated_at);
+                    }
+                    if untitled {
+                        entry.thread.title = known
+                            .map(|known| known.title)
+                            .filter(|title| {
+                                !title.trim().is_empty() && *title != entry.thread.native_id
+                            })
+                            .unwrap_or_else(|| UNTITLED.into());
+                    }
                 }
                 let _edit_guard = self.history_edits.read().await;
                 if self.session_change_gen.load(Ordering::Acquire) != change_gen {
@@ -3249,6 +3255,26 @@ mod tests {
             assert_eq!(saved.cwd.as_deref(), Some(shown.as_str()));
         }
         assert_eq!(agent.reads(), 1, "the second listing found nothing new");
+    }
+
+    #[tokio::test]
+    async fn a_session_listed_without_a_time_keeps_the_known_one() {
+        let root = tempfile::tempdir().unwrap();
+        let mut undated = record("undated");
+        undated.updated_at = 0;
+        let mut unknown = undated.clone();
+        unknown.native_id = "unknown".into();
+        let agent = CountingAgent::new("kiro", vec![undated, unknown]);
+        let registry = Registry::new([agent as Arc<dyn Agent>]).unwrap();
+        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let core = Core::new(home, registry);
+        let mut seen = summary("kiro", record("undated"));
+        seen.updated_at = 42;
+        core.store.attached(&seen, "undated").unwrap();
+        core.refresh_history().await;
+        let time = |id: &str| core.store.get(id).unwrap().unwrap().updated_at;
+        assert_eq!(time("kiro:undated"), 42);
+        assert_eq!(time("kiro:unknown"), 0);
     }
 
     #[tokio::test]
