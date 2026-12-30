@@ -77,6 +77,7 @@ pub async fn terminal_start(
         .stderr(Stdio::piped());
 
     let mut child = cmd.spawn().map_err(|error| error.to_string())?;
+    #[allow(unused_mut)]
     let mut stdin = child.stdin.take().ok_or("Failed to open terminal stdin")?;
     if let Some(stdout) = child.stdout.take() {
         pipe_reader(stdout, window.clone());
