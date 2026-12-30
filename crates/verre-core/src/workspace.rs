@@ -225,7 +225,9 @@ impl Repository {
             .ok_or_else(|| internal("Could not read Git attributes"))?;
         let fields: Vec<_> = fields(&output.data).map(String::from_utf8_lossy).collect();
         Ok(fields
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .filter(|entry| self.filters.contains(entry[2].as_ref()))
             .map(|entry| (entry[0].clone().into_owned(), entry[2].clone().into_owned()))
             .collect())

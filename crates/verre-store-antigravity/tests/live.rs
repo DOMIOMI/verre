@@ -60,6 +60,7 @@ fn kind_label(kind: &ItemKind) -> String {
         ItemKind::Request(_) => "request".into(),
         ItemKind::Notice { level, .. } => format!("notice {level:?}"),
         ItemKind::TurnEnd { .. } => "turn_end".into(),
+        ItemKind::AgentContent { .. } => "agent_content".into(),
     }
 }
 
@@ -169,6 +170,8 @@ fn reads_real_stores() {
                             ToolContent::Terminal { .. } => "~content terminal",
                             ToolContent::Image { .. } => "~content image",
                             ToolContent::Omitted { .. } => "~content omitted",
+                            ToolContent::Link { .. } => "~content link",
+                            ToolContent::Unsupported { .. } => "~content unsupported",
                         };
                         *items_by_kind.entry(label.into()).or_default() += 1;
                     }
