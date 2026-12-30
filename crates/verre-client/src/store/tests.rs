@@ -1216,3 +1216,49 @@ fn the_archived_notice_leaves_once_the_thread_is_back() {
     h.event(json!({"event": "threads.upserted", "data": {"threads": [summary("claude:a")]}}));
     assert!(h.store.toasts.is_empty());
 }
+
+#[test]
+fn an_answer_goes_out_again_when_the_connection_returns() {
+    let mut h = Harness::new();
+    let allow = |option: &str| verre_proto::RequestResolution::Selected {
+        option_id: option.into(),
+    };
+    h.store.respond("thread", "r1", allow("yes"));
+    // The first choice stands while it is on its way.
+    h.store.respond("thread", "r1", allow("no"));
+    let first = h.next("threads.respond");
+    assert_eq!(h.pending("threads.respond"), 0);
+    h.store.handle(
+        Conn::Device,
+        Frame::Closed {
+            lost: vec![first.id],
+        },
+    );
+    let again = h.next("threads.respond");
+    assert_eq!(again.params["resolution"]["optionId"], "yes");
+    // It had arrived after all, which is no news.
+    h.fail(&again, "not_found");
+    assert!(h.store.answering.is_empty() && h.store.toasts.is_empty());
+
+    h.store.respond("thread", "r2", allow("yes"));
+    let late = h.next("threads.respond");
+    h.fail(&late, "not_found");
+    assert_eq!(
+        h.store.toasts[0].text,
+        h.store.tr("request.noLongerPending")
+    );
+}
+
+#[test]
+fn verre_notices_are_worded_in_the_users_language() {
+    let h = Harness::new();
+    let detail = json!({"verreNotice": "permissionsWidened",
+        "params": {"option": "Mode", "from": "Ask", "to": "Bypass"}});
+    assert_eq!(
+        h.store.notice_text("raw", Some(&detail)),
+        "Mode is now Bypass. It was Ask."
+    );
+    for detail in [None, Some(json!({"verreNotice": "future"})), Some(json!(1))] {
+        assert_eq!(h.store.notice_text("raw", detail.as_ref()), "raw");
+    }
+}

@@ -2,6 +2,7 @@
 //! with syntax colours from the grammars the Markdown view uses.
 
 use std::{
+    borrow::Cow,
     cell::RefCell,
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
@@ -19,7 +20,7 @@ use serde_json::Value;
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxSet};
 use verre_client::selection::{SHOWN_LINES, shown};
 use verre_client::{
-    format::relative_to_cwd,
+    format::{relative_to_cwd, reveal_hidden},
     timeline::{DiffLine, LineKind, diff_lines, unwrap_shell},
 };
 use verre_proto::{ToolContent, rpc::OpenTarget};
@@ -183,7 +184,12 @@ pub fn diff(content: &ToolContent) -> Rc<Diff> {
     if let Some(found) = DIFFS.with_borrow(|diffs| diffs.get(&key).cloned()) {
         return found;
     }
-    let lines = diff_lines(content);
+    let mut lines = diff_lines(content);
+    for line in &mut lines {
+        if let Cow::Owned(shown) = reveal_hidden(&line.text) {
+            line.text = shown;
+        }
+    }
     let count = |kind: LineKind| lines.iter().filter(|line| line.kind == kind).count();
     let found = Rc::new(Diff {
         added: count(LineKind::Add),
@@ -312,7 +318,7 @@ pub fn diff_block(
     let head = (!bare).then(|| {
         let group = SharedString::from(format!("diff-head:{key}"));
         let new_file = old_text.is_none() && unified.as_deref().is_none_or(str::is_empty);
-        let relative = relative_to_cwd(path, cwd.unwrap_or_default());
+        let relative = reveal_hidden(&relative_to_cwd(path, cwd.unwrap_or_default())).into_owned();
         let new_label = model.read(cx).store.tr("item.newFile");
         header(cx)
             .group(group.clone())

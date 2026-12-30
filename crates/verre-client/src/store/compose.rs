@@ -9,7 +9,7 @@ use std::{
 use serde_json::{json, Map, Value};
 use verre_proto::{
     rpc::{ErrorCode, ThreadCancelSendResult, ThreadQueueCancelResult, ThreadResult},
-    ContentBlock, ThreadStatus,
+    ContentBlock, RequestResolution, ThreadStatus,
 };
 
 use super::{Bytes, Effect, FilePath, Route, Store, Timer};
@@ -1237,8 +1237,56 @@ impl Store {
         });
     }
 
+    /// Answers a request. The answer holds while the connection is down and goes out again once
+    /// it is back.
+    pub fn respond(&mut self, thread_id: &str, request_id: &str, resolution: RequestResolution) {
+        if self.answering.contains_key(request_id) {
+            return;
+        }
+        self.answering
+            .insert(request_id.to_owned(), resolution.clone());
+        self.deliver_answer(
+            thread_id.to_owned(),
+            request_id.to_owned(),
+            resolution,
+            false,
+        );
+    }
+
+    fn deliver_answer(
+        &mut self,
+        thread_id: String,
+        request_id: String,
+        resolution: RequestResolution,
+        resent: bool,
+    ) {
+        let params = json!({
+            "threadId": thread_id, "requestId": request_id, "resolution": resolution,
+        });
+        self.call::<Value>("threads.respond", params, move |store, result| {
+            match result {
+                Err(error) if error.is_disconnected() => {
+                    store.deliver_answer(thread_id, request_id, resolution, true);
+                    return;
+                }
+                // The first copy may have arrived before the connection went.
+                Err(error) if error.is(ErrorCode::NotFound) => {
+                    if !resent {
+                        store.toast_error(store.tr("request.noLongerPending").to_owned());
+                    }
+                }
+                Err(error) => store.toast_error(error.message),
+                Ok(_) => {}
+            }
+            store.answering.remove(&request_id);
+        });
+    }
+
     /// Stopping drops the queue, so its messages go back to the composer first.
     pub fn interrupt(&mut self, thread_id: &str) {
+        if !self.stopping.insert(thread_id.to_owned()) {
+            return;
+        }
         let queue: Vec<String> = self
             .open
             .get(thread_id)
@@ -1250,7 +1298,13 @@ impl Store {
             for content in taken.iter().rev().filter(|content| !content.is_empty()) {
                 store.restore_draft(&thread_id, content);
             }
-            store.send_or_toast("threads.interrupt", json!({ "threadId": thread_id }));
+            let params = json!({ "threadId": thread_id });
+            store.call::<Value>("threads.interrupt", params, move |store, result| {
+                store.stopping.remove(&thread_id);
+                if let Err(error) = result {
+                    store.toast_error(error.message);
+                }
+            });
         };
         if queue.is_empty() {
             finish(self, Vec::new());

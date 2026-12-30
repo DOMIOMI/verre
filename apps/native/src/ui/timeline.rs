@@ -17,7 +17,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
-    format::{duration, one_line},
+    format::{duration, one_line, reveal_hidden},
     markdown::Files,
     store::{OpenThread, Paged, Stage},
     thread_state::is_catalog_stub,
@@ -915,7 +915,14 @@ impl TimelineView {
             }
             ItemKind::ToolCall(call) => self.tool(row, item, call, window, cx),
             ItemKind::Plan { entries } => self.plan(&item.id, entries, cx),
-            ItemKind::Notice { level, text, .. } => self.notice(&item.id, *level, text, cx),
+            ItemKind::Notice {
+                level,
+                text,
+                detail,
+            } => {
+                let text = self.model.read(cx).store.notice_text(text, detail.as_ref());
+                self.notice(&item.id, *level, &text, cx)
+            }
             ItemKind::Request(request) => self.resolved_request(request, cx),
             ItemKind::TurnEnd {
                 stop_reason,
@@ -1315,7 +1322,7 @@ impl TimelineView {
         } else {
             widgets::icon(icon, 16., if failed { error } else { muted }).into_any_element()
         };
-        let mut title = timeline::tool_title(call);
+        let mut title = reveal_hidden(&timeline::tool_title(call)).into_owned();
         if nested.is_some() {
             title = format!("{} · {title}", store.tr("item.subagent"));
         }
@@ -1334,7 +1341,7 @@ impl TimelineView {
             _ => None,
         };
         let pending = call.status == ToolStatus::Pending;
-        let title_full = call.title.clone();
+        let title_full = reveal_hidden(&call.title).into_owned();
         let spoken = [Some(&title), activity.as_ref(), status_label.as_ref()]
             .into_iter()
             .flatten()
@@ -1871,7 +1878,7 @@ impl TimelineView {
             RequestBody::Questions { questions } => questions
                 .first()
                 .map_or_else(|| request.title.clone(), |q| q.text.clone()),
-            _ => request.title.clone(),
+            _ => reveal_hidden(&request.title).into_owned(),
         };
         let (outcome, negative) = match &request.resolution {
             Some(RequestResolution::Cancelled) => (store.tr("request.cancelled").to_owned(), true),

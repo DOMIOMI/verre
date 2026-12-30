@@ -81,7 +81,8 @@ export function OptionPicker({
   const danger = !!current?.danger;
   const emphasized = !danger && option.category === "mode" && Boolean(defaultValue && option.currentValue !== defaultValue);
   const Icon = danger ? ShieldOffIcon : categoryIcons[option.category];
-  const label = current?.label || name;
+  // "True" says nothing next to the message box; the name of the switch does.
+  const label = danger && option.choices.every(({ value }) => value === "true" || value === "false") ? name : current?.label || name;
   const description = current?.description ?? (option.description && optionText(t, option.description));
   const tooltip = description ? `${name}: ${label} — ${description}` : `${name}: ${label}`;
   const triggerClass = cn(

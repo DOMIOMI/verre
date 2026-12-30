@@ -22,8 +22,8 @@ import {
   SquareArrowOutUpRightIcon,
   SquareTerminalIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { ThreadSummary } from "~/api/types";
+import { type SyntheticEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ItemOf, ThreadSummary } from "~/api/types";
 import { useT } from "~/i18n";
 import { basename, tildePath } from "~/lib/format";
 import { exportThreadAsMarkdown } from "~/lib/exportThread";
@@ -186,18 +186,39 @@ export function ThreadView({ threadId }: { threadId: string }) {
 
 /** Questions and approvals the agent is waiting on sit above the composer, outside the scroller,
  * so reading back through the thread never hides them. */
+const SETTLE_MS = 500;
+
+/** Questions and approvals the agent is waiting on. The oldest stays next to the composer and newer
+ * ones stack above it, so none ever takes the place of one the user is about to click. */
 function DockedRequests({ thread }: { thread: OpenThread }) {
   const pending = useMemo(() => thread.items.filter(isPendingRequest), [thread.items]);
   const threadId = thread.summary.id;
 
   if (pending.length === 0) return null;
   return (
-    <div className="mx-auto mb-2 flex max-h-[55vh] w-full max-w-(--chat-content-max-width) flex-col gap-2 overflow-y-auto">
-      {pending.map((item) => (
-        <div key={item.id} data-item-id={item.id} data-docked-request>
-          <RequestItem item={item} threadId={threadId} />
-        </div>
+    <div className="mx-auto mb-2 flex max-h-[55vh] w-full max-w-(--chat-content-max-width) flex-col-reverse gap-2 overflow-y-auto">
+      {pending.map((item, index) => (
+        <DockedRequest key={item.id} item={item} threadId={threadId} below={pending[index - 1]?.id ?? null} />
       ))}
+    </div>
+  );
+}
+
+/** A card that just appeared, or just moved into the place of an answered one, ignores the click
+ * that was meant for what was there before. */
+function DockedRequest({ item, threadId, below }: { item: ItemOf<"request">; threadId: string; below: string | null }) {
+  const placedAt = useRef(0);
+  useLayoutEffect(() => {
+    placedAt.current = performance.now();
+  }, [below]);
+  const early = (event: SyntheticEvent) => {
+    if (performance.now() - placedAt.current >= SETTLE_MS) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  return (
+    <div data-item-id={item.id} data-docked-request className="shrink-0" onClickCapture={early} onKeyDownCapture={(event) => (/^([1-9]|Enter| )$/.test(event.key) ? early(event) : undefined)}>
+      <RequestItem item={item} threadId={threadId} />
     </div>
   );
 }
@@ -590,6 +611,7 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
   const bypassMemoryScope = usePrefs((s) => s.bypassMemoryScope);
   const agentName = agent?.name ?? summary.agentId;
   const running = summary.status === "running" || summary.status === "awaiting_input";
+  const stopping = useStore((s) => !!s.stopping[thread.summary.id]);
   const [signIn, setSignIn] = useState(false);
   const sideQuestion = useStore((s) => canAskSide(s, thread.summary.id)) && !thread.commands.some((command) => command.name === "btw");
   const commands = useMemo(
@@ -630,6 +652,7 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
         })
       }
       onStop={() => void actions.interrupt(summary.id)}
+      stopping={stopping}
       running={running}
       midTurnInput={agent?.capabilities.midTurnInput}
       imageInput={agent?.capabilities.imageInput ?? false}

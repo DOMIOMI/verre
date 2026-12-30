@@ -316,8 +316,26 @@ pub fn normalize_option_danger(options: &mut [ConfigOption]) {
             .split("model")
             .chain(name.split("model"))
             .any(|part| part.contains("mode"));
+        // A switch named after what it lifts, such as "Auto-approve all tools".
+        let lifts = [
+            "auto-approve",
+            "auto_approve",
+            "auto approve",
+            "autoapprove",
+            "allow-all",
+            "allow_all",
+            "allow all",
+            "skip-perm",
+            "skip_perm",
+            "skip perm",
+            "bypass",
+            "yolo",
+        ]
+        .into_iter()
+        .any(matches_option);
         if option.category != ConfigCategory::Mode
             && !mode
+            && !lifts
             && ![
                 "perm",
                 "approval",
@@ -332,7 +350,7 @@ pub fn normalize_option_danger(options: &mut [ConfigOption]) {
         {
             continue;
         }
-        let autopilot = matches_option("autopilot");
+        let autopilot = lifts || matches_option("autopilot");
         let approval = matches_option("approval");
         for choice in &mut option.choices {
             choice.danger |= (approval && choice.value.trim().eq_ignore_ascii_case("never"))
@@ -394,6 +412,8 @@ fn normalizes_builtin_and_custom_agent_choices() {
         ("toolSafety", "other", "YOLO", "Advanced", true),
         ("mode", "mode", "turbo", "Turbo", true),
         ("model", "model", "yolo", "YOLO", false),
+        ("auto_approve", "other", "true", "true", true),
+        ("auto_approve", "other", "false", "false", false),
         ("model", "model", "gpt-4-turbo", "GPT-4 Turbo", false),
     ] {
         let mut option: ConfigOption = serde_json::from_value(json!({

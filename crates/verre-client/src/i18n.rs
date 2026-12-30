@@ -38,6 +38,12 @@ pub fn lookup(locale: &str, key: &str) -> &'static str {
         )
 }
 
+pub fn known(key: &str) -> bool {
+    catalogue()
+        .get("en")
+        .is_some_and(|messages| messages.contains_key(key))
+}
+
 /// Every message key.
 pub fn keys() -> impl Iterator<Item = &'static str> {
     catalogue()

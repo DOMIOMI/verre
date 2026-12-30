@@ -30,9 +30,12 @@ import {
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { flushSync } from "react-dom";
 import type { ConfigOption, Item, ItemOf, ToolKind } from "~/api/types";
-import { htmlLangTag, type Translate, useLang, useT } from "~/i18n";
+import { htmlLangTag, type MessageKey, type Translate, useLang, useT } from "~/i18n";
+import { en } from "~/i18n/en";
 import { clockTime, formatCountdown, formatDuration, formatTokens, startTime } from "~/lib/format";
+import { revealHidden } from "~/lib/hiddenText";
 import { cn, copyText } from "~/lib/utils";
+import { hostNow } from "~/state/hostClock";
 import { actions, useStore } from "~/state/store";
 import { useCanAutoAllow } from "../AutoAllow";
 import { AgentIcon } from "../AgentIcon";
@@ -370,9 +373,9 @@ export const ToolCallRow = memo(function ToolCallRow({ item, threadId }: { item:
         expanded={open}
         onToggle={expandable ? () => setOpen(!open) : undefined}
         label={
-          <span title={item.title} className={cn(failed ? "text-destructive-foreground" : "text-secondary-label", running && "live-tool-shine")}>
+          <span title={revealHidden(item.title)} className={cn(failed ? "text-destructive-foreground" : "text-secondary-label", running && "live-tool-shine")}>
             {steps ? <span className="me-1.5 font-medium text-foreground/80">{t("item.subagent")}</span> : null}
-            {toolTitle(item)}
+            {revealHidden(toolTitle(item))}
             {activity ? <span className="ms-1.5 text-muted-foreground">{activity}</span> : null}
           </span>
         }
@@ -546,14 +549,14 @@ function resolutionLabel(item: ItemOf<"request">, t: Translate) {
 }
 
 function useCountdown(expiresAt: number | null | undefined) {
-  const [remainingMs, setRemainingMs] = useState<number | null>(() => (expiresAt != null ? Math.max(0, expiresAt - Date.now()) : null));
+  const [remainingMs, setRemainingMs] = useState<number | null>(() => (expiresAt != null ? Math.max(0, expiresAt - hostNow()) : null));
   useEffect(() => {
     if (expiresAt == null) {
       setRemainingMs(null);
       return;
     }
     const tick = () => {
-      const next = Math.max(0, expiresAt - Date.now());
+      const next = Math.max(0, expiresAt - hostNow());
       setRemainingMs(next);
       return next;
     };
@@ -570,7 +573,9 @@ export const RequestItem = memo(function RequestItem({ item, threadId }: { item:
   const t = useT();
   const questionTitle = useQuestionTitle(item, threadId);
   const remainingMs = useCountdown(item.resolution ? null : item.expiresAt);
-  const canAutoAllow = useCanAutoAllow(useStore((s) => s.threads[threadId] ?? s.open[threadId]?.summary));
+  const summary = useStore((s) => s.threads[threadId] ?? s.open[threadId]?.summary);
+  const canAutoAllow = useCanAutoAllow(summary);
+  const answering = useStore((s) => s.answering[item.requestId]);
   const { resolution } = item;
   if (resolution || item.autoAllowed) {
     const rejected =
@@ -584,7 +589,7 @@ export const RequestItem = memo(function RequestItem({ item, threadId }: { item:
         icon={<ShieldQuestionIcon className="size-4" />}
         label={
           <span className="flex min-w-0 items-baseline gap-1.5">
-            <span className="min-w-0 truncate">{item.body.type === "questions" ? questionTitle : item.title}</span>
+            <span className="min-w-0 truncate">{item.body.type === "questions" ? questionTitle : revealHidden(item.title)}</span>
             <span className={cn("shrink-0", rejected ? "text-destructive-foreground" : "text-foreground")}>{resolutionLabel(item, t)}</span>
           </span>
         }
@@ -597,10 +602,20 @@ export const RequestItem = memo(function RequestItem({ item, threadId }: { item:
     return <QuestionCard item={item} questions={body.questions} threadId={threadId} />;
   }
   const primary = body.options.findIndex((option) => option.kind === "allow_once");
-  const select = (optionId: string) => void actions.respond(threadId, item.requestId, { type: "selected", optionId });
+  const select = (optionId: string) => {
+    if (!answering) void actions.respond(threadId, item.requestId, { type: "selected", optionId });
+  };
+  const chosen = answering?.type === "selected" ? answering.optionId : null;
+  const title = revealHidden(item.title);
+  const detail = item.detail && revealHidden(item.detail);
+  const content = item.content ?? [];
+  const hidden =
+    title !== item.title ||
+    detail !== item.detail ||
+    content.some((block) => Object.values(block).some((text) => typeof text === "string" && revealHidden(text) !== text));
   return (
-    <div className="overflow-hidden rounded-2xl border border-warning/40 bg-warning-surface/60 shadow-composer">
-      <div className="flex items-start gap-2.5 px-3.5 pt-3">
+    <div className="flex max-h-[min(55vh,32rem)] flex-col overflow-hidden rounded-2xl border border-warning/40 bg-warning-surface/60 shadow-composer">
+      <div className="flex min-h-0 items-start gap-2.5 overflow-y-auto px-3.5 pt-3">
         <ShieldQuestionIcon className="mt-0.5 size-4 shrink-0 text-warning-foreground" />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-xs font-medium text-warning-foreground">
@@ -609,18 +624,31 @@ export const RequestItem = memo(function RequestItem({ item, threadId }: { item:
               <span className="font-normal tabular-nums text-warning-foreground/80">
                 {t("request.autoDenyIn", { time: formatCountdown(remainingMs) })}
               </span>
+            ) : summary?.autoDeny ? (
+              <span className="font-normal text-warning-foreground/80">{t("request.noAutoDeny")}</span>
             ) : null}
           </div>
-          <div className="mt-0.5 text-sm font-medium text-foreground">{item.title}</div>
-          {item.detail ? (
-            <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg border bg-background/70 px-2.5 py-1.5 font-mono text-xs text-foreground/90">
-              {item.detail}
+          {detail?.trim() === title.trim() ? null : (
+            <div className="mt-0.5 text-sm font-medium whitespace-pre-wrap wrap-anywhere text-foreground">{title}</div>
+          )}
+          {detail ? (
+            <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-lg border bg-background/70 px-2.5 py-1.5 font-mono text-xs text-foreground/90">
+              {detail}
             </pre>
           ) : null}
+          {content.map((block, index) =>
+            block.type === "diff" ? (
+              <div key={index} className="mt-2"><DiffBlock block={block} /></div>
+            ) : block.type === "text" && block.text.trim() && block.text !== item.detail ? (
+              <div key={index} className="mt-2"><TextBlock text={block.text} /></div>
+            ) : null,
+          )}
+          {detail || content.length > 0 ? null : <div className="mt-1 text-xs text-muted-foreground">{t("request.noDetails")}</div>}
+          {hidden ? <div className="mt-1.5 text-xs font-medium text-warning-foreground">{t("request.hiddenCharacters")}</div> : null}
         </div>
       </div>
       <div
-        className="group/options flex flex-wrap gap-2 px-3.5 pt-3 pb-3 ps-10"
+        className="group/options flex shrink-0 flex-wrap gap-2 px-3.5 pt-3 pb-3 ps-10"
         onKeyDown={(event) => {
           if (event.defaultPrevented || event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.metaKey || event.ctrlKey || event.altKey || !/^[1-9]$/.test(event.key)) return;
@@ -636,16 +664,19 @@ export const RequestItem = memo(function RequestItem({ item, threadId }: { item:
             key={option.id}
             size="sm"
             variant={index === primary ? "default" : "outline"}
+            className="h-auto min-h-7 max-w-full whitespace-normal wrap-anywhere text-start"
+            disabled={!!answering}
             aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
             onClick={() => select(option.id)}
           >
+            {option.id === chosen ? <Spinner className="size-3.5" /> : null}
             {option.label}
             {index < 9 ? (
               <Kbd className="-me-1 hidden h-4 min-w-4 bg-current/12 px-1 text-[10px] text-current group-focus-within/options:sm:inline-flex">{index + 1}</Kbd>
             ) : null}
           </Button>
         ))}
-        {canAutoAllow && item.canAutoAllow ? (
+        {canAutoAllow && item.canAutoAllow && !answering ? (
           <Button size="sm" variant="ghost-muted" className="ms-auto h-auto min-h-7 max-w-full whitespace-normal text-start" onClick={() => actions.askAutoAllow(threadId)}>
             <ShieldOffIcon />
             {t("request.autoAllow")}
@@ -656,14 +687,22 @@ export const RequestItem = memo(function RequestItem({ item, threadId }: { item:
   );
 });
 
+/** A notice Verre wrote itself is worded in the user's language; an agent's stays as it is. */
+export function noticeText(item: ItemOf<"notice">, t: Translate) {
+  const detail = item.detail as { verreNotice?: string; params?: Record<string, string> } | null;
+  const key = `notice.${detail?.verreNotice}`;
+  return key in en ? t(key as MessageKey, detail?.params) : item.text;
+}
+
 export const NoticeRow = memo(function NoticeRow({ item }: { item: ItemOf<"notice"> }) {
+  const t = useT();
   const Icon = item.level === "error" ? CircleAlertIcon : item.level === "warning" ? TriangleAlertIcon : InfoIcon;
   return (
     <WorkLogRow
       icon={<Icon className={cn("size-4", item.level === "error" ? "text-error" : item.level === "warning" ? "text-warning" : "text-info")} />}
       label={
         <span className={cn(item.level === "error" ? "text-error-foreground" : item.level === "warning" ? "text-warning-foreground" : "text-secondary-label")}>
-          {item.text}
+          {noticeText(item, t)}
         </span>
       }
       trailing={<Timestamp ts={item.ts} />}

@@ -189,6 +189,7 @@ export interface ComposerProps {
   /** Takes `/btw` messages, which never become part of the conversation. */
   onSideQuestion?: (question: string) => boolean;
   onStop?: () => void;
+  stopping?: boolean;
   queue?: QueuedMessage[];
   onCancelQueued?: (queueId: string) => void;
   running?: boolean;
@@ -1007,10 +1008,11 @@ export function Composer(props: ComposerProps) {
                 <button
                   type="button"
                   aria-label={stop.label}
+                  disabled={props.stopping}
                   onClick={stop.run}
-                  className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-[0_1px_rgb(255_255_255/16%)] transition-colors hover:bg-destructive sm:size-8"
+                  className="flex size-9 shrink-0 cursor-pointer disabled:cursor-default disabled:opacity-64 items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-[0_1px_rgb(255_255_255/16%)] transition-colors hover:bg-destructive sm:size-8"
                 >
-                  {stopIcon}
+                  {props.stopping ? <Spinner className="size-3.5" /> : stopIcon}
                 </button>
               </Tip>
             ) : null}

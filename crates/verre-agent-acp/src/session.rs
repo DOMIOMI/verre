@@ -26,7 +26,7 @@ use verre_proto::{
 };
 
 use crate::{
-    interaction::{cancelled, Interaction},
+    interaction::{cancelled, describe, Interaction},
     mapping::{self, array, string},
     wire::{agent_error, Connection, Reply},
     ForkPointProtocol,
@@ -491,7 +491,7 @@ impl AcpSession {
             return Ok(Some(cancelled(method)));
         }
         let id = state.id("request");
-        let (protocol, request) = Interaction::parse(
+        let (protocol, mut request) = Interaction::parse(
             method,
             params,
             id.clone(),
@@ -518,6 +518,9 @@ impl AcpSession {
             turn.settle_gen += 1;
         }
         state.flush_user();
+        if method == "session/request_permission" {
+            state.describe_request(&mut request, &params["toolCall"], &self.connection.agent_id);
+        }
         state.end_message();
         let draft = state.draft(id.clone(), ItemKind::Request(request));
         state.upsert(draft.clone());
@@ -627,11 +630,13 @@ impl AcpSession {
                     "end_turn" | "max_tokens" | "max_turn_requests" | "refusal"
                 )
             });
+        let expired = state.expire_interactions();
         let end_item_id = Self::finish_prompt(&mut state, reason);
         if confirmed {
             state.emit(SessionEvent::TurnConfirmed { end_item_id });
         }
         drop(state);
+        self.answer_expired(expired);
         self.refresh_quota();
     }
 
@@ -740,6 +745,19 @@ impl AcpSession {
             ));
         }
         Ok(())
+    }
+
+    /// Closes on the wire the requests a finished turn left open. The agent no longer waits.
+    fn answer_expired(&self, expired: Vec<(Id, Value)>) {
+        if expired.is_empty() {
+            return;
+        }
+        let connection = self.connection.clone();
+        tokio::spawn(async move {
+            for (id, reply) in expired {
+                let _ = connection.respond(id, Ok(reply)).await;
+            }
+        });
     }
 
     async fn cancel_interactions(&self) {
@@ -1353,6 +1371,42 @@ impl State {
             },
         );
         self.upsert(draft);
+    }
+
+    /// Withdraws the requests still open when their turn ends, so none can be approved later.
+    fn expire_interactions(&mut self) -> Vec<(Id, Value)> {
+        let mut expired: Vec<_> = self.interactions.drain().collect();
+        expired.sort_unstable_by(|a, b| a.0.len().cmp(&b.0.len()).then_with(|| a.0.cmp(&b.0)));
+        expired
+            .into_iter()
+            .map(|(_, mut pending)| {
+                if let ItemKind::Request(request) = &mut pending.draft.kind {
+                    request.resolution = Some(RequestResolution::Cancelled);
+                }
+                let reply = pending.protocol.cancel();
+                self.upsert(pending.draft);
+                (pending.wire_id, reply)
+            })
+            .collect()
+    }
+
+    /// Fills in what the request is about from the call it names. What the agent attached only
+    /// to the request is kept with a step it already reported.
+    fn describe_request(&mut self, request: &mut InteractionRequest, call: &Value, agent: &str) {
+        let known = string(call, "toolCallId")
+            .and_then(|id| self.tools.get(&self.card_id(&id)))
+            .and_then(|draft| match &draft.kind {
+                ItemKind::ToolCall(tool) => Some(tool.clone()),
+                _ => None,
+            });
+        let mut tool = known
+            .clone()
+            .unwrap_or_else(|| mapping::new_tool(String::new()));
+        mapping::patch_tool(&mut tool, call);
+        if known.is_some_and(|known| known != tool) {
+            self.tool(call, false, agent);
+        }
+        describe(request, &tool, call["title"].is_string());
     }
 
     fn ensure_open(&self) -> Result<()> {

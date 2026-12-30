@@ -39,6 +39,8 @@ export const toast = {
 
 export function errorMessage(error: unknown) {
   if (error instanceof RpcFailure && error.code === "background_work") return backgroundMessage(error.message);
+  if (error instanceof RpcFailure && error.code === "permissions_widened")
+    return translate(resolvedLanguage(usePrefs.getState().language), "error.permissionsWidened");
   const message = error instanceof Error ? error.message : String(error);
   // The agent's own words, without the protocol's framing.
   return message.replace(/JSON-RPC error -?\d+: /g, "");

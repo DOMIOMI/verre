@@ -54,6 +54,7 @@ import { checkShownHost, hostName, setHosts, shownHostAnswers, useHosts, watchHo
 import { completionCounts, hasUnseenFailure, isBusy, isExcludedCodexThread, needsThreadAttention, threadAttention, transitionKind } from "./threadState";
 import { forgetQuestionProgress } from "~/components/chat/questionProgress";
 import { keepBody, omittedBody } from "~/components/chat/subagent";
+import { syncHostClock } from "./hostClock";
 import { errorMessage, toast } from "./toast";
 import { machineReady, updateProgressed } from "./updates";
 
@@ -216,6 +217,10 @@ interface State {
   mobileSidebarOpen: boolean;
   drafts: Record<string, Draft>;
   outgoing: Record<string, Outgoing>;
+  /** Answers on their way to the agent, by request. */
+  answering: Record<string, RequestResolution>;
+  /** Threads whose stop is on its way. */
+  stopping: Record<string, true>;
   unconfirmedDrafts: Record<string, boolean>;
   draftNotices: Record<string, DraftNotice>;
   sideQuestions: Record<string, SideQuestion[]>;
@@ -463,6 +468,8 @@ export const useStore = create<State>(() => ({
   mobileSidebarOpen: new URLSearchParams(location.search).get("sidebar") === "1",
   drafts: {},
   outgoing: {},
+  answering: {},
+  stopping: {},
   unconfirmedDrafts: {},
   draftNotices: {},
   sideQuestions: {},
@@ -1155,6 +1162,7 @@ export function startSync() {
     connection(hostId).onEvent((event) => event.event === "update.progress" && updateProgressed("host", event.data));
   }
   api.onStatus((status, { info, reconnected }) => {
+    if (info) syncHostClock(info.hostTime);
     if (info && !hostId) deviceReady(info);
     if (info && hostId) machineReady("host", info);
     if (status === "open") shownHostAnswers();
@@ -2286,6 +2294,8 @@ export const actions = {
 
   /** Stopping drops the queue, so its messages go back to the composer first. */
   async interrupt(threadId: string) {
+    if (get().stopping[threadId]) return;
+    set({ stopping: { ...get().stopping, [threadId]: true } });
     try {
       const queue = get().open[threadId]?.queue ?? [];
       const taken = await Promise.allSettled(queue.map(({ id }) => takeQueued(threadId, id)));
@@ -2295,13 +2305,35 @@ export const actions = {
       await client().request("threads.interrupt", { threadId });
     } catch (error) {
       toast.error(errorMessage(error));
+    } finally {
+      const { [threadId]: _, ...stopping } = get().stopping;
+      set({ stopping });
     }
   },
 
+  /** The answer holds while the connection is down and goes out again once it is back. */
   async respond(threadId: string, requestId: string, resolution: RequestResolution) {
-    await client()
-      .request("threads.respond", { threadId, requestId, resolution })
-      .catch((error) => toast.error(errorMessage(error)));
+    if (get().answering[requestId]) return;
+    set({ answering: { ...get().answering, [requestId]: resolution } });
+    let resent = false;
+    for (;;) {
+      try {
+        await client().request("threads.respond", { threadId, requestId, resolution });
+        break;
+      } catch (error) {
+        const code = error instanceof RpcFailure ? error.code : null;
+        if (code === "disconnected") {
+          resent = true;
+          continue;
+        }
+        // The first copy may have arrived before the connection went.
+        if (code !== "not_found") toast.error(errorMessage(error));
+        else if (!resent) toast.error(translate(resolvedLanguage(usePrefs.getState().language), "request.noLongerPending"));
+        break;
+      }
+    }
+    const { [requestId]: _, ...answering } = get().answering;
+    set({ answering });
   },
 
   async setOption(threadId: string, optionId: string, value: string, allowBackgroundRelease = false): Promise<boolean> {

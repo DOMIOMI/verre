@@ -22,16 +22,20 @@ const DANGER_TERMS = [
   "turbo",
 ];
 
+/** A switch named after what it lifts, such as "Auto-approve all tools". */
+const LIFTS = /auto[-_ ]?approve|allow[-_ ]all|skip[-_ ]perm|bypass|yolo/;
+
 /** Mirrors the core's danger rules so a mode that relaxes safeguards is flagged even when an
  * agent (or an older core) did not mark it. */
 export function isDangerChoice(option: Pick<ConfigOption, "id" | "name" | "category">, choice: ConfigOption["choices"][number]) {
   if (choice.danger) return true;
   const key = `${option.id} ${option.name}`.toLowerCase();
-  const governs = option.category === "mode" || /mode|perm|approval|sandbox|autopilot|trust|safety|policy/.test(key);
+  const lifts = LIFTS.test(key);
+  const governs = lifts || option.category === "mode" || /mode|perm|approval|sandbox|autopilot|trust|safety|policy/.test(key);
   if (!governs) return false;
   const texts = [choice.value, choice.name].map((text) => text.trim().toLowerCase());
   if (key.includes("approval") && texts[0] === "never") return true;
-  if (key.includes("autopilot") && texts.some((text) => ["on", "true", "enabled", "always"].includes(text))) return true;
+  if ((lifts || key.includes("autopilot")) && texts.some((text) => ["on", "true", "enabled", "always"].includes(text))) return true;
   return texts.some((text) => DANGER_TERMS.some((term) => text.includes(term)));
 }
 

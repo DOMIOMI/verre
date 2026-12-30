@@ -30,6 +30,12 @@ const DANGER_TERMS: [&str; 15] = [
     "turbo",
 ];
 
+/// Next to the message box "True" says nothing; the name of the switch does.
+pub fn is_switch(option: &ConfigOption) -> bool {
+    let on_off = |choice: &ConfigChoice| matches!(choice.value.as_str(), "true" | "false");
+    option.choices.iter().all(on_off)
+}
+
 /// Mirrors the core's danger rules so a mode that relaxes safeguards is flagged even when an
 /// agent did not mark it.
 pub fn is_danger(option: &ConfigOption, choice: &ConfigChoice) -> bool {
@@ -37,7 +43,25 @@ pub fn is_danger(option: &ConfigOption, choice: &ConfigChoice) -> bool {
         return true;
     }
     let key = format!("{} {}", option.id, option.name).to_lowercase();
-    let governs = option.category == ConfigCategory::Mode
+    // A switch named after what it lifts, such as "Auto-approve all tools".
+    let lifts = [
+        "auto-approve",
+        "auto_approve",
+        "auto approve",
+        "autoapprove",
+        "allow-all",
+        "allow_all",
+        "allow all",
+        "skip-perm",
+        "skip_perm",
+        "skip perm",
+        "bypass",
+        "yolo",
+    ]
+    .iter()
+    .any(|word| key.contains(word));
+    let governs = lifts
+        || option.category == ConfigCategory::Mode
         || [
             "mode",
             "perm",
@@ -57,7 +81,7 @@ pub fn is_danger(option: &ConfigOption, choice: &ConfigChoice) -> bool {
     if key.contains("approval") && texts[0] == "never" {
         return true;
     }
-    if key.contains("autopilot")
+    if (lifts || key.contains("autopilot"))
         && texts
             .iter()
             .any(|text| matches!(text.as_str(), "on" | "true" | "enabled" | "always"))

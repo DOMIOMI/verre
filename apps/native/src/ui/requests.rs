@@ -1,6 +1,10 @@
 //! Approvals and questions that wait for the user, docked above the message box.
 
-use std::collections::HashMap;
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::{
@@ -11,18 +15,19 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
-    format::countdown,
+    format::{countdown, reveal_hidden},
     markdown::Files,
     questions::{self, Answer},
     timeline::is_pending_request,
 };
 use verre_proto::{
     InteractionRequest, ItemKind, PermissionOptionKind, Question, RequestBody, RequestResolution,
+    ToolContent,
 };
 
 use super::widgets::dp;
 use super::{
-    dialogs,
+    code, dialogs,
     markdown::{self, Links, MarkdownCache, Source},
     rows, widgets,
 };
@@ -31,11 +36,12 @@ use crate::{
     theme,
 };
 
+const SETTLE: Duration = Duration::from_millis(500);
+
 struct Card {
     page: usize,
     answers: HashMap<String, Answer>,
     inputs: HashMap<String, Entity<InputState>>,
-    submitting: bool,
     collapsed: bool,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -49,6 +55,9 @@ pub struct RequestDock {
     options: HashMap<String, FocusHandle>,
     markdown: MarkdownCache,
     shown: Vec<InteractionRequest>,
+    /// When each card came to its place, and the card below it there.
+    placed: HashMap<String, (Instant, Option<String>)>,
+    scroll: ScrollHandle,
     _observe: Subscription,
     _clock: Task<()>,
 }
@@ -78,6 +87,8 @@ impl RequestDock {
             options: HashMap::new(),
             markdown: MarkdownCache::default(),
             shown: Vec::new(),
+            placed: HashMap::new(),
+            scroll: ScrollHandle::new(),
             _observe: observe,
             _clock: clock,
         };
@@ -112,40 +123,40 @@ impl RequestDock {
             .retain(|id, _| pending.iter().any(|r| r.request_id == *id));
         self.options
             .retain(|id, _| pending.iter().any(|r| r.request_id == *id));
+        let mut below = None;
+        let placed = pending.iter().map(|request| {
+            let id = request.request_id.clone();
+            let under = below.replace(id.clone());
+            let stayed = self.placed.get(&id).filter(|(_, was)| *was == under);
+            let at = stayed.map_or_else(Instant::now, |(at, _)| *at);
+            (id, (at, under))
+        });
+        self.placed = placed.collect();
         self.shown = pending;
+        self.scroll.scroll_to_bottom();
         cx.notify();
     }
 
+    /// A card that just appeared, or just moved into the place of an answered one, ignores the
+    /// click that was meant for what was there before.
+    fn settling(&self, request_id: &str) -> bool {
+        self.placed
+            .get(request_id)
+            .is_some_and(|(at, _)| at.elapsed() < SETTLE)
+    }
+
+    fn submitting(&self, request_id: &str, cx: &App) -> bool {
+        self.model.read(cx).store.answering.contains_key(request_id)
+    }
+
     fn respond(&mut self, request_id: &str, resolution: RequestResolution, cx: &mut Context<Self>) {
-        if let Some(card) = self.cards.get_mut(request_id) {
-            card.submitting = true;
+        if self.settling(request_id) {
+            return;
         }
         let thread = self.thread_id.clone();
-        let request = request_id.to_owned();
-        let params = serde_json::json!({
-            "threadId": thread,
-            "requestId": request,
-            "resolution": resolution,
+        self.model.update(cx, |model, cx| {
+            model.act(cx, |store| store.respond(&thread, request_id, resolution))
         });
-        let receiver = self.model.update(cx, |model, cx| {
-            model.ask::<serde_json::Value>(cx, "threads.respond", params)
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Err(error)) = receiver.await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                // Refused: the card takes answers again.
-                if let Some(card) = this.cards.get_mut(&request) {
-                    card.submitting = false;
-                }
-                this.model.update(cx, |model, cx| {
-                    model.act(cx, |store| store.toast_error(error.message))
-                });
-                cx.notify();
-            });
-        })
-        .detach();
         cx.notify();
     }
 
@@ -158,6 +169,7 @@ impl RequestDock {
         cx: &mut Context<Self>,
     ) {
         let questions = self.questions_of(request_id);
+        let submitting = self.submitting(request_id, cx) || self.settling(request_id);
         let Some(card) = self.cards.get_mut(request_id) else {
             return;
         };
@@ -165,7 +177,7 @@ impl RequestDock {
         let Some(question) = questions.get(page) else {
             return;
         };
-        let Some(choice) = question.choices.get(index).filter(|_| !card.submitting) else {
+        let Some(choice) = question.choices.get(index).filter(|_| !submitting) else {
             return;
         };
         let current = card.answers.get(&question.id).cloned().unwrap_or_default();
@@ -297,7 +309,6 @@ impl RequestDock {
                     page: page.min(questions.len().saturating_sub(1)),
                     answers,
                     inputs,
-                    submitting: false,
                     collapsed: false,
                     focus: cx.focus_handle().tab_stop(true),
                     _subscriptions: subscriptions,
@@ -361,7 +372,75 @@ impl RequestDock {
         let waiting = store.tr("request.waiting");
         let remaining = request
             .expires_at
-            .map(|at| store.trv("request.autoDenyIn", &[("time", &countdown(at - now_ms()))]));
+            .map(|at| {
+                let left = countdown(at - store.host_now(now_ms()));
+                store.trv("request.autoDenyIn", &[("time", &left)])
+            })
+            .or_else(|| {
+                let thread = &store.open.get(&self.thread_id)?.summary;
+                thread
+                    .auto_deny
+                    .then(|| store.tr("request.noAutoDeny").to_owned())
+            });
+        let no_details = store.tr("request.noDetails");
+        let hidden_note = store.tr("request.hiddenCharacters");
+        let cwd = store
+            .open
+            .get(&self.thread_id)
+            .and_then(|thread| thread.summary.cwd.clone());
+        let answering = store.answering.get(&request.request_id).cloned();
+        let title = reveal_hidden(&request.title).into_owned();
+        let detail = request
+            .detail
+            .as_deref()
+            .map(|detail| reveal_hidden(detail).into_owned());
+        let hides = |text: &str| matches!(reveal_hidden(text), Cow::Owned(_));
+        let hidden = hides(&request.title)
+            || request.detail.as_deref().is_some_and(hides)
+            || request.content.iter().any(|content| match content {
+                ToolContent::Text { text } => hides(text),
+                ToolContent::Diff {
+                    path,
+                    old_text,
+                    new_text,
+                    unified,
+                } => {
+                    hides(path)
+                        || [old_text, new_text, unified]
+                            .into_iter()
+                            .flatten()
+                            .any(|text| hides(text))
+                }
+                _ => false,
+            });
+        let titled = detail.as_deref().map(str::trim) != Some(title.trim());
+        let unknown = detail.is_none() && request.content.is_empty();
+        let attached: Vec<AnyElement> = request
+            .content
+            .iter()
+            .enumerate()
+            .filter_map(|(index, content)| {
+                let key = format!("request:{}:{index}", request.request_id);
+                match content {
+                    ToolContent::Diff { .. } => Some(code::diff_block(
+                        &key,
+                        content,
+                        cwd.as_deref(),
+                        &self.model,
+                        false,
+                        None,
+                        cx,
+                    )),
+                    ToolContent::Text { text }
+                        if !text.trim().is_empty()
+                            && request.detail.as_deref() != Some(text.as_str()) =>
+                    {
+                        Some(boxed_text(&key, reveal_hidden(text).into_owned(), cx))
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
         let warning = theme::color(cx, "warning");
         let mut primary_given = false;
         let buttons: Vec<AnyElement> = options
@@ -376,10 +455,24 @@ impl RequestDock {
                     request.request_id, option.id
                 )))
                 .small()
-                .h(dp(28.))
+                .h_auto()
+                .min_h(dp(28.))
+                .max_w_full()
                 .px(dp(10.))
+                .py(dp(4.))
                 .font_weight(FontWeight::MEDIUM)
-                .label(option.label.clone())
+                .accessibility_label(option.label.clone())
+                .child(
+                    div()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .child(option.label.clone()),
+                )
+                .loading(matches!(
+                    &answering,
+                    Some(RequestResolution::Selected { option_id }) if *option_id == option.id
+                ))
+                .disabled(answering.is_some())
                 .when(numbered && index < 9, |b| b.child(badge(index, cx)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.respond(
@@ -433,41 +526,57 @@ impl RequestDock {
                                 )
                             }),
                     )
-                    .child(
-                        div()
-                            .mt(dp(2.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(request.title.clone()),
-                    )
-                    .when_some(request.detail.clone(), |d, detail| {
+                    .when(titled, |d| {
                         d.child(
                             div()
-                                .id(ElementId::Name(
-                                    format!("detail:{}", request.request_id).into(),
-                                ))
-                                .mt(dp(8.))
-                                .max_h(dp(160.))
-                                .overflow_y_scroll()
-                                .px(dp(10.))
-                                .py(dp(6.))
-                                .rounded(dp(8.))
-                                .border_1()
-                                .border_color(theme::color(cx, "border"))
-                                .bg(theme::color(cx, "background").opacity(0.7))
-                                .font_family(rows::mono(cx))
+                                .mt(dp(2.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(title),
+                        )
+                    })
+                    .when_some(detail, |d, detail| {
+                        let key = format!("detail:{}", request.request_id);
+                        d.child(boxed_text(&key, detail, cx))
+                    })
+                    .children(
+                        attached
+                            .into_iter()
+                            .map(|block| div().mt(dp(8.)).child(block)),
+                    )
+                    .when(unknown, |d| {
+                        d.child(
+                            div()
+                                .mt(dp(4.))
                                 .text_xs()
-                                .text_color(theme::color(cx, "foreground").opacity(0.9))
-                                .child(gpui_kit::base::SelectableText::new(
-                                    ElementId::Name(
-                                        format!("detail-text:{}", request.request_id).into(),
-                                    ),
-                                    detail,
-                                )),
+                                .text_color(theme::color(cx, "mutedForeground"))
+                                .child(no_details),
+                        )
+                    })
+                    .when(hidden, |d| {
+                        d.child(
+                            div()
+                                .mt(dp(6.))
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(caution)
+                                .child(hidden_note),
                         )
                     }),
             );
+        // The answers stay in view below, however long what they are about is.
+        let tallest = dp(420.)
+            .to_pixels(window.rem_size())
+            .min(window.viewport_size().height * 0.4);
         card_frame(warning.opacity(0.4), surface, cx)
-            .child(head)
+            .child(
+                div()
+                    .id(ElementId::Name(
+                        format!("request-body:{}", request.request_id).into(),
+                    ))
+                    .max_h(tallest)
+                    .overflow_y_scroll()
+                    .child(head),
+            )
             .child(
                 div()
                     .flex()
@@ -511,7 +620,10 @@ impl RequestDock {
     ) -> Option<impl IntoElement + use<>> {
         let store = &self.model.read(cx).store;
         let thread = &store.open.get(&self.thread_id)?.summary;
-        if !request.can_auto_allow || !store.can_auto_allow(thread) {
+        if !request.can_auto_allow
+            || !store.can_auto_allow(thread)
+            || store.answering.contains_key(&request.request_id)
+        {
             return None;
         }
         let (model, id) = (self.model.clone(), self.thread_id.clone());
@@ -540,8 +652,9 @@ impl RequestDock {
             return div().into_any_element();
         }
         let request_id = request.request_id.clone();
+        let submitting = self.submitting(&request_id, cx);
         let card = self.card(request, questions, window, cx);
-        let (page, collapsed, submitting) = (card.page, card.collapsed, card.submitting);
+        let (page, collapsed) = (card.page, card.collapsed);
         let focus = card.focus.clone();
         let question = questions[page].clone();
         let answer = card.answers.get(&question.id).cloned().unwrap_or_default();
@@ -836,6 +949,29 @@ fn digit(event: &KeyDownEvent) -> Option<usize> {
     }
 }
 
+/// Text of a request in the code font, scrolling past a few lines.
+fn boxed_text(key: &str, text: String, cx: &App) -> AnyElement {
+    div()
+        .id(ElementId::Name(key.to_owned().into()))
+        .mt(dp(8.))
+        .max_h(dp(160.))
+        .overflow_y_scroll()
+        .px(dp(10.))
+        .py(dp(6.))
+        .rounded(dp(8.))
+        .border_1()
+        .border_color(theme::color(cx, "border"))
+        .bg(theme::color(cx, "background").opacity(0.7))
+        .font_family(rows::mono(cx))
+        .text_xs()
+        .text_color(theme::color(cx, "foreground").opacity(0.9))
+        .child(gpui_kit::base::SelectableText::new(
+            ElementId::Name(format!("text:{key}").into()),
+            text,
+        ))
+        .into_any_element()
+}
+
 fn badge(index: usize, cx: &App) -> Div {
     div()
         .flex_none()
@@ -878,7 +1014,8 @@ impl Render for RequestDock {
                     }
                 };
                 let waiting = self.model.read(cx).store.tr("request.waiting");
-                let mut spoken = vec![waiting, request.title.as_str()];
+                let title = reveal_hidden(&request.title);
+                let mut spoken = vec![waiting, &title];
                 spoken.extend(request.detail.as_deref().filter(|d| *d != request.title));
                 if let RequestBody::Questions { questions } = &request.body {
                     spoken.extend(questions.iter().map(|q| q.text.as_str()));
@@ -907,7 +1044,10 @@ impl Render for RequestDock {
             .flex_col()
             .gap(dp(8.))
             .max_h(window.viewport_size().height * 0.55)
+            .track_scroll(&self.scroll)
             .overflow_y_scroll()
-            .children(cards)
+            // The oldest stays next to the message box and newer ones stack above it, so none
+            // ever takes the place of one the user is about to click.
+            .children(cards.into_iter().rev())
     }
 }

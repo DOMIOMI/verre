@@ -1,9 +1,64 @@
 //! Port of `apps/web/src/lib/format.ts`. Calendar dates need the local time zone, so the UI
 //! formats those itself.
 
+use std::{borrow::Cow, fmt::Write as _};
+
 use verre_proto::ThreadSource;
 
 use crate::i18n;
+
+/// Port of `lib/hiddenText.ts`: characters that change how text looks without showing
+/// themselves, spelled out as `⟨U+202E⟩`. A joiner after a non-ASCII character is ordinary
+/// writing (emoji, Persian, Hindi) and stays.
+pub fn reveal_hidden(text: &str) -> Cow<'_, str> {
+    let hidden = |at: usize, char: char| match char {
+        '\t' | '\n' => false,
+        '\r' => !text[at + 1..].starts_with('\n'),
+        '\u{200c}' | '\u{200d}' => text[..at].chars().next_back().is_none_or(|c| c.is_ascii()),
+        '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{200b}' | '\u{200e}'
+        | '\u{200f}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' => true,
+        '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}'
+        | '\u{fff9}'..='\u{fffb}'
+        | '\u{e0000}'..='\u{e007f}' => true,
+        char => char.is_control(),
+    };
+    if !text.char_indices().any(|(at, char)| hidden(at, char)) {
+        return Cow::Borrowed(text);
+    }
+    let mut shown = String::with_capacity(text.len() + 16);
+    for (at, char) in text.char_indices() {
+        if hidden(at, char) {
+            let _ = write!(shown, "⟨U+{:04X}⟩", u32::from(char));
+        } else {
+            shown.push(char);
+        }
+    }
+    Cow::Owned(shown)
+}
+
+#[cfg(test)]
+#[test]
+fn spells_out_hidden_characters_and_leaves_ordinary_writing() {
+    for (text, shown) in [
+        ("rm -rf \u{202e}/tmp\u{202c}", "rm -rf ⟨U+202E⟩/tmp⟨U+202C⟩"),
+        ("no\u{200b}tes.txt", "no⟨U+200B⟩tes.txt"),
+        ("safe\rrm x", "safe⟨U+000D⟩rm x"),
+        ("tag\u{e0041}", "tag⟨U+E0041⟩"),
+        ("a\u{200d}b", "a⟨U+200D⟩b"),
+    ] {
+        assert_eq!(reveal_hidden(text), shown);
+    }
+    for text in [
+        "cat <<EOF\r\n\tline\nEOF",
+        "👩\u{200d}💻 done",
+        "می\u{200c}خواهم",
+        "é ü 中文",
+    ] {
+        assert_eq!(reveal_hidden(text), text);
+    }
+}
+
 /// Which translation and count describe how long ago something was; `None` for a week-old or
 /// older time within a month, and `Date` beyond that.
 #[derive(Debug, Clone, PartialEq, Eq)]

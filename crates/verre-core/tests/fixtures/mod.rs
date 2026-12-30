@@ -437,6 +437,7 @@ impl FakeSession {
                 call_id: None,
                 title: "Confirm?".into(),
                 detail: None,
+                content: Vec::new(),
                 body: RequestBody::Permission {
                     options: vec![
                         PermissionOption {

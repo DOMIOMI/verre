@@ -3,6 +3,7 @@ import type { JsonValue, ToolContent } from "~/api/types";
 import { useT } from "~/i18n";
 import { cn } from "~/lib/utils";
 import { relativeToCwd } from "~/lib/format";
+import { revealHidden } from "~/lib/hiddenText";
 import { OpenFileButton } from "../OpenFileButton";
 import { diffLines } from "./diffLines";
 import { useHighlighter } from "./highlight";
@@ -18,7 +19,7 @@ export function TerminalBlock({ command, output, exitCode, running }: { command:
       {command ? (
         <div className={cn(mono, "flex items-start gap-2 border-b px-3 py-1.5 text-foreground")}>
           <span className="select-none text-muted-foreground">$</span>
-          <span className="min-w-0 flex-1 whitespace-pre-wrap break-all">{command}</span>
+          <span className="min-w-0 flex-1 whitespace-pre-wrap break-all">{revealHidden(command)}</span>
           {exitCode !== null ? (
             <span className={cn("shrink-0 text-2xs", exitCode === 0 ? "text-muted-foreground" : "text-error-foreground")}>
               {t("item.exitCode", { code: exitCode })}
@@ -53,7 +54,7 @@ export function DiffBlock({ block, bare }: { block: Extract<ToolContent, { type:
       {bare ? null : (
       <div className="group/diff-header flex items-center gap-2 border-b px-3 py-1.5 text-xs">
         <span className="min-w-0 flex-1 truncate font-mono text-foreground" title={block.path}>
-          {relativeToCwd(block.path, cwd)}
+          {revealHidden(relativeToCwd(block.path, cwd))}
         </span>
         <OpenFileButton cwd={cwd} path={block.path} className="opacity-0 group-hover/diff-header:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100" />
         {block.oldText === null && !block.unified ? <span className="text-muted-foreground">{t("item.newFile")}</span> : null}
@@ -65,7 +66,8 @@ export function DiffBlock({ block, bare }: { block: Extract<ToolContent, { type:
       )}
       <div className="max-h-96 overflow-auto py-1 font-mono text-[length:var(--chat-code-size,0.78rem)] leading-relaxed">
         {lines.map((line, index) => {
-          const html = line.kind === "hunk" || !highlight ? null : highlight(line.text, lang);
+          const text = revealHidden(line.text);
+          const html = line.kind === "hunk" || !highlight ? null : highlight(text, lang);
           return (
             <div
               key={index}
@@ -87,7 +89,7 @@ export function DiffBlock({ block, bare }: { block: Extract<ToolContent, { type:
               {html ? (
                 <span className="code-wrap-line min-w-0 whitespace-pre pe-4" dangerouslySetInnerHTML={{ __html: html || " " }} />
               ) : (
-                <span className="code-wrap-line min-w-0 whitespace-pre pe-4">{line.text || " "}</span>
+                <span className="code-wrap-line min-w-0 whitespace-pre pe-4">{text || " "}</span>
               )}
             </div>
           );

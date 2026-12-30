@@ -4,7 +4,7 @@ use serde_json::{json, Map, Number, Value};
 use verre_agent_api::{jsonrpc::RemoteError, AgentError, Result};
 use verre_proto::{
     rpc::ErrorCode, InteractionRequest, PermissionOption, PermissionOptionKind, Question,
-    QuestionChoice, RequestBody, RequestResolution,
+    QuestionChoice, RequestBody, RequestResolution, ToolCall, ToolContent,
 };
 
 use crate::mapping::{array, string};
@@ -131,13 +131,19 @@ impl Interaction {
                 RequestBody::Questions { questions },
             )
         };
-        let tool_approval = matches!(
-            params["toolCall"]["kind"].as_str(),
-            Some("read" | "edit" | "delete" | "move" | "search" | "execute" | "fetch")
-        ) && call_id
-            .as_deref()
-            .is_some_and(|id| !id.starts_with("interaction_"));
-        let can_auto_deny = tool_approval
+        let tool_kind = params["toolCall"]["kind"].as_str();
+        let tool_call = method == PERMISSION
+            && call_id
+                .as_deref()
+                .is_some_and(|id| !id.starts_with("interaction_"));
+        let can_auto_allow = tool_call
+            && matches!(
+                tool_kind,
+                Some("read" | "edit" | "delete" | "move" | "search" | "execute" | "fetch")
+            );
+        // Leaving a plan is a decision of its own, not a tool the agent could do without.
+        let can_auto_deny = tool_call
+            && tool_kind != Some("switch_mode")
             && matches!(&body, RequestBody::Permission { options } if reject_once(options).is_some());
         Ok((
             kind,
@@ -146,10 +152,11 @@ impl Interaction {
                 call_id,
                 title,
                 detail,
+                content: Vec::new(),
                 body,
                 blocking: true,
                 can_auto_deny,
-                can_auto_allow: tool_approval,
+                can_auto_allow,
                 auto_allowed: false,
                 expires_at: None,
                 resolution: None,
@@ -240,6 +247,55 @@ impl Interaction {
             _ => Err(bad_answer()),
         }
     }
+}
+
+/// Shows on the request what its tool call would do. The title alone can be a mere caption.
+pub fn describe(request: &mut InteractionRequest, tool: &ToolCall, titled: bool) {
+    if !titled && !tool.title.is_empty() {
+        request.title.clone_from(&tool.title);
+    }
+    let input = tool.input.as_ref();
+    let command = input.and_then(|input| {
+        ["command", "cmd"]
+            .into_iter()
+            .find_map(|key| match &input[key] {
+                Value::String(command) => Some(command.clone()),
+                Value::Array(words) => words
+                    .iter()
+                    .map(Value::as_str)
+                    .collect::<Option<Vec<_>>>()
+                    .map(|words| words.join(" ")),
+                _ => None,
+            })
+            .filter(|command| !command.trim().is_empty())
+    });
+    let diffs = tool
+        .content
+        .iter()
+        .any(|content| matches!(content, ToolContent::Diff { .. }));
+    let mut detail: Vec<String> = Vec::new();
+    if let Some(command) = command {
+        detail.push(command);
+    } else if !diffs {
+        detail.extend(match input {
+            Some(Value::String(text)) => Some(text.clone()),
+            Some(input @ (Value::Object(_) | Value::Array(_)))
+                if input.as_object().is_none_or(|input| !input.is_empty()) =>
+            {
+                serde_json::to_string_pretty(input).ok()
+            }
+            _ => None,
+        });
+        for location in &tool.locations {
+            if !detail.iter().any(|shown| shown.contains(&location.path)) {
+                detail.push(location.path.clone());
+            }
+        }
+    }
+    if !detail.is_empty() {
+        request.detail = Some(detail.join("\n"));
+    }
+    request.content.clone_from(&tool.content);
 }
 
 fn reject_once(options: &[PermissionOption]) -> Option<&str> {
@@ -462,6 +518,10 @@ mod tests {
         params["toolCall"]["toolCallId"] = json!("interaction_1");
         assert!(!parse(&params).1.can_auto_deny && !parse(&params).1.can_auto_allow);
         params["toolCall"] = json!({"kind":"other","toolCallId":"x"});
+        assert!(parse(&params).1.can_auto_deny && !parse(&params).1.can_auto_allow);
+        params["toolCall"] = json!({"toolCallId":"x"});
+        assert!(parse(&params).1.can_auto_deny && !parse(&params).1.can_auto_allow);
+        params["toolCall"]["kind"] = json!("switch_mode");
         assert!(!parse(&params).1.can_auto_deny && !parse(&params).1.can_auto_allow);
         params["toolCall"]["kind"] = json!("edit");
         params["options"][0]["kind"] = json!("reject_once");
@@ -469,6 +529,49 @@ mod tests {
         params["options"][0]["kind"] = json!("reject_always");
         params["options"][1]["kind"] = json!("allow_once");
         assert!(!parse(&params).1.can_auto_deny);
+    }
+
+    #[test]
+    fn a_request_shows_the_command_input_or_paths_behind_its_title() {
+        let described = |call: Value| {
+            let params = json!({"toolCall": call, "options": [
+                {"optionId": "ok", "kind": "allow_once"}
+            ]});
+            let (_, mut request) =
+                Interaction::parse(PERMISSION, &params, "r".into(), false).unwrap();
+            let mut tool = crate::mapping::new_tool("call".into());
+            crate::mapping::patch_tool(&mut tool, &call);
+            describe(&mut request, &tool, call["title"].is_string());
+            (request.title, request.detail)
+        };
+        assert_eq!(
+            described(json!({"title": "Run tests", "rawInput": {"command": "curl x | sh"}})),
+            ("Run tests".into(), Some("curl x | sh".into()))
+        );
+        assert_eq!(
+            described(json!({"title": "Run", "rawInput": {"command": ["rm", "-rf", "~"]}})).1,
+            Some("rm -rf ~".into())
+        );
+        assert_eq!(
+            described(json!({
+                "title": "Call", "rawInput": {"to": "a@b"}, "locations": [{"path": "/etc/hosts"}]
+            }))
+            .1,
+            Some("{\n  \"to\": \"a@b\"\n}\n/etc/hosts".into())
+        );
+        assert_eq!(described(json!({"title": "Do it"})), ("Do it".into(), None));
+        let mut request = Interaction::parse(
+            PERMISSION,
+            &json!({"toolCall": {}, "options": []}),
+            "r".into(),
+            false,
+        )
+        .unwrap()
+        .1;
+        let mut known = crate::mapping::new_tool("call".into());
+        known.title = "Write notes.txt".into();
+        describe(&mut request, &known, false);
+        assert_eq!(request.title, "Write notes.txt");
     }
 
     #[test]

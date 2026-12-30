@@ -630,6 +630,7 @@ impl Core {
             remote_client,
             index_error: self.index_error.clone(),
             self_update: self.updater().can_install(),
+            host_time: crate::now(),
         }
     }
 

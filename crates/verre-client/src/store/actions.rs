@@ -9,7 +9,7 @@ use verre_proto::{
         RewindFilesResult, ThreadOpenResult, ThreadResult, ThreadSideQuestionResult, VoiceStatus,
         WorktreesResult,
     },
-    AgentCapabilities, ContentBlock, RequestResolution, SideAnswer,
+    AgentCapabilities, ContentBlock, SideAnswer,
 };
 
 use super::{DetachPrompt, OptionThen, RightDrawer, Route, Store, VoiceProgress};
@@ -285,13 +285,6 @@ impl Store {
                 }
                 Err(error) => store.toast_error(error.message),
             },
-        );
-    }
-
-    pub fn respond(&mut self, thread_id: &str, request_id: &str, resolution: RequestResolution) {
-        self.send_or_toast(
-            "threads.respond",
-            json!({"threadId": thread_id, "requestId": request_id, "resolution": resolution}),
         );
     }
 

@@ -26,4 +26,8 @@ indexError?: string,
 /**
  * This copy of Verre can replace itself with a newer signed release, so `autoUpdate` works.
  */
-selfUpdate: boolean, };
+selfUpdate: boolean, 
+/**
+ * The machine's own clock, unix ms, so a device whose clock is off still counts down right.
+ */
+hostTime: number, };

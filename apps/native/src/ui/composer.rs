@@ -20,7 +20,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
     composer::{
-        Choice, Fit, FitRow, FitSlot, choices, command_query, enter_sends, fit_slots,
+        Choice, Fit, FitRow, FitSlot, choices, command_query, enter_sends, fit_slots, is_switch,
         leaving_command, matching_commands, mention_query, option_text, partition, rank_targets,
         unlisted_command,
     },
@@ -1713,10 +1713,11 @@ fn option_trigger(
 ) -> Button {
     let current = current_choice(option, locale);
     let name = option_text(locale, &option.name);
+    let danger = current.as_ref().is_some_and(|c| c.danger);
     let label = current
         .as_ref()
+        .filter(|_| !danger || !is_switch(option))
         .map_or_else(|| name.clone(), |c| c.label.clone());
-    let danger = current.as_ref().is_some_and(|c| c.danger);
     let emphasized = !danger
         && option.category == ConfigCategory::Mode
         && default.is_some_and(|d| d != option.current_value);
@@ -1926,6 +1927,7 @@ impl Render for Composer {
                 .to_owned()
         });
         let stop_label = store.tr("composer.stop");
+        let stopping = store.stopping.contains(&self.spec.key);
         let take_back = store.tr("composer.cancelSend");
         let sending = store.is_sending(&self.spec.key);
         let cancellable = store.outgoing.get(&self.spec.key).is_some_and(|o| {
@@ -2016,6 +2018,7 @@ impl Render for Composer {
         } else if running {
             actions = actions.child(
                 stop_button("stop", stop_label, cx)
+                    .loading(stopping)
                     .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
             );
         }

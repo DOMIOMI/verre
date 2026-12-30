@@ -27,8 +27,8 @@ use verre_proto::{
         AppInfo, ErrorCode, GitStatusResult, NotificationSettings, NotificationSound, RemoteStatus,
         RpcResponse, SavedHost, ServerEvent, Settings, StorageStatus, VoiceStatus, WorktreesResult,
     },
-    AgentInfo, ConfigOption, Item, ItemKind, Project, QueuedMessage, SideAnswer, SlashCommand,
-    ThreadEvent, ThreadSummary, ThreadUsage,
+    AgentInfo, ConfigOption, Item, ItemKind, Project, QueuedMessage, RequestResolution, SideAnswer,
+    SlashCommand, ThreadEvent, ThreadSummary, ThreadUsage,
 };
 
 pub use actions::SideQuestion;
@@ -378,6 +378,11 @@ pub struct Store {
     pub find: Option<Find>,
     pub drafts: HashMap<String, Draft>,
     pub outgoing: HashMap<String, Outgoing>,
+    /// Answers on their way to the agent, by request.
+    pub answering: HashMap<String, RequestResolution>,
+    /// Threads whose stop is on its way.
+    pub stopping: HashSet<String>,
+    host_clock: i64,
     pub unconfirmed_drafts: HashSet<String>,
     pub draft_notices: HashMap<String, DraftNotice>,
     /// Threads whose last send asked for a sign-in.
@@ -583,11 +588,37 @@ impl Store {
                 Some(count) => self.trv("error.backgroundWork", &[("count", count)]),
                 None => self.tr("error.backgroundRestart").to_owned(),
             }
+        } else if error.is(ErrorCode::PermissionsWidened) {
+            self.tr("error.permissionsWidened").to_owned()
         } else {
             unframed(&error.message)
         };
         error
     }
+
+    /// A notice Verre wrote itself is worded in the user's language; an agent's stays as it is.
+    pub fn notice_text(&self, text: &str, detail: Option<&Value>) -> String {
+        let key = detail
+            .and_then(|detail| detail["verreNotice"].as_str())
+            .map(|code| format!("notice.{code}"))
+            .filter(|key| i18n::known(key));
+        let Some((key, detail)) = key.zip(detail) else {
+            return text.to_owned();
+        };
+        let params = detail["params"].as_object();
+        let vars: Vec<(&str, &str)> = params
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, value)| Some((name.as_str(), value.as_str()?)))
+            .collect();
+        self.trv(&key, &vars)
+    }
+
+    /// The shown host's clock, which its deadlines are set by.
+    pub fn host_now(&self, now: i64) -> i64 {
+        now + self.host_clock
+    }
+
     pub fn call<T: DeserializeOwned + 'static>(
         &mut self,
         method: &'static str,
@@ -741,6 +772,10 @@ impl Store {
         let info = info.filter(|_| shown);
         if let Some(info) = info.clone() {
             let first = self.app.is_none();
+            self.host_clock = match info.host_time {
+                0 => 0,
+                time => time - self.now,
+            };
             self.app = Some(info);
             if first {
                 self.restore_drafts();

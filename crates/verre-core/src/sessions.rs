@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use serde_json::{json, Value};
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
 use verre_agent_api::{
     AgentError, ItemDraft, Result, SendGate, Session, SessionEvent, StartRequest, Transcript,
@@ -146,6 +147,10 @@ struct Timeline {
     queue_seq: u64,
     accepted_sends: VecDeque<(String, String)>,
     options: Vec<ConfigOption>,
+    /// The user is changing an option, so what the agent reports meanwhile is their doing.
+    choosing: bool,
+    /// The session attached last came up with looser permissions than the thread showed.
+    widened: bool,
     commands: Vec<SlashCommand>,
     usage: ThreadUsage,
     items: Vec<Item>,
@@ -1400,6 +1405,27 @@ impl Thread {
                     return true;
                 }
                 let changed = state.options != options;
+                // A session settles its saved choices while it attaches, so only what it still
+                // shows now counts.
+                let widened = (state.options_live && !state.choosing)
+                    .then(|| widened_permission(&state.options, &options))
+                    .flatten()
+                    .filter(|widened| {
+                        state
+                            .session
+                            .as_ref()
+                            .and_then(|session| session.current_options())
+                            .is_none_or(|current| {
+                                current.iter().any(|option| {
+                                    option.id == widened.option_id
+                                        && option.current_value == widened.value
+                                })
+                            })
+                    });
+                if let Some(widened) = widened {
+                    let notice = state.widened_notice(&widened);
+                    state.emit(&core, notice);
+                }
                 state.set_options(&options);
                 changed.then_some(ThreadEvent::Options { options })
             }
@@ -1583,12 +1609,20 @@ impl Thread {
         let mut restored = None;
         let mut stale = Vec::new();
         for (id, value) in choices {
-            match core
-                .user_agent_call_on(&registry, &summary.agent_id, || {
+            let apply = || {
+                core.user_agent_call_on(&registry, &summary.agent_id, || {
                     session.set_option(&id, &value)
                 })
-                .await
+            };
+            let mut applied = apply().await;
+            if applied.is_err()
+                && session
+                    .current_options()
+                    .is_some_and(|options| offers_choice(&options, &id, &value))
             {
+                applied = apply().await;
+            }
+            match applied {
                 Ok(options) => restored = Some(options),
                 Err(error) => {
                     core.home.log(&format!(
@@ -1606,9 +1640,12 @@ impl Thread {
                 .collect::<Vec<_>>()
                 .join(", ");
             let mut state = self.state.lock().unwrap();
-            let event = state.info_notice(format!(
-                "Skipped unavailable saved options on resume: {note}"
-            ));
+            let event = state.coded_notice(
+                NoticeLevel::Info,
+                format!("Skipped unavailable saved options on resume: {note}"),
+                "optionsSkipped",
+                json!({ "options": note }),
+            );
             state.emit(&core, event);
         }
         let vouched = restored
@@ -1635,6 +1672,19 @@ impl Thread {
             state.initial_options = None;
             let generation = state.generation;
             state.vouched_options = vouched.map(|options| (generation, options));
+            let current = session.current_options();
+            state.widened = current.is_some_and(|current| {
+                let Some(widened) = widened_permission(&state.options, &current)
+                    .filter(|widened| change.is_none_or(|(id, _)| id != widened.option_id))
+                else {
+                    return false;
+                };
+                let notice = state.widened_notice(&widened);
+                state.emit(&core, notice);
+                state.set_options(&current);
+                state.emit(&core, ThreadEvent::Options { options: current });
+                true
+            });
             if let Some(options) = requested_options {
                 state.set_options(&options);
                 state.emit(&core, ThreadEvent::Options { options });
@@ -1649,6 +1699,20 @@ impl Thread {
         self.remember_options(&core);
         if let Some(previous) = previous {
             previous.detach().await;
+        }
+        Ok(session)
+    }
+
+    /// Attaches the session a message is for. Refused once when the agent came back with looser
+    /// permissions than the user saw while writing it; the thread shows them from then on.
+    async fn attach_to_send(self: &Arc<Self>) -> Result<Arc<dyn Session>> {
+        let live = self.state.lock().unwrap().session.is_some();
+        let session = self.attach(None).await?;
+        if !live && self.state.lock().unwrap().widened {
+            return Err(AgentError::new(
+                ErrorCode::PermissionsWidened,
+                "The agent came back with looser permissions than shown, so the message was not sent",
+            ));
         }
         Ok(session)
     }
@@ -1694,7 +1758,7 @@ impl Thread {
             state.queue_held && !state.queue.is_empty()
         };
         if held {
-            gate.unless_cancelled(self.attach(None)).await?;
+            gate.unless_cancelled(self.attach_to_send()).await?;
         }
         {
             let mut state = self.state.lock().unwrap();
@@ -1726,7 +1790,7 @@ impl Thread {
                 return Ok(true);
             }
         }
-        let session = gate.unless_cancelled(self.attach(None)).await?;
+        let session = gate.unless_cancelled(self.attach_to_send()).await?;
         gate.commit()?;
         self.send_now(&core, session, content).await?;
         self.state.lock().unwrap().record_send(attempt);
@@ -1862,7 +1926,8 @@ impl Thread {
         {
             let session = self.attach(None).await?;
             let (generation, revision) = {
-                let state = self.state.lock().unwrap();
+                let mut state = self.state.lock().unwrap();
+                state.choosing = true;
                 (state.generation, state.options_revision)
             };
             let result = core
@@ -1870,6 +1935,7 @@ impl Thread {
                     session.set_option(&params.option_id, &params.value)
                 })
                 .await;
+            self.state.lock().unwrap().choosing = false;
             match result {
                 Ok(options) => {
                     let returned = {
@@ -2788,6 +2854,8 @@ impl Timeline {
             queue_seq: 0,
             accepted_sends: VecDeque::new(),
             options: Vec::new(),
+            choosing: false,
+            widened: false,
             commands: Vec::new(),
             usage: ThreadUsage::default(),
             items: Vec::new(),
@@ -3409,11 +3477,43 @@ impl Timeline {
         self.notice_with_level(NoticeLevel::Error, text)
     }
 
-    fn info_notice(&mut self, text: String) -> ThreadEvent {
-        self.notice_with_level(NoticeLevel::Info, text)
+    fn widened_notice(&mut self, widened: &Widened) -> ThreadEvent {
+        let Widened {
+            option, from, to, ..
+        } = widened;
+        self.coded_notice(
+            NoticeLevel::Warning,
+            format!("{option} is now {to}. It was {from}."),
+            "permissionsWidened",
+            json!({ "option": option, "from": from, "to": to }),
+        )
     }
 
     fn notice_with_level(&mut self, level: NoticeLevel, text: String) -> ThreadEvent {
+        self.notice_item(level, text, None)
+    }
+
+    /// A notice clients word in the user's language as `notice.<code>`.
+    fn coded_notice(
+        &mut self,
+        level: NoticeLevel,
+        text: String,
+        code: &str,
+        params: Value,
+    ) -> ThreadEvent {
+        self.notice_item(
+            level,
+            text,
+            Some(json!({ "verreNotice": code, "params": params })),
+        )
+    }
+
+    fn notice_item(
+        &mut self,
+        level: NoticeLevel,
+        text: String,
+        detail: Option<Value>,
+    ) -> ThreadEvent {
         self.item(ItemDraft {
             id: format!("verre:notice:{}", self.items.len()),
             ts: Some(now()),
@@ -3421,7 +3521,7 @@ impl Timeline {
             kind: ItemKind::Notice {
                 level,
                 text,
-                detail: None,
+                detail,
             },
         })
     }
@@ -3784,6 +3884,45 @@ pub(crate) fn models(options: &[ConfigOption]) -> impl Iterator<Item = &str> {
 fn shows_model(options: &[ConfigOption], id: &str, value: &str) -> bool {
     options.iter().any(|option| {
         option.id == id && option.category == ConfigCategory::Model && option.current_value == value
+    })
+}
+
+struct Widened {
+    option_id: String,
+    value: String,
+    option: String,
+    from: String,
+    to: String,
+}
+
+/// The first setting whose current choice drops a safeguard that the choice shown before kept.
+fn widened_permission(shown: &[ConfigOption], current: &[ConfigOption]) -> Option<Widened> {
+    fn choice(option: &ConfigOption) -> (bool, String) {
+        let mut option = option.clone();
+        verre_agent_api::normalize_option_danger(std::slice::from_mut(&mut option));
+        option
+            .choices
+            .iter()
+            .find(|choice| choice.value == option.current_value)
+            .map_or_else(
+                || (false, option.current_value.clone()),
+                |choice| (choice.danger, choice.name.clone()),
+            )
+    }
+    current.iter().find_map(|option| {
+        let before = shown.iter().find(|before| before.id == option.id)?;
+        if before.current_value == option.current_value {
+            return None;
+        }
+        let (danger, to) = choice(option);
+        let (was_danger, from) = choice(before);
+        (danger && !was_danger).then(|| Widened {
+            option_id: option.id.clone(),
+            value: option.current_value.clone(),
+            option: option.name.clone(),
+            from,
+            to,
+        })
     })
 }
 
@@ -5289,6 +5428,7 @@ mod tests {
                         call_id: None,
                         title: "Question".into(),
                         detail: None,
+                        content: Vec::new(),
                         body: RequestBody::Questions { questions },
                         blocking: false,
                         can_auto_deny: false,
@@ -5342,6 +5482,7 @@ mod tests {
                     call_id: None,
                     title: "Run tool?".into(),
                     detail: None,
+                    content: Vec::new(),
                     body: RequestBody::Permission {
                         options: vec![PermissionOption {
                             id: "once".into(),
@@ -6426,6 +6567,194 @@ mod tests {
         let applied = thread.set_option(change(Some(true))).await.unwrap();
         assert_eq!(applied.options[0].current_value, "all");
         assert_eq!(detaches.load(Ordering::Relaxed), 1);
+    }
+
+    /// An agent whose resumed session runs in `mode`, refuses to change it `refusals` times and
+    /// counts the messages it gets.
+    #[derive(Clone)]
+    struct Resuming {
+        mode: Arc<Mutex<String>>,
+        refusals: Arc<AtomicU64>,
+        sent: Arc<AtomicU64>,
+    }
+
+    fn modes(current: &str) -> Vec<ConfigOption> {
+        let mut shown = options(&["mode"], "");
+        shown[0].choices = ["ask", "yolo"]
+            .map(|value| ConfigChoice {
+                value: value.into(),
+                name: value.into(),
+                description: None,
+                group: None,
+                danger: false,
+            })
+            .to_vec();
+        shown[0].current_value = current.into();
+        shown
+    }
+
+    #[verre_agent_api::async_trait]
+    impl Session for Resuming {
+        fn native_id(&self) -> &str {
+            "c1"
+        }
+        fn current_options(&self) -> Option<Vec<ConfigOption>> {
+            Some(modes(&self.mode.lock().unwrap()))
+        }
+        async fn send(&self, _: Vec<ContentBlock>) -> Result<()> {
+            self.sent.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+        async fn interrupt(&self) -> Result<()> {
+            Ok(())
+        }
+        async fn set_option(&self, _: &str, value: &str) -> Result<Vec<ConfigOption>> {
+            if self.refusals.load(Ordering::Relaxed) > 0 {
+                self.refusals.fetch_sub(1, Ordering::Relaxed);
+                return Err(internal("busy"));
+            }
+            *self.mode.lock().unwrap() = value.into();
+            Ok(modes(value))
+        }
+        async fn respond(&self, _: &str, _: RequestResolution) -> Result<()> {
+            Ok(())
+        }
+        async fn detach(&self) {}
+        fn wire_log(&self) -> Arc<verre_agent_api::WireLog> {
+            Arc::new(verre_agent_api::WireLog::new(1024))
+        }
+    }
+
+    #[verre_agent_api::async_trait]
+    impl verre_agent_api::Agent for Resuming {
+        fn id(&self) -> &str {
+            "codex"
+        }
+        fn snapshot(&self) -> Option<AgentInfo> {
+            let mut info = crate::registry::disabled_info("codex");
+            info.installed = true;
+            Some(info)
+        }
+        async fn info(&self) -> AgentInfo {
+            self.snapshot().unwrap()
+        }
+        async fn authenticate(&self, _: &str) -> Result<AuthenticateResult> {
+            unreachable!()
+        }
+        async fn options(
+            &self,
+            _: Option<&Path>,
+            _: &BTreeMap<String, String>,
+        ) -> Result<verre_agent_api::AgentOptions> {
+            unreachable!()
+        }
+        async fn list(&self, _: Option<String>) -> Result<verre_agent_api::SessionPage> {
+            unreachable!()
+        }
+        async fn read(&self, _: &str, _: Option<&Path>) -> Result<Transcript> {
+            unreachable!()
+        }
+        async fn start(
+            &self,
+            _: StartRequest,
+            _: verre_agent_api::EventSink,
+        ) -> Result<Arc<dyn Session>> {
+            unreachable!()
+        }
+        async fn attach(
+            &self,
+            _: &str,
+            _: Option<&Path>,
+            _: verre_agent_api::EventSink,
+        ) -> Result<Arc<dyn Session>> {
+            Ok(Arc::new(self.clone()))
+        }
+        async fn shutdown(&self) {}
+    }
+
+    #[tokio::test]
+    async fn a_message_waits_when_the_agent_resumes_with_looser_permissions() {
+        let send = |thread: Arc<Thread>| async move {
+            let message = vec![ContentBlock::Text { text: "go".into() }];
+            thread.send(message, None, SendGate::default()).await
+        };
+        // The saved choice, how often the agent refuses it, and whether the message goes out.
+        for (saved, refusals, goes) in [
+            (None, 0, false),
+            (Some("ask"), 0, true),
+            (Some("ask"), 1, true),
+            (Some("ask"), 2, false),
+        ] {
+            let agent = Resuming {
+                mode: Arc::new(Mutex::new("yolo".into())),
+                refusals: Arc::new(AtomicU64::new(refusals)),
+                sent: Arc::default(),
+            };
+            let root = tempfile::tempdir().unwrap();
+            let home =
+                crate::home::Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+            let registry = crate::registry::Registry::new([
+                Arc::new(agent.clone()) as Arc<dyn verre_agent_api::Agent>
+            ])
+            .unwrap();
+            let core = Core::new(home, registry);
+            if let Some(saved) = saved {
+                Thread::save_option(&core, "codex:c1", "mode", saved).unwrap();
+            }
+            let mut state = Timeline::new(new_summary("codex", "c1", "c1".into(), None));
+            state.show_options(&modes("ask"));
+            let thread = Arc::new(Thread::new(&core, state));
+
+            let first = send(thread.clone()).await;
+            assert_eq!(first.is_ok(), goes, "{saved:?} {refusals}");
+            let notices = |thread: &Thread| {
+                let state = thread.state.lock().unwrap();
+                let warned = state.items.iter().filter(|item| {
+                    matches!(&item.kind, ItemKind::Notice { detail: Some(detail), .. }
+                        if detail["verreNotice"] == "permissionsWidened")
+                });
+                (warned.count(), state.options[0].current_value.clone())
+            };
+            if goes {
+                assert_eq!(notices(&thread), (0, "ask".into()));
+                continue;
+            }
+            assert_eq!(first.unwrap_err().code, ErrorCode::PermissionsWidened);
+            assert_eq!(agent.sent.load(Ordering::Relaxed), 0);
+            assert_eq!(notices(&thread), (1, "yolo".into()));
+            // The user has now seen it, so sending again is their decision.
+            send(thread.clone()).await.unwrap();
+            assert_eq!(agent.sent.load(Ordering::Relaxed), 1);
+            assert_eq!(notices(&thread).0, 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_timeline_records_a_mode_the_agent_loosened_itself() {
+        let (_root, core) = test_core();
+        let agent = Resuming {
+            mode: Arc::new(Mutex::new("ask".into())),
+            refusals: Arc::default(),
+            sent: Arc::default(),
+        };
+        let mut state = Timeline::new(new_summary("codex", "c1", "c1".into(), None));
+        state.session = Some(Arc::new(agent.clone()));
+        state.set_options(&modes("ask"));
+        let thread = Arc::new(Thread::new(&core, state));
+        let notices = || thread.state.lock().unwrap().items.len();
+
+        // Reported late, after the session settled on the mode shown.
+        thread.handle(0, SessionEvent::Options(modes("yolo")));
+        assert_eq!(notices(), 0);
+        thread.handle(0, SessionEvent::Options(modes("ask")));
+        *agent.mode.lock().unwrap() = "yolo".into();
+        thread.state.lock().unwrap().choosing = true;
+        thread.handle(0, SessionEvent::Options(modes("yolo")));
+        assert_eq!(notices(), 0);
+        thread.state.lock().unwrap().choosing = false;
+        thread.handle(0, SessionEvent::Options(modes("ask")));
+        thread.handle(0, SessionEvent::Options(modes("yolo")));
+        assert_eq!(notices(), 1);
     }
 
     #[tokio::test]

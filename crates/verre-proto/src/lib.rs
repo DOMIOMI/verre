@@ -445,7 +445,7 @@ pub enum ToolStatus {
     Cancelled,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "type",
     rename_all = "snake_case",
@@ -629,7 +629,12 @@ pub struct InteractionRequest {
     /// The tool call this request is about, when there is one.
     pub call_id: Option<String>,
     pub title: String,
+    /// What the agent asks to do, in its own words: the command, paths or raw input.
     pub detail: Option<String>,
+    /// File changes and text the agent attached to the request.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<ToolContent>>", optional)]
+    pub content: Vec<ToolContent>,
     pub body: RequestBody,
     /// Whether the agent waits for the answer. When false it keeps working, the answer goes out
     /// as a user message, and the request can still be answered after the turn ends.

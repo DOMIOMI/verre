@@ -43,6 +43,8 @@ pub enum ErrorCode {
     /// Processes started by the thread are still running; retry with `force` to end them.
     BackgroundWork,
     DeliveryUnknown,
+    /// The agent came back with looser permissions than the thread showed, so nothing was sent.
+    PermissionsWidened,
     /// The user took the message back before it reached the agent.
     Cancelled,
     Internal,
@@ -224,6 +226,10 @@ pub struct AppInfo {
     /// This copy of Verre can replace itself with a newer signed release, so `autoUpdate` works.
     #[serde(default)]
     pub self_update: bool,
+    /// The machine's own clock, unix ms, so a device whose clock is off still counts down right.
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub host_time: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
