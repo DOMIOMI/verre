@@ -9,4 +9,8 @@ files: Array<ToolFileStats>, exitCode: number | null,
 /**
  * The output holds the steps of a subagent (`subagentItems`).
  */
-subagent: boolean, };
+subagent: boolean, 
+/**
+ * One line on what a subagent still running did last.
+ */
+activity?: string, };

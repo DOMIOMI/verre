@@ -960,7 +960,10 @@ impl Store {
         thread.revision += 1;
         match event {
             ThreadEvent::ItemAdded { item } | ThreadEvent::ItemUpdated { item } => {
-                upsert(&mut thread.items, item.clone());
+                let arrived = self.arrived(thread_id, item);
+                if let Some(thread) = self.open.get_mut(thread_id) {
+                    upsert(&mut thread.items, arrived);
+                }
                 match &item.kind {
                     ItemKind::Request(request) if request.resolution.is_some() => {
                         let request = request.request_id.clone();

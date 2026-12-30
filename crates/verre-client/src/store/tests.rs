@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use serde_json::{json, Value};
-use verre_proto::rpc::ServerEvent;
+use verre_proto::{rpc::ServerEvent, ToolContent, ToolStatus};
 
 use super::*;
 use crate::transport::{Conn, Frame};
@@ -462,6 +462,88 @@ fn reads_many_tool_bodies_a_few_at_a_time() {
     h.store.load_tool_bodies("t", &ids);
     h.drain();
     assert_eq!(h.pending("threads.item"), 4);
+}
+
+fn tool_item(id: &str, status: &str, content: Value) -> Value {
+    json!({"id": id, "ordinal": 1, "ts": 1, "turnId": "t", "type": "tool_call", "callId": id,
+        "kind": "edit", "name": null, "title": "Task", "status": status, "input": null,
+        "output": null, "content": content, "locations": [], "childThreadIds": []})
+}
+
+fn updated(seq: u64, item: Value) -> Value {
+    json!({"event": "thread.event", "data": {"threadId": "t", "seq": seq,
+        "event": {"type": "item_updated", "item": item}}})
+}
+
+#[test]
+fn an_open_call_keeps_its_body_until_the_newer_one_is_read() {
+    let mut h = Harness::new();
+    let summary = |added: u32| {
+        json!([{"type": "omitted", "files": [{"path": "a", "additions": added, "deletions": 0}],
+            "exitCode": null, "subagent": false}])
+    };
+    let text = |text: &str| json!([{"type": "text", "text": text}]);
+    let shown = |h: &Harness| {
+        let ItemKind::ToolCall(call) = &h.store.open["t"].items[0].kind else {
+            panic!("a call");
+        };
+        let body = crate::timeline::body(call)
+            .iter()
+            .map(|block| match block {
+                ToolContent::Text { text } => text.clone(),
+                other => format!("{other:?}"),
+            })
+            .collect::<String>();
+        (crate::timeline::omitted(call), body, call.status)
+    };
+    let running = ToolStatus::InProgress;
+    h.open_thread("t", 1, vec![tool_item("c", "in_progress", summary(1))]);
+    assert_eq!(shown(&h), (true, String::new(), running));
+
+    h.store.load_tool_body("t", "c");
+    let read = h.next("threads.item");
+    h.event(updated(2, tool_item("c", "in_progress", summary(2))));
+    h.store.load_tool_body("t", "c");
+    h.drain();
+    assert_eq!(h.pending("threads.item"), 0, "one read at a time");
+    h.reply(
+        &read,
+        json!({"item": tool_item("c", "in_progress", text("one"))}),
+    );
+    assert_eq!(shown(&h), (true, "one".into(), running));
+
+    h.store.load_tool_body("t", "c");
+    h.answer(
+        "threads.item",
+        json!({"item": tool_item("c", "in_progress", text("two"))}),
+    );
+    assert_eq!(shown(&h), (false, "two".into(), running));
+
+    // A read that failed is tried again once the call changes.
+    h.event(updated(3, tool_item("c", "in_progress", summary(3))));
+    h.store.load_tool_body("t", "c");
+    let read = h.next("threads.item");
+    h.fail(&read, "internal");
+    assert!(h.store.tool_body_error("t", "c").is_some());
+    h.event(updated(4, tool_item("c", "completed", summary(4))));
+    assert!(h.store.tool_body_error("t", "c").is_none());
+    assert_eq!(
+        shown(&h),
+        (true, "two".into(), ToolStatus::Completed),
+        "the row says it ended, with the last body"
+    );
+    let ItemKind::ToolCall(call) = &h.store.open["t"].items[0].kind else {
+        panic!("a call");
+    };
+    assert_eq!(crate::timeline::diff_stats(&call.content), (4, 0));
+
+    // So does a thread that is opened again after the connection dropped.
+    h.store.open_thread("t", true);
+    h.answer(
+        "threads.open",
+        snapshot("t", 9, vec![tool_item("c", "completed", summary(4))]),
+    );
+    assert_eq!(shown(&h).1, "two");
 }
 
 #[test]

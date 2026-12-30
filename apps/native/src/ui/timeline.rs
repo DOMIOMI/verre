@@ -1322,7 +1322,7 @@ impl TimelineView {
         let activity = nested
             .as_deref()
             .filter(|_| running && !open)
-            .map(timeline::subagent_activity)
+            .map(|steps| timeline::subagent_activity(call, steps))
             .filter(|a| !a.is_empty());
         let (added, removed) = timeline::diff_stats(&call.content);
 
@@ -1583,14 +1583,14 @@ impl TimelineView {
             .ml(dp(32.))
             .mt(dp(4.))
             .mb(dp(8.));
-        if timeline::omitted(call).is_some() {
+        if timeline::omitted(call) {
             let id = self.thread_id.clone();
             let item_id = item.id.clone();
             let store = &self.model.read(cx).store;
             if let Some(error) = store.tool_body_error(&id, &item_id) {
                 let (error, retry) = (error.to_owned(), store.tr("common.retry"));
                 let model = self.model.clone();
-                return body
+                body = body
                     .child(
                         div()
                             .text_color(theme::color(cx, "errorForeground"))
@@ -1608,10 +1608,11 @@ impl TimelineView {
                                     });
                                 }),
                         ),
-                    )
-                    .into_any_element();
-            }
-            if !store.loading_tool_body(&id, &item_id) {
+                    );
+                if !timeline::has_body(call) {
+                    return body.into_any_element();
+                }
+            } else if !store.loading_tool_body(&id, &item_id) {
                 let model = self.model.clone();
                 let load_item = item_id.clone();
                 let load_thread = id.clone();
@@ -1621,7 +1622,9 @@ impl TimelineView {
                     });
                 });
             }
-            return body.child(widgets::spinner().small()).into_any_element();
+            if !timeline::has_body(call) {
+                return body.child(widgets::spinner().small()).into_any_element();
+            }
         }
         if let Some(steps) = &nested
             && !steps.is_empty()
@@ -1657,7 +1660,7 @@ impl TimelineView {
         if !hide_content {
             let cwd = self.cwd(cx);
             let running = self.running_call(item, call, cx);
-            for (index, content) in call.content.iter().enumerate() {
+            for (index, content) in timeline::body(call).iter().enumerate() {
                 let key = format!("{}:{index}", item.id);
                 body = body.child(match content {
                     ToolContent::Text { text } => {

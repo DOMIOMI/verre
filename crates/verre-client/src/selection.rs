@@ -732,7 +732,7 @@ impl Reader<'_> {
     }
 
     fn tool(&mut self, top: &str, item: &Item, call: &ToolCall) {
-        if timeline::omitted(call).is_some() {
+        if timeline::omitted(call) && !timeline::has_body(call) {
             return;
         }
         let id = item.id.as_str();
@@ -741,7 +741,7 @@ impl Reader<'_> {
             self.item(top, step);
         }
         if nested.is_none() || call.status == ToolStatus::Failed {
-            for (at, content) in call.content.iter().enumerate() {
+            for (at, content) in timeline::body(call).iter().enumerate() {
                 match content {
                     ToolContent::Text { text } => {
                         self.push(top, id, format!("c{at}"), Kind::Plain, || shown(text).0);

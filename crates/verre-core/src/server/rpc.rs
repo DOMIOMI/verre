@@ -16,9 +16,11 @@ use super::{
     hosts, HttpState,
 };
 use crate::{
-    attachments, bad_request, files, internal,
+    attachments, bad_request,
+    collapsed::Bodies,
+    files, internal,
     service::{in_project, project_directory},
-    sessions::Thread,
+    sessions::{collapse_items, without_body, Thread},
     Core,
 };
 
@@ -32,6 +34,8 @@ pub(super) struct Connection {
     /// Client declared `"gzip"` support in `app.hello`, so large outbound JSON frames may be sent
     /// as gzip-compressed binary WebSocket frames.
     pub(super) gzip: bool,
+    /// Client declared `bodiesOnDemand`.
+    pub(super) bodies_on_demand: bool,
     subscriptions: HashMap<String, Subscription>,
 }
 
@@ -172,6 +176,47 @@ fn client_message_key(
 }
 
 impl Connection {
+    /// The tool bodies this client is sent in a page.
+    fn bodies(&self, collapsed: Option<bool>) -> Bodies {
+        match (collapsed, self.bodies_on_demand) {
+            (Some(true), true) => Bodies::None,
+            (Some(true), false) => Bodies::Running,
+            _ => Bodies::All,
+        }
+    }
+
+    /// An event as this client receives it: without the tool body it did not ask for.
+    pub(super) fn shaped(&self, event: Arc<ServerEvent>) -> Arc<ServerEvent> {
+        if !self.bodies_on_demand {
+            return event;
+        }
+        let ServerEvent::Thread {
+            thread_id,
+            seq,
+            event: thread_event,
+        } = &*event
+        else {
+            return event;
+        };
+        let short = match thread_event {
+            verre_proto::ThreadEvent::ItemAdded { item } => {
+                without_body(item).map(|item| verre_proto::ThreadEvent::ItemAdded { item })
+            }
+            verre_proto::ThreadEvent::ItemUpdated { item } => {
+                without_body(item).map(|item| verre_proto::ThreadEvent::ItemUpdated { item })
+            }
+            _ => None,
+        };
+        match short {
+            Some(short) => Arc::new(ServerEvent::Thread {
+                thread_id: thread_id.clone(),
+                seq: *seq,
+                event: short,
+            }),
+            None => event,
+        }
+    }
+
     pub(super) fn accepts(&mut self, event: &ServerEvent) -> bool {
         let local_only = matches!(
             event,
@@ -291,6 +336,7 @@ async fn call(
                     .compression
                     .as_deref()
                     .is_some_and(|encodings| encodings.iter().any(|encoding| encoding == "gzip"));
+            connection.bodies_on_demand = params.bodies_on_demand.unwrap_or(false);
             let mut info = core.app_info(client.remote());
             info.manage_host = client.manages_host(&core.home);
             output(info)
@@ -357,7 +403,7 @@ async fn call(
                 .open(
                     &params.thread_id,
                     params.limit,
-                    params.collapsed.unwrap_or(false),
+                    connection.bodies(params.collapsed),
                 )
                 .await?;
             connection.subscribe(params.thread_id, thread, snapshot.seq);
@@ -375,7 +421,7 @@ async fn call(
                 params.before,
                 params.after,
                 params.limit,
-                params.collapsed.unwrap_or(false),
+                connection.bodies(params.collapsed),
             ))
         }
         "threads.item" => {
@@ -441,7 +487,7 @@ async fn call(
                     .await?;
                 let id = outcome.ok_or_else(delivery_unknown)??;
                 let thread = core.thread(&id).await?;
-                (thread.snapshot(Some(1), false).thread, thread)
+                (thread.snapshot(Some(1), Bodies::All).thread, thread)
             } else {
                 start(core, params, &state.sending.begin(None)).await?
             };
@@ -451,12 +497,16 @@ async fn call(
         "threads.fork" => {
             let params: ThreadForkParams = parse(params)?;
             let (summary, thread) = core.fork_thread(params).await?;
-            let seq = thread.snapshot(Some(1), false).seq;
+            let seq = thread.snapshot(Some(1), Bodies::All).seq;
             connection.subscribe(summary.id.clone(), thread, seq);
             output(ThreadResult { thread: summary })
         }
         "threads.rollback" => {
-            let (snapshot, thread) = core.rollback_thread(parse(params)?).await?;
+            let (mut snapshot, thread) = core.rollback_thread(parse(params)?).await?;
+            collapse_items(
+                &mut snapshot.items,
+                connection.bodies(Some(connection.bodies_on_demand)),
+            );
             connection.subscribe(snapshot.thread.id.clone(), thread, snapshot.seq);
             output(snapshot)
         }

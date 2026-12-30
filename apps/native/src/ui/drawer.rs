@@ -118,7 +118,7 @@ pub fn edited_files(items: &[Item]) -> Vec<EditedFile> {
             continue;
         }
         let mut changes: Vec<(String, u64, u64)> = Vec::new();
-        for content in &call.content {
+        for content in verre_client::timeline::summed(&call.content) {
             match content {
                 ToolContent::Diff { path, .. } => {
                     let (added, removed) = diff_stats(std::slice::from_ref(content));

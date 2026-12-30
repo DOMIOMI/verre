@@ -32,6 +32,7 @@ use verre_proto::{
 
 use super::{
     auth::{self, Client, ExternalOrigin},
+    gunzip_frame,
     local::{AttachError, LocalFrame},
     HttpState, RequestHost, MAX_WS_MESSAGE, UPLOAD_TIMEOUT,
 };
@@ -594,6 +595,7 @@ pub(super) async fn relay_local(
             }
         };
         hello.params["session"] = Value::String(host.session.clone());
+        hello.params["compression"] = json!(["gzip"]);
         let (mut sink, mut stream) = remote.split();
         let mut changes = state.auth.changes();
         let revoked = async {
@@ -618,12 +620,22 @@ pub(super) async fn relay_local(
         };
         let down = async {
             while let Some(Ok(message)) = stream.next().await {
-                let text = match message {
-                    tungstenite::Message::Text(text) => text,
+                let frame = match message {
+                    tungstenite::Message::Text(text) => local_frame(text.as_bytes()),
+                    tungstenite::Message::Binary(data) => match gunzip_frame(&data) {
+                        Ok(json) => local_frame(&json),
+                        Err(error) => {
+                            state
+                                .core
+                                .home
+                                .log(&format!("A host sent an unreadable frame: {error}"));
+                            break;
+                        }
+                    },
                     tungstenite::Message::Close(_) => break,
                     _ => continue,
                 };
-                let Some(frame) = local_frame(text.as_str()) else {
+                let Some(frame) = frame else {
                     continue;
                 };
                 if frames.send(frame).await.is_err() {
@@ -644,8 +656,8 @@ pub(super) async fn relay_local(
 }
 
 /// An event this build does not know, from a newer host, is skipped.
-fn local_frame(text: &str) -> Option<LocalFrame> {
-    let value: Value = serde_json::from_str(text).ok()?;
+fn local_frame(json: &[u8]) -> Option<LocalFrame> {
+    let value: Value = serde_json::from_slice(json).ok()?;
     if value.get("event").is_some() {
         let event = serde_json::from_value::<ServerEvent>(value).ok()?;
         return Some(LocalFrame::Event(Arc::new(event)));
@@ -1018,6 +1030,29 @@ mod tests {
         let png =
             b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89"
                 .to_vec();
+        // Large answers cross the network compressed and arrive whole.
+        let prefs = json!({"draft": "verre ".repeat(20_000)});
+        for (id, method, params) in [
+            (2, "prefs.set", json!({"prefs": prefs})),
+            (3, "prefs.get", json!({})),
+        ] {
+            let request = RpcRequest {
+                id,
+                method: method.into(),
+                params,
+            };
+            connection.requests.send(request).await.unwrap();
+        }
+        let answer = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                match connection.frames.recv().await.unwrap() {
+                    LocalFrame::Response(response) if response.id == 3 => break response,
+                    _ => {}
+                }
+            }
+        });
+        assert_eq!(answer.await.unwrap().result.unwrap()["prefs"], prefs);
+
         let stored = server.add_host_image(&host.id, png.clone()).await.unwrap();
         assert_eq!(stored.mime_type, "image/png");
         let read = server.host_attachment(&host.id, &stored.id).await.unwrap();

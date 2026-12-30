@@ -15,8 +15,13 @@ use verre_agent_api::{
 use verre_proto::{rpc::*, *};
 
 use crate::{
-    bad_request, collapsed, internal, links::Projection, not_found, now, page_limit,
-    service::CachedOptions, Core,
+    bad_request,
+    collapsed::{self, Bodies},
+    internal,
+    links::Projection,
+    not_found, now, page_limit,
+    service::CachedOptions,
+    Core,
 };
 
 const DORMANT_THREADS: usize = 64;
@@ -317,20 +322,20 @@ impl Core {
         id: &str,
         limit: Option<u32>,
     ) -> Result<ThreadOpenResult> {
-        Ok(self.open(id, limit, false).await?.0)
+        Ok(self.open(id, limit, Bodies::All).await?.0)
     }
 
     pub(crate) async fn open(
         self: &Arc<Self>,
         id: &str,
         limit: Option<u32>,
-        collapsed: bool,
+        bodies: Bodies,
     ) -> Result<(ThreadOpenResult, Arc<Thread>)> {
         let thread = self.thread(id).await.inspect_err(|error| {
             self.home
                 .log(&format!("Opening {id} failed ({:?}): {error}", error.code));
         })?;
-        let mut snapshot = thread.snapshot(limit, collapsed);
+        let mut snapshot = thread.snapshot(limit, bodies);
         if !snapshot.thread.live && !thread.options_reported() {
             let (cached, from) = self.cached_thread_options(&snapshot.thread);
             if from == CachedOptions::Own || !cached.options.is_empty() {
@@ -1081,10 +1086,10 @@ impl Thread {
         }
     }
 
-    pub(crate) fn snapshot(&self, limit: Option<u32>, collapsed: bool) -> ThreadOpenResult {
+    pub(crate) fn snapshot(&self, limit: Option<u32>, bodies: Bodies) -> ThreadOpenResult {
         let mut state = self.state.lock().unwrap();
         state.last_access = Instant::now();
-        let page = state.page(state.items.len(), limit, collapsed);
+        let page = state.page(state.items.len(), limit, bodies);
         let mut opened = ThreadOpenResult {
             thread: self.core().overlay(state.summary.clone()),
             items: page.items,
@@ -1097,9 +1102,7 @@ impl Thread {
             side_answers: state.side_answers.clone(),
         };
         drop(state);
-        if collapsed {
-            collapse_items(&mut opened.items);
-        }
+        collapse_items(&mut opened.items, bodies);
         opened
     }
 
@@ -1119,12 +1122,10 @@ impl Thread {
         before: u64,
         after: Option<u64>,
         limit: Option<u32>,
-        collapsed: bool,
+        bodies: Bodies,
     ) -> ThreadItemsResult {
-        let mut page = self.page(before, after, limit, collapsed);
-        if collapsed {
-            collapse_items(&mut page.items);
-        }
+        let mut page = self.page(before, after, limit, bodies);
+        collapse_items(&mut page.items, bodies);
         page
     }
 
@@ -1133,7 +1134,7 @@ impl Thread {
         before: u64,
         after: Option<u64>,
         limit: Option<u32>,
-        collapsed: bool,
+        bodies: Bodies,
     ) -> ThreadItemsResult {
         let mut state = self.state.lock().unwrap();
         state.last_access = Instant::now();
@@ -1144,7 +1145,7 @@ impl Thread {
             let mut stop = start;
             let mut bytes = 0usize;
             while stop < latest {
-                let item_bytes = page_item_bytes(&state.items[stop], collapsed);
+                let item_bytes = page_item_bytes(&state.items[stop], bodies);
                 if stop > start && bytes.saturating_add(item_bytes) > PAGE_BYTE_BUDGET {
                     break;
                 }
@@ -1156,7 +1157,7 @@ impl Thread {
                 has_more: stop < end,
             };
         }
-        state.page(end, limit, collapsed)
+        state.page(end, limit, bodies)
     }
 
     pub(crate) fn find(&self, query: &str) -> ThreadFindResult {
@@ -2367,7 +2368,7 @@ impl Thread {
             ));
         }
         self.reload_after_rollback(&summary).await?;
-        Ok(self.snapshot(None, false))
+        Ok(self.snapshot(None, Bodies::All))
     }
 
     async fn retry_history_reload(&self) -> Result<()> {
@@ -2856,13 +2857,13 @@ impl Timeline {
         }
     }
 
-    fn page(&self, end: usize, limit: Option<u32>, collapsed: bool) -> ThreadItemsResult {
+    fn page(&self, end: usize, limit: Option<u32>, bodies: Bodies) -> ThreadItemsResult {
         let earliest = end.saturating_sub(page_limit(limit, 200, 2000));
         let mut start = end;
         let mut bytes = 0usize;
         while start > earliest {
             let next = start - 1;
-            let item_bytes = page_item_bytes(&self.items[next], collapsed);
+            let item_bytes = page_item_bytes(&self.items[next], bodies);
             if start < end && bytes.saturating_add(item_bytes) > PAGE_BYTE_BUDGET {
                 break;
             }
@@ -3967,21 +3968,39 @@ fn new_summary(
     summary
 }
 
-fn collapse_items(items: &mut [Item]) {
+pub(crate) fn collapse_items(items: &mut [Item], bodies: Bodies) {
+    if bodies == Bodies::All {
+        return;
+    }
     for item in items {
         let bytes = estimated_item_bytes(item, collapsed::INLINE_TOOL_BYTES);
         if let ItemKind::ToolCall(tool) = &mut item.kind {
-            if collapsed::collapses(tool, bytes) {
+            if collapsed::collapses(tool, bytes, bodies) {
                 collapsed::collapse(tool);
             }
         }
     }
 }
 
-fn page_item_bytes(item: &Item, collapsed: bool) -> usize {
+/// The collapsed form of an item a client reads the body of on demand; `None` when it goes as is.
+pub(crate) fn without_body(item: &Item) -> Option<Item> {
+    let ItemKind::ToolCall(tool) = &item.kind else {
+        return None;
+    };
+    let bytes = estimated_item_bytes(item, collapsed::INLINE_TOOL_BYTES);
+    collapsed::collapses(tool, bytes, Bodies::None).then(|| Item {
+        id: item.id.clone(),
+        ordinal: item.ordinal,
+        ts: item.ts,
+        turn_id: item.turn_id.clone(),
+        kind: ItemKind::ToolCall(collapsed::collapsed(tool)),
+    })
+}
+
+fn page_item_bytes(item: &Item, bodies: Bodies) -> usize {
     let bytes = estimated_item_bytes(item, PAGE_BYTE_BUDGET);
     match &item.kind {
-        ItemKind::ToolCall(tool) if collapsed && collapsed::collapses(tool, bytes) => {
+        ItemKind::ToolCall(tool) if collapsed::collapses(tool, bytes, bodies) => {
             let shown = tool
                 .title
                 .len()
@@ -4783,14 +4802,17 @@ mod tests {
             state.item(user(&i.to_string(), None, "message"));
         }
         let thread = Thread::new(&core, state);
-        let older = thread.items(7, None, Some(2), false);
+        let older = thread.items(7, None, Some(2), Bodies::All);
         assert_eq!(older.items[0].ordinal, 5);
         assert!(older.has_more);
-        let newer = thread.items(7, Some(2), Some(2), false);
+        let newer = thread.items(7, Some(2), Some(2), Bodies::All);
         assert_eq!(newer.items[0].ordinal, 3);
         assert!(newer.has_more);
-        assert!(!thread.items(7, Some(4), Some(2), false).has_more);
-        assert!(thread.items(7, Some(9), Some(2), false).items.is_empty());
+        assert!(!thread.items(7, Some(4), Some(2), Bodies::All).has_more);
+        assert!(thread
+            .items(7, Some(9), Some(2), Bodies::All)
+            .items
+            .is_empty());
     }
 
     #[test]
@@ -4824,27 +4846,27 @@ mod tests {
         let thread = Thread::new(&core, state);
 
         // Newest item alone exceeds the budget, so the first page still returns it and marks has_more.
-        let first = thread.snapshot(Some(200), false);
+        let first = thread.snapshot(Some(200), Bodies::All);
         assert_eq!(first.items.len(), 1);
         assert_eq!(first.items[0].id, "giant");
         assert!(first.has_more);
 
         // Next backward page packs two 200 KiB items (~400 KiB <= 512 KiB) and stops before the third.
-        let second = thread.items(first.items[0].ordinal, None, Some(200), false);
+        let second = thread.items(first.items[0].ordinal, None, Some(200), Bodies::All);
         assert_eq!(second.items.len(), 2);
         assert_eq!(second.items[0].id, "m3");
         assert_eq!(second.items[1].id, "m4");
         assert!(second.has_more);
 
         // Remaining two items finish the history.
-        let third = thread.items(second.items[0].ordinal, None, Some(200), false);
+        let third = thread.items(second.items[0].ordinal, None, Some(200), Bodies::All);
         assert_eq!(third.items.len(), 2);
         assert_eq!(third.items[0].id, "m1");
         assert_eq!(third.items[1].id, "m2");
         assert!(!third.has_more);
 
         // Forward paging applies the same budget and still returns a single oversized item.
-        let forward_one = thread.items(u64::MAX, Some(0), Some(200), false);
+        let forward_one = thread.items(u64::MAX, Some(0), Some(200), Bodies::All);
         assert_eq!(forward_one.items.len(), 2);
         assert_eq!(forward_one.items[0].id, "m1");
         assert_eq!(forward_one.items[1].id, "m2");
@@ -4854,7 +4876,7 @@ mod tests {
             u64::MAX,
             Some(forward_one.items[1].ordinal),
             Some(200),
-            false,
+            Bodies::All,
         );
         assert_eq!(forward_two.items.len(), 2);
         assert_eq!(forward_two.items[0].id, "m3");
@@ -4865,7 +4887,7 @@ mod tests {
             u64::MAX,
             Some(forward_two.items[1].ordinal),
             Some(200),
-            false,
+            Bodies::All,
         );
         assert_eq!(forward_giant.items.len(), 1);
         assert_eq!(forward_giant.items[0].id, "giant");
@@ -4911,25 +4933,132 @@ mod tests {
                 if matches!(tool.content[..], [ToolContent::Omitted { exit_code: Some(0), .. }]))
         };
 
-        let opened = thread.snapshot(Some(200), true);
+        let opened = thread.snapshot(Some(200), Bodies::Running);
         assert_eq!(opened.items.len(), 60);
         assert!(!opened.has_more);
         assert!(opened.items[..58].iter().all(omitted));
         assert!(!opened.items[58..].iter().any(omitted));
         assert!(serde_json::to_vec(&opened.items[..58]).unwrap().len() < 32 * 1024);
 
-        let older = thread.items(59, None, Some(200), true);
+        let older = thread.items(59, None, Some(200), Bodies::Running);
         assert_eq!(older.items, opened.items[..58]);
-        let forward = thread.items(59, Some(0), Some(200), true);
+        let forward = thread.items(59, Some(0), Some(200), Bodies::Running);
         assert_eq!(forward.items, opened.items[..58]);
 
-        let full = thread.items(59, None, Some(1), false).items.remove(0);
+        let full = thread.items(59, None, Some(1), Bodies::All).items.remove(0);
         assert!(!omitted(&full));
         assert_eq!(thread.full_item("t58").unwrap(), full);
         assert_eq!(
             thread.full_item("gone").unwrap_err().code,
             ErrorCode::NotFound
         );
+    }
+
+    #[tokio::test]
+    async fn a_client_that_reads_bodies_on_demand_is_sent_none() {
+        use crate::server::{LocalConnection, LocalFrame, Server};
+        use serde_json::Value;
+        async fn answer(connection: &mut LocalConnection, method: &str, params: Value) -> Value {
+            let request = RpcRequest {
+                id: 1,
+                method: method.into(),
+                params,
+            };
+            connection.requests.send(request).await.unwrap();
+            loop {
+                if let LocalFrame::Response(response) = connection.frames.recv().await.unwrap() {
+                    assert!(response.error.is_none(), "{:?}", response.error);
+                    return response.result.unwrap();
+                }
+            }
+        }
+        async fn event(connection: &mut LocalConnection) -> Value {
+            loop {
+                if let LocalFrame::Event(event) = connection.frames.recv().await.unwrap() {
+                    if matches!(&*event, ServerEvent::Thread { .. }) {
+                        return serde_json::to_value(&*event).unwrap()["data"]["event"]["item"]
+                            .take();
+                    }
+                }
+            }
+        }
+
+        let (_root, core) = test_core();
+        let (thread, generation) = attached(&core);
+        core.sessions.insert(thread.clone());
+        let id = thread.summary().id;
+        let task = |steps: usize, status| {
+            let steps: Vec<_> = (0..steps)
+                .map(|n| {
+                    serde_json::json!({"id": n, "kind": {"type": "tool_call",
+                        "title": format!("step {n}"), "output": "x".repeat(4096)}})
+                })
+                .collect();
+            SessionEvent::Item(ItemDraft {
+                id: "task".into(),
+                ts: Some(1),
+                turn_id: None,
+                kind: ItemKind::ToolCall(ToolCall {
+                    call_id: "task".into(),
+                    kind: ToolKind::Agent,
+                    name: Some("Task".into()),
+                    title: "Review".into(),
+                    status,
+                    input: None,
+                    output: Some(serde_json::json!({ "subagentItems": steps })),
+                    content: Vec::new(),
+                    locations: Vec::new(),
+                    child_thread_ids: Vec::new(),
+                }),
+            })
+        };
+        thread.handle(generation, task(100, ToolStatus::InProgress));
+
+        let server = Server::bind(core.clone(), Some(0)).await.unwrap();
+        let local = server.local();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let serving = tokio::spawn(server.serve(async {
+            let _ = stopped.await;
+        }));
+        let hello = |on_demand: bool| {
+            serde_json::json!({"clientName": "test", "protocolVersion": PROTOCOL_VERSION,
+                "bodiesOnDemand": on_demand})
+        };
+        let open = serde_json::json!({ "threadId": id, "collapsed": true });
+        let (mut lean, mut full) = (local.connect(), local.connect());
+        answer(&mut lean, "app.hello", hello(true)).await;
+        answer(&mut full, "app.hello", hello(false)).await;
+
+        let opened = answer(&mut lean, "threads.open", open.clone()).await;
+        let omitted = &opened["items"][0]["content"][0];
+        assert_eq!(omitted["type"], "omitted");
+        assert_eq!(omitted["subagent"], true);
+        assert_eq!(omitted["activity"], "step 99");
+        assert!(opened.to_string().len() < 4096);
+        let whole = answer(&mut full, "threads.open", open).await;
+        assert!(whole.to_string().len() > 400 * 1024);
+
+        for (steps, status, activity) in [
+            (101, ToolStatus::InProgress, serde_json::json!("step 100")),
+            (102, ToolStatus::Completed, Value::Null),
+        ] {
+            thread.handle(generation, task(steps, status));
+            thread.state.lock().unwrap().send_held_tools(&core);
+            let short = event(&mut lean).await;
+            assert_eq!(short["content"][0]["type"], "omitted");
+            assert_eq!(short["content"][0]["activity"], activity);
+            assert!(short.to_string().len() < 1024);
+            let long = event(&mut full).await;
+            assert_eq!(
+                long["output"]["subagentItems"].as_array().unwrap().len(),
+                steps
+            );
+            let read = serde_json::json!({ "threadId": id, "itemId": "task" });
+            let read = answer(&mut lean, "threads.item", read).await;
+            assert_eq!(read["item"], long);
+        }
+        let _ = stop.send(());
+        serving.await.unwrap().unwrap();
     }
 
     fn test_core() -> (tempfile::TempDir, Arc<Core>) {
@@ -5690,7 +5819,7 @@ mod tests {
 
     fn queued(thread: &Thread) -> Vec<String> {
         thread
-            .snapshot(None, false)
+            .snapshot(None, Bodies::All)
             .queue
             .into_iter()
             .map(|message| match message.content.into_iter().next() {

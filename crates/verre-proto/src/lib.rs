@@ -473,14 +473,19 @@ pub enum ToolContent {
         mime_type: String,
         data: String,
     },
-    /// Stands in for the input, output and content of a finished call in a page requested with
-    /// `collapsed`. Carries what the closed row shows; `threads.item` returns the rest.
+    /// Stands in for the input, output and content of a call, in a page requested with `collapsed`
+    /// and in the events of a client that declared `bodiesOnDemand`. Carries what the closed row
+    /// shows; `threads.item` returns the rest.
     Omitted {
         /// One entry per file change, in order.
         files: Vec<ToolFileStats>,
         exit_code: Option<i32>,
         /// The output holds the steps of a subagent (`subagentItems`).
         subagent: bool,
+        /// One line on what a subagent still running did last.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        activity: Option<String>,
     },
 }
 

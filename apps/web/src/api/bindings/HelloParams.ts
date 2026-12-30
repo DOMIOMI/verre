@@ -10,4 +10,10 @@ session?: string,
  * Outbound frame encodings this client can decode (currently `"gzip"`). When negotiated, the
  * server may send large JSON payloads as compressed binary WebSocket frames.
  */
-compression?: Array<string>, };
+compression?: Array<string>, 
+/**
+ * The client reads the body of a tool call with `threads.item` when the user opens it, also
+ * while the call runs. `collapsed` pages then leave out the bodies of running calls too, and
+ * `threads.rollback` and `thread.event`s carry every call over 1 KiB with `omitted` content.
+ */
+bodiesOnDemand?: boolean, };

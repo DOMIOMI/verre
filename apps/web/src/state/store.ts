@@ -53,7 +53,7 @@ import { corePrefs, corePrefsSettled } from "./corePrefs";
 import { checkShownHost, hostName, setHosts, shownHostAnswers, useHosts, watchHosts } from "./hosts";
 import { completionCounts, hasUnseenFailure, isBusy, isExcludedCodexThread, needsThreadAttention, threadAttention, transitionKind } from "./threadState";
 import { forgetQuestionProgress } from "~/components/chat/questionProgress";
-import { omittedBody } from "~/components/chat/subagent";
+import { keepBody, omittedBody } from "~/components/chat/subagent";
 import { errorMessage, toast } from "./toast";
 import { machineReady, updateProgressed } from "./updates";
 
@@ -507,7 +507,16 @@ const MAX_WINDOW = MAX_LOADED - HISTORY_PAGE;
 /** Tool bodies read at once. The core refuses every request past its limit per connection, so a file
  * edited hundreds of times must not use it up. */
 const TOOL_BODY_READS = 4;
-const toolBodies = new Map<string, Promise<void>>();
+const toolBodies = new Map<string, { read: Promise<boolean>; changed: boolean }>();
+
+/** A call as it goes into the timeline: with the body it had until the new one is read, so an open
+ * row does not blink. A body asked for before is already out of date. */
+function arrivedItem(threadId: string, item: Item, last: Item | undefined): Item {
+  if (!omittedBody(item)) return item;
+  const reading = toolBodies.get(`${threadId}\n${item.id}`);
+  if (reading) reading.changed = true;
+  return keepBody(item, last);
+}
 
 function patchOpen(threadId: string, patch: (thread: OpenThread) => Partial<OpenThread>) {
   const thread = get().open[threadId];
@@ -638,7 +647,7 @@ function applyThreadEvent(threadId: string, event: ThreadEvent) {
   switch (event.type) {
     case "item_added":
     case "item_updated":
-      patchOpen(threadId, (thread) => ({ items: upsertItem(thread.items, event.item) }));
+      patchOpen(threadId, (thread) => ({ items: upsertItem(thread.items, arrivedItem(threadId, event.item, thread.items.find((current) => current.id === event.item.id))) }));
       if (event.item.type === "request" && event.item.resolution) forgetQuestionProgress(threadId, event.item.requestId);
       if (event.item.type === "tool_call" && event.item.childThreadIds.length > 0) {
         syncMissingChildren(threadId, [event.item]);
@@ -1894,12 +1903,13 @@ export const actions = {
         void client().request("threads.close", { threadId }).catch(() => undefined);
         return;
       }
+      const known = new Map(get().open[threadId]?.items.map((item) => [item.id, item]));
       set({
         open: {
           ...get().open,
           [threadId]: {
             summary: result.thread,
-            items: sortItems(result.items),
+            items: sortItems(result.items.map((item) => arrivedItem(threadId, item, known.get(item.id)))),
             hasMore: result.hasMore,
             seq: result.seq,
             options: result.options,
@@ -2018,30 +2028,35 @@ export const actions = {
 
   /** Reads the first few of these collapsed calls in full. Call again with what is still collapsed
    * as each arrives: reads already under way are shared, and the next ones take the free places. */
-  loadToolBodies(threadId: string, itemIds: string[]): Promise<unknown> {
-    return Promise.all(itemIds.slice(0, TOOL_BODY_READS).map((itemId) => actions.loadToolBody(threadId, itemId)));
+  async loadToolBodies(threadId: string, itemIds: string[]): Promise<boolean> {
+    const reads = itemIds.slice(0, TOOL_BODY_READS).map((itemId) => actions.loadToolBody(threadId, itemId));
+    return (await Promise.all(reads)).includes(true);
   },
 
-  /** Reads one tool call in full and puts it in place of the collapsed one. */
-  loadToolBody(threadId: string, itemId: string): Promise<void> {
+  /** Reads one tool call in full and puts it in place of the collapsed one. True when the call
+   * changed meanwhile: it stays collapsed, and a view that still shows it asks again. So a slow
+   * connection reads less often instead of falling behind. */
+  loadToolBody(threadId: string, itemId: string): Promise<boolean> {
     const key = `${threadId}\n${itemId}`;
     const pending = toolBodies.get(key);
-    if (pending) return pending;
-    const request = client()
+    if (pending) return pending.read;
+    const reading = { read: Promise.resolve(false), changed: false };
+    reading.read = client()
       .request("threads.item", { threadId, itemId })
       .then(({ item }) => {
         const fill = (items: Item[]) =>
           items.some((current) => current.id === itemId && omittedBody(current))
-            ? items.map((current) => (current.id === itemId ? item : current))
+            ? items.map((current) => (current.id !== itemId ? current : reading.changed ? keepBody(current, item) : item))
             : items;
         patchOpen(threadId, (thread) => ({
           items: fill(thread.items),
           ...(thread.history ? { history: { ...thread.history, items: fill(thread.history.items) } } : {}),
         }));
+        return reading.changed;
       })
       .finally(() => toolBodies.delete(key));
-    toolBodies.set(key, request);
-    return request;
+    toolBodies.set(key, reading);
+    return reading.read;
   },
 
   followLatest(threadId: string) {

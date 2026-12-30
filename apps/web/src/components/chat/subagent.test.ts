@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ItemOf } from "~/api/types";
-import { omittedBody, subagentActivity, subagentItems } from "./subagent";
+import { bodyOf, hasBody, keepBody, omittedBody, subagentActivity, subagentItems } from "./subagent";
 import { diffLines, diffStats } from "./diffLines";
 
 function call(output: unknown): ItemOf<"tool_call"> {
@@ -24,7 +24,7 @@ describe("subagentItems", () => {
     }))!;
     expect(steps).toHaveLength(1);
     expect(steps[0]).toMatchObject({ id: "a", ordinal: 7, type: "agent_message", text: "Looking\nmore" });
-    expect(subagentActivity(steps)).toBe("Looking");
+    expect(subagentActivity(call(null), steps)).toBe("Looking");
   });
 
   it("settles open steps once the call has ended and drops malformed ones", () => {
@@ -38,7 +38,7 @@ describe("subagentItems", () => {
     for (const output of [null, "text", [], {}, { subagentItems: [] }, { subagentItems: "x" }]) {
       expect(subagentItems(call(output))).toBeNull();
     }
-    expect(subagentActivity([])).toBe("");
+    expect(subagentActivity(call(null), [])).toBe("");
   });
 });
 
@@ -56,6 +56,21 @@ describe("a call whose body stayed behind", () => {
     expect(subagentItems(collapsed(false))).toBeNull();
     expect(omittedBody(collapsed(false))).not.toBeNull();
     expect(omittedBody(call(null))).toBeNull();
+  });
+
+  it("keeps the last body behind a newer summary", () => {
+    const step = { id: "a", kind: { type: "tool_call", title: "old step" } };
+    const read = { ...call({ subagentItems: [step] }), content: [{ type: "diff", path: "a.ts", oldText: null, newText: "x", unified: null }] } as ItemOf<"tool_call">;
+    const summary = collapsed(true).content[0] as Extract<ItemOf<"tool_call">["content"][number], { type: "omitted" }>;
+    const newer = { ...collapsed(true), content: [{ ...summary, activity: "new step" }] } as ItemOf<"tool_call">;
+    expect(hasBody(newer)).toBe(false);
+    const kept = keepBody(keepBody(newer, read), keepBody(newer, read)) as ItemOf<"tool_call">;
+    expect(kept.status).toBe("failed");
+    expect(bodyOf(kept)).toEqual(read.content);
+    expect(diffStats(kept.content)).toEqual({ additions: 5, deletions: 1 });
+    expect(subagentItems(kept)).toMatchObject([{ title: "old step" }]);
+    expect(subagentActivity(kept, subagentItems(kept)!)).toBe("new step");
+    expect(keepBody(read, newer)).toBe(read);
   });
 
   it("shows changed lines that look like file headers", () => {

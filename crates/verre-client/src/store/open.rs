@@ -5,11 +5,11 @@ use std::collections::{HashMap, HashSet};
 use serde_json::json;
 use verre_proto::{
     rpc::{ThreadItemResult, ThreadItemsResult, ThreadOpenResult},
-    Item, ItemKind, ToolContent,
+    Item, ItemKind,
 };
 
 use super::{sort_items, Find, HistoryPage, OpenThread, Store};
-use crate::transport::RequestError;
+use crate::{timeline, transport::RequestError};
 
 /// Items per history request. Tool bodies stay behind (`collapsed`), so a page is small.
 pub(super) const HISTORY_PAGE: u32 = 500;
@@ -31,8 +31,9 @@ pub(super) struct Opening {
     released: HashSet<String>,
     /// Non-forced opens waiting for the initial lists.
     waiting: Vec<(String, u64)>,
-    tool_bodies: HashSet<(String, String)>,
-    failed_bodies: std::collections::HashMap<(String, String), String>,
+    /// Tool bodies being read, and whether the call changed since it was asked for.
+    tool_bodies: HashMap<(String, String), bool>,
+    failed_bodies: HashMap<(String, String), String>,
     /// The thread reopened at launch until it has loaded once.
     pub(super) resumed: Option<String>,
 }
@@ -46,6 +47,15 @@ impl Opening {
         self.generations.get(thread_id).copied().unwrap_or(0)
     }
 
+    /// A new state of a call arrived: a body asked for before it is already out of date.
+    fn body_changed(&mut self, thread_id: &str, item_id: &str) {
+        let key = (thread_id.to_owned(), item_id.to_owned());
+        self.failed_bodies.remove(&key);
+        if let Some(changed) = self.tool_bodies.get_mut(&key) {
+            *changed = true;
+        }
+    }
+
     fn bump(&mut self, thread_id: &str) -> u64 {
         let generation = self.generations.entry(thread_id.to_owned()).or_default();
         *generation += 1;
@@ -53,10 +63,16 @@ impl Opening {
     }
 }
 
-/// Whether a finished tool call was sent without its bodies.
+/// Whether a tool call was sent without its body.
 pub fn is_collapsed(item: &Item) -> bool {
-    matches!(&item.kind, ItemKind::ToolCall(call)
-        if call.content.iter().any(|content| matches!(content, ToolContent::Omitted { .. })))
+    matches!(&item.kind, ItemKind::ToolCall(call) if timeline::omitted(call))
+}
+
+/// Keeps the body `last` had while the one of `item` is read, so an open row does not blink.
+fn keep_body(item: &mut Item, last: &Item) {
+    if let (ItemKind::ToolCall(call), ItemKind::ToolCall(last)) = (&mut item.kind, &last.kind) {
+        timeline::keep_body(call, last);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,9 +176,10 @@ impl Store {
         previous: Option<OpenThread>,
         scroll: u64,
     ) {
-        let (scroll_signal, side_answers, revision, options_revision) =
-            previous.map_or((0, Vec::new(), 0, 0), |previous| {
+        let (known, scroll_signal, side_answers, revision, options_revision) =
+            previous.map_or((Vec::new(), 0, Vec::new(), 0, 0), |previous| {
                 (
+                    previous.items,
                     previous.scroll_signal,
                     previous.side_answers,
                     previous.revision,
@@ -176,6 +193,13 @@ impl Store {
         };
         let mut items = result.items;
         sort_items(&mut items);
+        let known: HashMap<&str, &Item> = known.iter().map(|i| (i.id.as_str(), i)).collect();
+        for item in items.iter_mut().filter(|item| is_collapsed(item)) {
+            if let Some(last) = known.get(item.id.as_str()) {
+                keep_body(item, last);
+            }
+            self.opening.body_changed(&thread_id, &item.id);
+        }
         let summary = result.thread;
         let child_count = summary.child_count;
         self.threads.insert(thread_id.clone(), summary.clone());
@@ -578,6 +602,19 @@ impl Store {
 
     // --- tool bodies ----------------------------------------------------------------------------
 
+    /// A call as it goes into the timeline, with the body it had until the new one is read.
+    pub(super) fn arrived(&mut self, thread_id: &str, item: &Item) -> Item {
+        let mut item = item.clone();
+        if is_collapsed(&item) {
+            self.opening.body_changed(thread_id, &item.id);
+            let last = self.open.get(thread_id);
+            if let Some(last) = last.and_then(|t| t.items.iter().rev().find(|i| i.id == item.id)) {
+                keep_body(&mut item, last);
+            }
+        }
+        item
+    }
+
     /// Reads the first few of these collapsed calls in full. Call again with what is still
     /// collapsed as each arrives: reads under way are shared and the next ones take free places.
     pub fn load_tool_bodies(&mut self, thread_id: &str, item_ids: &[String]) {
@@ -589,7 +626,7 @@ impl Store {
     pub fn loading_tool_body(&self, thread_id: &str, item_id: &str) -> bool {
         self.opening
             .tool_bodies
-            .contains(&(thread_id.to_owned(), item_id.to_owned()))
+            .contains_key(&(thread_id.to_owned(), item_id.to_owned()))
     }
 
     /// Why the last read of a collapsed call failed; it is not asked again until retried.
@@ -607,16 +644,19 @@ impl Store {
         self.touch();
     }
 
+    /// Reads a call in full. One that changed meanwhile stays collapsed, so a view that still
+    /// shows it asks again: a slow connection reads less often instead of falling behind.
     pub fn load_tool_body(&mut self, thread_id: &str, item_id: &str) {
         let key = (thread_id.to_owned(), item_id.to_owned());
         if self.opening.failed_bodies.contains_key(&key)
-            || !self.opening.tool_bodies.insert(key.clone())
+            || self.opening.tool_bodies.contains_key(&key)
         {
             return;
         }
+        self.opening.tool_bodies.insert(key.clone(), false);
         let params = json!({"threadId": thread_id, "itemId": item_id});
         self.call::<ThreadItemResult>("threads.item", params, move |store, result| {
-            store.opening.tool_bodies.remove(&key);
+            let changed = store.opening.tool_bodies.remove(&key).unwrap_or(false);
             match result {
                 Ok(result) => {
                     let (thread_id, item_id) = key;
@@ -626,7 +666,11 @@ impl Store {
                                 .iter_mut()
                                 .find(|item| item.id == item_id && is_collapsed(item))
                             {
-                                *current = result.item.clone();
+                                if changed {
+                                    keep_body(current, &result.item);
+                                } else {
+                                    *current = result.item.clone();
+                                }
                             }
                         };
                         fill(&mut thread.items);

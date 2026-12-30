@@ -435,7 +435,11 @@ async fn hello(connection: &mut LocalConnection) -> Result<AppInfo, String> {
     let hello = RpcRequest {
         id: 0,
         method: "app.hello".into(),
-        params: json!({"clientName": "verre-native", "protocolVersion": PROTOCOL_VERSION}),
+        params: json!({
+            "clientName": "verre-native",
+            "protocolVersion": PROTOCOL_VERSION,
+            "bodiesOnDemand": true,
+        }),
     };
     if connection.requests.send(hello).await.is_err() {
         return Err("The connection closed".into());

@@ -158,10 +158,19 @@ fn counted(block: &ToolContent) -> (u64, u64) {
     found
 }
 
+/// What the counts and names of a call come from: the summary that stands in for its body, not
+/// also the older body kept behind it.
+pub fn summed(content: &[ToolContent]) -> &[ToolContent] {
+    match content {
+        [ToolContent::Omitted { .. }, ..] => &content[..1],
+        _ => content,
+    }
+}
+
 /// Added and removed lines, also from bodies a history page left out.
 pub fn diff_stats(content: &[ToolContent]) -> (u64, u64) {
     let (mut added, mut removed) = (0u64, 0u64);
-    for block in content {
+    for block in summed(content) {
         match block {
             ToolContent::Omitted { files, .. } => {
                 for file in files {
@@ -244,8 +253,7 @@ pub fn tool_title(call: &ToolCall) -> String {
             first.to_owned()
         };
     }
-    let paths: Vec<&str> = call
-        .content
+    let paths: Vec<&str> = summed(&call.content)
         .iter()
         .flat_map(|block| match block {
             ToolContent::Diff { path, .. } => vec![path.as_str()],
@@ -324,14 +332,28 @@ pub fn reasoning_preview(text: &str, streaming: bool) -> String {
 
 // --- subagents -----------------------------------------------------------------------------------
 
-pub fn omitted(call: &ToolCall) -> Option<(&[verre_proto::ToolFileStats], Option<i32>, bool)> {
-    match call.content.first() {
-        Some(ToolContent::Omitted {
-            files,
-            exit_code,
-            subagent,
-        }) => Some((files, *exit_code, *subagent)),
-        _ => None,
+/// Whether the body of this call still has to be read, or read again.
+pub fn omitted(call: &ToolCall) -> bool {
+    matches!(call.content.first(), Some(ToolContent::Omitted { .. }))
+}
+
+/// The body to show for a call. While a newer one is on its way this is the last one read, kept
+/// behind the summary.
+pub fn body(call: &ToolCall) -> &[ToolContent] {
+    &call.content[usize::from(omitted(call))..]
+}
+
+pub fn has_body(call: &ToolCall) -> bool {
+    !body(call).is_empty() || call.input.is_some() || call.output.is_some()
+}
+
+/// Keeps the body last read behind the summary of a call that has changed since.
+pub fn keep_body(call: &mut ToolCall, last: &ToolCall) {
+    if omitted(call) {
+        call.content.truncate(1);
+        call.content.extend_from_slice(body(last));
+        call.input.clone_from(&last.input);
+        call.output.clone_from(&last.output);
     }
 }
 
@@ -348,13 +370,9 @@ fn shown_step(item: &Item) -> bool {
 /// The steps of a subagent nested inside this call. `None` when the call is not such a subagent;
 /// empty when it has nothing to show yet or its steps were left out of the history page.
 pub fn subagent_items(call: &ToolCall, ordinal: u64) -> Option<Vec<Item>> {
-    if let Some((_, _, subagent)) = omitted(call) {
-        return subagent.then(Vec::new);
-    }
-    let nested = call.output.as_ref()?.get("subagentItems")?.as_array()?;
-    if nested.is_empty() {
-        return None;
-    }
+    let Some(nested) = steps(call) else {
+        return has_subagent(call).then(Vec::new);
+    };
     // A step is live only while the call is: stopping the call leaves its open steps unfinished.
     let ordinal = if call.status == ToolStatus::InProgress {
         ordinal
@@ -381,19 +399,23 @@ pub fn subagent_items(call: &ToolCall, ordinal: u64) -> Option<Vec<Item>> {
     )
 }
 
+fn steps(call: &ToolCall) -> Option<&Vec<Value>> {
+    let steps = call.output.as_ref()?.get("subagentItems")?.as_array()?;
+    (!steps.is_empty()).then_some(steps)
+}
+
 fn has_subagent(call: &ToolCall) -> bool {
-    if let Some((_, _, subagent)) = omitted(call) {
-        return subagent;
+    match call.content.first() {
+        Some(ToolContent::Omitted { subagent, .. }) => *subagent,
+        _ => steps(call).is_some(),
     }
-    call.output
-        .as_ref()
-        .and_then(|o| o.get("subagentItems"))
-        .and_then(Value::as_array)
-        .is_some_and(|steps| !steps.is_empty())
 }
 
 /// One line on what the subagent did last.
-pub fn subagent_activity(items: &[Item]) -> String {
+pub fn subagent_activity(call: &ToolCall, items: &[Item]) -> String {
+    if let Some(ToolContent::Omitted { activity, .. }) = call.content.first() {
+        return activity.clone().unwrap_or_default();
+    }
     items
         .iter()
         .rev()

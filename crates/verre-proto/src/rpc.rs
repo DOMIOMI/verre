@@ -169,6 +169,11 @@ pub struct HelloParams {
     /// server may send large JSON payloads as compressed binary WebSocket frames.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compression: Option<Vec<String>>,
+    /// The client reads the body of a tool call with `threads.item` when the user opens it, also
+    /// while the call runs. `collapsed` pages then leave out the bodies of running calls too, and
+    /// `threads.rollback` and `thread.event`s carry every call over 1 KiB with `omitted` content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bodies_on_demand: Option<bool>,
 }
 
 /// Body of a successful `POST /api/auth/local` or `POST /api/auth/pair`. The client keeps `session` in

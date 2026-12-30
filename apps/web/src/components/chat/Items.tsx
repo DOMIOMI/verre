@@ -48,7 +48,7 @@ import { useFindReveal } from "./threadFind";
 import { diffStats } from "./diffLines";
 import { DiffBlock, JsonBlock, TerminalBlock, TextBlock } from "./ToolDetails";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
-import { omittedBody, subagentActivity, subagentItems } from "./subagent";
+import { bodyOf, hasBody, omittedBody, subagentActivity, subagentItems, summed } from "./subagent";
 import { ToolBodyLoader } from "./toolBody";
 import type { TurnMeta } from "./turnMeta";
 
@@ -329,7 +329,7 @@ function toolTitle(item: ItemOf<"tool_call">) {
     const lines = unwrapShell(item.title).split("\n").filter((line) => line.trim());
     return lines.length > 1 ? `${lines[0]} …` : (lines[0] ?? item.title);
   }
-  const paths = item.content.flatMap((block) =>
+  const paths = summed(item.content).flatMap((block) =>
     block.type === "diff" ? [block.path] : block.type === "omitted" ? block.files.map((file) => file.path) : [],
   );
   if (item.kind === "edit" && paths.length > 0 && !/[./\\]/.test(item.title)) {
@@ -360,7 +360,7 @@ export const ToolCallRow = memo(function ToolCallRow({ item, threadId }: { item:
   const failed = item.status === "failed";
   const exitCode = failed ? exitCodeOf(item) : null;
   const steps = useMemo(() => subagentItems(item), [item]);
-  const activity = steps && !open && running ? subagentActivity(steps) : "";
+  const activity = steps && !open && running ? subagentActivity(item, steps) : "";
   const omitted = !!omittedBody(item);
   const expandable = item.content.length > 0 || item.input !== null || item.output !== null;
   return (
@@ -389,9 +389,9 @@ export const ToolCallRow = memo(function ToolCallRow({ item, threadId }: { item:
       >
         {open ? (
           <WorkLogDetails>
-            {omitted ? <ToolBodyLoader threadId={threadId} itemIds={[item.id]} /> : null}
+            {omitted ? <ToolBodyLoader threadId={threadId} itemIds={[item.id]} state={item} quiet={hasBody(item)} /> : null}
             {steps?.length ? <SubagentSteps steps={steps} threadId={threadId} /> : null}
-            {(steps?.length && !failed ? [] : item.content).map((block, index) => {
+            {(steps?.length && !failed ? [] : bodyOf(item)).map((block, index) => {
               switch (block.type) {
                 case "terminal":
                   return <TerminalBlock key={index} command={block.command && unwrapShell(block.command)} output={block.output} exitCode={block.exitCode} running={running} />;

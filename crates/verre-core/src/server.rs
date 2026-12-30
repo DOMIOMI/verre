@@ -402,6 +402,19 @@ fn gzip_frame(json: String) -> Message {
     Message::Text(json.into())
 }
 
+/// Undoes [`gzip_frame`], within the size a plain frame may have.
+fn gunzip_frame(data: &[u8]) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut json = Vec::new();
+    flate2::read::GzDecoder::new(data)
+        .take(MAX_WS_MESSAGE as u64 + 1)
+        .read_to_end(&mut json)?;
+    if json.len() > MAX_WS_MESSAGE {
+        return Err(std::io::Error::other("too large"));
+    }
+    Ok(json)
+}
+
 async fn encode_ws_frame(json: String, gzip: bool) -> Option<Message> {
     if gzip && json.len() >= WS_COMPRESS_MIN_BYTES {
         if json.len() >= WS_COMPRESS_BLOCKING_BYTES {
@@ -1118,19 +1131,19 @@ mod port_tests {
 
     #[test]
     fn gzip_frame_compresses_text_and_keeps_small_or_incompressible_plain() {
-        use std::io::Read;
         let compressible = format!("{{\"text\":\"{}\"}}", "verre-payload-".repeat(1024));
         match gzip_frame(compressible.clone()) {
             Message::Binary(bytes) => {
                 assert!(bytes.len() < compressible.len() / 5);
-                let mut decoded = String::new();
-                flate2::read::GzDecoder::new(&bytes[..])
-                    .read_to_string(&mut decoded)
-                    .unwrap();
-                assert_eq!(decoded, compressible);
+                assert_eq!(gunzip_frame(&bytes).unwrap(), compressible.as_bytes());
+                assert!(gunzip_frame(&bytes[..bytes.len() / 2]).is_err());
             }
             other => panic!("expected compressed binary frame, got {other:?}"),
         }
+        let Message::Binary(bomb) = gzip_frame(" ".repeat(MAX_WS_MESSAGE + 1)) else {
+            panic!("expected a compressed frame");
+        };
+        assert!(gunzip_frame(&bomb).is_err());
 
         // Small or hard-to-shrink payloads that do not beat the savings margin stay plain text.
         assert!(matches!(

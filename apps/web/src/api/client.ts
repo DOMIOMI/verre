@@ -24,7 +24,7 @@ export async function initClient() {
   } else {
     const hello = () => {
       const session = getSession();
-      return { clientName: "verre-web", protocolVersion: PROTOCOL_VERSION, ...(session ? { session } : {}) };
+      return { clientName: "verre-web", protocolVersion: PROTOCOL_VERSION, bodiesOnDemand: true, ...(session ? { session } : {}) };
     };
     create = (id) => new WsTransport(wsUrl(id), hello, id === hostId ? undefined : WATCH_BACKOFF_MS);
   }

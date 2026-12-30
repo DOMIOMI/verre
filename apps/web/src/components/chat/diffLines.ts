@@ -1,4 +1,5 @@
 import type { ToolContent } from "~/api/types";
+import { summed } from "./subagent";
 
 type DiffLine = { kind: "add" | "del" | "ctx" | "hunk"; text: string };
 type Counts = { additions: number; deletions: number };
@@ -186,7 +187,7 @@ function blockStats(block: ToolContent): Counts {
 export function diffStats(content: ToolContent[]) {
   let additions = 0;
   let deletions = 0;
-  for (const block of content) {
+  for (const block of summed(content)) {
     const stats = blockStats(block);
     additions += stats.additions;
     deletions += stats.deletions;

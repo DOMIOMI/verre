@@ -128,9 +128,11 @@ impl Session {
         }
         let state = self.state.clone();
         let client = self.client.clone();
+        let bodies_on_demand = self.connection.bodies_on_demand;
         self.requests.spawn(async move {
             let mut connection = rpc::Connection::default();
             connection.hello = true;
+            connection.bodies_on_demand = bodies_on_demand;
             let response = rpc::dispatch(&state, &client, &mut connection, request).await;
             Finished {
                 response,
@@ -163,6 +165,9 @@ impl Session {
                     reply.replay = events
                         .into_iter()
                         .filter(|event| self.connection.accepts(event))
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .map(|event| self.connection.shaped(event))
                         .collect();
                 }
                 None => reply.resync = true,
@@ -182,7 +187,7 @@ impl Session {
                 status: auth::status(&self.state, Some(&self.client)),
             }));
         }
-        Some(event)
+        Some(self.connection.shaped(event))
     }
 
     fn publish_open_threads(&self) {
