@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { basename, contextLevel, formatBytes, formatCountdown, normalizePathKey, relativeToCwd, samePath, shortVersion, tildePath } from "./format";
+import { basename, contextLevel, formatBytes, formatCountdown, normalizePathKey, relativeToCwd, samePath, shortVersion, tildePath, formatWait } from "./format";
 
 describe("contextLevel", () => {
   const usage = { input: 9, cachedInput: null, output: null, reasoning: null, contextUsed: null, contextWindow: null };
@@ -49,6 +49,16 @@ describe("tildePath", () => {
 });
 
 describe("small formatters", () => {
+  it("words a wait as whole minutes or seconds", () => {
+    const t = ((key: string, vars: Record<string, unknown>) => `${key} ${Object.values(vars).join(" ")}`) as never;
+    expect([30, 60, 120, 90].map((seconds) => formatWait(seconds, t))).toEqual([
+      "duration.seconds 30",
+      "time.minutes 1",
+      "time.minutes 2",
+      "duration.minutes 1 30",
+    ]);
+  });
+
   it("formats countdowns", () => {
     expect(formatCountdown(120_000)).toBe("2:00");
     expect(formatCountdown(119_001)).toBe("2:00");
