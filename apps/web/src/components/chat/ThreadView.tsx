@@ -12,6 +12,7 @@ import {
   FolderOpenIcon,
   GitBranchIcon,
   GitForkIcon,
+  GlobeIcon,
   LockIcon,
   MessageCircleQuestionMarkIcon,
   MoreHorizontalIcon,
@@ -295,6 +296,24 @@ function SubSessionsPill({ summary }: { summary: ThreadSummary }) {
   );
 }
 
+function BrowserToggleButton() {
+  const active = useStore((s) => s.rightDrawer?.kind === "browser");
+  return (
+    <Tip label="Browser">
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label="Browser"
+        aria-pressed={active}
+        className={cn(active && "bg-accent text-foreground")}
+        onClick={() => (active ? actions.closeDrawer() : actions.openBrowserDrawer())}
+      >
+        <GlobeIcon />
+      </Button>
+    </Tip>
+  );
+}
+
 function SidePill({ threadId }: { threadId: string }) {
   const t = useT();
   const count = useStore((s) => (s.open[threadId]?.sideAnswers.length ?? 0) + (s.sideQuestions[threadId]?.length ?? 0));
@@ -498,6 +517,7 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
         <SidePill threadId={threadId} />
         <SubSessionsPill summary={summary} />
         <ChangesPill threadId={threadId} cwd={cwd} />
+        <BrowserToggleButton />
         {local && cwd ? <OpenMenu cwd={cwd} /> : null}
         <Menu>
           <MenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label={t("thread.more")} />}>

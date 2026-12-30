@@ -1,6 +1,7 @@
 mod autostart;
 #[cfg(any(target_os = "windows", target_os = "macos", test))]
 mod badge;
+mod browser;
 mod clipboard;
 mod core;
 mod files;
@@ -102,6 +103,11 @@ pub fn run() -> Result<()> {
     }
     let app = builder
         .invoke_handler(tauri::generate_handler![
+            browser::browser_open,
+            browser::browser_bounds,
+            browser::browser_navigate,
+            browser::browser_action,
+            browser::browser_close,
             files::save_download,
             files::open_host,
             files::desktop_recovery,

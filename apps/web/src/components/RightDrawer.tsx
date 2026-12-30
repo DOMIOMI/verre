@@ -8,6 +8,7 @@ import { actions, useStore } from "~/state/store";
 import { AgentIcon } from "./AgentIcon";
 import { ChildOutcome, callOfChild } from "./chat/ChildOutcome";
 import { Timeline } from "./chat/Timeline";
+import { BrowserPanel } from "./drawer/BrowserPanel";
 import { ChangesPanel } from "./drawer/ChangesPanel";
 import { PreviewPanel } from "./drawer/PreviewPanel";
 import { SidePanel } from "./drawer/SidePanel";
@@ -75,6 +76,8 @@ export function RightDrawer({ threadId }: { threadId: string }) {
           <ChildSessionsList key={drawer.parentId} parentId={drawer.parentId} />
         ) : drawer.kind === "preview" ? (
           <PreviewPanel key={`${drawer.cwd}\n${drawer.path}`} cwd={drawer.cwd} path={drawer.path} line={drawer.line} />
+        ) : drawer.kind === "browser" ? (
+          <BrowserPanel url={drawer.url} />
         ) : drawer.kind === "side" ? (
           <SidePanel key={threadId} threadId={threadId} />
         ) : (

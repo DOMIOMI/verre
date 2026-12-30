@@ -4,6 +4,7 @@ import { createContext, Fragment, memo, type MouseEvent, type ReactNode, use, us
 import { client } from "~/api/client";
 import { useT } from "~/i18n";
 import { basename } from "~/lib/format";
+import { canEmbedBrowser } from "~/lib/desktopChrome";
 import { type TableCopyFormat, copyTable } from "~/lib/markdownClipboard";
 import { cn, copyText } from "~/lib/utils";
 import { usePrefs } from "~/state/prefs";
@@ -352,9 +353,10 @@ function ActiveFileRef({ target, variant, children }: { target: FileTarget; vari
   );
 }
 
-/** Opens in the system browser; right-click offers the same and copying the address. */
+/** Opens in the embedded right browser on desktop (Ctrl/Cmd+Click opens externally); right-click offers both and copying. */
 function WebLink({ href, children }: { href: string; children: ReactNode }) {
   const t = useT();
+  const embed = canEmbedBrowser() && /^https?:\/\//i.test(href);
   const copy = () => void copyText(href).then((ok) => ok && toast.success(t("common.copied")));
   return (
     <ContextMenu
@@ -364,6 +366,12 @@ function WebLink({ href, children }: { href: string; children: ReactNode }) {
           <div title={href} className="truncate px-2 pt-1 pb-1.5 font-mono text-2xs text-muted-foreground">
             {href}
           </div>
+          {embed ? (
+            <MenuItem onClick={() => actions.openBrowserDrawer(href)}>
+              <EyeIcon />
+              {t("open.preview")}
+            </MenuItem>
+          ) : null}
           <MenuItem onClick={() => window.open(href, "_blank", "noopener,noreferrer")}>
             <ExternalLinkIcon />
             {t("open.browser")}
@@ -375,7 +383,21 @@ function WebLink({ href, children }: { href: string; children: ReactNode }) {
         </>
       )}
     >
-      <a href={href} title={href} target="_blank" rel="noreferrer noopener">
+      <a
+        href={href}
+        title={href}
+        target="_blank"
+        rel="noreferrer noopener"
+        onClick={
+          embed
+            ? (event) => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                event.preventDefault();
+                actions.openBrowserDrawer(href);
+              }
+            : undefined
+        }
+      >
         {children}
       </a>
     </ContextMenu>
