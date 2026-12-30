@@ -238,7 +238,10 @@ function DockedRequest({ item, threadId, below }: { item: ItemOf<"request">; thr
       onBlurCapture={(event) => { if (event.relatedTarget) hadFocus.current = false; }}
       onPointerDownCapture={() => { hadFocus.current = true; }}
       onClickCapture={early}
-      onKeyDownCapture={(event) => (digitOf(event) || event.key === "Enter" || event.key === " " ? early(event) : undefined)}
+      onKeyDownCapture={(event) => {
+        if (event.ctrlKey || event.altKey || event.metaKey) return;
+        if (digitOf(event) || event.key === "Enter" || event.key === " ") early(event);
+      }}
     >
       <RequestItem item={item} threadId={threadId} />
     </div>

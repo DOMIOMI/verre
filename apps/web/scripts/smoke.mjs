@@ -227,6 +227,8 @@ try {
     await send("Input.dispatchKeyEvent", { type: "keyDown", key, code: key, windowsVirtualKeyCode });
     await send("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode });
   };
+  // A request that just appeared ignores clicks and keys for half a second.
+  const requestSettled = () => delay(600);
   const sendPrompt = async (text) => {
     await click("textarea");
     await send("Input.insertText", { text });
@@ -379,12 +381,13 @@ try {
   await click("button", "Options…");
   assert.equal(await evaluate(`document.body.innerText.includes("Sign in required")`), false);
   await evaluate(`(() => {
-    const transmit = WebSocket.prototype.send;
     window.completionNotifications = 0;
-    WebSocket.prototype.send = function (message) {
-      const request = JSON.parse(message);
-      if (request.method === "app.notify" && request.params.body === "Finished") window.completionNotifications++;
-      return transmit.call(this, message);
+    window.Notification = class {
+      static permission = "granted";
+      constructor(title, { body }) {
+        if (body === "Finished") window.completionNotifications++;
+      }
+      close() {}
     };
   })()`);
   await visiblePoint('button[aria-label="Model"]', "Native");
@@ -416,6 +419,7 @@ try {
   await evaluate(`document.querySelector("textarea[data-composer]").blur()`);
   await press("1", 49);
   await visiblePoint("[data-docked-request] button", "Always allow");
+  await requestSettled();
   assert.equal(await evaluate(`document.querySelector("[data-docked-request] kbd")?.offsetParent`), null, "approval shortcut badges stay hidden until focused");
   await evaluate(`document.querySelector("[data-docked-request] button").focus()`);
   assert(await evaluate(`document.querySelector("[data-docked-request] kbd")?.offsetParent !== null`), "approval shortcut badges show when focused");
@@ -431,7 +435,7 @@ try {
   await textOnScreen("Follow-up while approval is pending");
   await waitFor(() => evaluate(`!document.body.innerText.includes("Queued")`), "the queued message to be delivered");
   await click('button[aria-label="Stop"]');
-  await waitFor(() => evaluate(`!document.querySelector('button[aria-label="Stop"]')`), "queued turn cancelled");
+  await waitFor(() => evaluate(`!document.querySelector('button[aria-label^="Stop"]')`), "queued turn cancelled");
   assert.equal(await evaluate("window.completionNotifications"), 1, "cancelling the queued turn cannot send a completion notification");
   await click('button[aria-label="Copy response"]');
   await waitFor(async () => (await evaluate("navigator.clipboard.readText()")) === "Fake stream", "copied response");
@@ -540,7 +544,7 @@ try {
   await sendPrompt("Resume after releasing");
   await textOnScreen("Resume after releasing");
   await click('button[aria-label="Stop"]');
-  await waitFor(() => evaluate(`!document.querySelector('button[aria-label="Stop"]')`), "resumed turn cancelled");
+  await waitFor(() => evaluate(`!document.querySelector('button[aria-label^="Stop"]')`), "resumed turn cancelled");
   const edits = () => evaluate(`document.querySelectorAll('button[aria-label="Edit from here"]').length`);
   const editable = await edits();
   await evaluate(`document.querySelector("textarea[data-composer]").focus()`);
@@ -565,28 +569,28 @@ try {
   await press("Enter", 13);
   await waitFor(async () => (await edits()) === editable || evaluate(`Boolean(document.querySelector('button[aria-label="Stop"]'))`), "the edited message to be sent");
   await click('button[aria-label="Stop"]');
-  await waitFor(() => evaluate(`!document.querySelector('button[aria-label="Stop"]')`), "edited turn cancelled");
+  await waitFor(() => evaluate(`!document.querySelector('button[aria-label^="Stop"]')`), "edited turn cancelled");
   // Live idle threads must still expose the hover archive action and undo cleanly.
   await waitFor(
-    () => evaluate(`Boolean(document.querySelector('header [aria-label="Live"]')) && !document.querySelector('button[aria-label="Stop"]')`),
+    () => evaluate(`Boolean(document.querySelector('header [aria-label="Live"]')) && !document.querySelector('button[aria-label^="Stop"]')`),
     "live idle thread state before hover archive",
   );
   const liveRow = await visiblePoint('button[aria-current="page"]', "Agent title");
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: liveRow.x, y: liveRow.y });
   await click('button[aria-current="page"] [role="button"][aria-label="Archive"]');
-  await textOnScreen("Thread archived");
+  await textOnScreen("“Agent title” archived");
   await waitFor(() => evaluate(`Boolean([...document.querySelectorAll("header span")].find((node) => node.textContent?.trim() === "Archived"))`), "live idle thread archived via hover button");
   const undoPoint = await waitFor(
     () =>
       evaluate(`(() => {
         const toast = [...document.querySelectorAll("div")].find((node) =>
-          node.classList.contains("dropdown-glass") && node.innerText.includes("Thread archived"));
+          node.classList.contains("dropdown-glass") && node.innerText.includes("“Agent title” archived"));
         const btn = toast ? [...toast.querySelectorAll("button")].find((b) => b.innerText.trim() === "Undo") : null;
         if (!btn) return null;
         const rect = btn.getBoundingClientRect();
         return rect.width > 0 ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } : null;
       })()`),
-    "Undo button inside Thread archived toast",
+    "Undo button inside the archived toast",
   );
   await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...undoPoint });
   await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...undoPoint });
@@ -834,7 +838,7 @@ try {
   await sendPrompt("Request approval before stop");
   await visiblePoint("[data-docked-request] button", "Allow once");
   await click('button[aria-label="Stop"]');
-  await waitFor(() => evaluate(`!document.querySelector('[data-docked-request], button[aria-label="Stop"]')`), "cancelled approval and idle composer");
+  await waitFor(() => evaluate(`!document.querySelector('[data-docked-request], button[aria-label^="Stop"]')`), "cancelled approval and idle composer");
 
   const recordings = [];
   const cleanups = [];
@@ -1245,10 +1249,11 @@ try {
     await textOnScreen("Auto-denies in");
     await chooseReply("Wait for me");
     await waitFor(() => evaluate(`!document.body.innerText.includes("Auto-denies in")`), "cancelled timer");
+    await requestSettled();
     await click("button", "Allow once");
     await textOnScreen("Fake stream");
     await waitFor(() => evaluate(`!document.querySelector("[data-docked-request]")`), "approval after reconnect");
-    await waitFor(() => evaluate(`!document.querySelector('button[aria-label="Stop"]')`), "turn completion after reconnect");
+    await waitFor(() => evaluate(`!document.querySelector('button[aria-label^="Stop"]')`), "turn completion after reconnect");
 
     await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
     await waitFor(() => evaluate(`matchMedia("(pointer: coarse)").matches`), "touch composer input mode");
@@ -1339,7 +1344,7 @@ try {
     assert.equal(await evaluate(`document.body.innerText.includes("Queued")`), false,
       "recovery must not queue another copy of the accepted message");
     await click('button[aria-label="Stop"]');
-    await waitFor(() => evaluate(`!document.querySelector('button[aria-label="Stop"]')`), "remote stop acknowledged");
+    await waitFor(() => evaluate(`!document.querySelector('button[aria-label^="Stop"]')`), "remote stop acknowledged");
     await send("Page.reload");
     await textOnScreen("Request approval before stop");
     await textOnScreen(retryPrompt);
@@ -1375,6 +1380,7 @@ try {
     assert.equal(entered, original, "retry must open the original native session");
     await textOnScreen(firstPrompt);
     await textOnScreen("Confirm?");
+    await requestSettled();
     await click("button", "Allow once");
 
     const undelivered = "First message with no receipt";
@@ -1399,6 +1405,7 @@ try {
     await click('button[aria-label="Send"]');
     await waitFor(() => evaluate('decodeURIComponent(location.pathname) === "/t/fake:live-3"'), "fresh start after editing the draft");
     await textOnScreen(`${undelivered} after checking history`);
+    await requestSettled();
     await click("button", "Allow once");
 
     const verbatimResend = "Exact resend without editing";
@@ -1416,7 +1423,7 @@ try {
     await textOnScreen(verbatimResend);
     assert.equal(await evaluate(`document.body.innerText.split(${JSON.stringify(verbatimResend)}).length - 1`), 1);
     await click('button[aria-label="Stop"]');
-    await waitFor(() => evaluate(`!document.querySelector('button[aria-label="Stop"]')`), "verbatim resend stopped");
+    await waitFor(() => evaluate(`!document.querySelector('button[aria-label^="Stop"]')`), "verbatim resend stopped");
 
     await evaluate(`(() => {
       const threadId = decodeURIComponent(location.pathname.slice(3));
