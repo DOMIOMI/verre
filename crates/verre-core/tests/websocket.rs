@@ -36,6 +36,7 @@ const REMOTE_HOST: &str = "verre.example.test:8443";
 const REMOTE_ORIGIN: &str = "https://verre.example.test:8443";
 
 fn main() {
+    verre_core::run_voice_worker_if_requested();
     #[cfg(feature = "codex")]
     if std::env::args().nth(1).as_deref() == Some("app-server") {
         codex::fake();

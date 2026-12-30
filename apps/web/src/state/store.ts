@@ -232,7 +232,6 @@ interface State {
   outgoing: Record<string, Outgoing>;
   /** Answers on their way to the agent, by request. */
   answering: Record<string, RequestResolution>;
-  /** Threads whose stop is on its way. */
   /** Threads being branched, by the turn the branch starts after or "" for all of it. */
   forking: Record<string, string>;
   /** Threads asked to stop, until they do; "stuck" once an agent takes long to answer. */
@@ -998,11 +997,12 @@ async function loadLists() {
   const meta = Promise.all([
     api.request("projects.list", {}),
     api.request("settings.get", {}).catch(() => null),
-    api.request("voice.status", {}).catch(() => null),
-  ]).then(([projects, settings, voice]) => {
-    set({ projects: projects.projects, ...(settings ? { settings, deviceSettings: settings } : {}), ...(voice ? { voice } : {}) });
+  ]).then(([projects, settings]) => {
+    set({ projects: projects.projects, ...(settings ? { settings, deviceSettings: settings } : {}) });
   });
   meta.catch(() => undefined);
+  // It may look for a graphics card first, which nothing else here has to wait for.
+  void api.request("voice.status", {}).then((voice) => set({ voice })).catch(() => undefined);
   if (prefsLoaded) {
     flushPrefs();
   } else {
