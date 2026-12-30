@@ -387,7 +387,7 @@ Related areas not inventoried here: composer, question cards (`QuestionCard`), r
 | RENDER-P03 | While following, the window snaps back to the tail instead of growing. | Timeline.tsx:998-1002, 1097, 1877-1878 | Long streaming session. |
 | RENDER-P04 | Collapsed group contents are not built until opened; a live group mounts only its latest step. | Timeline.tsx:443-495 | Inspect tree. |
 | RENDER-P05 | Tool details (diffs, terminal, JSON, nested steps) mount only when open; raw JSON only on demand. | Items.tsx:373-409 | Same. |
-| RENDER-P06 | Core strips finished tool bodies > 1024 bytes from pages, sending file stats, exit code and subagent flag. | crates/verre-core/src/collapsed.rs:9-65 | Inspect a page payload. |
+| RENDER-P06 | Core strips tool bodies > 1024 bytes from pages and events, sending file stats, exit code, subagent flag and a running subagent's last step. | crates/verre-core/src/collapsed.rs:9-65 | Inspect a page payload. |
 | RENDER-P07 | Bodies load on demand, 4 reads at once, identical reads shared. | state/store.ts:495-498, 1985-2011 | Test: state/toolBodies.test.ts "reads a file's many edits…". |
 | RENDER-P08 | Open reads 200 items; further pages 500, collapsed. | state/store.ts:489-490, 1855, 1946 | Network log. |
 | RENDER-P09 | Core page byte budget 512 KiB (at least one item), limit default 200, max 2000. | crates/verre-core/src/sessions.rs:30, 1070-1089, 2673-2689 | Core tests near `PAGE_BYTE_BUDGET`. |

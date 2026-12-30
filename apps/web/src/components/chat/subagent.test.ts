@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ItemOf } from "~/api/types";
-import { bodyOf, hasBody, keepBody, omittedBody, subagentActivity, subagentItems } from "./subagent";
+import { bodyOf, keepBody, omittedBody, subagentActivity, subagentItems } from "./subagent";
 import { diffLines, diffStats } from "./diffLines";
 
 function call(output: unknown): ItemOf<"tool_call"> {
@@ -63,7 +63,6 @@ describe("a call whose body stayed behind", () => {
     const read = { ...call({ subagentItems: [step] }), content: [{ type: "diff", path: "a.ts", oldText: null, newText: "x", unified: null }] } as ItemOf<"tool_call">;
     const summary = collapsed(true).content[0] as Extract<ItemOf<"tool_call">["content"][number], { type: "omitted" }>;
     const newer = { ...collapsed(true), content: [{ ...summary, activity: "new step" }] } as ItemOf<"tool_call">;
-    expect(hasBody(newer)).toBe(false);
     const kept = keepBody(keepBody(newer, read), keepBody(newer, read)) as ItemOf<"tool_call">;
     expect(kept.status).toBe("failed");
     expect(bodyOf(kept)).toEqual(read.content);

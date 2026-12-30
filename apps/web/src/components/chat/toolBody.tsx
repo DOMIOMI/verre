@@ -7,7 +7,7 @@ import { Spinner } from "../ui/primitives";
 
 /** Reads tool bodies that were left out, once something that shows them is open. The items change in
  * the store, so each arrival asks for the next ones and this unmounts after the last. A failed read
- * is tried again when `state` changes. `quiet` when an older body is on screen meanwhile. */
+ * is tried again when `state` changes. `quiet` while a running call's older body is on screen. */
 export function ToolBodyLoader({ threadId, itemIds, state, quiet }: { threadId: string; itemIds: string[]; state?: unknown; quiet?: boolean }) {
   const t = useT();
   const key = itemIds.join("\n");

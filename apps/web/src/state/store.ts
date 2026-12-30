@@ -518,6 +518,11 @@ function arrivedItem(threadId: string, item: Item, last: Item | undefined): Item
   return keepBody(item, last);
 }
 
+function arrivedItems(threadId: string, items: Item[]) {
+  const known = new Map(get().open[threadId]?.items.map((item) => [item.id, item]));
+  return items.map((item) => arrivedItem(threadId, item, known.get(item.id)));
+}
+
 function patchOpen(threadId: string, patch: (thread: OpenThread) => Partial<OpenThread>) {
   const thread = get().open[threadId];
   if (!thread) return;
@@ -1329,7 +1334,7 @@ function applySnapshot(threadId: string, result: ThreadOpenResult) {
       ...get().open,
       [threadId]: {
         summary: result.thread,
-        items: sortItems(result.items),
+        items: sortItems(arrivedItems(threadId, result.items)),
         hasMore: result.hasMore,
         seq: result.seq,
         options: result.options,
@@ -1903,13 +1908,12 @@ export const actions = {
         void client().request("threads.close", { threadId }).catch(() => undefined);
         return;
       }
-      const known = new Map(get().open[threadId]?.items.map((item) => [item.id, item]));
       set({
         open: {
           ...get().open,
           [threadId]: {
             summary: result.thread,
-            items: sortItems(result.items.map((item) => arrivedItem(threadId, item, known.get(item.id)))),
+            items: sortItems(arrivedItems(threadId, result.items)),
             hasMore: result.hasMore,
             seq: result.seq,
             options: result.options,

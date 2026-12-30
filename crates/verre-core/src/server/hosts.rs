@@ -561,6 +561,12 @@ fn same_pairing(state: &HttpState, id: &str, session: &str) -> bool {
     })
 }
 
+/// Makes the first frame of the UI in this process one the host accepts and answers compactly.
+fn sign_in(hello: &mut RpcRequest, session: &str) {
+    hello.params["session"] = session.into();
+    hello.params["compression"] = json!(["gzip"]);
+}
+
 /// The relay for the UI inside this process, which has no session to swap: its requests go to the
 /// host signed in as this machine, and the host's frames come back typed.
 pub(super) async fn relay_local(
@@ -594,8 +600,7 @@ pub(super) async fn relay_local(
                 return;
             }
         };
-        hello.params["session"] = Value::String(host.session.clone());
-        hello.params["compression"] = json!(["gzip"]);
+        sign_in(&mut hello, &host.session);
         let (mut sink, mut stream) = remote.split();
         let mut changes = state.auth.changes();
         let revoked = async {
@@ -997,6 +1002,24 @@ mod tests {
         assert!(check(state, &host.id).await.is_err());
         local.stop().await;
         remote.stop().await;
+    }
+
+    #[test]
+    fn the_ui_in_this_process_asks_a_host_for_compressed_frames() {
+        let mut hello = RpcRequest {
+            id: 1,
+            method: "app.hello".into(),
+            params: json!({"clientName": "test", "protocolVersion": PROTOCOL_VERSION,
+                "bodiesOnDemand": true}),
+        };
+        sign_in(&mut hello, "s");
+        let params: HelloParams = serde_json::from_value(hello.params).unwrap();
+        assert_eq!(params.session.as_deref(), Some("s"));
+        assert_eq!(
+            params.compression.as_deref(),
+            Some(&["gzip".to_owned()][..])
+        );
+        assert_eq!(params.bodies_on_demand, Some(true));
     }
 
     #[tokio::test(flavor = "multi_thread")]

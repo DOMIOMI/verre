@@ -343,8 +343,9 @@ pub fn body(call: &ToolCall) -> &[ToolContent] {
     &call.content[usize::from(omitted(call))..]
 }
 
+/// Whether an open row has anything to show yet besides the raw data.
 pub fn has_body(call: &ToolCall) -> bool {
-    !body(call).is_empty() || call.input.is_some() || call.output.is_some()
+    !body(call).is_empty() || steps(call).is_some()
 }
 
 /// Keeps the body last read behind the summary of a call that has changed since.

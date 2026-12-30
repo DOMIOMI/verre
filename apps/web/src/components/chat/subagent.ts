@@ -21,7 +21,7 @@ export function bodyOf(call: Call) {
   return omittedBody(call) ? call.content.slice(1) : call.content;
 }
 
-export function hasBody(call: Call) {
+function hasBody(call: Call) {
   return bodyOf(call).length > 0 || call.input !== null || call.output !== null;
 }
 

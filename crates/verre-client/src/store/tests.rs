@@ -537,13 +537,18 @@ fn an_open_call_keeps_its_body_until_the_newer_one_is_read() {
     };
     assert_eq!(crate::timeline::diff_stats(&call.content), (4, 0));
 
-    // So does a thread that is opened again after the connection dropped.
+    // A thread opened again after the connection dropped keeps the body too. A read that failed
+    // then waits for the user, so one too large for the link does not break it again and again.
+    h.store.load_tool_body("t", "c");
+    let read = h.next("threads.item");
+    h.fail(&read, "internal");
     h.store.open_thread("t", true);
     h.answer(
         "threads.open",
         snapshot("t", 9, vec![tool_item("c", "completed", summary(4))]),
     );
     assert_eq!(shown(&h).1, "two");
+    assert!(h.store.tool_body_error("t", "c").is_some());
 }
 
 #[test]

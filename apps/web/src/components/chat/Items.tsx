@@ -48,7 +48,7 @@ import { useFindReveal } from "./threadFind";
 import { diffStats } from "./diffLines";
 import { DiffBlock, JsonBlock, TerminalBlock, TextBlock } from "./ToolDetails";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
-import { bodyOf, hasBody, omittedBody, subagentActivity, subagentItems, summed } from "./subagent";
+import { bodyOf, omittedBody, subagentActivity, subagentItems, summed } from "./subagent";
 import { ToolBodyLoader } from "./toolBody";
 import type { TurnMeta } from "./turnMeta";
 
@@ -389,7 +389,7 @@ export const ToolCallRow = memo(function ToolCallRow({ item, threadId }: { item:
       >
         {open ? (
           <WorkLogDetails>
-            {omitted ? <ToolBodyLoader threadId={threadId} itemIds={[item.id]} state={item} quiet={hasBody(item)} /> : null}
+            {omitted ? <ToolBodyLoader threadId={threadId} itemIds={[item.id]} state={running ? item : item.status} quiet={running && (!!steps?.length || bodyOf(item).length > 0)} /> : null}
             {steps?.length ? <SubagentSteps steps={steps} threadId={threadId} /> : null}
             {(steps?.length && !failed ? [] : bodyOf(item)).map((block, index) => {
               switch (block.type) {

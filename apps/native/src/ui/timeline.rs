@@ -1584,6 +1584,8 @@ impl TimelineView {
             .mt(dp(4.))
             .mb(dp(8.));
         if timeline::omitted(call) {
+            // What is on screen while a newer body is read: the one read before, if it had any.
+            let shown = timeline::has_body(call);
             let id = self.thread_id.clone();
             let item_id = item.id.clone();
             let store = &self.model.read(cx).store;
@@ -1609,21 +1611,21 @@ impl TimelineView {
                                 }),
                         ),
                     );
-                if !timeline::has_body(call) {
-                    return body.into_any_element();
-                }
-            } else if !store.loading_tool_body(&id, &item_id) {
-                let model = self.model.clone();
-                let load_item = item_id.clone();
-                let load_thread = id.clone();
-                cx.defer(move |cx| {
-                    model.update(cx, |model, cx| {
-                        model.act(cx, |store| store.load_tool_body(&load_thread, &load_item))
+            } else {
+                if !store.loading_tool_body(&id, &item_id) {
+                    let model = self.model.clone();
+                    cx.defer(move |cx| {
+                        model.update(cx, |model, cx| {
+                            model.act(cx, |store| store.load_tool_body(&id, &item_id))
+                        });
                     });
-                });
+                }
+                if !shown || call.status != ToolStatus::InProgress {
+                    body = body.child(widgets::spinner().small());
+                }
             }
-            if !timeline::has_body(call) {
-                return body.child(widgets::spinner().small()).into_any_element();
+            if !shown {
+                return body.into_any_element();
             }
         }
         if let Some(steps) = &nested

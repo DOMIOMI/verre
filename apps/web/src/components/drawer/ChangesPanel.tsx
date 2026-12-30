@@ -10,7 +10,7 @@ import { mentionComposerPath } from "../chat/Composer";
 import { ThreadCwdContext } from "../chat/threadContext";
 import { diffStats } from "../chat/diffLines";
 import { DiffBlock } from "../chat/ToolDetails";
-import { omittedBody } from "../chat/subagent";
+import { bodyOf, omittedBody } from "../chat/subagent";
 import { ToolBodyLoader } from "../chat/toolBody";
 import { OpenFileButton } from "../OpenFileButton";
 import { Button } from "../ui/button";
@@ -49,7 +49,7 @@ export interface EditedFile {
   additions: number;
   deletions: number;
   blocks: DiffContent[];
-  /** Edits whose text the history page left out. */
+  /** Edits whose text still has to be read, or read again. */
   omitted: string[];
 }
 
@@ -62,9 +62,10 @@ const statsCache = new WeakMap<Item, BlockStats[]>();
 function blockStats(item: Extract<Item, { type: "tool_call" }>) {
   let cached = statsCache.get(item);
   if (!cached) {
+    const diffs = bodyOf(item).filter((block) => block.type === "diff");
     cached =
-      omittedBody(item)?.files.map((file) => ({ ...file, block: null })) ??
-      item.content.flatMap((block) => (block.type === "diff" ? [{ path: block.path, block, ...diffStats([block]) }] : []));
+      omittedBody(item)?.files.map((file, index) => ({ ...file, block: diffs[index]?.path === file.path ? diffs[index]! : null })) ??
+      diffs.map((block) => ({ path: block.path, block, ...diffStats([block]) }));
     statsCache.set(item, cached);
   }
   return cached;
@@ -80,7 +81,7 @@ export function editedFiles(items: Item[]): EditedFile[] {
       entry.additions += additions;
       entry.deletions += deletions;
       if (block) entry.blocks.push(block);
-      else if (!entry.omitted.includes(item.id)) entry.omitted.push(item.id);
+      if (omittedBody(item) && !entry.omitted.includes(item.id)) entry.omitted.push(item.id);
       files.set(path, entry);
     }
   }
@@ -415,16 +416,16 @@ export function ChangesPanel({ threadId }: { threadId: string }) {
                       />
                       {open[`e:${file.path}`] ? (
                         <Expanded>
-                          {file.omitted.length > 0 ? (
-                            <div className="flex justify-center px-3 py-2">
-                              <ToolBodyLoader threadId={threadId} itemIds={file.omitted} />
-                            </div>
-                          ) : null}
                           {file.blocks.map((block, index) => (
                             <div key={index} className={cn(index > 0 && "border-t")}>
                               <DiffBlock block={block} bare />
                             </div>
                           ))}
+                          {file.omitted.length > 0 ? (
+                            <div className="flex justify-center px-3 py-2">
+                              <ToolBodyLoader threadId={threadId} itemIds={file.omitted} />
+                            </div>
+                          ) : null}
                         </Expanded>
                       ) : null}
                     </div>

@@ -50,7 +50,6 @@ impl Opening {
     /// A new state of a call arrived: a body asked for before it is already out of date.
     fn body_changed(&mut self, thread_id: &str, item_id: &str) {
         let key = (thread_id.to_owned(), item_id.to_owned());
-        self.failed_bodies.remove(&key);
         if let Some(changed) = self.tool_bodies.get_mut(&key) {
             *changed = true;
         }
@@ -607,6 +606,8 @@ impl Store {
         let mut item = item.clone();
         if is_collapsed(&item) {
             self.opening.body_changed(thread_id, &item.id);
+            let key = (thread_id.to_owned(), item.id.clone());
+            self.opening.failed_bodies.remove(&key);
             let last = self.open.get(thread_id);
             if let Some(last) = last.and_then(|t| t.items.iter().rev().find(|i| i.id == item.id)) {
                 keep_body(&mut item, last);
