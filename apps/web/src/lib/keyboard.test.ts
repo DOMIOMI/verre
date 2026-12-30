@@ -20,6 +20,7 @@ vi.hoisted(() => {
 });
 
 const { binding, bindingProblem, COMMANDS, defaultBinding, shortcutFromEvent } = await import("./keyboard");
+const { isMac } = await import("./utils");
 
 it("lets a function key stand alone", () => {
   for (const key of ["f1", "f9", "f12", "f19"]) expect(bindingProblem("palette", key)).toBeNull();
@@ -41,7 +42,7 @@ it("keeps every default binding allowed", () => {
 
 it("finds a shortcut on the key that carries its letter", () => {
   const press = (key: string, code: string) =>
-    ({ key, code, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false }) as KeyboardEvent;
+    ({ key, code, ctrlKey: !isMac, metaKey: isMac, altKey: false, shiftKey: false }) as KeyboardEvent;
   expect(shortcutFromEvent(press("a", "KeyQ"))).toBe("mod+a");
   expect(shortcutFromEvent(press("л", "KeyK"))).toBe("mod+k");
   expect(shortcutFromEvent(press("Process", "KeyK"))).toBe("mod+k");
