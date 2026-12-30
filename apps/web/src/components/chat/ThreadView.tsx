@@ -632,6 +632,7 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
       commands={commands}
       queue={thread.queue}
       onCancelQueued={(queueId) => void actions.cancelQueued(summary.id, queueId)}
+      onSendQueued={() => void actions.sendQueued(summary.id)}
       onOptionChange={(optionId, value) => {
         const option = thread.options.find((entry) => entry.id === optionId);
         void actions.setOption(summary.id, optionId, value).then((applied) => {

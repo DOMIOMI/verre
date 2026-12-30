@@ -85,6 +85,9 @@ impl SearchableListItem for Family {
 }
 
 struct Editor {
+    /// What it was opened from, which its unsaved changes are kept under.
+    from: String,
+    original: CustomTheme,
     draft: CustomTheme,
     variant: Mode,
     name: Entity<InputState>,
@@ -290,7 +293,39 @@ impl SettingsView {
     }
 
     /// Drops a draft being edited and the preview it put on the app.
+    /// Unsaved changes wait for the next visit to the same theme.
+    pub(super) fn keep_draft(&mut self, cx: &mut App) {
+        let Some(draft) = self.finished_draft(cx) else {
+            return;
+        };
+        let Some(Editor { from, original, .. }) = &self.appearance.editor else {
+            return;
+        };
+        let (from, changed) = (from.clone(), draft != *original);
+        self.model.update(cx, |model, _| {
+            if changed {
+                model.theme_drafts.insert(from, draft);
+            } else {
+                model.theme_drafts.remove(&from);
+            }
+        });
+    }
+
     pub(super) fn close_editor(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        self.keep_draft(cx);
+        self.drop_editor(window, cx);
+    }
+
+    fn cancel_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editor) = &self.appearance.editor {
+            let from = editor.from.clone();
+            self.model
+                .update(cx, |model, _| model.theme_drafts.remove(&from));
+        }
+        self.drop_editor(Some(window), cx);
+    }
+
+    fn drop_editor(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         if self.appearance.editor.take().is_some() {
             self.model.update(cx, |model, _| model.theme_preview = None);
             theme::apply(&self.model, window, cx);
@@ -309,15 +344,27 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn open_editor(&mut self, draft: CustomTheme, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_editor(
+        &mut self,
+        from: &str,
+        draft: CustomTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.keep_draft(cx);
         let preferred = self.model.read(cx).mode();
         let mut draft = draft;
         // Both modes get a seed, so switching the appearance keeps what was edited.
         draft.light = Some(draft.seed(Mode::Light));
         draft.dark = Some(draft.seed(Mode::Dark));
+        let original = draft;
+        let kept = self.model.read(cx).theme_drafts.get(from).cloned();
+        let draft = kept.unwrap_or_else(|| original.clone());
         let name = cx.new(|cx| InputState::new(window, cx).default_value(draft.name.clone()));
         name.update(cx, |input, cx| input.focus(window, cx));
         self.appearance.editor = Some(Editor {
+            from: from.to_owned(),
+            original,
             draft,
             variant: preferred,
             name,
@@ -422,7 +469,7 @@ impl SettingsView {
         let Some(theme) = self.finished_draft(cx) else {
             return;
         };
-        self.close_editor(Some(window), cx);
+        self.cancel_editor(window, cx);
         self.act(cx, |store| {
             save_theme(store, &theme);
             let message = store.trv("theme.saved", &[("name", &theme.name)]);
@@ -448,7 +495,7 @@ impl SettingsView {
                 }
             }
         };
-        self.open_editor(draft, window, cx);
+        self.open_editor("new", draft, window, cx);
     }
 
     fn delete_theme(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
@@ -1055,7 +1102,7 @@ impl SettingsView {
                                     .trv("theme.copyName", &[("name", store.tr(&theme.name_key))]);
                                 let draft =
                                     edit::from_built_in(theme, &name, edit::new_id(now_ms()));
-                                this.open_editor(draft, window, cx);
+                                this.open_editor(&format!("copy:{id}"), draft, window, cx);
                             }
                         },
                         cx,
@@ -1100,7 +1147,7 @@ impl SettingsView {
                             "theme.edit",
                             false,
                             move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                                this.open_editor(edit_theme.clone(), window, cx)
+                                this.open_editor(&edit_theme.id, edit_theme.clone(), window, cx)
                             },
                             cx,
                         ),
@@ -1601,7 +1648,7 @@ impl SettingsView {
                                 .small()
                                 .label(cancel)
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    this.close_editor(Some(window), cx)
+                                    this.cancel_editor(window, cx)
                                 })),
                         )
                         .child(

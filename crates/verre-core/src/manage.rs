@@ -383,6 +383,32 @@ impl Core {
         })
     }
 
+    /// A title the agent gives a conversation while running it here is not a rename in its own app,
+    /// so a name the user gave stays.
+    pub(crate) fn keep_given_name(&self, thread: &ThreadSummary, title: &str) {
+        let given = |overlay: &crate::home::ThreadOverlay| {
+            overlay.title.is_some()
+                && overlay
+                    .title_base
+                    .as_ref()
+                    .is_none_or(|b| *b == thread.title)
+        };
+        if !self
+            .home
+            .read_state(|state| state.threads.get(&thread.id).is_some_and(given))
+        {
+            return;
+        }
+        if let Err(error) = self.home.change_state(|state| {
+            if let Some(overlay) = state.threads.get_mut(&thread.id) {
+                overlay.title_base = Some(title.to_owned());
+            }
+        }) {
+            self.home
+                .log(&format!("Could not record a session title: {error}"));
+        }
+    }
+
     /// Names given in Verre before it kept the agent's title beside them yield to a later rename
     /// in the agent's own app once that title is recorded.
     pub(crate) fn record_title_bases(&self) {

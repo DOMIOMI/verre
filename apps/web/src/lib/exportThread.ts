@@ -1,7 +1,9 @@
 import { client } from "~/api/client";
-import type { Item, ThreadSummary } from "~/api/types";
+import type { Item, ThreadSummary, ToolContent } from "~/api/types";
 import { answerMarkdown } from "~/components/chat/math";
+import { isNarration, splitTurns } from "~/components/chat/turnFold";
 import { saveBlob } from "./download";
+import { linkMarkdown } from "./format";
 import { copyText } from "./utils";
 import { useStore } from "~/state/store";
 
@@ -30,52 +32,35 @@ export async function loadAllThreadItems(threadId: string): Promise<Item[]> {
   return items.sort((a, b) => a.ordinal - b.ordinal);
 }
 
-/** Export-specific preamble filter: drops narration before work only when a later assistant answer exists in that turn. */
-function exportSkippedPreambles(items: Item[]): Set<string> {
+/** Process talk before the last step of a turn, once a later reply answers it. */
+function skippedNarration(items: Item[]): Set<string> {
   const skipped = new Set<string>();
-  const spans: Item[][] = [];
-  const seenTurnIds = new Set<string>();
-  let current: Item[] = [];
-  for (const item of items) {
-    if (item.type === "user_message") {
-      const opensTurn = !item.turnId || !seenTurnIds.has(item.turnId);
-      if (item.turnId) seenTurnIds.add(item.turnId);
-      if (opensTurn && current.length > 0) {
-        spans.push(current);
-        current = [item];
-      } else {
-        current.push(item);
-      }
-    } else {
-      current.push(item);
-      if (item.type === "turn_end") {
-        spans.push(current);
-        current = [];
-      }
-    }
-  }
-  if (current.length > 0) spans.push(current);
-
-  for (const span of spans) {
-    let lastMsgIdx = -1;
-    let lastWorkIdx = -1;
-    for (let i = 0; i < span.length; i += 1) {
-      const it = span[i]!;
-      if (it.type === "agent_message" && it.text.trim()) lastMsgIdx = i;
-      else if (it.type === "reasoning" || it.type === "tool_call") lastWorkIdx = i;
-    }
-    for (let i = 0; i < span.length; i += 1) {
-      const it = span[i]!;
-      if (it.type === "agent_message" && i < lastWorkIdx && i < lastMsgIdx) {
-        skipped.add(it.id);
-      }
+  for (const turn of splitTurns(items)) {
+    const lastReply = turn.findLastIndex((item) => item.type === "agent_message" && item.text.trim() !== "");
+    const lastWork = turn.findLastIndex((item) => item.type === "reasoning" || item.type === "tool_call");
+    for (const item of turn.slice(0, Math.max(0, Math.min(lastReply, lastWork)))) {
+      if (item.type === "agent_message" && isNarration(item.text)) skipped.add(item.id);
     }
   }
   return skipped;
 }
 
+function contentMarkdown(block: ToolContent): string {
+  switch (block.type) {
+    case "text":
+      return `~~~\n${block.text}\n~~~`;
+    case "link":
+      return linkMarkdown(block);
+    case "image":
+    case "unsupported":
+      return `[${block.type === "image" ? "image" : block.kind}]`;
+    default:
+      return "";
+  }
+}
+
 export function formatThreadMarkdown(summary: ThreadSummary, items: Item[], agentName: string): string {
-  const skipped = exportSkippedPreambles(items);
+  const skipped = skippedNarration(items);
   const lines: string[] = [`# ${summary.title}`, ""];
   const meta = [agentName, summary.cwd].filter(Boolean).join(" · ");
   if (meta) {
@@ -102,6 +87,8 @@ export function formatThreadMarkdown(summary: ThreadSummary, items: Item[], agen
       push("user", parts.join("\n\n"));
     } else if (item.type === "agent_message" && !skipped.has(item.id) && item.text.trim()) {
       push("assistant", answerMarkdown(item.text));
+    } else if (item.type === "agent_content") {
+      for (const block of item.content) push("assistant", contentMarkdown(block));
     }
   }
 

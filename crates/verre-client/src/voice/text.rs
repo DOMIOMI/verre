@@ -182,11 +182,11 @@ pub fn insert_transcript(
 ) -> Option<Inserted> {
     let (start, end, lead, trail) = match previous {
         Some(span) => {
-            let end = span.start + span.text.len();
-            if draft.get(span.start..end) != Some(span.text.as_str()) {
-                return None;
-            }
-            (span.start, end, "", "")
+            // Typing before the transcript moved it; the closest copy is the one meant.
+            let (start, _) = draft
+                .match_indices(span.text.as_str())
+                .min_by_key(|(at, _)| at.abs_diff(span.start))?;
+            (start, start + span.text.len(), "", "")
         }
         None => {
             let boundary = |mut at: usize| {

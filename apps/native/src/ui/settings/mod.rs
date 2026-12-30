@@ -84,9 +84,10 @@ impl SettingsView {
                 this.focus_remote(cx);
             }
         });
-        // Leaving settings drops an unsaved theme preview and an unfinished recording.
+        // Leaving settings drops a theme preview and an unfinished recording.
         cx.on_release(|this: &mut Self, cx| {
             this.release_recording(cx);
+            this.keep_draft(cx);
             if this.model.read(cx).theme_preview.is_some() {
                 this.model.update(cx, |model, _| model.theme_preview = None);
                 theme::apply(&this.model, None, cx);

@@ -910,6 +910,7 @@ impl TimelineView {
             ItemKind::AgentMessage {
                 text, streaming, ..
             } => self.agent_message(item, text, *streaming, look, cx),
+            ItemKind::AgentContent { content } => self.agent_content(item, content, cx),
             ItemKind::Reasoning { text, streaming } => {
                 self.reasoning(row, item, text, *streaming, cx)
             }
@@ -1134,6 +1135,69 @@ impl TimelineView {
             .children(caret)
             .children(fallback.map(|answer| turn_footer::answer_footer(&item.id, answer)))
             .into_any_element()
+    }
+
+    /// What an agent put in its reply besides text.
+    fn agent_content(
+        &mut self,
+        item: &Item,
+        content: &[ToolContent],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut body = div().w_full().min_w_0().flex().flex_col().gap(dp(8.));
+        for (index, block) in content.iter().enumerate() {
+            let key = format!("{}:{index}", item.id);
+            body = body.child(match block {
+                ToolContent::Text { text } => {
+                    let paint = self.selecting.paint.clone();
+                    let slot = Slot {
+                        paint: &paint,
+                        item: &item.id,
+                        part: format!("c{index}"),
+                    };
+                    code::text_block(&key, text, Some(slot), cx)
+                }
+                _ => self.media(&key, block, cx),
+            });
+        }
+        body.into_any_element()
+    }
+
+    /// A picture, a link, or a line on something Verre has no view for.
+    fn media(&mut self, key: &str, block: &ToolContent, cx: &mut Context<Self>) -> AnyElement {
+        match block {
+            ToolContent::Image { mime_type, data } => {
+                rows::inline_image(key, mime_type, data, &self.model)
+            }
+            ToolContent::Link { uri, name } => {
+                let text = verre_client::format::link_markdown(uri, name.as_deref());
+                let (parsed, links) = self.parsed(key, &text, true, cx);
+                div()
+                    .w_full()
+                    .text_sm()
+                    .child(super::markdown::view(&parsed, &links, cx))
+                    .into_any_element()
+            }
+            ToolContent::Unsupported {
+                kind,
+                mime_type,
+                bytes,
+            } => {
+                let what = [
+                    Some(kind.clone()),
+                    mime_type.clone(),
+                    bytes.map(verre_client::format::bytes),
+                ];
+                let what = what.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                let store = &self.model.read(cx).store;
+                div()
+                    .text_xs()
+                    .text_color(theme::color(cx, "mutedForeground"))
+                    .child(store.trv("item.unsupported", &[("what", &what)]))
+                    .into_any_element()
+            }
+            _ => div().into_any_element(),
+        }
     }
 
     /// Markdown of this thread, whose relative paths name files in its folder.
@@ -1702,9 +1766,9 @@ impl TimelineView {
                         slot(format!("c{index}")),
                         cx,
                     ),
-                    ToolContent::Image { mime_type, data } => {
-                        rows::inline_image(&key, mime_type, data, &self.model)
-                    }
+                    ToolContent::Image { .. }
+                    | ToolContent::Link { .. }
+                    | ToolContent::Unsupported { .. } => self.media(&key, content, cx),
                     ToolContent::Omitted { .. } => div().into_any_element(),
                 });
             }
@@ -1852,20 +1916,17 @@ impl TimelineView {
         };
         let color = theme::color(cx, role);
         let full: SharedString = text.to_owned().into();
-        widgets::with_tooltip(
-            div()
-                .id(ElementId::Name(format!("notice:{id}").into()))
-                .flex()
-                .items_center()
-                .gap(dp(8.))
-                .h(dp(24.))
-                .text_sm()
-                .text_color(color)
-                .child(rows::icon_box(widgets::icon(icon, 16., color)))
-                .child(div().min_w_0().truncate().child(one_line(&full))),
-            full,
-        )
-        .into_any_element()
+        div()
+            .id(ElementId::Name(format!("notice:{id}").into()))
+            .flex()
+            .items_start()
+            .gap(dp(8.))
+            .min_h(dp(24.))
+            .text_sm()
+            .text_color(color)
+            .child(rows::icon_box(widgets::icon(icon, 16., color)))
+            .child(div().min_w_0().flex_1().py(dp(2.)).child(full))
+            .into_any_element()
     }
 
     fn resolved_request(

@@ -1,8 +1,8 @@
 //! The composer's microphone: tap or hold to dictate into the draft, ported from
-//! `VoiceButton.tsx`. It lives and dies with its composer, which releases the device.
+//! `VoiceButton.tsx`. Its composer releases the device; words still on their way finish without it.
 
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     time::{Duration, Instant},
 };
 
@@ -18,7 +18,7 @@ use gpui_kit::*;
 use serde_json::{Map, Value, json};
 use verre_client::{
     keyboard::{self, Command, Press},
-    store::{Route, SettingsSection, Store, ToastKind, Undo},
+    store::{Route, SettingsSection, Store},
     voice::{
         Act, AudioSegment, Gesture, Phase, Polish, Recording, Session, Source, Span, context_terms,
         insert_transcript, size_label,
@@ -36,8 +36,32 @@ use crate::{
 /// Polishing gives up after this long and keeps the words as recognised.
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(18);
 
+const RETRY_AFTER: Duration = Duration::from_secs(1);
+
 /// The draft was typed into; the composer takes it over.
 pub struct Typed;
+
+/// Words went in completely, or not, after a recording ended.
+pub struct Settled {
+    pub complete: bool,
+}
+
+/// Speech that could not be transcribed, with what was typed of its recording.
+struct KeptSpeech {
+    segments: VecDeque<AudioSegment>,
+    session: Session,
+    recording: Recording,
+    error: String,
+}
+
+/// What outlives a composer: speech kept by draft, and dictations whose composer is gone.
+#[derive(Default)]
+struct Dictations {
+    kept: HashMap<String, KeptSpeech>,
+    leaving: Vec<Entity<VoiceControl>>,
+}
+
+impl Global for Dictations {}
 
 /// The model's name in the interface language, else the server's.
 pub fn model_label(store: &Store, model: &VoiceModelInfo) -> String {
@@ -94,6 +118,19 @@ pub fn progress_track(percent: u64, cx: &App) -> Div {
         )
 }
 
+/// A small round button that leaves the focus where it is.
+fn round(id: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size(dp(20.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+}
+
 pub struct VoiceControl {
     model: Entity<Model>,
     input: Entity<TextareaState>,
@@ -117,6 +154,12 @@ pub struct VoiceControl {
     /// The recording being polished, with the timeout and the request.
     cleaning: Option<Recording>,
     cleanup: Option<[Task<()>; 2]>,
+    /// Why transcription stopped; the segments it still owes stay in `queue`.
+    failed: Option<String>,
+    /// The words as recognised, while polished ones stand in the draft.
+    original: Option<(Span, String)>,
+    /// The composer is gone, so words go straight to its draft.
+    left: bool,
     setup_open: bool,
     focus: FocusHandle,
     started: Instant,
@@ -124,6 +167,7 @@ pub struct VoiceControl {
 }
 
 impl EventEmitter<Typed> for VoiceControl {}
+impl EventEmitter<Settled> for VoiceControl {}
 
 impl VoiceControl {
     pub fn new(model: Entity<Model>, input: Entity<TextareaState>, cx: &mut Context<Self>) -> Self {
@@ -148,6 +192,9 @@ impl VoiceControl {
             ended: None,
             cleaning: None,
             cleanup: None,
+            failed: None,
+            original: None,
+            left: false,
             setup_open: false,
             focus: cx.focus_handle(),
             started: Instant::now(),
@@ -227,16 +274,90 @@ impl VoiceControl {
         self.apply(act, window, cx);
     }
 
-    /// Escape cancels recording, or skips polishing; false when there is neither.
+    /// Escape skips polishing, or drops the dictation; false when there is none.
     pub fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if matches!(self.phase, Phase::Starting | Phase::Recording) {
-            self.cancel(cx);
-        } else if self.cleaning.is_some() {
+        if self.cleaning.is_some() {
             self.finish_cleanup(None, window, cx);
+        } else if self.phase != Phase::Idle {
+            self.cancel(cx);
         } else {
             return false;
         }
         true
+    }
+
+    /// Whether spoken words are still on their way to the draft.
+    pub fn busy(&self) -> bool {
+        matches!(self.phase, Phase::Recording | Phase::Transcribing)
+    }
+
+    /// Ends a recording; [`Settled`] follows.
+    pub fn finish_speaking(&mut self, cx: &mut Context<Self>) {
+        self.stop(cx);
+    }
+
+    /// The composer goes away. Words already spoken still reach its draft.
+    pub fn leave(&mut self, cx: &mut Context<Self>) {
+        if !self.busy() {
+            return self.cancel(cx);
+        }
+        self.left = true;
+        self.stop(cx);
+        let this = cx.entity();
+        cx.default_global::<Dictations>().leaving.push(this);
+    }
+
+    fn settle(&mut self, complete: bool, cx: &mut Context<Self>) {
+        self.phase = Phase::Idle;
+        self.elapsed = 0;
+        cx.emit(Settled { complete });
+        if self.left {
+            let id = cx.entity_id();
+            cx.defer(move |cx| {
+                cx.default_global::<Dictations>()
+                    .leaving
+                    .retain(|dictation| dictation.entity_id() != id);
+            });
+        }
+        cx.notify();
+    }
+
+    fn kept<'a>(&self, cx: &'a App) -> Option<&'a KeptSpeech> {
+        cx.try_global::<Dictations>()?.kept.get(&self.draft_key)
+    }
+
+    fn discard_kept(&mut self, cx: &mut Context<Self>) {
+        cx.default_global::<Dictations>()
+            .kept
+            .remove(&self.draft_key);
+        cx.notify();
+    }
+
+    fn retry_kept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let kept = cx
+            .default_global::<Dictations>()
+            .kept
+            .remove(&self.draft_key);
+        let Some(kept) = kept.filter(|_| self.phase == Phase::Idle) else {
+            return;
+        };
+        self.reset();
+        self.session = kept.session;
+        self.queue = kept.segments;
+        self.ended = Some(kept.recording);
+        self.phase = Phase::Transcribing;
+        self.pump(window, cx);
+        cx.notify();
+    }
+
+    fn undo_polish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((span, raw)) = self.original.take() else {
+            return;
+        };
+        if self.write(&raw, Some(&span), window, cx).is_none() {
+            self.toast("voice.originalMoved", cx);
+        }
+        cx.notify();
     }
 
     fn press(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
@@ -266,7 +387,7 @@ impl VoiceControl {
     // --- recording -------------------------------------------------------------------------
 
     fn begin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.phase != Phase::Idle {
+        if self.phase != Phase::Idle || self.kept(cx).is_some() {
             return;
         }
         self.reset();
@@ -400,42 +521,75 @@ impl VoiceControl {
         self.ended = None;
         self.cleaning = None;
         self.cleanup = None;
+        self.failed = None;
+        self.original = None;
     }
 
     /// Releases the microphone and forgets results still on their way.
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
-        self.reset();
+        let busy = self.phase != Phase::Idle;
+        if busy || self.left {
+            self.reset();
+        }
         self.gesture.clear();
-        self.phase = Phase::Idle;
-        cx.notify();
+        if busy {
+            self.settle(false, cx);
+        }
     }
 
     // --- transcription ---------------------------------------------------------------------
 
     /// Puts text in the box at the caret, or over what `previous` still holds.
     fn write(
-        input: &Entity<TextareaState>,
+        &mut self,
         text: &str,
         previous: Option<&Span>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Span> {
-        let state = input.read(cx);
+        if self.left {
+            let key = self.draft_key.clone();
+            return self.model.update(cx, |model, cx| {
+                let draft = model.store.draft(&key);
+                let draft = draft.map(|d| d.text.clone()).unwrap_or_default();
+                let end = draft.len();
+                let inserted = insert_transcript(&draft, end..end, text, previous)?;
+                model.act(cx, |store| {
+                    store.update_draft(&key, |draft| draft.text = inserted.draft)
+                });
+                Some(inserted.span)
+            });
+        }
+        let state = self.input.read(cx);
         let inserted = insert_transcript(&state.value(), state.selected_range(), text, previous)?;
-        input.update(cx, |input, cx| {
-            input.set_value(inserted.draft, window, cx);
-            input.set_selected_range(inserted.caret..inserted.caret, cx);
-        });
+        widgets::edit_text(&self.input, &inserted.draft, inserted.caret, window, cx);
         cx.emit(Typed);
         Some(inserted.span)
     }
 
-    /// Sends segments one at a time, so they are typed in order.
+    /// Sends segments one at a time, so they are typed in order. After a failure the rest wait
+    /// with it.
     fn pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
-        let Some(segment) = self.queue.pop_front() else {
+        if let Some(error) = self.failed.clone() {
+            let Some(recording) = self.ended.take() else {
+                return;
+            };
+            let kept = KeptSpeech {
+                segments: std::mem::take(&mut self.queue),
+                session: std::mem::take(&mut self.session),
+                recording,
+                error,
+            };
+            cx.default_global::<Dictations>()
+                .kept
+                .insert(self.draft_key.clone(), kept);
+            self.failed = None;
+            return self.settle(false, cx);
+        }
+        let Some(segment) = self.queue.front() else {
             if let Some(recording) = self.ended.take() {
                 self.finish(recording, window, cx);
             }
@@ -443,28 +597,34 @@ impl VoiceControl {
         };
         let audio = base64::engine::general_purpose::STANDARD.encode(&segment.wav);
         let params = self.params(Map::from_iter([("audioBase64".into(), json!(audio))]));
-        let answer = self.model.update(cx, |model, cx| {
-            model.ask::<VoiceTranscribeResult>(cx, "voice.transcribe", params)
-        });
+        let model = self.model.clone();
+        let ask = move |cx: &mut AsyncWindowContext| {
+            let params = params.clone();
+            model.update(cx, |model, cx| {
+                model.ask::<VoiceTranscribeResult>(cx, "voice.transcribe", params)
+            })
+        };
         self.busy = true;
-        let overlapped = segment.overlapped;
         self.sending = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = answer.await;
+            let mut result = ask(cx).await;
+            if !matches!(result, Ok(Ok(_))) {
+                cx.background_executor().timer(RETRY_AFTER).await;
+                result = ask(cx).await;
+            }
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match result {
                     Ok(Ok(result)) => {
-                        let input = this.input.clone();
-                        this.session
-                            .add(&result.text, overlapped, |text, previous| {
-                                Self::write(&input, text, previous, window, cx)
+                        if let Some(segment) = this.queue.pop_front() {
+                            let mut session = std::mem::take(&mut this.session);
+                            session.add(&result.text, segment.overlapped, |text, previous| {
+                                this.write(text, previous, window, cx)
                             });
+                            this.session = session;
+                        }
                     }
-                    Ok(Err(error)) => {
-                        this.session.failed = true;
-                        this.toast_error(error.message, cx);
-                    }
-                    Err(_) => this.session.failed = true,
+                    Ok(Err(error)) => this.failed = Some(error.message),
+                    Err(_) => this.failed = Some(String::new()),
                 }
                 this.pump(window, cx);
                 cx.notify();
@@ -512,28 +672,20 @@ impl VoiceControl {
         match result {
             Some(Ok(result)) => {
                 let raw = self.session.transcript().to_owned();
-                let input = self.input.clone();
-                let outcome = self.session.polish(
+                let mut session = std::mem::take(&mut self.session);
+                let outcome = session.polish(
                     &result.text,
                     result.changed,
                     result.fallback_reason.is_some(),
-                    |text, previous| Self::write(&input, text, previous, window, cx),
+                    |text, previous| self.write(text, previous, window, cx),
                 );
+                self.session = session;
                 match outcome {
                     Polish::Nothing => {}
                     Polish::KeptOriginal => self.toast("voice.cleanupKeptOriginal", cx),
                     Polish::Applied(span) => {
-                        let undo = Undo::Polish {
-                            key: self.draft_key.clone(),
-                            span,
-                            raw,
-                        };
-                        self.model.update(cx, |model, cx| {
-                            model.act(cx, |store| {
-                                let text = store.tr("voice.polished").to_owned();
-                                store.toast_action(ToastKind::Info, text, undo)
-                            })
-                        });
+                        self.original = Some((span, raw));
+                        self.toast("voice.polished", cx);
                     }
                 }
             }
@@ -548,9 +700,7 @@ impl VoiceControl {
         if let Some(key) = self.session.nothing_heard(recording) {
             self.toast(key, cx);
         }
-        self.phase = Phase::Idle;
-        self.elapsed = 0;
-        cx.notify();
+        self.settle(true, cx);
     }
 
     // --- views -----------------------------------------------------------------------------
@@ -565,17 +715,6 @@ impl VoiceControl {
         let text = theme::color(cx, "errorForeground");
         let muted = theme::color(cx, "mutedForeground");
         let accent = theme::color(cx, "accent");
-        let round = |id: &'static str| {
-            div()
-                .id(id)
-                .size(dp(20.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-        };
         div()
             .h(dp(28.))
             .flex_none()
@@ -637,7 +776,9 @@ impl VoiceControl {
                 "voice.transcribing"
             })
             .to_owned();
+        let cancel = store.tr("common.cancel").to_owned();
         let muted = theme::color(cx, "mutedForeground");
+        let accent = theme::color(cx, "accent");
         let wide = window.viewport_size().width >= window.rem_size() * (640. / 16.);
         div()
             .h(dp(28.))
@@ -650,7 +791,75 @@ impl VoiceControl {
             .text_color(muted)
             .child(widgets::spinner().small().color(muted))
             .when(wide, |d| d.child(label))
+            .child(widgets::with_tooltip(
+                round("voice-stop-waiting")
+                    .hover(move |style| style.bg(accent))
+                    .child(widgets::icon("x", 12., muted))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.escape(window, cx);
+                    })),
+                cancel,
+            ))
             .into_any_element()
+    }
+
+    /// Speech that was not transcribed, until the user retries or drops it.
+    fn kept_speech(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let error = self.kept(cx)?.error.clone();
+        let store = &self.model.read(cx).store;
+        let label = store.tr("voice.notTranscribed").to_owned();
+        let retry = store.tr("common.retry").to_owned();
+        let discard = store.tr("voice.discard").to_owned();
+        let muted = theme::color(cx, "mutedForeground");
+        let accent = theme::color(cx, "accent");
+        let text = theme::color(cx, "errorForeground");
+        let wide = window.viewport_size().width >= window.rem_size() * (640. / 16.);
+        let row = div()
+            .id("voice-kept")
+            .h(dp(28.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(dp(4.))
+            .px(dp(8.))
+            .text_xs()
+            .text_color(text)
+            .when(wide, |d| d.child(label.clone()))
+            .child(widgets::with_tooltip(
+                round("voice-retry")
+                    .hover(move |style| style.bg(accent))
+                    .child(widgets::icon("rotate-ccw", 12., text))
+                    .on_click(cx.listener(|this, _, window, cx| this.retry_kept(window, cx))),
+                retry,
+            ))
+            .child(widgets::with_tooltip(
+                round("voice-discard")
+                    .hover(move |style| style.bg(accent))
+                    .child(widgets::icon("x", 12., muted))
+                    .on_click(cx.listener(|this, _, _, cx| this.discard_kept(cx))),
+                discard,
+            ));
+        let why = if error.is_empty() { label } else { error };
+        Some(widgets::with_tooltip(row, why).into_any_element())
+    }
+
+    fn original_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.original.as_ref()?;
+        let store = &self.model.read(cx).store;
+        let drafted = store
+            .draft(&self.draft_key)
+            .is_some_and(|d| !d.text.is_empty());
+        drafted.then(|| {
+            Button::new("voice-original")
+                .ghost()
+                .small()
+                .compact()
+                .icon(widgets::lucide("undo-2"))
+                .label(store.tr("voice.undoPolish"))
+                .tooltip(store.tr("voice.undoPolishHint"))
+                .on_click(cx.listener(|this, _, window, cx| this.undo_polish(window, cx)))
+                .into_any_element()
+        })
     }
 
     fn microphone_button(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -872,6 +1081,10 @@ impl Render for VoiceControl {
             Phase::Recording => self.pill(cx),
             Phase::Transcribing => self.transcribing(window, cx),
             Phase::Starting => self.microphone_button(cx),
+            Phase::Idle if self.kept(cx).is_some() => {
+                let kept = self.kept_speech(window, cx);
+                return row.children(kept);
+            }
             Phase::Idle => {
                 let store = &self.model.read(cx).store;
                 if store.voice.as_ref().is_some_and(|voice| voice.ready) {
@@ -890,7 +1103,11 @@ impl Render for VoiceControl {
         };
         // The release counts wherever the pointer is, and whatever replaced the button, by then.
         let holding = self.gesture.held_by() == Some(Source::Pointer);
-        row.child(shown)
+        let original = (self.phase == Phase::Idle)
+            .then(|| self.original_button(cx))
+            .flatten();
+        row.children(original)
+            .child(shown)
             .when(holding, |row| row.child(release_watch(cx.weak_entity())))
     }
 }

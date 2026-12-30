@@ -37,6 +37,7 @@ function isShown(item: Item) {
     case "agent_message":
     case "reasoning":
       return item.text.trim() !== "";
+    case "agent_content":
     case "tool_call":
     case "notice":
       return true;

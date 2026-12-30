@@ -1515,14 +1515,20 @@ impl State {
     }
 
     fn message(&mut self, role: Role, value: &Value, agent: &str) {
-        let Some(block) = mapping::content(&value["content"]) else {
+        let block = mapping::content(&value["content"]);
+        let shown = match &block {
+            Some(ContentBlock::Text { .. }) => Vec::new(),
+            _ if role == Role::User => Vec::new(),
+            _ => mapping::shown_content(&value["content"]),
+        };
+        if block.is_none() && shown.is_empty() {
             verre_agent_api::drift::report(
                 agent,
                 "ACP message content",
                 value["content"]["type"].as_str(),
             );
             return;
-        };
+        }
         let native_id = string(value, "messageId");
         if matches!(role, Role::Agent | Role::Thought) {
             let fork_id = match self.fork_point {
@@ -1547,21 +1553,17 @@ impl State {
             if let Some(turn) = &mut self.turn {
                 turn.user_item_id = None;
             }
-            if !matches!(block, ContentBlock::Text { .. }) {
-                let id = self.id("content");
-                let draft = self.draft(
-                    id,
-                    ItemKind::Notice {
-                        level: NoticeLevel::Info,
-                        text: "Agent content".into(),
-                        detail: Some(value["content"].clone()),
-                    },
-                );
+            if !shown.is_empty() {
                 self.end_message();
+                let id = self.id("content");
+                let draft = self.draft(id, ItemKind::AgentContent { content: shown });
                 self.upsert(draft);
                 return;
             }
         }
+        let Some(block) = block else {
+            return;
+        };
         let is_same_message = self
             .open
             .as_ref()
@@ -1769,69 +1771,78 @@ impl State {
     }
 }
 
+/// Marks where each replayed turn ended. Steps an earlier turn never finished will not finish
+/// now; those of the last turn may still run where the session is open elsewhere.
 fn replay_turns(
     items: Vec<ItemDraft>,
     fork_points: &HashMap<String, String>,
     require_native_fork_point: bool,
 ) -> Vec<ItemDraft> {
-    let mut replay = Vec::with_capacity(items.len());
+    let end = |previous: &str, turn_user: Option<&str>| {
+        let native_id = turn_user
+            .and_then(|user_id| fork_points.get(user_id))
+            .map(String::as_str);
+        match (require_native_fork_point, native_id) {
+            (true, Some(id)) => ItemDraft::turn_end(id, StopReason::EndTurn, None, None, None),
+            (true, None) => ItemDraft {
+                id: format!("{previous}:end"),
+                ts: None,
+                turn_id: None,
+                kind: ItemKind::TurnEnd {
+                    stop_reason: StopReason::EndTurn,
+                    duration_ms: None,
+                    usage: None,
+                    run: TurnRun::default(),
+                },
+            },
+            (false, _) => ItemDraft::turn_end(previous, StopReason::EndTurn, None, None, None),
+        }
+    };
+    let mut replay = Vec::with_capacity(items.len() + 1);
     let mut turn = None::<String>;
     let mut turn_user = None::<String>;
     let mut answered = false;
-    let mut pending = false;
+    let mut unfinished = Vec::new();
     for mut item in items {
         match &item.kind {
             ItemKind::UserMessage { .. } => {
-                if let Some(previous) = turn.filter(|_| answered && !pending) {
-                    let native_id = turn_user
-                        .as_deref()
-                        .and_then(|user_id| fork_points.get(user_id))
-                        .map(String::as_str);
-                    let end = match (require_native_fork_point, native_id) {
-                        (true, Some(id)) => {
-                            ItemDraft::turn_end(id, StopReason::EndTurn, None, None, None)
-                        }
-                        (true, None) => ItemDraft {
-                            id: format!("{previous}:end"),
-                            ts: None,
-                            turn_id: None,
-                            kind: ItemKind::TurnEnd {
-                                stop_reason: StopReason::EndTurn,
-                                duration_ms: None,
-                                usage: None,
-                                run: TurnRun::default(),
-                            },
-                        },
-                        (false, _) => {
-                            ItemDraft::turn_end(&previous, StopReason::EndTurn, None, None, None)
-                        }
-                    };
-                    replay.push(end);
+                if let Some(previous) = turn.filter(|_| answered && unfinished.is_empty()) {
+                    replay.push(end(&previous, turn_user.as_deref()));
+                }
+                for index in unfinished.drain(..) {
+                    let earlier: &mut ItemDraft = &mut replay[index];
+                    if let ItemKind::ToolCall(tool) = &mut earlier.kind {
+                        tool.status = ToolStatus::Cancelled;
+                    }
                 }
                 turn = Some(format!("replay:{}", item.id));
                 turn_user = Some(item.id.clone());
                 answered = false;
-                pending = false;
             }
             ItemKind::AgentMessage {
                 text, streaming, ..
             } => {
                 answered = !streaming && !text.trim().is_empty();
             }
+            ItemKind::AgentContent { .. } => answered = true,
             ItemKind::Reasoning { .. } => answered = false,
             ItemKind::ToolCall(tool) => {
                 answered = false;
-                pending |= matches!(
-                    tool.status,
-                    verre_proto::ToolStatus::Pending | verre_proto::ToolStatus::InProgress
-                );
+                if matches!(tool.status, ToolStatus::Pending | ToolStatus::InProgress) {
+                    unfinished.push(replay.len());
+                }
             }
-            ItemKind::Request(request) => pending |= request.resolution.is_none(),
+            ItemKind::Request(request) if request.resolution.is_none() => {
+                unfinished.push(replay.len());
+            }
             ItemKind::TurnEnd { .. } => answered = false,
             _ => {}
         }
         item.turn_id = item.turn_id.or_else(|| turn.clone());
         replay.push(item);
+    }
+    if let Some(last) = turn.filter(|_| answered && unfinished.is_empty()) {
+        replay.push(end(&last, turn_user.as_deref()));
     }
     replay
 }
@@ -2045,5 +2056,57 @@ mod tests {
             .schedule_autonomous_settle(Some("usage_update"))
             .unwrap();
         assert_eq!(fallback.2, Duration::from_millis(100));
+    }
+
+    #[test]
+    fn a_replay_ends_every_answered_turn_and_stops_what_earlier_ones_left_open() {
+        let draft = |id: &str, kind| ItemDraft {
+            id: id.into(),
+            ts: None,
+            turn_id: None,
+            kind,
+        };
+        let user = |id: &str| {
+            draft(
+                id,
+                ItemKind::UserMessage {
+                    content: vec![ContentBlock::Text { text: "hi".into() }],
+                },
+            )
+        };
+        let answer = |id: &str| {
+            draft(
+                id,
+                ItemKind::AgentMessage {
+                    text: "done".into(),
+                    streaming: false,
+                    phase: None,
+                },
+            )
+        };
+        let open = |id: &str| {
+            let update = json!({ "title": id, "status": "in_progress" });
+            let mut tool = mapping::new_tool(id.into());
+            mapping::patch_tool(&mut tool, &update);
+            draft(id, ItemKind::ToolCall(tool))
+        };
+        let ends = |items: Vec<ItemDraft>| -> (usize, Vec<ToolStatus>) {
+            let replay = replay_turns(items, &HashMap::new(), false);
+            let ended = |item: &&ItemDraft| matches!(item.kind, ItemKind::TurnEnd { .. });
+            let tools = replay.iter().filter_map(|item| match &item.kind {
+                ItemKind::ToolCall(tool) => Some(tool.status),
+                _ => None,
+            });
+            (replay.iter().filter(ended).count(), tools.collect())
+        };
+        assert_eq!(ends(vec![user("u1"), answer("a1")]), (1, vec![]));
+        assert_eq!(
+            ends(vec![user("u1"), open("t1"), user("u2"), answer("a2")]),
+            (1, vec![ToolStatus::Cancelled])
+        );
+        assert_eq!(
+            ends(vec![user("u1"), answer("a1"), user("u2"), open("t2")]),
+            (1, vec![ToolStatus::InProgress])
+        );
     }
 }

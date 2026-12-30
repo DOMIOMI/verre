@@ -58,6 +58,20 @@ pub fn join(first: &Draft, second: &Draft) -> Draft {
     }
 }
 
+/// Whether `text` still names this file, not only a longer path that starts the same.
+pub fn mentions_path(text: &str, path: &str) -> bool {
+    let mention = format!("@{path}");
+    text.match_indices(&mention).any(|(at, _)| {
+        let rest = &text[at + mention.len()..];
+        let next = rest.trim_start_matches('.').chars().next();
+        let continues = next.is_some_and(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '/' | '\\' | '~')
+        }) || (path.chars().next_back().is_some_and(|c| !c.is_ascii())
+            && rest.chars().next().is_some_and(char::is_alphanumeric));
+        !continues
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredAttachment {
@@ -77,6 +91,7 @@ pub struct SendAttempt {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StoredDraft {
     pub text: String,
     pub mentioned: Vec<String>,
@@ -87,6 +102,9 @@ pub struct StoredDraft {
     /// Images that were not uploaded when the draft was saved, so they cannot come back.
     #[serde(skip_serializing_if = "is_zero")]
     pub images: usize,
+    /// The folder of a thread that ends with Verre. Its draft moves to a new thread there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ends_in: Option<String>,
 }
 
 fn is_zero(value: &usize) -> bool {
@@ -116,6 +134,7 @@ pub fn store(draft: Option<&Draft>, pending: Option<&SendAttempt>) -> Option<Sto
         pending: pending.cloned(),
         images: draft.attachments.len() - attachments.len(),
         attachments,
+        ends_in: None,
     })
 }
 
@@ -159,6 +178,10 @@ pub fn read(entry: &Value) -> Option<StoredDraft> {
         pending,
         attachments,
         images,
+        ends_in: entry
+            .get("endsIn")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
     })
 }
 
@@ -297,5 +320,20 @@ mod tests {
         assert_eq!(joined.text, "sent\n\ntyped");
         assert_eq!(joined.mentioned, ["a", "b"]);
         assert_eq!(join(&first, &Draft::default()).text, "sent");
+    }
+
+    #[test]
+    fn a_longer_path_does_not_mention_a_shorter_one() {
+        for (text, path, mentioned) in [
+            ("see @src/a.ts now", "src/a.ts", true),
+            ("see @src/a.ts.", "src/a.ts", true),
+            ("see @src/a.tsx", "src/a.ts", false),
+            ("see @src/a.ts.map", "src/a.ts", false),
+            ("see @src/lib/x", "src", false),
+            ("@src/a.tsx and @src/a.ts", "src/a.ts", true),
+            ("看@文档，然后", "文档", true),
+        ] {
+            assert_eq!(mentions_path(text, path), mentioned, "{path} in {text}");
+        }
     }
 }

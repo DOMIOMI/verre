@@ -48,7 +48,7 @@ import {
   unlockNotificationAudio,
 } from "~/lib/notifications";
 import { connectPrefs, type Filters, flushPrefs, getPrefs, getStoredUnreadCompleted, type PrefsData, resolvedLanguage, sanitizeFilters, savePrefs, saveUnreadCompleted, splitPrefs, setSidebarCollapsed, usePrefs } from "./prefs";
-import { type DraftAttachment, joinDrafts, keepRecentDrafts, MAX_LOCAL_DRAFT_BYTES, MAX_LOCAL_DRAFTS, MAX_LOCAL_DRAFTS_TOTAL_BYTES, readStoredDraft, storeDraft, type StoredDraft as DraftRecord, storedEntryBytes } from "./draftStorage";
+import { type DraftAttachment, joinDrafts, keepRecentDrafts, MAX_LOCAL_DRAFT_BYTES, MAX_LOCAL_DRAFTS, MAX_LOCAL_DRAFTS_TOTAL_BYTES, mentionsPath, readStoredDraft, storeDraft, type StoredDraft as DraftRecord, storedEntryBytes } from "./draftStorage";
 import { corePrefs, corePrefsSettled } from "./corePrefs";
 import { checkShownHost, hostName, setHosts, shownHostAnswers, useHosts, watchHosts } from "./hosts";
 import { completionCounts, hasUnseenFailure, isBusy, isExcludedCodexThread, needsThreadAttention, threadAttention, transitionKind } from "./threadState";
@@ -912,6 +912,7 @@ async function loadThreads() {
     ...(unreadChanged ? { unreadCompleted } : {}),
   });
   if (unreadChanged) saveUnreadCompleted(unreadCompleted);
+  void rescueEndedDrafts();
 }
 
 let agentsInflight: Promise<AgentInfo[]> | null = null;
@@ -1405,6 +1406,8 @@ function activeThreads() {
 const opening = new Map<string, Promise<void>>();
 const refs = new Map<string, number>();
 const sendAttempts = new Map<string, SendAttempt>();
+/** Restored drafts of threads that may have ended with the last run, with their folders. */
+const endingDrafts = new Map<string, string>();
 /** Attempts the core confirmed it did not hand to the agent. */
 const takenBack = new Set<string>();
 /** How long a delivered message waits for the thread to show it. */
@@ -1440,6 +1443,7 @@ function applyStoredDraft(drafts: Map<string, Draft>, key: string, stored: Store
     attachments: (stored.attachments ?? []).map((attachment) => ({ ...attachment, id: nextAttachmentId(), url: "" })),
   });
   if (stored.images) setDraftNotice(key, "imagesLost");
+  if (stored.endsIn !== undefined) endingDrafts.set(key, stored.endsIn);
   if (typeof stored.pending?.id === "string" && typeof stored.pending.target === "string") {
     sendAttempts.set(key, { ...stored.pending, restored: true });
   }
@@ -1491,8 +1495,34 @@ function restoreLocalDrafts() {
 function storedDraft(key: string): StoredDraft | null {
   const typed = get().drafts[key];
   const sent = get().outgoing[key];
-  if (!sent || sent.stage === "delivered") return storeDraft(typed, sendAttempts.get(key));
-  return typed ? storeDraft(joinDrafts(sent.draft, typed)) : storeDraft(sent.draft, sendAttempts.get(key));
+  const endsIn = endingFolder(key);
+  if (!sent || sent.stage === "delivered") return storeDraft(typed, sendAttempts.get(key), endsIn);
+  return typed ? storeDraft<SendAttempt>(joinDrafts(sent.draft, typed), undefined, endsIn) : storeDraft(sent.draft, sendAttempts.get(key), endsIn);
+}
+
+/** The folder of a thread its agent cannot reopen, which is gone once Verre closes. */
+function endingFolder(key: string) {
+  const thread = get().threads[key];
+  if (!thread) return endingDrafts.get(key);
+  const resumes = thread.resumable && get().agents.find((agent) => agent.id === thread.agentId)?.capabilities.resume !== false;
+  return resumes ? undefined : (thread.cwd ?? "");
+}
+
+/** Moves drafts whose thread ended with the last run to a new thread in the same folder. */
+async function rescueEndedDrafts() {
+  for (const [key, folder] of endingDrafts) {
+    endingDrafts.delete(key);
+    if (!get().drafts[key] || get().threads[key]) continue;
+    const gone = await client()
+      .request("threads.items", { threadId: key, before: 1, limit: 1 })
+      .then(() => false, (error) => error instanceof RpcFailure && ["not_found", "not_resumable"].includes(error.code));
+    const { [key]: draft, ...drafts } = get().drafts;
+    if (!gone || !draft) continue;
+    const target = newDraftKey(folder || null);
+    drafts[target] = drafts[target] ? joinDrafts(draft, drafts[target]) : draft;
+    set({ drafts });
+    persistDrafts(target, undefined, new Set([key]));
+  }
 }
 
 export function isSending(state: State, key: string) {
@@ -1515,6 +1545,42 @@ function patchOutgoing(key: string, id: string, patch: Partial<Outgoing> | null)
   const { [key]: current, ...rest } = get().outgoing;
   if (current?.id !== id) return;
   set({ outgoing: patch ? { ...rest, [key]: { ...current, ...patch } } : rest });
+}
+
+const composerArea = (key: string) => document.querySelector<HTMLTextAreaElement>(`textarea[data-composer="${CSS.escape(key)}"]`);
+
+/** Remembers the caret of a focused composer, to put it in the composer that replaces it. */
+function composerCaret(key: string) {
+  const area = composerArea(key);
+  if (!area || document.activeElement !== area) return null;
+  const { selectionStart, selectionEnd } = area;
+  return (to: string) => {
+    const place = () => {
+      const next = composerArea(to);
+      if (!next || next.readOnly) return false;
+      next.focus({ preventScroll: true });
+      next.setSelectionRange(selectionStart, selectionEnd);
+      return true;
+    };
+    queueMicrotask(() => {
+      if (!place()) requestAnimationFrame(place);
+    });
+  };
+}
+
+/** Hands what a new-thread page holds to the thread it started: the message on its way and
+ * anything typed while the agent was starting. */
+function moveToThread(key: string, threadId: string) {
+  const { [key]: sent, ...outgoing } = get().outgoing;
+  const { [key]: typed, ...drafts } = get().drafts;
+  if (sent) {
+    outgoing[threadId] = { ...sent, stage: "delivered", after: -1 };
+    setTimeout(() => patchOutgoing(threadId, sent.id, null), DELIVERED_MS);
+  }
+  if (typed) drafts[threadId] = typed;
+  set({ outgoing, drafts });
+  persistDrafts(key);
+  if (typed) persistDrafts(threadId);
 }
 
 /** Puts a message that did not go out back into the composer, above what was typed since. */
@@ -2198,7 +2264,7 @@ export const actions = {
         ...(draft.text.trim() ? [{ type: "text" as const, text: draft.text }] : []),
         ...images,
         ...draft.mentioned
-          .filter((path) => draft.text.includes(`@${path}`))
+          .filter((path) => mentionsPath(draft.text, path))
           .map((path) => ({ type: "file" as const, path, name: basename(path) })),
       ]);
       patchOutgoing(key, id, running ? null : { stage: "delivered" });
@@ -2253,6 +2319,14 @@ export const actions = {
     }
   },
 
+  async sendQueued(threadId: string) {
+    try {
+      await client().request("threads.sendQueued", { threadId });
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  },
+
   async cancelQueued(threadId: string, queueId: string) {
     try {
       const content = await takeQueued(threadId, queueId);
@@ -2278,14 +2352,20 @@ export const actions = {
     );
     mergeSummaries([thread]);
     showProjectOf(thread.cwd);
-    const sent = get().outgoing[key];
-    if (sent) {
-      set({ outgoing: { ...get().outgoing, [thread.id]: { ...sent, stage: "delivered", after: -1 } } });
-      setTimeout(() => patchOutgoing(thread.id, sent.id, null), DELIVERED_MS);
-    }
-    const route = get().route;
-    if (route.view === "new" && newDraftKey(route.projectPath) === key) {
+    const watching = () => {
+      const route = get().route;
+      return route.view === "new" && newDraftKey(route.projectPath) === key;
+    };
+    // The thread loads first, so its composer can take over from this one without a gap in the typing.
+    if (watching()) await actions.openThread(thread.id).catch(() => undefined);
+    const here = watching();
+    const follow = here ? composerCaret(key) : null;
+    moveToThread(key, thread.id);
+    if (here) {
       actions.navigate({ view: "thread", threadId: thread.id });
+      follow?.(thread.id);
+    } else if (get().open[thread.id] && !refs.has(thread.id)) {
+      actions.closeThread(thread.id);
     } else if (!refs.has(thread.id) && !opening.has(thread.id) && !get().open[thread.id]) {
       void client().request("threads.close", { threadId: thread.id }).catch(() => undefined);
     }

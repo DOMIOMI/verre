@@ -15,7 +15,7 @@ use verre_proto::{
     rpc::{
         AgentOptionsResult, ErrorCode, NotificationMode, RemoteDevice, RemoteSetParams, Settings,
     },
-    RateLimit, RawEntry, SideAnswer,
+    QueuedMessage, RateLimit, RawEntry, SideAnswer,
 };
 
 use crate::{internal, not_found, now};
@@ -209,7 +209,7 @@ impl Home {
         let directory_lock = directory_lock(&actual_root)?;
         #[cfg(unix)]
         tighten(&actual_root).map_err(internal)?;
-        for name in ["raw", "logs", "side"] {
+        for name in ["raw", "logs", "side", "queue"] {
             let path = root.join(name);
             private_dir(&path).map_err(internal)?;
             let actual = fs::canonicalize(&path).map_err(internal)?;
@@ -591,33 +591,50 @@ impl Home {
             .join(format!("{:x}.jsonl", Sha256::digest(thread_id.as_bytes())))
     }
 
-    fn side_path(&self, thread_id: &str) -> PathBuf {
+    fn thread_file(&self, folder: &str, thread_id: &str) -> PathBuf {
         self.root
-            .join("side")
+            .join(folder)
             .join(format!("{:x}.json", Sha256::digest(thread_id.as_bytes())))
     }
 
-    pub(crate) fn read_side_answers(&self, thread_id: &str) -> Vec<SideAnswer> {
-        match read(&self.side_path(thread_id)) {
-            Ok(answers) => answers.unwrap_or_default(),
+    fn read_list<T: DeserializeOwned>(&self, folder: &str, thread_id: &str) -> Vec<T> {
+        match read(&self.thread_file(folder, thread_id)) {
+            Ok(list) => list.unwrap_or_default(),
             Err(error) => {
                 self.log(&format!(
-                    "Could not read side answers of {thread_id}: {error}"
+                    "Could not read the {folder} file of {thread_id}: {error}"
                 ));
                 Vec::new()
             }
         }
     }
 
-    pub(crate) fn write_side_answers(&self, thread_id: &str, answers: &[SideAnswer]) -> Result<()> {
-        let path = self.side_path(thread_id);
-        if answers.is_empty() {
+    fn write_list<T: Serialize>(&self, folder: &str, thread_id: &str, list: &[T]) -> Result<()> {
+        let path = self.thread_file(folder, thread_id);
+        if list.is_empty() {
             return match fs::remove_file(path) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => Err(internal(error)),
                 _ => Ok(()),
             };
         }
-        write(&path, &answers)
+        write(&path, &list)
+    }
+
+    pub(crate) fn read_side_answers(&self, thread_id: &str) -> Vec<SideAnswer> {
+        self.read_list("side", thread_id)
+    }
+
+    pub(crate) fn write_side_answers(&self, thread_id: &str, answers: &[SideAnswer]) -> Result<()> {
+        self.write_list("side", thread_id, answers)
+    }
+
+    /// Messages the user sent that their agent has not taken yet.
+    pub(crate) fn read_queue(&self, thread_id: &str) -> Vec<QueuedMessage> {
+        self.read_list("queue", thread_id)
+    }
+
+    pub(crate) fn write_queue(&self, thread_id: &str, queue: &[QueuedMessage]) -> Result<()> {
+        self.write_list("queue", thread_id, queue)
     }
 
     /// Keeps the wire logs of the last week within a total size, newest first.
@@ -680,6 +697,9 @@ impl Home {
         for id in ids {
             if let Err(error) = self.write_side_answers(id, &[]) {
                 self.log(&format!("Could not remove side answers: {error}"));
+            }
+            if let Err(error) = self.write_queue(id, &[]) {
+                self.log(&format!("Could not remove queued messages: {error}"));
             }
             match fs::remove_file(self.raw_path(id)) {
                 Ok(()) => {}
@@ -1027,7 +1047,7 @@ fn tightens_existing_directory_and_creates_private_files() {
     let home = Home::open(root.clone(), parent.path().into()).unwrap();
     let _index = crate::storage::Index::open(home.root()).unwrap();
     home.log("test");
-    for name in ["", "raw", "logs", "side"] {
+    for name in ["", "raw", "logs", "side", "queue"] {
         assert_eq!(
             fs::metadata(root.join(name)).unwrap().permissions().mode() & 0o777,
             0o700
@@ -1097,6 +1117,7 @@ fn windows_uninstaller_recognises_everything_in_the_data_directory() {
         "index.db",
         "logs",
         "raw",
+        "queue",
         "scratch",
         "side",
         "voice",
@@ -1184,7 +1205,7 @@ fn wire_logs_keep_the_last_week_within_their_total_and_go_with_their_session() {
         home.write_side_answers(id, std::slice::from_ref(&side))
             .unwrap();
     }
-    fs::write(home.side_path("broken"), "{").unwrap();
+    fs::write(home.thread_file("side", "broken"), "{").unwrap();
     assert!(home.read_side_answers("broken").is_empty());
 
     home.change_state(|state| {
@@ -1195,7 +1216,7 @@ fn wire_logs_keep_the_last_week_within_their_total_and_go_with_their_session() {
     home.forget_threads(&["fresh".into(), "unknown".into()])
         .unwrap();
     assert!(home.read_raw("fresh").unwrap().is_empty());
-    assert!(!home.side_path("fresh").exists());
+    assert!(!home.thread_file("side", "fresh").exists());
     assert!(home
         .read_state(|state| !state.threads.contains_key("fresh")
             && state.threads["other"].pinned == Some(true)));
@@ -1211,5 +1232,5 @@ fn wire_logs_keep_the_last_week_within_their_total_and_go_with_their_session() {
     assert!(home.read_raw("newest").unwrap().is_empty());
     assert_eq!(home.read_side_answers("other"), [side]);
     home.write_side_answers("other", &[]).unwrap();
-    assert!(!home.side_path("other").exists());
+    assert!(!home.thread_file("side", "other").exists());
 }

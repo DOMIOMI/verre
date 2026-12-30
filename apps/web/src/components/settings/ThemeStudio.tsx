@@ -140,7 +140,7 @@ export function ThemeGallery() {
   const themeId = usePrefs((s) => s.themeId);
   const custom = usePrefs((s) => s.customThemes);
   const mode = usePreviewMode();
-  const [editing, setEditing] = useState<CustomTheme | null>(null);
+  const [editing, setEditing] = useState<{ from: string; theme: CustomTheme } | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const activeId = resolveTheme(themeId, custom).theme.id;
@@ -148,22 +148,16 @@ export function ThemeGallery() {
   const startNew = () => {
     const base = resolveTheme(themeId, custom);
     if (base.kind === "builtin") {
-      setEditing(customFromBuiltIn(base.theme, t("theme.untitled")));
+      setEditing({ from: "new", theme: customFromBuiltIn(base.theme, t("theme.untitled")) });
       return;
     }
-    setEditing({
-      ...base.theme,
-      id: newThemeId(),
-      name: t("theme.untitled"),
-      light: customSeed(base.theme, "light"),
-      dark: customSeed(base.theme, "dark"),
-    });
+    setEditing({ from: "new", theme: { ...base.theme, id: newThemeId(), name: t("theme.untitled") } });
   };
 
   const paper = BUILT_IN_THEMES.filter((theme) => theme.category === "paper");
   const classics = BUILT_IN_THEMES.filter((theme) => theme.category === "t3");
   const builtInActions = (theme: BuiltInTheme) => (
-    <CardAction label={t("theme.customize")} onClick={() => setEditing(customFromBuiltIn(theme, t("theme.copyName", { name: t(theme.nameKey) })))}>
+    <CardAction label={t("theme.customize")} onClick={() => setEditing({ from: `copy:${theme.id}`, theme: customFromBuiltIn(theme, t("theme.copyName", { name: t(theme.nameKey) })) })}>
       <PaintbrushIcon />
     </CardAction>
   );
@@ -204,7 +198,7 @@ export function ThemeGallery() {
                 mode={mode}
                 actions={
                   <>
-                    <CardAction label={t("theme.edit")} onClick={() => setEditing(theme)}>
+                    <CardAction label={t("theme.edit")} onClick={() => setEditing({ from: theme.id, theme })}>
                       <PencilIcon />
                     </CardAction>
                     <CardAction label={t("theme.export")} onClick={() => exportTheme(theme, t)}>
@@ -234,7 +228,7 @@ export function ThemeGallery() {
           </GalleryGroup>
         ) : null}
       </div>
-      {editing ? <ThemeEditorDialog key={editing.id} initial={editing} onClose={() => setEditing(null)} /> : null}
+      {editing ? <ThemeEditorDialog key={editing.theme.id} from={editing.from} initial={editing.theme} onClose={() => setEditing(null)} /> : null}
       <ThemeImportDialog open={importOpen} onOpenChange={setImportOpen} />
     </>
   );
@@ -312,16 +306,20 @@ function finalTheme(draft: CustomTheme, name: string): CustomTheme {
   };
 }
 
+/** Changes left unsaved, by what the editor was opened from, until they are saved or cancelled. */
+const unfinishedThemes = new Map<string, CustomTheme>();
+
 /** Edits a custom theme in a side panel while the real app behind it previews every change. */
-export function ThemeEditorDialog({ initial, onClose }: { initial: CustomTheme; onClose: () => void }) {
+export function ThemeEditorDialog({ from, initial, onClose }: { from: string; initial: CustomTheme; onClose: () => void }) {
   const t = useT();
   const preferred = usePreviewMode();
-  const [draft, setDraft] = useState<CustomTheme>(() => ({
+  const [original] = useState<CustomTheme>(() => ({
     ...initial,
     light: customSeed(initial, "light"),
     dark: customSeed(initial, "dark"),
   }));
-  const [name, setName] = useState(initial.name);
+  const [draft, setDraft] = useState(() => unfinishedThemes.get(from) ?? original);
+  const [name, setName] = useState(draft.name);
   const nameRef = useRef<HTMLInputElement>(null);
   const [variant, setVariant] = useState<ThemeMode>(initial.appearance === "both" ? preferred : initial.appearance);
   const mode: ThemeMode = draft.appearance === "both" ? variant : draft.appearance;
@@ -331,16 +329,27 @@ export function ThemeEditorDialog({ initial, onClose }: { initial: CustomTheme; 
   useEffect(() => {
     previewThemeTokens(mode, tokens);
   }, [mode, tokens]);
-  useEffect(() => clearThemePreview, []);
+  const settled = useRef(false);
+  const latest = useRef(draft);
+  latest.current = { ...draft, name };
+  useEffect(
+    () => () => {
+      clearThemePreview();
+      const changed = !settled.current && JSON.stringify(latest.current) !== JSON.stringify(original);
+      if (changed) unfinishedThemes.set(from, latest.current);
+      else unfinishedThemes.delete(from);
+    },
+    [from, original],
+  );
 
-  const close = () => {
-    clearThemePreview();
+  const cancel = () => {
+    settled.current = true;
     onClose();
   };
 
   const save = () => {
     const theme = finalTheme(draft, name);
-    clearThemePreview();
+    settled.current = true;
     saveCustomTheme(theme);
     setThemeId(theme.id);
     toast.success(t("theme.saved", { name: theme.name }));
@@ -351,7 +360,7 @@ export function ThemeEditorDialog({ initial, onClose }: { initial: CustomTheme; 
   const ratio = lowContrastRatio(tokens);
 
   return (
-    <DialogPrimitive.Root open onOpenChange={(open) => (open ? undefined : close())}>
+    <DialogPrimitive.Root open disablePointerDismissal onOpenChange={(open) => (open ? undefined : onClose())}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-transparent" />
         <DialogPrimitive.Popup initialFocus={nameRef} className="dialog-glass fixed inset-x-2 bottom-2 z-50 flex max-h-[min(40rem,calc(100dvh-1rem))] flex-col overflow-hidden rounded-2xl border text-popover-foreground outline-none transition-[translate,opacity] duration-200 ease-(--ease-drawer) data-ending-style:translate-y-4 data-ending-style:opacity-0 data-starting-style:translate-y-4 data-starting-style:opacity-0 sm:inset-x-auto sm:top-[calc(var(--workspace-topbar-height)+0.5rem)] sm:right-3 sm:bottom-3 sm:max-h-none sm:w-[23rem] sm:data-ending-style:translate-x-4 sm:data-ending-style:translate-y-0 sm:data-starting-style:translate-x-4 sm:data-starting-style:translate-y-0">
@@ -360,7 +369,7 @@ export function ThemeEditorDialog({ initial, onClose }: { initial: CustomTheme; 
               <DialogPrimitive.Title className="text-sm font-semibold">{t("theme.editor.title")}</DialogPrimitive.Title>
               <DialogPrimitive.Description className="mt-0.5 text-xs text-muted-foreground">{t("theme.editor.hint")}</DialogPrimitive.Description>
             </div>
-            <Button size="icon-xs" variant="ghost-muted" aria-label={t("common.close")} onClick={close}>
+            <Button size="icon-xs" variant="ghost-muted" aria-label={t("common.close")} onClick={onClose}>
               <XIcon />
             </Button>
           </div>
@@ -438,7 +447,7 @@ export function ThemeEditorDialog({ initial, onClose }: { initial: CustomTheme; 
               {t("theme.editor.copyJson")}
             </Button>
             <span className="flex-1" />
-            <Button size="sm" variant="ghost" onClick={close}>
+            <Button size="sm" variant="ghost" onClick={cancel}>
               {t("common.cancel")}
             </Button>
             <Button size="sm" onClick={save}>

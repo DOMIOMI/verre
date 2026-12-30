@@ -17,3 +17,23 @@ export function insertBlock(text: string, start: number, end: number, block: str
   const head = before + lead + block;
   return { text: head + tail + after, caret: head.length + 2 };
 }
+
+/** Where `part` sits in `text`, taking the occurrence closest to `near`, or -1. */
+export function nearestIndex(text: string, part: string, near: number) {
+  const before = text.lastIndexOf(part, near);
+  const after = text.indexOf(part, near);
+  if (before < 0 || after < 0) return Math.max(before, after);
+  return near - before <= after - near ? before : after;
+}
+
+/** The one stretch of `from` to replace, and with what, to turn it into `to`. */
+export function changedRange(from: string, to: string) {
+  const shorter = Math.min(from.length, to.length);
+  let start = 0;
+  while (start < shorter && from[start] === to[start]) start++;
+  if (/[\uD800-\uDBFF]/.test(from[start - 1] ?? "")) start--;
+  let kept = 0;
+  while (kept < shorter - start && from[from.length - 1 - kept] === to[to.length - 1 - kept]) kept++;
+  if (/[\uDC00-\uDFFF]/.test(from[from.length - kept] ?? "")) kept--;
+  return { start, end: from.length - kept, text: to.slice(start, to.length - kept) };
+}

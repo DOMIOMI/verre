@@ -16,7 +16,7 @@ import { Spinner } from "../ui/primitives";
 import { focusComposer } from "./Composer";
 import { isNativeForkTurnId, resolveMessageEditActions } from "./historyEdit";
 import { ThreadCwdContext, UnobservedCallsContext } from "./threadContext";
-import { AnswerFooter, AgentMessage, NoticeRow, PlanCard, Reasoning, RequestItem, ToolCallRow, TurnEnd, UserMessage } from "./Items";
+import { AgentContent, AnswerFooter, AgentMessage, NoticeRow, PlanCard, Reasoning, RequestItem, ToolCallRow, TurnEnd, UserMessage } from "./Items";
 import { OutgoingMessage } from "./OutgoingMessage";
 import { SelectionActions } from "./SelectionActions";
 import {
@@ -198,6 +198,8 @@ function ItemView({
       return <UserMessage item={item} onEdit={onEdit} editLabel={editLabel} onRewindFiles={onRewindFiles} />;
     case "agent_message":
       return <AgentMessage item={item} muted={muted} />;
+    case "agent_content":
+      return <AgentContent item={item} />;
     case "reasoning":
       return <Reasoning item={item} />;
     case "tool_call":

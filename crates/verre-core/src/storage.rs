@@ -23,7 +23,9 @@ PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
 PRAGMA temp_store = MEMORY;
 CREATE TABLE IF NOT EXISTS attached (id TEXT PRIMARY KEY, summary TEXT NOT NULL);
-DELETE FROM attached;
+DELETE FROM attached WHERE coalesce(summary->>'status','') NOT IN ('running','awaiting_input')
+    AND coalesce(summary->>'unseenFailureId','') NOT LIKE 'interrupted:%';
+UPDATE attached SET summary=json_object('status','error','unseenFailureId','interrupted:' || id);
 CREATE TABLE IF NOT EXISTS threads (
     id TEXT PRIMARY KEY, agent TEXT NOT NULL, cwd TEXT, source TEXT NOT NULL,
     updated INTEGER NOT NULL, archived INTEGER NOT NULL, summary TEXT NOT NULL,
@@ -54,7 +56,14 @@ CREATE INDEX IF NOT EXISTS message_items_thread ON message_items(thread);
 CREATE TABLE IF NOT EXISTS thread_options (thread TEXT PRIMARY KEY, options TEXT NOT NULL);
 ";
 
-const SUMMARY: &str = "coalesce((SELECT json_set(summary,'$.archived',json(iif(t.archived,'true','false'))) FROM attached WHERE id=t.id),t.summary), l.data,
+/// Failure ids of threads whose turn the last run of Verre left unfinished.
+pub(crate) const INTERRUPTED: &str = "interrupted:";
+
+/// An attached row is the whole summary of a live thread. What the last run left behind holds only
+/// a status and a failure id, on top of the summary the index keeps.
+const SUMMARY: &str = "coalesce((SELECT iif(summary->>'live',
+        json_set(summary,'$.archived',json(iif(t.archived,'true','false'))),
+        json_patch(t.summary,summary)) FROM attached WHERE id=t.id),t.summary), l.data,
     (SELECT count(*) FROM links WHERE parent=t.id), t.internal";
 const JOIN: &str = "threads t LEFT JOIN links l ON l.child=t.id";
 const VISIBLE_HISTORY: &str = "NOT (t.agent='codex' AND (t.source='cloud'
@@ -208,8 +217,8 @@ impl Index {
             }
             other => other.map_err(internal)?,
         };
-        // Home holds the exclusive directory lock. Clear the previous run's live rows
-        // in SCHEMA so the WAL reader sees the same attached sessions as the writer.
+        // Home holds the exclusive directory lock. SCHEMA settles the previous run's live rows
+        // so the WAL reader sees the same attached sessions as the writer.
         let reader = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(internal)?;
         reader
@@ -1425,6 +1434,45 @@ mod tests {
                 .unwrap(),
             0
         );
+    }
+
+    #[test]
+    fn a_turn_cut_off_by_quitting_stays_marked_over_later_runs() {
+        let root = tempfile::tempdir().unwrap();
+        let rows = |index: &Index| {
+            let reader = index.reader();
+            let mut query = reader
+                .prepare("SELECT summary FROM attached ORDER BY id")
+                .unwrap();
+            query
+                .query_map([], |row| row.get::<_, String>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        let index = Index::open(root.path()).unwrap();
+        for (id, status) in [("busy", "running"), ("done", "idle")] {
+            index
+                .0
+                .lock()
+                .unwrap()
+                .execute(
+                    "INSERT INTO attached VALUES (?1,?2)",
+                    [
+                        id,
+                        &serde_json::json!({ "live": true, "status": status }).to_string(),
+                    ],
+                )
+                .unwrap();
+        }
+        drop(index);
+        for _ in 0..2 {
+            let index = Index::open(root.path()).unwrap();
+            assert_eq!(
+                rows(&index),
+                [r#"{"status":"error","unseenFailureId":"interrupted:busy"}"#]
+            );
+        }
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { joinDrafts, keepRecentDrafts, MAX_LOCAL_DRAFT_BYTES, MAX_LOCAL_DRAFTS, MAX_LOCAL_DRAFTS_TOTAL_BYTES, readStoredDraft, storeDraft, storedEntryBytes } from "./draftStorage";
+import { joinDrafts, keepRecentDrafts, MAX_LOCAL_DRAFT_BYTES, MAX_LOCAL_DRAFTS, MAX_LOCAL_DRAFTS_TOTAL_BYTES, mentionsPath, readStoredDraft, storeDraft, storedEntryBytes } from "./draftStorage";
 
 const draft = (size: number) => ({ text: "x".repeat(size), mentioned: [] as string[] });
 
@@ -73,4 +73,16 @@ describe("joinDrafts", () => {
     expect(joinDrafts(sent, typed)).toEqual({ text: "First\n\nSecond", mentioned: ["a.ts", "b.ts"], attachments: [1, 2] });
     expect(joinDrafts(sent, { text: " ", mentioned: [], attachments: [] }).text).toBe("First");
   });
+});
+
+describe("mentionsPath", () => {
+  it.each([
+    ["see @src/a.ts now", "src/a.ts", true],
+    ["see @src/a.ts.", "src/a.ts", true],
+    ["see @src/a.tsx", "src/a.ts", false],
+    ["see @src/a.ts.map", "src/a.ts", false],
+    ["see @src/lib/x", "src", false],
+    ["@src/a.tsx and @src/a.ts", "src/a.ts", true],
+    ["看@文档，然后", "文档", true],
+  ])("%s names %s: %s", (text, path, named) => expect(mentionsPath(text, path)).toBe(named));
 });

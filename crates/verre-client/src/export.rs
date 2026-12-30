@@ -2,56 +2,31 @@
 
 use std::collections::HashSet;
 
-use verre_proto::{ContentBlock, Item, ItemKind, ThreadSummary};
+use verre_proto::{ContentBlock, Item, ItemKind, ThreadSummary, ToolContent};
 
-use crate::timeline::answer_markdown;
+use crate::format::link_markdown;
+use crate::timeline::{answer_markdown, is_narration, split_turns};
 
-/// Narration before work is dropped only when a later answer exists in the same turn.
-fn skipped_preambles(items: &[Item]) -> HashSet<&str> {
-    let mut spans: Vec<Vec<&Item>> = Vec::new();
-    let mut seen = HashSet::new();
-    let mut current: Vec<&Item> = Vec::new();
-    for item in items {
-        match item.kind {
-            ItemKind::UserMessage { .. } => {
-                let opens = item.turn_id.as_deref().is_none_or(|id| !seen.contains(id));
-                if let Some(id) = item.turn_id.as_deref() {
-                    seen.insert(id);
-                }
-                if opens && !current.is_empty() {
-                    spans.push(std::mem::take(&mut current));
-                }
-                current.push(item);
-            }
-            _ => {
-                current.push(item);
-                if matches!(item.kind, ItemKind::TurnEnd { .. }) {
-                    spans.push(std::mem::take(&mut current));
-                }
-            }
-        }
-    }
-    if !current.is_empty() {
-        spans.push(current);
-    }
+/// Process talk before the last step of a turn, once a later reply answers it.
+fn skipped_narration(items: &[Item]) -> HashSet<&str> {
     let mut skipped = HashSet::new();
-    for span in spans {
-        let mut last_message = None;
-        let mut last_work = None;
-        for (at, item) in span.iter().enumerate() {
-            match &item.kind {
-                ItemKind::AgentMessage { text, .. } if !text.trim().is_empty() => {
-                    last_message = Some(at)
-                }
-                ItemKind::Reasoning { .. } | ItemKind::ToolCall(_) => last_work = Some(at),
-                _ => {}
-            }
-        }
-        for (at, item) in span.iter().enumerate() {
-            if matches!(item.kind, ItemKind::AgentMessage { .. })
-                && last_work.is_some_and(|w| at < w)
-                && last_message.is_some_and(|m| at < m)
-            {
+    let all: Vec<&Item> = items.iter().collect();
+    for turn in split_turns(&all) {
+        let turn = &items[turn];
+        let last_reply = turn.iter().rposition(|item| {
+            matches!(&item.kind, ItemKind::AgentMessage { text, .. } if !text.trim().is_empty())
+        });
+        let last_work = turn.iter().rposition(|item| {
+            matches!(
+                item.kind,
+                ItemKind::Reasoning { .. } | ItemKind::ToolCall(_)
+            )
+        });
+        let (Some(reply), Some(work)) = (last_reply, last_work) else {
+            continue;
+        };
+        for item in &turn[..reply.min(work)] {
+            if matches!(&item.kind, ItemKind::AgentMessage { text, .. } if is_narration(text)) {
                 skipped.insert(item.id.as_str());
             }
         }
@@ -59,8 +34,18 @@ fn skipped_preambles(items: &[Item]) -> HashSet<&str> {
     skipped
 }
 
+fn content_markdown(block: &ToolContent) -> String {
+    match block {
+        ToolContent::Text { text } => format!("~~~\n{text}\n~~~"),
+        ToolContent::Link { uri, name } => link_markdown(uri, name.as_deref()),
+        ToolContent::Image { .. } => "[image]".into(),
+        ToolContent::Unsupported { kind, .. } => format!("[{kind}]"),
+        _ => String::new(),
+    }
+}
+
 pub fn markdown(summary: &ThreadSummary, items: &[Item], agent_name: &str) -> String {
-    let skipped = skipped_preambles(items);
+    let skipped = skipped_narration(items);
     let mut out = format!("# {}\n\n", summary.title);
     let meta: Vec<&str> = [Some(agent_name), summary.cwd.as_deref()]
         .into_iter()
@@ -100,6 +85,11 @@ pub fn markdown(summary: &ThreadSummary, items: &[Item], agent_name: &str) -> St
                 if !skipped.contains(item.id.as_str()) && !text.trim().is_empty() =>
             {
                 push(false, answer_markdown(text));
+            }
+            ItemKind::AgentContent { content } => {
+                for block in content {
+                    push(false, content_markdown(block));
+                }
             }
             _ => {}
         }
@@ -191,5 +181,22 @@ mod tests {
         assert_eq!(file_name("CON"), "_CON.md");
         assert_eq!(file_name(" a/b:c "), "a-b-c.md");
         assert_eq!(file_name("..."), "conversation.md");
+    }
+
+    #[test]
+    fn a_turn_cut_short_keeps_what_the_agent_said() {
+        let item = |value: serde_json::Value| -> Item { serde_json::from_value(value).unwrap() };
+        let items = vec![
+            item(
+                json!({"id":"u","ordinal":1,"ts":null,"turnId":"t","type":"user_message","content":[{"type":"text","text":"hi"}]}),
+            ),
+            item(
+                json!({"id":"a","ordinal":2,"ts":null,"turnId":"t","type":"agent_message","text":"found it","streaming":false}),
+            ),
+            item(
+                json!({"id":"e","ordinal":3,"ts":null,"turnId":"t","type":"turn_end","stopReason":"cancelled","durationMs":null,"usage":null}),
+            ),
+        ];
+        assert!(markdown(&summary("t"), &items, "Codex").contains("found it"));
     }
 }

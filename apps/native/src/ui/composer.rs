@@ -34,7 +34,7 @@ use verre_proto::{
     rpc::{AgentMentionsResult, FsFindResult},
 };
 
-use super::voice::{Typed, VoiceControl};
+use super::voice::{Settled, Typed, VoiceControl};
 use super::widgets::dp;
 use super::{
     lightbox,
@@ -150,7 +150,9 @@ pub struct Composer {
     /// The setting last chosen inside More options.
     more_picked: Option<String>,
     fit: Fit,
-    voice: Entity<VoiceControl>,
+    voice: (Entity<VoiceControl>, [Subscription; 2]),
+    /// Sending waits for the words still on their way.
+    sends_after_voice: bool,
     _ticker: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -169,12 +171,11 @@ impl Composer {
                 .auto_grow(1, 12)
                 .placeholder(placeholder(model.read(cx), &spec))
         });
-        let voice = cx.new(|cx| VoiceControl::new(model.clone(), input.clone(), cx));
+        let voice = Self::new_voice(&model, &input, window, cx);
+        cx.on_release(|this: &mut Self, cx| this.voice.0.update(cx, |voice, cx| voice.leave(cx)))
+            .detach();
         let subscriptions =
             vec![
-                cx.subscribe_in(&voice, window, |this, _, _: &Typed, window, cx| {
-                    this.changed(window, cx)
-                }),
                 cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
                     match event {
                         InputEvent::Change => this.changed(window, cx),
@@ -225,6 +226,7 @@ impl Composer {
             more_picked: None,
             fit: Fit::default(),
             voice,
+            sends_after_voice: false,
             // Reset times and snapshot ages in the limit chips move on their own.
             _ticker: cx.spawn(async move |this, cx| {
                 loop {
@@ -243,14 +245,35 @@ impl Composer {
         this
     }
 
+    fn new_voice(
+        model: &Entity<Model>,
+        input: &Entity<TextareaState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<VoiceControl>, [Subscription; 2]) {
+        let voice = cx.new(|cx| VoiceControl::new(model.clone(), input.clone(), cx));
+        let settled = cx.subscribe_in(&voice, window, |this, _, event: &Settled, window, cx| {
+            if this.sends_after_voice && event.complete {
+                // Still set, which has the message go at once.
+                this.send(window, cx);
+            }
+            this.sends_after_voice = false;
+            cx.notify();
+        });
+        let typed = cx.subscribe_in(&voice, window, |this, _, _: &Typed, window, cx| {
+            this.changed(window, cx)
+        });
+        (voice, [settled, typed])
+    }
+
     /// The microphone of a box that can be typed in.
     pub fn voice(&self) -> Option<Entity<VoiceControl>> {
-        (!self.spec.read_only).then(|| self.voice.clone())
+        (!self.spec.read_only).then(|| self.voice.0.clone())
     }
 
     fn aim_voice(&mut self, cx: &mut Context<Self>) {
         let spec = &self.spec;
-        self.voice.update(cx, |voice, cx| {
+        self.voice.0.update(cx, |voice, cx| {
             voice.set_target(&spec.key, spec.cwd.as_deref(), &spec.agent_name, cx);
             if spec.read_only {
                 voice.cancel(cx);
@@ -269,6 +292,10 @@ impl Composer {
             input.set_placeholder(placeholder, window, cx)
         });
         if key_changed {
+            self.sends_after_voice = false;
+            // The old one types what is still coming into the draft it belongs to.
+            self.voice.0.update(cx, |voice, cx| voice.leave(cx));
+            self.voice = Self::new_voice(&self.model, &self.input, window, cx);
             self.menu = None;
             self.picker = None;
             self.more_open = false;
@@ -297,11 +324,8 @@ impl Composer {
         let range = input.selected_range();
         let (text, caret) =
             verre_client::quote::insert_block(&input.value(), range.start, range.end, block);
-        self.input.update(cx, |input, cx| {
-            input.set_value(text, window, cx);
-            input.set_selected_range(caret..caret, cx);
-            input.focus(window, cx);
-        });
+        widgets::edit_text(&self.input, &text, caret, window, cx);
+        self.input.update(cx, |input, cx| input.focus(window, cx));
         self.changed(window, cx);
     }
 
@@ -546,11 +570,8 @@ impl Composer {
                 })
             })
         });
-        self.input.update(cx, |input, cx| {
-            input.set_value(next, window, cx);
-            input.set_selected_range(caret..caret, cx);
-            input.focus(window, cx);
-        });
+        widgets::edit_text(&self.input, &next, caret, window, cx);
+        self.input.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
     }
 
@@ -598,6 +619,18 @@ impl Composer {
     }
 
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // While speech is still being typed out, sending waits for it. Asked again, it goes at once.
+        let waited = std::mem::take(&mut self.sends_after_voice);
+        if !waited && self.voice.0.read(cx).busy() {
+            if self.spec.blocked.is_none() && !self.sending(cx) {
+                self.sends_after_voice = true;
+                self.voice
+                    .0
+                    .update(cx, |voice, cx| voice.finish_speaking(cx));
+                cx.notify();
+            }
+            return;
+        }
         if !self.can_send(cx) {
             return;
         }
@@ -1092,11 +1125,8 @@ impl Composer {
                 cursor + space.len() + 1,
             )
         };
-        self.input.update(cx, |input, cx| {
-            input.set_value(next, window, cx);
-            input.set_selected_range(caret..caret, cx);
-            input.focus(window, cx);
-        });
+        widgets::edit_text(&self.input, &next, caret, window, cx);
+        self.input.update(cx, |input, cx| input.focus(window, cx));
         self.changed(window, cx);
         self.update_menu(cx);
     }
@@ -1119,12 +1149,15 @@ impl Composer {
             "composer.queueHeld"
         });
         let cancel = store.tr("composer.cancelQueued");
+        let send_label = store.tr("composer.sendQueued");
+        let send = !running && !self.spec.read_only;
         let muted = theme::color(cx, "mutedForeground");
         let entries: Vec<(String, String)> = thread
             .queue
             .iter()
             .map(|message| (message.id.clone(), queued_line(&message.content)))
             .collect();
+        let first = entries.first().map(|(id, _)| id.clone());
         Some(
             div()
                 .flex()
@@ -1145,6 +1178,21 @@ impl Composer {
                         .text_xs()
                         .child(div().flex_none().text_color(muted).child(label))
                         .child(div().flex_1().min_w_0().truncate().child(line))
+                        .when(send && first.as_ref() == Some(&id), |d| {
+                            let model = self.model.clone();
+                            let thread = thread_id.clone();
+                            d.child(
+                                Button::new("send-queued")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(send_label)
+                                    .on_click(move |_, _, cx| {
+                                        model.update(cx, |m, cx| {
+                                            m.act(cx, |store| store.send_queued(&thread))
+                                        });
+                                    }),
+                            )
+                        })
                         .child(
                             widgets::icon_button_xs(
                                 SharedString::from(format!("unqueue:{id}")),
@@ -1222,6 +1270,11 @@ impl Composer {
                 )
                 .into_any_element(),
             );
+        }
+        if store.drafts_unsaved.is_some() && store.drafts.contains_key(&key) {
+            let error = store.drafts_unsaved.as_deref().unwrap_or_default();
+            let text = store.trv("native.draftUnsaved", &[("error", error)]);
+            warnings.push(line("draft-unsaved", text).into_any_element());
         }
         if let Some(notice) = store.draft_notices.get(&key) {
             let text = store.tr(match notice {
@@ -1926,6 +1979,7 @@ impl Render for Composer {
                 })
                 .to_owned()
         });
+        let after_voice = store.tr("voice.sendsAfter").to_owned();
         let stop_label = store.tr("composer.stop");
         let stopping = store.stopping.contains(&self.spec.key);
         let take_back = store.tr("composer.cancelSend");
@@ -2022,10 +2076,14 @@ impl Render for Composer {
                     .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
             );
         }
-        if !running || has_content {
+        let dictating = !self.spec.read_only && self.voice.0.read(cx).busy();
+        let waits = self.sends_after_voice;
+        let send_label = if waits { after_voice } else { send_label };
+        if !running || has_content || dictating {
+            let ready = can_send || (dictating && self.spec.blocked.is_none() && !sending);
             actions = actions.child(
-                send_button(can_send, cx)
-                    .loading(sending)
+                send_button(ready, cx)
+                    .loading(sending || waits)
                     .tooltip(send_label)
                     .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
             );

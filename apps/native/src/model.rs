@@ -1,6 +1,6 @@
 //! The store as a GPUI entity: applies frames and actions, then carries out what they ask for.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use gpui_kit::{Context, EventEmitter, Task};
 use serde::de::DeserializeOwned;
@@ -8,11 +8,11 @@ use tokio::sync::oneshot;
 use verre_client::{
     RequestError,
     store::{Effect, Init, Route, Store},
-    theme::Mode,
+    theme::{Mode, edit::CustomTheme},
 };
 
 use crate::{
-    backend::{Backend, Incoming},
+    backend::{ANY_WINDOW, Backend, Incoming},
     desktop,
 };
 
@@ -53,6 +53,8 @@ pub struct Model {
     pub sidebar_overlay: bool,
     /// A theme draft being edited, shown on the whole app without being saved.
     pub theme_preview: Option<(Mode, verre_client::theme::Tokens)>,
+    /// Theme changes left unsaved, by what the editor was opened from.
+    pub theme_drafts: HashMap<String, CustomTheme>,
     /// A switch of host is waiting for preferences to be stored.
     switching: bool,
 }
@@ -97,7 +99,9 @@ impl Model {
                         let current = model.backend.generation();
                         model.act(cx, |store| {
                             // What a dropped connection still had belongs to another window state.
-                            for (_, incoming) in batch.into_iter().filter(|(of, _)| *of == current)
+                            for (_, incoming) in batch
+                                .into_iter()
+                                .filter(|(of, _)| [current, ANY_WINDOW].contains(of))
                             {
                                 match incoming {
                                     Incoming::Frame(conn, frame) => store.handle(conn, frame),
@@ -105,6 +109,7 @@ impl Model {
                                     Incoming::Attachment(id, result) => {
                                         store.attachment_loaded(id, result)
                                     }
+                                    Incoming::Drafts(result) => store.drafts_written(result),
                                 }
                             }
                         });
@@ -125,6 +130,7 @@ impl Model {
             narrow: false,
             sidebar_overlay: false,
             theme_preview: None,
+            theme_drafts: HashMap::new(),
             switching: false,
         };
         model.pump(cx);

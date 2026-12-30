@@ -1,11 +1,11 @@
-import { DownloadIcon, MicIcon, SettingsIcon, SquareIcon, XIcon } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { DownloadIcon, MicIcon, RotateCcwIcon, SettingsIcon, SquareIcon, Undo2Icon, XIcon } from "lucide-react";
+import { type Ref, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { client } from "~/api/client";
 import type { VoiceModelInfo } from "~/api/types";
 import { type Translate, useT } from "~/i18n";
 import { type RecordingSession, startRecording, stitchTranscript } from "~/lib/audioRecorder";
 import { binding, formatShortcut, matchesCommand, releasesShortcut, useBinding } from "~/lib/keyboard";
-import { cn, isMac, overlayOpen } from "~/lib/utils";
+import { cn, copyText, isMac, overlayOpen } from "~/lib/utils";
 import { actions, useRemoteDevice, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { Button } from "../ui/button";
@@ -46,6 +46,30 @@ export function voiceProgressLabel(t: Translate, stage: string | undefined) {
 }
 
 const HOLD_MS = 300;
+const RETRY_MS = 1_000;
+
+interface Clip {
+  base64: string;
+  overlapped: boolean;
+}
+
+/** Speech that could not be transcribed, kept with what was typed of its recording. */
+interface KeptSpeech {
+  clips: Clip[];
+  error: string;
+  raw: string;
+  span: TranscriptSpan | null;
+}
+
+/** By draft, so switching threads does not lose it. */
+const keptSpeech = new Map<string, KeptSpeech>();
+
+export interface VoiceHandle {
+  /** Whether spoken words are still on their way to the draft. */
+  busy: () => boolean;
+  /** Ends the recording and resolves once its text is in the draft, or to false when it is not. */
+  finish: () => Promise<boolean>;
+}
 
 function formatClock(seconds: number) {
   const mins = Math.floor(seconds / 60);
@@ -54,13 +78,19 @@ function formatClock(seconds: number) {
 }
 
 export function VoiceButton({
+  ref,
+  draftKey,
   disabled,
   contextTerms,
   onTranscript,
+  onBusy,
 }: {
+  ref?: Ref<VoiceHandle>;
+  draftKey: string;
   disabled?: boolean;
   contextTerms?: string[];
   onTranscript: (text: string, previous?: TranscriptSpan) => TranscriptSpan | null;
+  onBusy?: (busy: boolean) => void;
 }) {
   const t = useT();
   const shortcutLabel = formatShortcut(useBinding("voiceHold"));
@@ -68,6 +98,8 @@ export function VoiceButton({
   const progress = useStore((s) => s.voiceProgress);
   const remoteDevice = useRemoteDevice();
   const [phase, setPhase] = useState<"idle" | "starting" | "recording" | "transcribing">("idle");
+  const [kept, setKept] = useState(() => keptSpeech.get(draftKey) ?? null);
+  const [polished, setPolished] = useState<{ raw: string; span: TranscriptSpan } | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [level, setLevel] = useState(0);
   const [inFlight, setInFlight] = useState(0);
@@ -80,7 +112,8 @@ export function VoiceButton({
   const queueRef = useRef<Promise<void>>(Promise.resolve());
   const emittedAnyRef = useRef(false);
   const insertedAnyRef = useRef(false);
-  const hadErrorRef = useRef(false);
+  const mountedRef = useRef(true);
+  const finishedRef = useRef<Promise<boolean>>(Promise.resolve(true));
   const sessionRawRef = useRef("");
   const sessionSpanRef = useRef<TranscriptSpan | null>(null);
   const skipCleanupRef = useRef<(() => void) | null>(null);
@@ -106,6 +139,15 @@ export function VoiceButton({
     recorderRef.current?.cancel();
     recorderRef.current = null;
   }, [stopTimer]);
+
+  const keep = useCallback(
+    (speech: KeptSpeech | null) => {
+      if (speech) keptSpeech.set(draftKey, speech);
+      else keptSpeech.delete(draftKey);
+      setKept(speech);
+    },
+    [draftKey],
+  );
 
   const cancel = useCallback(() => {
     releaseRecording();
@@ -156,18 +198,14 @@ export function VoiceButton({
           toast.info(t("voice.cleanupKeptOriginal"));
           return;
         }
-        const polished = result.text.trim();
+        const text = result.text.trim();
         const span = sessionSpanRef.current;
-        if (result.changed && polished && span) {
-          const updated = onTranscript(polished, span);
+        if (result.changed && text && span) {
+          const updated = onTranscript(text, span);
           if (updated) {
             sessionSpanRef.current = updated;
-            toast.info(t("voice.polished"), {
-              label: t("voice.undoPolish"),
-              onClick: () => {
-                onTranscript(rawText, updated);
-              },
-            });
+            setPolished({ raw: rawText, span: updated });
+            toast.info(t("voice.polished"));
           }
         }
       } catch (error) {
@@ -182,100 +220,155 @@ export function VoiceButton({
     [onTranscript, t],
   );
 
+  const transcribe = useCallback(async (base64: string) => {
+    const terms = contextTermsRef.current;
+    const request = () =>
+      client().request("voice.transcribe", terms && terms.length > 0 ? { audioBase64: base64, contextTerms: terms } : { audioBase64: base64 });
+    try {
+      return await request();
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+      return request();
+    }
+  }, []);
+
+  const insertPiece = useCallback(
+    (piece: string, overlapped: boolean) => {
+      insertedAnyRef.current = true;
+      const nextRaw = stitchTranscript(sessionRawRef.current, piece, overlapped);
+      const updated = onTranscript(nextRaw, sessionSpanRef.current ?? undefined);
+      if (updated || !sessionSpanRef.current) {
+        sessionRawRef.current = nextRaw;
+        sessionSpanRef.current = updated;
+      } else {
+        // The user rewrote what was typed before; append only the newly recognised piece.
+        sessionRawRef.current = piece;
+        sessionSpanRef.current = onTranscript(piece);
+      }
+    },
+    [onTranscript],
+  );
+
+  /** Segments go out one at a time. After a failure the rest are kept with it, in order. */
   const enqueueSegment = useCallback(
-    (sessionId: number, base64: string, overlapped: boolean) => {
+    (sessionId: number, clip: Clip) => {
       setInFlight((count) => count + 1);
       const task = queueRef.current.then(async () => {
         if (sessionIdRef.current !== sessionId) return;
+        const failed = keptSpeech.get(draftKey);
+        const hold = (error: string) =>
+          keep({ clips: [...(failed?.clips ?? []), clip], error, raw: sessionRawRef.current, span: sessionSpanRef.current });
         try {
-          const terms = contextTermsRef.current;
-          const result = await client().request(
-            "voice.transcribe",
-            terms && terms.length > 0 ? { audioBase64: base64, contextTerms: terms } : { audioBase64: base64 },
-          );
-          if (sessionIdRef.current !== sessionId) return;
-          const piece = result.text.trim();
-          if (piece) {
-            insertedAnyRef.current = true;
-            const prevRaw = sessionRawRef.current;
-            const nextRaw = stitchTranscript(prevRaw, piece, overlapped);
-            sessionRawRef.current = nextRaw;
-            if (sessionSpanRef.current) {
-              const updated = onTranscript(nextRaw, sessionSpanRef.current);
-              if (updated) {
-                sessionSpanRef.current = updated;
-              } else {
-                // User already edited the draft mid-recording; append only the newly recognised piece.
-                sessionSpanRef.current = onTranscript(piece);
-                sessionRawRef.current = piece;
-              }
-            } else {
-              sessionSpanRef.current = onTranscript(nextRaw);
-            }
+          if (failed) {
+            hold(failed.error);
+            return;
           }
+          const piece = (await transcribe(clip.base64)).text.trim();
+          if (sessionIdRef.current === sessionId && piece) insertPiece(piece, clip.overlapped);
         } catch (error) {
-          if (sessionIdRef.current !== sessionId) return;
-          hadErrorRef.current = true;
-          toast.error(errorMessage(error));
+          if (sessionIdRef.current === sessionId) hold(errorMessage(error));
         } finally {
-          if (sessionIdRef.current === sessionId) {
-            setInFlight((count) => Math.max(0, count - 1));
-          }
+          if (sessionIdRef.current === sessionId) setInFlight((count) => Math.max(0, count - 1));
         }
       });
       queueRef.current = task;
       return task;
     },
-    [onTranscript],
+    [draftKey, insertPiece, keep, transcribe],
   );
 
-  const stopAndTranscribe = useCallback(async () => {
+  /** Waits for every segment, then polishes the whole. Resolves to whether all of it was typed. */
+  const settle = useCallback(
+    async (sessionId: number) => {
+      await queueRef.current;
+      const current = () => sessionIdRef.current === sessionId;
+      if (!current()) return false;
+      const complete = !keptSpeech.has(draftKey);
+      const fullRaw = sessionRawRef.current.trim();
+      if (complete && fullRaw && useStore.getState().voice?.cleanup) await cleanUpUtterance(sessionId, fullRaw);
+      if (!current()) return false;
+      setPhase("idle");
+      setElapsed(0);
+      setInFlight(0);
+      return complete;
+    },
+    [cleanUpUtterance, draftKey],
+  );
+
+  const stopAndTranscribe = useCallback(() => {
     const active = recorderRef.current;
-    if (!active) return;
+    if (!active) return finishedRef.current;
     const sessionId = sessionIdRef.current;
     recorderRef.current = null;
     holdRef.current = null;
     stopTimer();
     setPhase("transcribing");
     setLevel(0);
-    try {
-      const recording = await active.stop();
-      if (sessionIdRef.current !== sessionId) return;
-      if (!recording.complete) toast.info(t("voice.cutShort"));
-      // Keep voiced trailing fragments after an earlier cut; only apply the 250ms minimum to whole clips.
-      if (recording.base64 && (emittedAnyRef.current || recording.durationMs >= 250)) {
-        enqueueSegment(sessionId, recording.base64, recording.overlapped);
+    const run = async () => {
+      try {
+        const recording = await active.stop();
+        if (sessionIdRef.current !== sessionId) return false;
+        if (!recording.complete) toast.info(t("voice.cutShort"));
+        // Keep voiced trailing fragments after an earlier cut; only apply the 250ms minimum to whole clips.
+        if (recording.base64 && (emittedAnyRef.current || recording.durationMs >= 250)) {
+          void enqueueSegment(sessionId, { base64: recording.base64, overlapped: recording.overlapped });
+        }
+        const complete = await settle(sessionId);
+        if (complete && !insertedAnyRef.current) {
+          toast.info(t(recording.capturedMs === 0 ? "voice.noAudio" : recording.heardSpeech ? "voice.empty" : "voice.silent"));
+        }
+        return complete;
+      } catch (error) {
+        if (sessionIdRef.current === sessionId) {
+          toast.error(errorMessage(error));
+          setPhase("idle");
+        }
+        return false;
       }
-      await queueRef.current;
-      if (sessionIdRef.current !== sessionId) return;
-      const fullRaw = sessionRawRef.current.trim();
-      if (fullRaw && useStore.getState().voice?.cleanup) {
-        await cleanUpUtterance(sessionId, fullRaw);
-        if (sessionIdRef.current !== sessionId) return;
-      }
-      if (!insertedAnyRef.current && !hadErrorRef.current) {
-        toast.info(t(recording.capturedMs === 0 ? "voice.noAudio" : recording.heardSpeech ? "voice.empty" : "voice.silent"));
-      }
-    } catch (error) {
-      if (sessionIdRef.current === sessionId) {
-        toast.error(errorMessage(error));
-      }
-    } finally {
-      if (sessionIdRef.current === sessionId) {
-        setPhase("idle");
-        setElapsed(0);
-        setInFlight(0);
-      }
-    }
-  }, [cleanUpUtterance, enqueueSegment, stopTimer, t]);
+    };
+    finishedRef.current = run();
+    return finishedRef.current;
+  }, [enqueueSegment, settle, stopTimer, t]);
+
+  const retryKept = useCallback(() => {
+    const speech = keptSpeech.get(draftKey);
+    if (!speech || phase !== "idle") return;
+    const sessionId = sessionIdRef.current + 1;
+    sessionIdRef.current = sessionId;
+    sessionRawRef.current = speech.raw;
+    sessionSpanRef.current = speech.span;
+    queueRef.current = Promise.resolve();
+    keep(null);
+    setInFlight(0);
+    setPhase("transcribing");
+    for (const clip of speech.clips) void enqueueSegment(sessionId, clip);
+    finishedRef.current = settle(sessionId);
+  }, [draftKey, enqueueSegment, keep, phase, settle]);
+
+  const busy = phase === "recording" || phase === "transcribing";
+  useImperativeHandle(ref, () => ({ busy: () => busy, finish: stopAndTranscribe }), [busy, stopAndTranscribe]);
+  const onBusyRef = useRef(onBusy);
+  onBusyRef.current = onBusy;
+  useEffect(() => onBusyRef.current?.(busy), [busy]);
+
+  const drafted = useStore((s) => !!s.drafts[draftKey]?.text);
+  useEffect(() => {
+    if (!drafted) setPolished(null);
+  }, [drafted]);
+  const undoPolish = () => {
+    if (!polished) return;
+    setPolished(null);
+    if (onTranscript(polished.raw, polished.span)) return;
+    toast.info(t("voice.originalMoved"), { label: t("common.copy"), onClick: () => void copyText(polished.raw) });
+  };
 
   const begin = useCallback(async () => {
-    if (disabled || phase !== "idle" || requestRef.current) return;
+    if (disabled || phase !== "idle" || requestRef.current || keptSpeech.has(draftKey)) return;
+    setPolished(null);
     const sessionId = sessionIdRef.current + 1;
     sessionIdRef.current = sessionId;
     emittedAnyRef.current = false;
     insertedAnyRef.current = false;
-    hadErrorRef.current = false;
     sessionRawRef.current = "";
     sessionSpanRef.current = null;
     queueRef.current = Promise.resolve();
@@ -295,7 +388,7 @@ export function VoiceButton({
       const session = await startRecording(request.signal, setLevel, (segment) => {
         if (segment.base64 && segment.durationMs >= 250) {
           emittedAnyRef.current = true;
-          enqueueSegment(sessionId, segment.base64, segment.overlapped);
+          void enqueueSegment(sessionId, { base64: segment.base64, overlapped: segment.overlapped });
         }
       });
       if (request.signal.aborted || sessionIdRef.current !== sessionId) {
@@ -324,17 +417,32 @@ export function VoiceButton({
     } finally {
       if (requestRef.current === request) requestRef.current = null;
     }
-  }, [disabled, enqueueSegment, phase, t, voice?.mode]);
+  }, [disabled, draftKey, enqueueSegment, phase, t, voice?.mode]);
 
-  useEffect(() => releaseRecording, [releaseRecording]);
+  // Leaving the thread ends the recording but not its text, which still goes to this draft.
+  const leaveRef = useRef(() => undefined as void);
+  leaveRef.current = () => {
+    if (recorderRef.current) void stopAndTranscribe();
+    else if (phase === "starting") releaseRecording();
+  };
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      // React's development mode unmounts and mounts again at once.
+      queueMicrotask(() => {
+        if (!mountedRef.current) leaveRef.current();
+      });
+    };
+  }, []);
 
   useEffect(() => {
-    if (phase !== "starting" && phase !== "recording" && !cleaning) return;
+    if (phase === "idle") return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
-      if (phase === "starting" || phase === "recording") cancel();
-      else skipCleanupRef.current?.();
+      if (cleaning) skipCleanupRef.current?.();
+      else cancel();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -354,7 +462,7 @@ export function VoiceButton({
       if (!held && performance.now() - pressedAtRef.current >= HOLD_MS) cancel();
       return;
     }
-    if (phase !== "idle" || requestRef.current || disabled || !voice?.ready) return;
+    if (phase !== "idle" || requestRef.current || disabled || !voice?.ready || keptSpeech.has(draftKey)) return;
     pressedAtRef.current = performance.now();
     holdRef.current = { startedAt: pressedAtRef.current, pointerId, shortcut: binding("voiceHold") };
     void begin();
@@ -412,7 +520,7 @@ export function VoiceButton({
   const percent = progress && progress.totalBytes > 0 ? Math.min(100, Math.round((progress.downloadedBytes / progress.totalBytes) * 100)) : 0;
   // Voice is set up on the computer running Verre, so elsewhere the button waits until it works.
   const installable = !remoteDevice && voice?.supported !== false;
-  if (phase === "idle" && !ready && !installing && !installable) return null;
+  if (phase === "idle" && !kept && !ready && !installing && !installable) return null;
 
   const recording =
     phase === "recording" ? (
@@ -448,16 +556,48 @@ export function VoiceButton({
       <span className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground">
         <Spinner className="size-3.5" />
         <span className="max-sm:hidden">{t(cleaning ? "voice.cleaning" : "voice.transcribing")}</span>
+        <Tip label={t("common.cancel")}>
+          <button
+            type="button"
+            aria-label={t("common.cancel")}
+            onClick={() => (cleaning ? skipCleanupRef.current?.() : cancel())}
+            className="inline-flex size-5 cursor-pointer items-center justify-center rounded-full hover:bg-accent hover:text-foreground"
+          >
+            <XIcon className="size-3" />
+          </button>
+        </Tip>
+      </span>
+    ) : kept ? (
+      <span role="status" title={kept.error} className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-destructive-foreground">
+        <span className="max-sm:hidden">{t("voice.notTranscribed")}</span>
+        <Tip label={t("common.retry")}>
+          <button type="button" aria-label={t("common.retry")} onClick={retryKept} className="inline-flex size-5 cursor-pointer items-center justify-center rounded-full hover:bg-accent">
+            <RotateCcwIcon className="size-3" />
+          </button>
+        </Tip>
+        <Tip label={t("voice.discard")}>
+          <button type="button" aria-label={t("voice.discard")} onClick={() => keep(null)} className="inline-flex size-5 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground">
+            <XIcon className="size-3" />
+          </button>
+        </Tip>
       </span>
     ) : null;
 
-  if (ready || phase !== "idle") {
+  if (ready || phase !== "idle" || kept) {
     const label = t(phase === "starting" ? "common.cancel" : "voice.dictate");
     // The button stays mounted while recording: iOS sends a touch's pointerup to the element it
     // started on, so unmounting it under the finger would lose the release.
     return (
       <>
         {recording}
+        {polished && !recording ? (
+          <Tip label={t("voice.undoPolishHint")}>
+            <button type="button" onClick={undoPolish} className={cn(composerControlClass, "gap-1 px-1.5 text-xs")}>
+              <Undo2Icon className="size-3.5" />
+              <span className="max-sm:hidden">{t("voice.undoPolish")}</span>
+            </button>
+          </Tip>
+        ) : null}
         <Tip label={shortcutLabel && phase !== "starting" ? `${label} · ${shortcutLabel}` : label}>
           <button
             type="button"

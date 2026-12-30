@@ -9,7 +9,7 @@ import { extractContextTerms } from "~/lib/audioRecorder";
 import { basename, type ContextLevel, contextLevel, formatTokens } from "~/lib/format";
 import { getDesktopChrome, listenFileDrops, pickSystemFiles, readClipboardImage } from "~/lib/desktopChrome";
 import { sendsMessage } from "~/lib/keyboard";
-import { insertBlock } from "~/lib/quote";
+import { changedRange, insertBlock, nearestIndex } from "~/lib/quote";
 import { cn } from "~/lib/utils";
 import { usePrefs } from "~/state/prefs";
 import type { DraftAttachment } from "~/state/draftStorage";
@@ -21,7 +21,7 @@ import { Spinner } from "../ui/primitives";
 import { OptionPicker, composerControlClass } from "./OptionPicker";
 import { isDangerChoice, optionText } from "./optionChoices";
 import { RateLimitBadge, type UsageTone, rateLimitSource, usageChipClass, usageValueClass } from "./RateLimits";
-import { type TranscriptSpan, VoiceButton } from "./VoiceButton";
+import { type TranscriptSpan, VoiceButton, type VoiceHandle } from "./VoiceButton";
 import { useComposerFit } from "./composerFit";
 import { threadLeavingCommand, unlistedCommand } from "./slashCommand";
 
@@ -192,6 +192,7 @@ export interface ComposerProps {
   stopping?: boolean;
   queue?: QueuedMessage[];
   onCancelQueued?: (queueId: string) => void;
+  onSendQueued?: () => void;
   running?: boolean;
   midTurnInput?: boolean;
   imageInput: boolean;
@@ -218,6 +219,10 @@ export function Composer(props: ComposerProps) {
   const sending = useStore((s) => isSending(s, props.draftKey));
   const cancellable = useStore((s) => s.connection === "open" && isSending(s, props.draftKey) && !!shownOutgoing(s, props.draftKey));
   const [dragging, setDragging] = useState(false);
+  const voiceRef = useRef<VoiceHandle>(null);
+  const awaitingVoice = useRef(false);
+  const [dictating, setDictating] = useState(false);
+  const [sendsAfterVoice, setSendsAfterVoice] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const caretRef = useRef<{ draftKey: string; start: number; end: number } | null>(null);
@@ -252,27 +257,47 @@ export function Composer(props: ComposerProps) {
     caretRef.current = null;
   }, [props.draftKey]);
 
+  /** The box while it shows this draft. A transcript may arrive after the user moved on. */
+  const ownArea = () => {
+    const area = textareaRef.current;
+    return area?.dataset["composer"] === props.draftKey ? area : null;
+  };
   /** The live selection while the box has focus, else the one it had last, else the end. */
   const caretIn = (current: string) => {
-    const area = textareaRef.current;
+    const area = ownArea();
     if (area && document.activeElement === area) return { start: area.selectionStart, end: area.selectionEnd };
     const remembered = caretRef.current?.draftKey === props.draftKey ? caretRef.current : null;
     const start = Math.min(current.length, remembered?.start ?? current.length);
     return { start, end: Math.min(current.length, Math.max(start, remembered?.end ?? start)) };
   };
 
+  const placeCaret = (caret: number) => {
+    caretRef.current = { draftKey: props.draftKey, start: caret, end: caret };
+    requestAnimationFrame(() => {
+      const area = ownArea();
+      if (area && document.activeElement === area) area.setSelectionRange(caret, caret);
+    });
+  };
+
+  /** Changes the text through the browser's own editing where it can, so undo goes back over it. */
+  const editDraft = (next: string, caret: number) => {
+    const area = ownArea();
+    if (area && document.activeElement === area && !area.readOnly && area.value !== next) {
+      const change = changedRange(area.value, next);
+      area.setSelectionRange(change.start, change.end);
+      document.execCommand(change.text ? "insertText" : "delete", false, change.text);
+    }
+    setDraft(next);
+    placeCaret(caret);
+  };
+
   const insertBlockAtCaret = (block: string) => {
     const current = useStore.getState().drafts[props.draftKey]?.text ?? "";
     const { start, end } = caretIn(current);
     const { text, caret } = insertBlock(current, start, end, block);
-    setDraft(text);
-    caretRef.current = { draftKey: props.draftKey, start: caret, end: caret };
     const area = textareaRef.current;
-    if (!area || area.readOnly) return;
-    area.focus({ preventScroll: true });
-    requestAnimationFrame(() => {
-      if (document.activeElement === area) area.setSelectionRange(caret, caret);
-    });
+    if (!area?.readOnly) area?.focus({ preventScroll: true });
+    editDraft(text, caret);
   };
   const insertBlockRef = useRef(insertBlockAtCaret);
   insertBlockRef.current = insertBlockAtCaret;
@@ -296,19 +321,10 @@ export function Composer(props: ComposerProps) {
   const insertTranscript = (spoken: string, previous?: TranscriptSpan): TranscriptSpan | null => {
     const current = useStore.getState().drafts[props.draftKey]?.text ?? "";
     if (previous) {
-      if (current.slice(previous.start, previous.start + previous.text.length) !== previous.text) {
-        return null;
-      }
-      const next = current.slice(0, previous.start) + spoken + current.slice(previous.start + previous.text.length);
-      setDraft(next);
-      const caret = previous.start + spoken.length;
-      caretRef.current = { draftKey: props.draftKey, start: caret, end: caret };
-      requestAnimationFrame(() => {
-        if (textareaRef.current && document.activeElement === textareaRef.current) {
-          textareaRef.current.setSelectionRange(caret, caret);
-        }
-      });
-      return { start: previous.start, text: spoken };
+      const at = nearestIndex(current, previous.text, previous.start);
+      if (at < 0) return null;
+      editDraft(current.slice(0, at) + spoken + current.slice(at + previous.text.length), at + spoken.length);
+      return { start: at, text: spoken };
     }
     const { start, end } = caretIn(current);
     const before = current.slice(0, start);
@@ -316,15 +332,7 @@ export function Composer(props: ComposerProps) {
     const needLeadSpace = before.length > 0 && /[A-Za-z0-9.,!?;:]$/.test(before) && /^[A-Za-z0-9]/.test(spoken);
     const needTrailSpace = after.length > 0 && /[A-Za-z0-9]$/.test(spoken) && /^[A-Za-z0-9]/.test(after);
     const inserted = `${needLeadSpace ? " " : ""}${spoken}${needTrailSpace ? " " : ""}`;
-    const next = before + inserted + after;
-    setDraft(next);
-    const caret = start + inserted.length;
-    caretRef.current = { draftKey: props.draftKey, start: caret, end: caret };
-    requestAnimationFrame(() => {
-      if (textareaRef.current && document.activeElement === textareaRef.current) {
-        textareaRef.current.setSelectionRange(caret, caret);
-      }
-    });
+    editDraft(before + inserted + after, start + inserted.length);
     return { start: start + (needLeadSpace ? 1 : 0), text: spoken };
   };
 
@@ -444,27 +452,22 @@ export function Composer(props: ComposerProps) {
     if (!trigger || !choice) return;
     const next = draft.slice(0, trigger.start) + choice.insert + draft.slice(trigger.end);
     const path = choice.path;
-    actions.updateDraft(props.draftKey, (current) => ({
-      ...current,
-      text: next,
-      mentioned: path && !current.mentioned.includes(path) ? [...current.mentioned, path] : current.mentioned,
-    }));
+    if (path) {
+      actions.updateDraft(props.draftKey, (current) => ({
+        ...current,
+        mentioned: current.mentioned.includes(path) ? current.mentioned : [...current.mentioned, path],
+      }));
+    }
+    textareaRef.current?.focus();
+    editDraft(next, trigger.start + choice.insert.length);
     setTrigger(null);
-    const caret = trigger.start + choice.insert.length;
-    requestAnimationFrame(() => {
-      textareaRef.current?.focus();
-      textareaRef.current?.setSelectionRange(caret, caret);
-    });
   };
 
   const openTrigger = (next: string, caret: number) => {
-    setDraft(next);
+    textareaRef.current?.focus();
+    editDraft(next, caret);
     setTrigger(findTrigger(next, caret));
     setHighlightKey(null);
-    requestAnimationFrame(() => {
-      textareaRef.current?.focus();
-      textareaRef.current?.setSelectionRange(caret, caret);
-    });
   };
 
   const startMention = () => {
@@ -581,7 +584,26 @@ export function Composer(props: ComposerProps) {
   const completingCommand = trigger?.kind === "command" && suggestions.length > 0 &&
     !suggestions.some((item) => item.label.toLowerCase() === "/" + unknownCommand?.toLowerCase());
 
+  /** While speech is still being typed out, sending waits for it. Asked again, it goes at once. */
   const submit = () => {
+    const voice = voiceRef.current;
+    if (!voice?.busy() || awaitingVoice.current) {
+      awaitingVoice.current = false;
+      setSendsAfterVoice(false);
+      submitNow();
+      return;
+    }
+    if (props.sendBlocked || sending) return;
+    awaitingVoice.current = true;
+    setSendsAfterVoice(true);
+    void voice.finish().then((complete) => {
+      if (!awaitingVoice.current) return;
+      awaitingVoice.current = false;
+      setSendsAfterVoice(false);
+      if (complete) requestAnimationFrame(() => submitNowRef.current());
+    });
+  };
+  const submitNow = () => {
     if (!canSend) return;
     const question = props.onSideQuestion ? sideQuestionOf(draft) : null;
     if (question !== null && attachments.length > 0) {
@@ -595,6 +617,13 @@ export function Composer(props: ComposerProps) {
     }
     if (props.onSideQuestion?.(question)) actions.updateDraft(props.draftKey, () => emptyDraft);
   };
+
+  const submitNowRef = useRef(submitNow);
+  submitNowRef.current = submitNow;
+  useEffect(() => {
+    awaitingVoice.current = false;
+    setSendsAfterVoice(false);
+  }, [props.draftKey]);
 
   const { primary, extra } = useMemo(() => partitionOptions(props.options), [props.options]);
   const slotsRef = useRef<HTMLDivElement>(null);
@@ -698,13 +727,18 @@ export function Composer(props: ComposerProps) {
       ) : null}
       {props.queue && props.queue.length > 0 ? (
         <div className="mb-1.5 flex flex-col gap-1 px-1">
-          {props.queue.map((entry) => (
+          {props.queue.map((entry, index) => (
             <div
               key={entry.id}
               className="flex items-center gap-2 rounded-lg border border-border/70 bg-card/75 px-2.5 py-1 text-xs text-muted-foreground"
             >
               <span className="shrink-0 font-medium text-foreground/80">{t(props.running ? "composer.queued" : "composer.queueHeld")}</span>
               <span className="min-w-0 flex-1 truncate">{queuedPreview(entry.content)}</span>
+              {index === 0 && !props.running && !props.readOnly && props.onSendQueued ? (
+                <button type="button" onClick={props.onSendQueued} className="shrink-0 cursor-pointer rounded-sm px-1 font-medium text-foreground/80 hover:bg-accent hover:text-foreground">
+                  {t("composer.sendQueued")}
+                </button>
+              ) : null}
               {props.onCancelQueued ? (
                 <Tip label={t("composer.editQueued")}>
                   <button
@@ -1001,7 +1035,7 @@ export function Composer(props: ComposerProps) {
           />
           <div className="flex shrink-0 items-center gap-1.5">
             {!props.readOnly && window.isSecureContext ? (
-              <VoiceButton contextTerms={voiceContextTerms} onTranscript={insertTranscript} />
+              <VoiceButton key={props.draftKey} ref={voiceRef} draftKey={props.draftKey} contextTerms={voiceContextTerms} onTranscript={insertTranscript} onBusy={setDictating} />
             ) : null}
             {stop ? (
               <Tip label={stop.label}>
@@ -1016,16 +1050,16 @@ export function Composer(props: ComposerProps) {
                 </button>
               </Tip>
             ) : null}
-            {!stop || hasContent ? (
-              <Tip label={props.sendBlocked ?? (props.running ? (props.midTurnInput ? t("composer.steer") : t("composer.queue")) : t("composer.send"))}>
+            {!stop || hasContent || dictating ? (
+              <Tip label={props.sendBlocked ?? (sendsAfterVoice ? t("voice.sendsAfter") : props.running ? (props.midTurnInput ? t("composer.steer") : t("composer.queue")) : t("composer.send"))}>
                 <button
                   type="button"
                   aria-label={t("composer.send")}
-                  disabled={!canSend}
+                  disabled={!canSend && !(dictating && !props.sendBlocked && !sending)}
                   onClick={() => submit()}
                   className="relative flex size-9 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs shadow-message-action/24 transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] enabled:hover:scale-105 enabled:hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none sm:size-8"
                 >
-                  {sending ? (
+                  {sending || sendsAfterVoice ? (
                     <Spinner className="size-3.5" />
                   ) : (
                     <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">

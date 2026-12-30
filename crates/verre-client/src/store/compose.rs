@@ -141,6 +141,8 @@ type Waiter = Box<dyn FnOnce(&mut Store)>;
 #[derive(Default)]
 pub(super) struct Compose {
     attempts: HashMap<String, SendAttempt>,
+    /// Restored drafts of threads that may have ended with the last run, with their folders.
+    ending: HashMap<String, String>,
     /// Attempts the core confirmed it did not hand to the agent.
     taken_back: HashSet<String>,
     waiting: Vec<Waiting>,
@@ -270,6 +272,18 @@ impl Store {
         self.effects.push(Effect::WriteRecovery(value));
     }
 
+    pub fn drafts_written(&mut self, error: Option<String>) {
+        if self.drafts_unsaved != error {
+            self.drafts_unsaved = error;
+            self.touch();
+        }
+    }
+
+    /// Whether quitting now would lose something typed.
+    pub fn would_lose_drafts(&self) -> bool {
+        self.drafts_unsaved.is_some() && !self.drafts.is_empty()
+    }
+
     fn write_recovery(&mut self, immediate: bool) {
         if immediate {
             self.write_recovery_now();
@@ -384,6 +398,9 @@ impl Store {
                 self.draft_notices
                     .insert(key.clone(), DraftNotice::ImagesLost);
             }
+            if let Some(folder) = stored.ends_in {
+                self.compose.ending.insert(key.clone(), folder);
+            }
             if let Some(mut pending) = stored.pending {
                 pending.restored = true;
                 self.compose.attempts.insert(key.clone(), pending);
@@ -413,8 +430,53 @@ impl Store {
                 drafts::store(Some(&drafts::join(&sent.draft, typed)), None)
             }
             (Some(sent), None) => drafts::store(Some(&sent.draft), attempt),
-        }?;
+        };
+        let mut stored = stored?;
+        stored.ends_in = self.ending_folder(key);
         serde_json::to_value(stored).ok()
+    }
+
+    /// The folder of a thread its agent cannot reopen, which is gone once Verre closes.
+    fn ending_folder(&self, key: &str) -> Option<String> {
+        let Some(thread) = self.threads.get(key) else {
+            return self.compose.ending.get(key).cloned();
+        };
+        let resumes = thread.resumable
+            && self
+                .agents
+                .iter()
+                .find(|agent| agent.id == thread.agent_id)
+                .is_none_or(|agent| agent.capabilities.resume);
+        (!resumes).then(|| thread.cwd.clone().unwrap_or_default())
+    }
+
+    /// Moves drafts whose thread ended with the last run to a new thread in the same folder.
+    pub(super) fn rescue_ended_drafts(&mut self) {
+        for (key, folder) in std::mem::take(&mut self.compose.ending) {
+            if !self.drafts.contains_key(&key) || self.threads.contains_key(&key) {
+                continue;
+            }
+            let params = json!({ "threadId": key, "before": 1, "limit": 1 });
+            self.call::<Value>("threads.items", params, move |store, result| {
+                let gone = result.is_err_and(|error| {
+                    error.is(ErrorCode::NotFound) || error.is(ErrorCode::NotResumable)
+                });
+                if !gone {
+                    return;
+                }
+                let Some(draft) = store.drafts.remove(&key) else {
+                    return;
+                };
+                let target = new_draft_key(Some(folder.as_str()).filter(|f| !f.is_empty()));
+                let draft = match store.drafts.get(&target) {
+                    Some(typed) => drafts::join(&draft, typed),
+                    None => draft,
+                };
+                store.drafts.insert(target.clone(), draft);
+                store.persist_drafts(&target, None, &[key]);
+                store.touch();
+            });
+        }
     }
 
     fn persist_drafts(&mut self, key: &str, moved_from: Option<&str>, removed: &[String]) {
@@ -982,7 +1044,7 @@ impl Store {
             draft
                 .mentioned
                 .iter()
-                .filter(|path| draft.text.contains(&format!("@{path}")))
+                .filter(|path| drafts::mentions_path(&draft.text, path))
                 .map(|path| ContentBlock::File {
                     path: path.clone(),
                     name: Some(basename(path).to_owned()),
@@ -1133,7 +1195,10 @@ impl Store {
         if let Some(cwd) = thread.cwd.as_deref() {
             self.show_project_of(cwd);
         }
-        if let Some(mut sent) = self.outgoing.get(key).cloned() {
+        // The new-thread page is empty again: the thread takes over the message on its way and
+        // anything typed while the agent was starting.
+        let typed = self.drafts.remove(key);
+        if let Some(mut sent) = self.outgoing.remove(key) {
             sent.stage = Stage::Delivered;
             sent.after = Some(-1);
             let id = sent.id.clone();
@@ -1145,6 +1210,11 @@ impl Store {
                     id,
                 },
             );
+        }
+        self.persist_drafts(key, None, &[]);
+        if let Some(typed) = typed {
+            self.drafts.insert(thread.id.clone(), typed);
+            self.persist_drafts(&thread.id, None, &[]);
         }
         let still_there = matches!(&self.route, Route::New { project, .. }
             if new_draft_key(project.as_deref()) == key);
@@ -1223,6 +1293,16 @@ impl Store {
                 }
             },
         );
+    }
+
+    /// Sends the messages a restart or an ended session left waiting.
+    pub fn send_queued(&mut self, thread_id: &str) {
+        let params = json!({ "threadId": thread_id });
+        self.call::<Value>("threads.sendQueued", params, |store, result| {
+            if let Err(error) = result {
+                store.toast_error(error.message);
+            }
+        });
     }
 
     pub fn cancel_queued(&mut self, thread_id: &str, queue_id: &str) {

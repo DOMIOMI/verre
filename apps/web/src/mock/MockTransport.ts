@@ -895,6 +895,7 @@ export class MockTransport implements Transport {
       return {};
     },
     "threads.cancelQueued": () => ({ cancelled: null }),
+    "threads.sendQueued": () => ({}),
     "threads.fork": (params) => {
       const source = this.thread(params.threadId);
       return { thread: source.summary };

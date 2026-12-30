@@ -193,11 +193,13 @@ pub fn restore(cx: &mut App) {
     .detach();
 }
 
-/// Quitting stops the agents, so work in the background is asked about first, in the window.
+/// Quitting stops the agents, so work in the background is asked about first, in the window. So is
+/// a draft that is not on disk.
 fn quit_from_tray(cx: &mut App) {
     let desktop = cx.global::<Desktop>();
     let model = desktop.model.clone();
-    if !model.read(cx).backend.core.has_active_work() {
+    let model_now = model.read(cx);
+    if !model_now.backend.core.has_active_work() && !model_now.store.would_lose_drafts() {
         cx.quit();
         return;
     }

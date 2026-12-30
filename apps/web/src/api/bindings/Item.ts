@@ -7,6 +7,7 @@ import type { PlanEntry } from "./PlanEntry";
 import type { StopReason } from "./StopReason";
 import type { TokenUsage } from "./TokenUsage";
 import type { ToolCall } from "./ToolCall";
+import type { ToolContent } from "./ToolContent";
 import type { TurnRun } from "./TurnRun";
 import type { JsonValue } from "./serde_json/JsonValue";
 
@@ -30,4 +31,4 @@ turnId: string | null, } & ({ "type": "user_message", content: Array<ContentBloc
 /**
  * Markdown.
  */
-text: string, streaming: boolean, phase?: MessagePhase, } | { "type": "reasoning", text: string, streaming: boolean, } | { "type": "tool_call" } & ToolCall | { "type": "plan", entries: Array<PlanEntry>, } | { "type": "request" } & InteractionRequest | { "type": "notice", level: NoticeLevel, text: string, detail: JsonValue | null, } | { "type": "turn_end", stopReason: StopReason, usage: TokenUsage | null, durationMs: number | null, run?: TurnRun, });
+text: string, streaming: boolean, phase?: MessagePhase, } | { "type": "reasoning", text: string, streaming: boolean, } | { "type": "agent_content", content: Array<ToolContent>, } | { "type": "tool_call" } & ToolCall | { "type": "plan", entries: Array<PlanEntry>, } | { "type": "request" } & InteractionRequest | { "type": "notice", level: NoticeLevel, text: string, detail: JsonValue | null, } | { "type": "turn_end", stopReason: StopReason, usage: TokenUsage | null, durationMs: number | null, run?: TurnRun, });

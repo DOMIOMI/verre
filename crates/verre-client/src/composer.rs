@@ -562,6 +562,23 @@ pub fn enter_sends(
     }
 }
 
+/// The one stretch of `from` to replace, and with what, to turn it into `to`.
+pub fn changed_range<'a>(from: &str, to: &'a str) -> (std::ops::Range<usize>, &'a str) {
+    let same = |a: char, b: char| (a == b).then_some(a.len_utf8());
+    let start: usize = from
+        .chars()
+        .zip(to.chars())
+        .map_while(|(a, b)| same(a, b))
+        .sum();
+    let kept: usize = from[start..]
+        .chars()
+        .rev()
+        .zip(to[start..].chars().rev())
+        .map_while(|(a, b)| same(a, b))
+        .sum();
+    (start..from.len() - kept, &to[start..to.len() - kept])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -748,5 +765,17 @@ mod fit_tests {
         assert_eq!(reset_value(&list, "yolo", None), Some("ask"));
         assert_eq!(reset_value(&list, "yolo", Some("yolo")), None);
         assert_eq!(reset_value(&list, "ask", None), None);
+    }
+
+    #[test]
+    fn an_edit_is_the_one_stretch_that_differs() {
+        for (from, to, range, text) in [
+            ("see @alp here", "see @alpha.py here", 8..8, "ha.py"),
+            ("aa", "aaa", 2..2, "a"),
+            ("a你b", "a好b", 1..4, "好"),
+            ("gone", "", 0..4, ""),
+        ] {
+            assert_eq!(changed_range(from, to), (range, text), "{from} -> {to}");
+        }
     }
 }

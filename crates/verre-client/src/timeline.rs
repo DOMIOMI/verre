@@ -363,7 +363,7 @@ fn shown_step(item: &Item) -> bool {
         ItemKind::AgentMessage { text, .. } | ItemKind::Reasoning { text, .. } => {
             !text.trim().is_empty()
         }
-        ItemKind::ToolCall(_) | ItemKind::Notice { .. } => true,
+        ItemKind::AgentContent { .. } | ItemKind::ToolCall(_) | ItemKind::Notice { .. } => true,
         _ => false,
     }
 }
@@ -578,7 +578,7 @@ fn is_step(item: &Item) -> bool {
 
 /// Turns as the timeline holds them: a prompt opens one, its turn end closes it, a steer joins
 /// it.
-fn split_turns(items: &[&Item]) -> Vec<Range<usize>> {
+pub fn split_turns(items: &[&Item]) -> Vec<Range<usize>> {
     let mut turns = Vec::new();
     let mut seen: HashSet<&str> = HashSet::new();
     let mut start = 0;

@@ -60,6 +60,7 @@ Unknown fields must be ignored by both sides. Timestamps are milliseconds since 
 | `threads.send` | `ThreadSendParams` | `Empty` | Resumes the native session if needed. During a running turn: steers when the agent supports it, otherwise queues. A queue whose session ended, or whose first message the agent refused, is kept but not sent by itself; the next `threads.send` joins it at the end and starts it again. |
 | `threads.cancelSend` | `ThreadCancelSendParams` | `ThreadCancelSendResult` | Takes back a message of this device whose `threads.start` or `threads.send` has not answered yet. `cancelled` is false when the agent already has it. |
 | `threads.cancelQueued` | `ThreadQueueCancelParams` | `ThreadQueueCancelResult` | Removes a queued message if it has not already started and returns it in `cancelled`. |
+| `threads.sendQueued` | `ThreadIdParams` | `Empty` | Sends a queue that is being held, the first message now and the rest after it. A queue is held when its session ended, the agent refused a message, or Verre restarted. |
 | `threads.interrupt` | `ThreadIdParams` | `Empty` | |
 | `threads.setOption` | `ThreadSetOptionParams` | `OptionsResult` | Model, mode, thinking level, ... A change that reloads the session returns `background_work` while the agent runtime has background processes. Retry with `allowBackgroundRelease: true` only after the user confirms that reloading may stop them. |
 | `threads.respond` | `ThreadRespondParams` | `Empty` | Answers a permission request or question. |

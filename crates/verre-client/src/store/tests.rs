@@ -1262,3 +1262,42 @@ fn verre_notices_are_worded_in_the_users_language() {
         assert_eq!(h.store.notice_text("raw", detail.as_ref()), "raw");
     }
 }
+
+#[test]
+fn a_draft_whose_thread_ended_with_the_last_run_moves_to_a_new_one() {
+    let mut h = Harness::new();
+    let mut ending = summary("t");
+    ending["resumable"] = json!(false);
+    ending["cwd"] = json!("/work");
+    h.store
+        .threads
+        .insert("t".into(), serde_json::from_value(ending).unwrap());
+    h.type_draft("t", "unsent");
+    h.store.flush();
+    h.drain();
+    let recovery = h.last_recovery();
+
+    let mut h = Harness::with(Init {
+        recovery: Some(recovery),
+        ..Init::default()
+    });
+    h.answer_lists(vec![]);
+    let read = h.next("threads.items");
+    h.fail(&read, "not_found");
+    assert!(!h.store.drafts.contains_key("t"));
+    assert_eq!(
+        h.store.drafts[&compose::new_draft_key(Some("/work"))].text,
+        "unsent"
+    );
+}
+
+#[test]
+fn drafts_not_on_disk_are_reported_until_they_are() {
+    let mut h = Harness::new();
+    h.store.drafts_written(Some("disk full".into()));
+    assert!(!h.store.would_lose_drafts(), "nothing is typed");
+    h.type_draft("t", "hello");
+    assert!(h.store.would_lose_drafts());
+    h.store.drafts_written(None);
+    assert!(!h.store.would_lose_drafts());
+}

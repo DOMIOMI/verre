@@ -863,6 +863,7 @@ impl Store {
         if unread_changed {
             self.save_unread();
         }
+        self.rescue_ended_drafts();
         self.touch_lists();
     }
 

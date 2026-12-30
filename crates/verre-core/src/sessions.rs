@@ -115,6 +115,22 @@ impl AutoReply {
     }
 }
 
+/// Settles an item that was still going when its session ended. Returns whether it was.
+fn stop_step(kind: &mut ItemKind) -> bool {
+    match kind {
+        ItemKind::ToolCall(tool)
+            if matches!(tool.status, ToolStatus::Pending | ToolStatus::InProgress) =>
+        {
+            tool.status = ToolStatus::Cancelled;
+            true
+        }
+        ItemKind::AgentMessage { streaming, .. } | ItemKind::Reasoning { streaming, .. } => {
+            std::mem::take(streaming)
+        }
+        _ => false,
+    }
+}
+
 /// Options a new session started with, and the key of its agent's cache they belong under.
 type StartingOptions = (String, AgentOptionsResult);
 
@@ -145,6 +161,8 @@ struct Timeline {
     /// message instead of starting a turn by itself.
     queue_held: bool,
     queue_seq: u64,
+    /// Verre quit during this thread's last turn, and no message has followed.
+    interrupted: bool,
     accepted_sends: VecDeque<(String, String)>,
     options: Vec<ConfigOption>,
     /// The user is changing an option, so what the agent reports meanwhile is their doing.
@@ -538,6 +556,11 @@ impl Core {
             state.item(draft);
         }
         state.merge_history_usage(transcript.usage);
+        state.restore_queue(self.home.read_queue(id));
+        let failure = state.summary.unseen_failure_id.as_deref();
+        if failure.is_some_and(|id| id.starts_with(crate::storage::INTERRUPTED)) {
+            state.show_interrupted();
+        }
         state.update_status();
         let read_only_summary = became_read_only.then(|| state.summary.clone());
         let candidate = Arc::new(Thread::new(self, state));
@@ -687,6 +710,17 @@ impl Core {
             None => state.show_options(&cached.options),
         }
         state.commands = cached.commands;
+        if !session.resumable() {
+            let name = agent
+                .snapshot()
+                .map_or_else(|| summary.agent_id.clone(), |info| info.name);
+            state.coded_notice(
+                NoticeLevel::Warning,
+                format!("{name} cannot reopen conversations. This one is gone once Verre closes."),
+                "notResumable",
+                json!({ "agent": name }),
+            );
+        }
         state.session = Some(session.clone());
         let summary = state.summary.clone();
         let candidate = Arc::new(Thread::new(self, state));
@@ -1006,6 +1040,11 @@ impl Thread {
         }
         for event in state.merge_history(transcript.items) {
             state.emit(&core, event);
+        }
+        if state.interrupted {
+            for event in state.stop_unfinished() {
+                state.emit(&core, event);
+            }
         }
         state.merge_history_usage(transcript.usage);
         if state.usage != usage_before {
@@ -1390,7 +1429,10 @@ impl Thread {
                 exit_code,
             } => state.settle_tool(&call_id, status, exit_code),
             SessionEvent::Title(title) => {
-                state.awaiting_title_write |= state.summary.title != title;
+                if state.summary.title != title {
+                    state.awaiting_title_write = true;
+                    core.keep_given_name(&state.summary, &title);
+                }
                 state.summary.title = title;
                 state.summary.internal = crate::storage::classified(&state.summary);
                 None
@@ -1455,9 +1497,19 @@ impl Thread {
                 state.generation += 1;
                 state.queue_held = true;
                 state.cancel_pending(&core, |_| true);
+                for event in state.stop_unfinished() {
+                    state.emit(&core, event);
+                }
                 if error.is_some() && was_active && !shutting_down {
                     state.status = ThreadStatus::Error;
-                    error.map(|text| state.notice(text))
+                    error.map(|text| {
+                        state.coded_notice(
+                            NoticeLevel::Error,
+                            format!("The agent stopped unexpectedly. {text}"),
+                            "agentStopped",
+                            json!({ "error": text }),
+                        )
+                    })
                 } else {
                     if let Some(text) = &error {
                         core.home
@@ -1781,8 +1833,7 @@ impl Thread {
                 state.queue.push_back(QueuedMessage { id, content });
                 state.queue_held = false;
                 state.record_send(attempt);
-                let messages = state.queue.iter().cloned().collect();
-                state.emit(&core, ThreadEvent::Queue { messages });
+                state.queue_changed(&core);
                 if !state.active() {
                     let thread = self.clone();
                     tokio::spawn(async move { thread.send_queued().await });
@@ -1807,6 +1858,7 @@ impl Thread {
             let mut state = self.state.lock().unwrap();
             state.last_activity = Instant::now();
             let was_active = state.active();
+            state.interrupted = false;
             if !was_active {
                 state.turn_run = Some(shown_run(&state.options));
             }
@@ -1860,8 +1912,7 @@ impl Thread {
             let Some(queued) = state.queue.pop_front() else {
                 return;
             };
-            let messages = state.queue.iter().cloned().collect();
-            state.emit(&core, ThreadEvent::Queue { messages });
+            state.queue_changed(&core);
             (session, queued)
         };
         if self
@@ -1872,9 +1923,22 @@ impl Thread {
             let mut state = self.state.lock().unwrap();
             state.queue.push_front(queued);
             state.queue_held = true;
-            let messages = state.queue.iter().cloned().collect();
-            state.emit(&core, ThreadEvent::Queue { messages });
+            state.queue_changed(&core);
         }
+    }
+
+    /// Sends the messages a restart or an ended session left waiting.
+    pub(crate) async fn resume_queue(self: &Arc<Self>) -> Result<()> {
+        {
+            let _operation = self.operations.lock().await;
+            if self.state.lock().unwrap().queue.is_empty() {
+                return Ok(());
+            }
+            self.attach_to_send().await?;
+            self.state.lock().unwrap().queue_held = false;
+        }
+        self.send_queued().await;
+        Ok(())
     }
 
     pub(crate) fn cancel_queued(&self, queue_id: &str) -> Option<QueuedMessage> {
@@ -1882,8 +1946,7 @@ impl Thread {
         let mut state = self.state.lock().unwrap();
         let index = state.queue.iter().position(|entry| entry.id == queue_id)?;
         let cancelled = state.queue.remove(index)?;
-        let messages = state.queue.iter().cloned().collect();
-        state.emit(&core, ThreadEvent::Queue { messages });
+        state.queue_changed(&core);
         Some(cancelled)
     }
 
@@ -1894,12 +1957,7 @@ impl Thread {
             let mut state = self.state.lock().unwrap();
             if !state.queue.is_empty() {
                 state.queue.clear();
-                state.emit(
-                    &core,
-                    ThreadEvent::Queue {
-                        messages: Vec::new(),
-                    },
-                );
+                state.queue_changed(&core);
             }
             state.session.clone()
         };
@@ -2672,6 +2730,9 @@ impl Thread {
             state.generation += 1;
             state.queue_held = true;
             state.cancel_pending(&core, |_| true);
+            for event in state.stop_unfinished() {
+                state.emit(&core, event);
+            }
             state.summary.live = false;
             state.summary.resumable &= session.resumable();
             state.status = ThreadStatus::Idle;
@@ -2852,6 +2913,7 @@ impl Timeline {
             queue: VecDeque::new(),
             queue_held: false,
             queue_seq: 0,
+            interrupted: false,
             accepted_sends: VecDeque::new(),
             options: Vec::new(),
             choosing: false,
@@ -2896,6 +2958,7 @@ impl Timeline {
             && !self.index_dirty
             && !self.options_dirty
             && !self.awaiting_title_write
+            && !self.interrupted
     }
 
     /// Since when the thread has been unheld, and about how many bytes its items take.
@@ -3524,6 +3587,63 @@ impl Timeline {
                 detail,
             },
         })
+    }
+
+    /// Tells clients about the queue and keeps it for the next run.
+    fn queue_changed(&mut self, core: &Core) {
+        let messages: Vec<_> = self.queue.iter().cloned().collect();
+        if let Err(error) = core.home.write_queue(&self.summary.id, &messages) {
+            core.home.log(&format!(
+                "Could not save queued messages of {}: {error}",
+                self.summary.id
+            ));
+        }
+        self.emit(core, ThreadEvent::Queue { messages });
+    }
+
+    /// Brings back messages the last run did not send. They wait for the user.
+    fn restore_queue(&mut self, queue: Vec<QueuedMessage>) {
+        self.queue_seq = queue
+            .iter()
+            .filter_map(|message| message.id.strip_prefix("q:")?.parse().ok())
+            .max()
+            .unwrap_or_default();
+        self.queue_held = !queue.is_empty();
+        self.queue = queue.into();
+    }
+
+    /// Ends the steps and texts whose session is gone, as nothing will finish them.
+    fn stop_unfinished(&mut self) -> Vec<ThreadEvent> {
+        let unfinished: Vec<_> = self
+            .items
+            .iter()
+            .filter_map(|item| {
+                let mut kind = item.kind.clone();
+                stop_step(&mut kind).then(|| ItemDraft {
+                    id: item.id.clone(),
+                    ts: item.ts,
+                    turn_id: item.turn_id.clone(),
+                    kind,
+                })
+            })
+            .collect();
+        self.index_dirty |= !unfinished.is_empty();
+        unfinished
+            .into_iter()
+            .map(|draft| self.item(draft))
+            .collect()
+    }
+
+    /// Marks a turn the last run of Verre did not see the end of.
+    fn show_interrupted(&mut self) {
+        self.interrupted = true;
+        self.stop_unfinished();
+        self.coded_notice(
+            NoticeLevel::Warning,
+            "Verre quit while the agent was working here.".into(),
+            "interrupted",
+            json!({}),
+        );
     }
 
     /// Options the agent's session reported; `remember_options` decides whether they are
@@ -4197,6 +4317,20 @@ fn estimated_item_bytes(item: &Item, cap: usize) -> usize {
         ItemKind::AgentMessage { text, .. } | ItemKind::Reasoning { text, .. } => {
             add(&mut total, text.len().saturating_add(32));
         }
+        ItemKind::AgentContent { content } => {
+            for block in content {
+                add(
+                    &mut total,
+                    match block {
+                        ToolContent::Text { text } => text.len(),
+                        ToolContent::Image { data, .. } => data.len(),
+                        ToolContent::Link { uri, .. } => uri.len(),
+                        _ => 0,
+                    }
+                    .saturating_add(96),
+                );
+            }
+        }
         ItemKind::ToolCall(tool) => {
             add(
                 &mut total,
@@ -4267,6 +4401,8 @@ fn estimated_item_bytes(item: &Item, cap: usize) -> usize {
                                 .saturating_add(48),
                         );
                     }
+                    ToolContent::Link { uri, .. } => add(&mut total, uri.len().saturating_add(96)),
+                    ToolContent::Unsupported { .. } => add(&mut total, 96),
                 }
             }
             for location in &tool.locations {
@@ -5879,7 +6015,11 @@ mod tests {
         thread.handle(0, SessionEvent::Closed { error: None });
         assert_eq!(
             command_updates(&thread, "c"),
-            [(ToolStatus::InProgress, 1), (ToolStatus::InProgress, 2)]
+            [
+                (ToolStatus::InProgress, 1),
+                (ToolStatus::InProgress, 2),
+                (ToolStatus::Cancelled, 2)
+            ]
         );
     }
 
@@ -6018,6 +6158,74 @@ mod tests {
         }
         assert_eq!(*session.sent.lock().unwrap(), ["first", "second", "third"]);
         assert!(queued(&thread).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_queue_survives_a_restart_and_waits_until_it_is_sent_on() {
+        let (_root, core, thread, session) = asking(&[]);
+        queue(&thread, &["first", "second"]);
+        thread.state.lock().unwrap().queue_changed(&core);
+        let id = thread.summary().id;
+        let kept = core.home.read_queue(&id);
+        assert_eq!(kept.len(), 2);
+
+        {
+            let mut state = thread.state.lock().unwrap();
+            state.queue.clear();
+            state.queue_seq = 0;
+            state.restore_queue(kept);
+            assert_eq!(state.queue_seq, 2, "new messages must not reuse an id");
+            state.status = ThreadStatus::Idle;
+        }
+        assert!(!thread.ready_to_send(), "it waits for the user");
+        thread.resume_queue().await.unwrap();
+        assert_eq!(*session.sent.lock().unwrap(), ["first"]);
+        assert_eq!(core.home.read_queue(&id).len(), 1);
+        assert!(thread.cancel_queued("q:2").is_some());
+        assert!(core.home.read_queue(&id).is_empty());
+    }
+
+    #[test]
+    fn a_turn_verre_quit_during_shows_it_and_leaves_nothing_running() {
+        let mut state = Timeline::new(new_summary("codex", "t", "T".into(), None));
+        let SessionEvent::Item(running) = command("run", ToolStatus::InProgress, "") else {
+            panic!("expected an item");
+        };
+        state.item(running);
+        state.show_interrupted();
+        let ItemKind::ToolCall(tool) = &state.items[0].kind else {
+            panic!("expected the command");
+        };
+        assert_eq!(tool.status, ToolStatus::Cancelled);
+        assert!(
+            matches!(&state.items[1].kind, ItemKind::Notice { detail: Some(detail), .. }
+            if detail["verreNotice"] == "interrupted")
+        );
+        assert!(
+            state.stop_unfinished().is_empty(),
+            "nothing is stopped twice"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_given_name_outlives_the_titles_the_agent_sends_meanwhile() {
+        let (_root, core) = test_core();
+        let (thread, generation) = attached(&core);
+        let id = thread.summary().id;
+        core.home
+            .change_state(|state| {
+                let overlay = state.threads.entry(id).or_default();
+                overlay.title = Some("Mine".into());
+                overlay.title_base = Some("c1".into());
+            })
+            .unwrap();
+        for title in ["Generated", "Generated again"] {
+            thread.handle(generation, SessionEvent::Title(title.into()));
+            assert_eq!(core.overlay(thread.summary()).title, "Mine");
+        }
+        let mut renamed = thread.summary();
+        renamed.title = "Renamed in the agent's app".into();
+        assert_eq!(core.overlay(renamed.clone()).title, renamed.title);
     }
 
     #[tokio::test]

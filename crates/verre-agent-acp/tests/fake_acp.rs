@@ -1471,7 +1471,21 @@ async fn kiro_native_history_metadata() {
     mismatched[0]["payload"]["content"] = json!("different prompt");
     write_log(&mismatched);
     let unmatched = agent.read("sess_fixture", None).await.unwrap();
-    assert_eq!(unmatched.items.len(), 2);
+    assert!(matches!(
+        unmatched.items.as_slice(),
+        [
+            _,
+            _,
+            verre_agent_api::ItemDraft {
+                ts: None,
+                kind: ItemKind::TurnEnd {
+                    duration_ms: None,
+                    ..
+                },
+                ..
+            }
+        ]
+    ));
     agent.shutdown().await;
 }
 
@@ -2304,7 +2318,8 @@ async fn suites() {
     until_end(&mut events).await;
 
     let transcript = agent.read("stored", None).await.unwrap();
-    assert_eq!(transcript.items.len(), 2);
+    assert_eq!(transcript.items.len(), 3);
+    assert!(matches!(transcript.items[2].kind, ItemKind::TurnEnd { .. }));
     assert!(
         matches!(&transcript.items[1].kind, ItemKind::AgentMessage { text, streaming: false, .. } if text == "old answer")
     );

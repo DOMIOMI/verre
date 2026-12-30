@@ -11,6 +11,7 @@ export function WorkLogRow({
   onToggle,
   children,
   className,
+  wraps = false,
 }: {
   icon?: ReactNode;
   label: ReactNode;
@@ -19,6 +20,8 @@ export function WorkLogRow({
   onToggle?: () => void;
   children?: ReactNode;
   className?: string;
+  /** Shows the whole label over several lines, for text there is nowhere else to read. */
+  wraps?: boolean;
 }) {
   const detailsId = useId();
   const interactive = onToggle !== undefined;
@@ -37,7 +40,8 @@ export function WorkLogRow({
           }
         }}
         className={cn(
-          "flex min-h-6 min-w-0 select-none items-center gap-1.5 text-sm leading-relaxed",
+          "flex min-h-6 min-w-0 items-center gap-1.5 text-sm leading-relaxed",
+          !wraps && "select-none",
           interactive && "cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
         )}
       >
@@ -49,7 +53,7 @@ export function WorkLogRow({
               </span>
             </span>
           ) : null}
-          <div className="min-w-0 flex-1 truncate text-secondary-label [&_*]:whitespace-nowrap">{label}</div>
+          <div className={cn("min-w-0 flex-1 text-secondary-label", wraps ? "whitespace-pre-wrap break-words" : "truncate [&_*]:whitespace-nowrap")}>{label}</div>
         </div>
         {trailing}
         {interactive ? (

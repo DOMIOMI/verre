@@ -50,6 +50,13 @@ fn main() {
     app.on_reopen(desktop::restore);
     app.run(move |cx| {
         gpui_kit::init(cx);
+        // The kit has only Ctrl+Y there, where browsers and most editors take both.
+        #[cfg(not(target_os = "macos"))]
+        cx.bind_keys([gpui_kit::KeyBinding::new(
+            "ctrl-shift-z",
+            gpui_kit::base::input::Redo,
+            Some("Input"),
+        )]);
         if let Err(error) = cx.text_system().add_fonts(assets::fonts()) {
             eprintln!("Could not load Inter: {error:#}");
         }

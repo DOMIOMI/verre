@@ -36,6 +36,17 @@ export function joinDrafts<A>(
   };
 }
 
+/** Whether `text` still names this file, not only a longer path that starts the same. */
+export function mentionsPath(text: string, path: string) {
+  const mention = `@${path}`;
+  for (let at = text.indexOf(mention); at >= 0; at = text.indexOf(mention, at + 1)) {
+    const rest = text.slice(at + mention.length);
+    const continues = /^\.*(?:[\w\\/-]|~)/.test(rest) || (/[^\x00-\x7f]$/.test(path) && /^[\p{L}\p{N}]/u.test(rest));
+    if (!continues) return true;
+  }
+  return false;
+}
+
 export interface DraftAttachment {
   id: number;
   mimeType: string;
@@ -56,12 +67,15 @@ export interface StoredDraft<Pending = unknown> {
   /** Images that were not uploaded when the draft was saved, so they cannot come back. */
   images?: number;
   pending?: Pending;
+  /** The folder of a thread that ends with Verre. Its draft moves to a new thread there. */
+  endsIn?: string;
 }
 
 /** What of a draft outlives the page, or null when nothing of it would. */
 export function storeDraft<Pending>(
   draft: { text: string; mentioned: string[]; attachments: DraftAttachment[] } | undefined,
   pending?: Pending,
+  endsIn?: string,
 ): StoredDraft<Pending> | null {
   if (!draft) return null;
   const attachments = draft.attachments.flatMap(({ ref, mimeType, size }) => (ref ? [{ ref, mimeType, size }] : []));
@@ -73,6 +87,7 @@ export function storeDraft<Pending>(
     ...(pending ? { pending } : {}),
     ...(attachments.length ? { attachments } : {}),
     ...(images ? { images } : {}),
+    ...(endsIn === undefined ? {} : { endsIn }),
   };
 }
 
@@ -89,5 +104,6 @@ export function readStoredDraft<Pending>(entry: StoredDraft<Pending> | null | un
     ...(entry.pending ? { pending: entry.pending } : {}),
     ...(attachments.length ? { attachments } : {}),
     ...(typeof entry.images === "number" && entry.images > 0 ? { images: entry.images } : {}),
+    ...(typeof entry.endsIn === "string" ? { endsIn: entry.endsIn } : {}),
   };
 }

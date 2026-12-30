@@ -3,6 +3,7 @@
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _, Size,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    input::TextareaState,
     spinner::Spinner,
     tooltip::Tooltip,
 };
@@ -14,6 +15,26 @@ use crate::{assets, theme};
 /// A design pixel: what the web calls `px`, scaled with the interface zoom.
 pub fn dp(value: f32) -> Rems {
     rems(value / 16.0)
+}
+
+/// Changes a box's text as one edit the user can undo, where setting it would forget what they
+/// typed before.
+pub fn edit_text(
+    input: &Entity<TextareaState>,
+    next: &str,
+    caret: usize,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    input.update(cx, |input, cx| {
+        let current = input.value();
+        if current.as_str() != next {
+            let (range, text) = verre_client::composer::changed_range(&current, next);
+            input.set_selected_range(range, cx);
+            input.replace(text.to_owned(), window, cx);
+        }
+        input.set_selected_range(caret..caret, cx);
+    });
 }
 
 /// A lucide icon by its file name.

@@ -127,14 +127,14 @@ fn shown_if_still_active(window: &Window, cx: &mut Context<Shell>) {
 }
 
 /// Saves where the window is, then hides it to the tray, or closes it unless background work
-/// needs a confirmation.
+/// or an unsaved draft needs a confirmation.
 fn may_close(model: &Entity<Model>, window: &mut Window, cx: &mut App) -> bool {
     let core = model.read(cx).backend.core.clone();
     placement::save(&core, window, cx);
     if desktop::close_to_tray(model, window, cx) {
         return false;
     }
-    if !core.has_active_work() {
+    if !core.has_active_work() && !model.read(cx).store.would_lose_drafts() {
         return true;
     }
     ask_quit(model, window, cx);
@@ -146,16 +146,32 @@ struct AskingQuit;
 
 impl Global for AskingQuit {}
 
-/// Asks before quitting stops background work.
+/// Asks before quitting stops background work or loses a draft.
 pub fn ask_quit(model: &Entity<Model>, window: &mut Window, cx: &mut App) {
     if cx.has_global::<AskingQuit>() {
         return;
     }
     cx.set_global(AskingQuit);
     let store = &model.read(cx).store;
-    let (title, body, cancel, quit) = (
-        store.tr("thread.detachBackgroundTitle").to_owned(),
-        store.tr("native.quitBody").to_owned(),
+    let losing = store.would_lose_drafts();
+    let mut body = store.tr("native.quitBody").to_owned();
+    if losing {
+        let lost = store.tr("native.quitLosesDrafts");
+        let working = model.read(cx).backend.core.has_active_work();
+        body = if working {
+            format!("{lost} {body}")
+        } else {
+            lost.to_owned()
+        };
+    }
+    let (title, cancel, quit) = (
+        store
+            .tr(if losing {
+                "native.quitLosesDraftsTitle"
+            } else {
+                "thread.detachBackgroundTitle"
+            })
+            .to_owned(),
         store.tr("common.cancel"),
         store.tr("native.quit"),
     );
@@ -1245,7 +1261,6 @@ impl Shell {
         }
         let undo_label = store.tr("common.undo");
         let retry_label = store.tr("common.retry");
-        let original_label = store.tr("voice.undoPolish");
         let toasts: Vec<_> = store
             .toasts
             .iter()
@@ -1256,7 +1271,6 @@ impl Shell {
                     toast.text.clone(),
                     toast.undo.as_ref().map(|undo| match undo {
                         Undo::RetryArchive { .. } => retry_label,
-                        Undo::Polish { .. } => original_label,
                         _ => undo_label,
                     }),
                 )

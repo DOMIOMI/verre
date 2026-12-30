@@ -392,9 +392,15 @@ async fn drain(connection: Weak<Connection>, mut stdout: Stdout) {
         }
     }
     if let Some(connection) = connection.upgrade() {
-        connection.close(Some(
-            failure.unwrap_or_else(|| "ACP agent closed its output".into()),
-        ));
+        // What the agent last wrote to stderr is often the only word on why it stopped.
+        let failure = match failure {
+            Some(failure) => failure,
+            None => {
+                let detail = connection.process.exit_detail().await;
+                format!("ACP agent closed its output{detail}")
+            }
+        };
+        connection.close(Some(failure));
     }
 }
 

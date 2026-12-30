@@ -123,6 +123,7 @@ export interface Methods {
   "threads.cancelSend": [ThreadCancelSendParams, ThreadCancelSendResult];
   "threads.cancelQueued": [ThreadQueueCancelParams, ThreadQueueCancelResult];
   "threads.fork": [ThreadForkParams, ThreadResult];
+  "threads.sendQueued": [ThreadIdParams, Empty];
   "threads.interrupt": [ThreadIdParams, Empty];
   "threads.setOption": [ThreadSetOptionParams, OptionsResult];
   "threads.respond": [ThreadRespondParams, Empty];

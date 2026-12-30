@@ -573,6 +573,12 @@ async fn call(
                 .cancel_queued(&params.queue_id);
             output(ThreadQueueCancelResult { cancelled })
         }
+        "threads.sendQueued" => {
+            let params: ThreadIdParams = parse(params)?;
+            core.thread(&params.thread_id).await?.resume_queue().await?;
+            core.wake_archived_thread(&params.thread_id);
+            empty()
+        }
         "threads.interrupt" => {
             let params: ThreadIdParams = parse(params)?;
             core.thread(&params.thread_id).await?.interrupt().await?;

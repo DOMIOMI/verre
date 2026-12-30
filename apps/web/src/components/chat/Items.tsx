@@ -29,10 +29,10 @@ import {
 } from "lucide-react";
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { flushSync } from "react-dom";
-import type { ConfigOption, Item, ItemOf, ToolKind } from "~/api/types";
+import type { ConfigOption, Item, ItemOf, ToolContent, ToolKind } from "~/api/types";
 import { htmlLangTag, type MessageKey, type Translate, useLang, useT } from "~/i18n";
 import { en } from "~/i18n/en";
-import { clockTime, formatCountdown, formatDuration, formatTokens, startTime } from "~/lib/format";
+import { clockTime, formatBytes, formatCountdown, formatDuration, formatTokens, linkMarkdown, startTime } from "~/lib/format";
 import { revealHidden } from "~/lib/hiddenText";
 import { cn, copyText } from "~/lib/utils";
 import { hostNow } from "~/state/hostClock";
@@ -353,6 +353,43 @@ function toolSummary(item: ItemOf<"tool_call">) {
   );
 }
 
+/** A picture, a link, or a line on something Verre has no view for. */
+function Media({ block }: { block: ToolContent }) {
+  const t = useT();
+  if (block.type === "image") {
+    const src = `data:${block.mimeType};base64,${block.data}`;
+    return (
+      <button
+        type="button"
+        aria-label={t("image.expand")}
+        onClick={() => actions.openLightbox({ src, alt: t("item.image") })}
+        className="self-start cursor-zoom-in rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <img alt="" src={src} className="max-h-64 max-w-full rounded-lg border" />
+      </button>
+    );
+  }
+  if (block.type === "link") {
+    return (
+      <div className="min-w-0 text-sm">
+        <Markdown text={linkMarkdown(block)} />
+      </div>
+    );
+  }
+  if (block.type !== "unsupported") return null;
+  const what = [block.kind, block.mimeType, block.bytes === null ? null : formatBytes(block.bytes)].filter(Boolean).join(" · ");
+  return <p className="text-xs text-muted-foreground">{t("item.unsupported", { what })}</p>;
+}
+
+/** What an agent put in its reply besides text. */
+export const AgentContent = memo(function AgentContent({ item }: { item: ItemOf<"agent_content"> }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-2 px-0.5">
+      {item.content.map((block, index) => (block.type === "text" ? <TextBlock key={index} text={block.text} /> : <Media key={index} block={block} />))}
+    </div>
+  );
+});
+
 export const ToolCallRow = memo(function ToolCallRow({ item, threadId }: { item: ItemOf<"tool_call">; threadId: string }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -402,20 +439,8 @@ export const ToolCallRow = memo(function ToolCallRow({ item, threadId }: { item:
                   return <DiffBlock key={index} block={block} />;
                 case "text":
                   return <TextBlock key={index} text={block.text} />;
-                case "image": {
-                  const src = `data:${block.mimeType};base64,${block.data}`;
-                  return (
-                    <button
-                      key={index}
-                      type="button"
-                      aria-label={t("image.expand")}
-                      onClick={() => actions.openLightbox({ src, alt: t("item.image") })}
-                      className="self-start cursor-zoom-in rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <img alt="" src={src} className="max-h-64 max-w-full rounded-lg border" />
-                    </button>
-                  );
-                }
+                default:
+                  return <Media key={index} block={block} />;
               }
             })}
             {item.input !== null || item.output !== null ? (
@@ -464,6 +489,8 @@ function SubagentSteps({ steps: latest, threadId }: { steps: Item[]; threadId: s
                 <Markdown text={step.text} />
               </div>
             );
+          case "agent_content":
+            return <AgentContent key={step.id} item={step} />;
           case "reasoning":
             return <Reasoning key={step.id} item={step} />;
           case "tool_call":
@@ -699,6 +726,7 @@ export const NoticeRow = memo(function NoticeRow({ item }: { item: ItemOf<"notic
   const Icon = item.level === "error" ? CircleAlertIcon : item.level === "warning" ? TriangleAlertIcon : InfoIcon;
   return (
     <WorkLogRow
+      wraps
       icon={<Icon className={cn("size-4", item.level === "error" ? "text-error" : item.level === "warning" ? "text-warning" : "text-info")} />}
       label={
         <span className={cn(item.level === "error" ? "text-error-foreground" : item.level === "warning" ? "text-warning-foreground" : "text-secondary-label")}>

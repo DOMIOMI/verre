@@ -662,7 +662,7 @@ pub fn patch_tool(tool: &mut ToolCall, value: &Value) {
         tool.output = Some(output.clone());
     }
     if let Some(content) = value["content"].as_array() {
-        tool.content = content.iter().filter_map(tool_content).collect();
+        tool.content = content.iter().flat_map(tool_content).collect();
     }
     if let Some(locations) = value["locations"].as_array() {
         tool.locations = locations
@@ -714,24 +714,72 @@ pub fn strip_steering_receipts(text: &mut String) {
     }
 }
 
-fn tool_content(value: &Value) -> Option<ToolContent> {
-    match value["type"].as_str()? {
-        "diff" => Some(ToolContent::Diff {
-            path: string(value, "path")?,
-            old_text: string(value, "oldText"),
-            new_text: string(value, "newText"),
-            unified: None,
-        }),
-        "content" => match content(&value["content"])? {
-            ContentBlock::Text { text } => Some(ToolContent::Text { text }),
-            ContentBlock::Image {
-                mime_type,
-                data: Some(data),
-                ..
-            } => Some(ToolContent::Image { mime_type, data }),
-            _ => None,
-        },
-        _ => None,
+fn tool_content(value: &Value) -> Vec<ToolContent> {
+    match value["type"].as_str() {
+        Some("diff") => string(value, "path")
+            .map(|path| ToolContent::Diff {
+                path,
+                old_text: string(value, "oldText"),
+                new_text: string(value, "newText"),
+                unified: None,
+            })
+            .into_iter()
+            .collect(),
+        Some("content") => shown_content(&value["content"]),
+        _ => Vec::new(),
+    }
+}
+
+/// How a content block other than the user's own is shown. What Verre has no view for is named
+/// rather than dropped.
+pub fn shown_content(value: &Value) -> Vec<ToolContent> {
+    let Some(kind) = value["type"].as_str() else {
+        return Vec::new();
+    };
+    let unsupported = |value: &Value, data: &str| {
+        vec![ToolContent::Unsupported {
+            kind: kind.to_owned(),
+            mime_type: string(value, "mimeType"),
+            bytes: value[data].as_str().map(|data| data.len() as u64 / 4 * 3),
+        }]
+    };
+    let link = |value: &Value| {
+        string(value, "uri").map(|uri| ToolContent::Link {
+            uri: file_path(&uri),
+            name: string(value, "name").or_else(|| string(value, "title")),
+        })
+    };
+    let image = |value: &Value, data: &str| {
+        Some(ToolContent::Image {
+            mime_type: string(value, "mimeType").filter(|mime| mime.starts_with("image/"))?,
+            data: string(value, data).filter(|data| !data.is_empty())?,
+        })
+    };
+    match kind {
+        "text" => string(value, "text")
+            .map(|text| ToolContent::Text { text })
+            .into_iter()
+            .collect(),
+        "image" => image(value, "data")
+            .or_else(|| link(value))
+            .map_or_else(|| unsupported(value, "data"), |shown| vec![shown]),
+        "resource_link" => {
+            link(value).map_or_else(|| unsupported(value, "data"), |shown| vec![shown])
+        }
+        "resource" => {
+            let resource = &value["resource"];
+            let shown = string(resource, "text")
+                .map(|text| ToolContent::Text { text })
+                .or_else(|| image(resource, "blob"));
+            match shown {
+                Some(shown) => link(resource).into_iter().chain([shown]).collect(),
+                None => link(resource)
+                    .into_iter()
+                    .chain(unsupported(resource, "blob"))
+                    .collect(),
+            }
+        }
+        _ => unsupported(value, "data"),
     }
 }
 
@@ -974,5 +1022,42 @@ mod tests {
         );
         assert_eq!(tool.kind, ToolKind::Agent);
         assert_eq!(tool.status, ToolStatus::Completed);
+    }
+
+    #[test]
+    fn content_without_a_view_is_named_and_links_are_kept() {
+        let image = json!({ "type": "image", "mimeType": "image/png", "data": "aGk=" });
+        assert!(matches!(
+            shown_content(&image)[..],
+            [ToolContent::Image { .. }]
+        ));
+        let link = json!({ "type": "resource_link", "uri": "https://example.com/a", "name": "A" });
+        assert_eq!(
+            shown_content(&link),
+            [ToolContent::Link {
+                uri: "https://example.com/a".into(),
+                name: Some("A".into())
+            }]
+        );
+        let audio = json!({ "type": "audio", "mimeType": "audio/wav", "data": "AAAAAAAA" });
+        assert_eq!(
+            shown_content(&audio),
+            [ToolContent::Unsupported {
+                kind: "audio".into(),
+                mime_type: Some("audio/wav".into()),
+                bytes: Some(6)
+            }]
+        );
+        let empty = json!({ "type": "image", "mimeType": "image/png", "data": "" });
+        assert!(matches!(
+            shown_content(&empty)[..],
+            [ToolContent::Unsupported { .. }]
+        ));
+        let file =
+            json!({ "type": "resource", "resource": { "uri": "file:///a.txt", "text": "hi" } });
+        assert!(matches!(
+            shown_content(&file)[..],
+            [ToolContent::Link { .. }, ToolContent::Text { .. }]
+        ));
     }
 }

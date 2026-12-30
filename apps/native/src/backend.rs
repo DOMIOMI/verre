@@ -56,7 +56,13 @@ pub enum Incoming {
     Frame(Conn, Frame),
     Uploaded(u64, Result<Uploaded, UploadError>),
     Attachment(u64, Result<Arc<[u8]>, UploadError>),
+    /// Why the drafts could not be written, or that they were after all.
+    Drafts(Option<String>),
 }
+
+/// Stamps what holds for whichever window state is up.
+pub const ANY_WINDOW: u64 = u64::MAX;
+const DRAFT_RETRY: Duration = Duration::from_secs(3);
 
 /// Where one connection's frames go, stamped so a window that started over ignores them.
 #[derive(Clone)]
@@ -123,20 +129,45 @@ impl Backend {
         let (recovery, mut writes) = mpsc::unbounded_channel::<Value>();
         let writer = core.clone();
         let mut carrying = JoinSet::new();
+        let reports = incoming.clone();
         let write = async move {
             // One writer, so a later snapshot never lands before an earlier one.
-            while let Some(mut value) = writes.recv().await {
+            let mut unsaved: Option<Value> = None;
+            let mut open = true;
+            while open {
+                let next = if unsaved.is_some() {
+                    tokio::select! {
+                        next = writes.recv() => next,
+                        () = tokio::time::sleep(DRAFT_RETRY) => unsaved.clone(),
+                    }
+                } else {
+                    writes.recv().await
+                };
+                open = next.is_some();
+                let Some(mut value) = next.or_else(|| unsaved.clone()) else {
+                    break;
+                };
                 while let Ok(newer) = writes.try_recv() {
                     value = newer;
                 }
                 let core = writer.clone();
+                let attempt = value.clone();
                 let written = tokio::task::spawn_blocking(move || {
-                    core.home.desktop_recovery(Some(value)).map(|_| ())
+                    core.home.desktop_recovery(Some(attempt)).map(|_| ())
                 })
                 .await;
-                if let Ok(Err(error)) = written {
-                    eprintln!("Could not store drafts: {error}");
+                let failed = match written {
+                    Ok(Ok(())) => None,
+                    Ok(Err(error)) => Some(error.message),
+                    Err(error) => Some(error.to_string()),
+                };
+                if failed.is_some() || unsaved.is_some() {
+                    if let (Some(error), None) = (&failed, &unsaved) {
+                        eprintln!("Could not store drafts: {error}");
+                    }
+                    let _ = reports.send((ANY_WINDOW, Incoming::Drafts(failed.clone())));
                 }
+                unsaved = failed.map(|_| value);
             }
         };
         carrying.spawn_on(write, runtime.handle());

@@ -193,6 +193,31 @@ pub fn bytes(n: u64) -> String {
     }
 }
 
+/// A link the Markdown view opens by its own rules for files and pages.
+pub fn link_markdown(uri: &str, name: Option<&str>) -> String {
+    let label = name
+        .or(Some(basename(uri)))
+        .filter(|name| !name.is_empty())
+        .unwrap_or(uri);
+    let mut out = String::from("[");
+    for c in label
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+    {
+        if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    let uri = uri
+        .replace('<', "%3C")
+        .replace('>', "%3E")
+        .replace('\n', "%0A");
+    out + "](<" + &uri + ">)"
+}
+
 pub fn basename(path: &str) -> &str {
     path.split(['\\', '/'])
         .rfind(|part| !part.is_empty())

@@ -278,12 +278,6 @@ pub enum Undo {
     Archived(Vec<String>),
     /// Archives again the threads of a project that could not be.
     RetryArchive { path: String, ids: Vec<String> },
-    /// Puts the words as recognised back over a polished dictation.
-    Polish {
-        key: String,
-        span: crate::voice::Span,
-        raw: String,
-    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -385,6 +379,8 @@ pub struct Store {
     host_clock: i64,
     pub unconfirmed_drafts: HashSet<String>,
     pub draft_notices: HashMap<String, DraftNotice>,
+    /// Why the drafts are not on disk, while they are not.
+    pub drafts_unsaved: Option<String>,
     /// Threads whose last send asked for a sign-in.
     pub sign_in_required: HashSet<String>,
     /// Why the latest open of each thread failed, until it is opened again.
@@ -1286,14 +1282,6 @@ impl Store {
                 }
             }),
             Undo::RetryArchive { path, ids } => self.archive_project(&path, Some(ids)),
-            Undo::Polish { key, span, raw } => self.update_draft(&key, |draft| {
-                let end = draft.text.len();
-                if let Some(inserted) =
-                    crate::voice::insert_transcript(&draft.text, end..end, &raw, Some(&span))
-                {
-                    draft.text = inserted.draft;
-                }
-            }),
         }
     }
 

@@ -473,6 +473,18 @@ pub enum ToolContent {
         mime_type: String,
         data: String,
     },
+    /// A file or page the agent pointed at: an absolute path or a URL.
+    Link {
+        uri: String,
+        name: Option<String>,
+    },
+    /// Something the agent sent that Verre cannot show, such as audio.
+    Unsupported {
+        kind: String,
+        mime_type: Option<String>,
+        #[ts(type = "number | null")]
+        bytes: Option<u64>,
+    },
     /// Stands in for the input, output and content of a call, in a page requested with `collapsed`
     /// and in the events of a client that declared `bodiesOnDemand`. Carries what the closed row
     /// shows; `threads.item` returns the rest.
@@ -737,6 +749,10 @@ pub enum ItemKind {
     Reasoning {
         text: String,
         streaming: bool,
+    },
+    /// Anything but text in an agent's reply: a picture, a file link or an embedded file.
+    AgentContent {
+        content: Vec<ToolContent>,
     },
     ToolCall(ToolCall),
     Plan {

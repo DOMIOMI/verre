@@ -80,6 +80,12 @@ export function formatBytes(n: number) {
   return `${(n / 1024 ** 3).toFixed(1).replace(/\.0$/, "")} GB`;
 }
 
+/** A link the Markdown view opens by its own rules for files and pages. */
+export function linkMarkdown({ uri, name }: { uri: string; name: string | null }) {
+  const label = (name || basename(uri) || uri).replace(/[\\`*_[\]<>]/g, "\\$&").replace(/\s+/g, " ");
+  return `[${label}](<${uri.replace(/[<>\n]/g, (character) => encodeURIComponent(character))}>)`;
+}
+
 export function basename(path: string | null | undefined) {
   if (!path) return "";
   return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
