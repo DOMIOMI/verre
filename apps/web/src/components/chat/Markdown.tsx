@@ -1,4 +1,4 @@
-import { CheckIcon, CodeIcon, CopyIcon, ExternalLinkIcon, EyeIcon, FolderOpenIcon, RefreshCwIcon, WrapTextIcon } from "lucide-react";
+import { CheckIcon, CodeIcon, CopyIcon, ExternalLinkIcon, EyeIcon, FileCodeIcon, FileIcon, FileTextIcon, FolderIcon, FolderOpenIcon, ImageIcon, RefreshCwIcon, WrapTextIcon } from "lucide-react";
 import { type Token, type Tokens } from "marked";
 import { createContext, Fragment, memo, type MouseEvent, type ReactNode, use, useEffect, useMemo, useRef, useState } from "react";
 import { client } from "~/api/client";
@@ -256,6 +256,19 @@ function FileRef({ target, variant, children }: { target: FileTarget; variant: "
   );
 }
 
+const DOC_EXT = /\.(?:pdf|docx?|odt|rtf|txt|md|mdx|csv|xlsx?|pptx?)$/i;
+const IMG_EXT = /\.(?:png|jpe?g|gif|webp|svg|bmp|ico)$/i;
+const CODE_EXT = /\.(?:tsx?|jsx?|mjs|cjs|rs|py|go|java|kt|c|cpp|h|hpp|cs|rb|php|sh|bash|zsh|ps1|sql|json|ya?ml|toml|xml|html?|css|scss|less)$/i;
+
+function FileRefIcon({ path }: { path: string }) {
+  const cls = "size-3.5 shrink-0 text-muted-foreground";
+  if (/[\\/]$/.test(path)) return <FolderIcon className={cls} />;
+  if (DOC_EXT.test(path)) return <FileTextIcon className={cls} />;
+  if (IMG_EXT.test(path)) return <ImageIcon className={cls} />;
+  if (CODE_EXT.test(path)) return <FileCodeIcon className={cls} />;
+  return <FileIcon className={cls} />;
+}
+
 function ActiveFileRef({ target, variant, children }: { target: FileTarget; variant: "code" | "link"; children: ReactNode }) {
   const t = useT();
   const local = useIsLocalDesktop();
@@ -265,6 +278,14 @@ function ActiveFileRef({ target, variant, children }: { target: FileTarget; vari
   const className = cn("chat-file-ref", variant === "link" && "chat-file-ref-link");
   const copy = () => void copyText(target.path).then(() => toast.success(t("common.copied")));
   const previewable = !NO_PREVIEW.test(target.path);
+  const inner = variant === "link" ? (
+    <>
+      <FileRefIcon path={target.path} />
+      <span className="truncate">{children}</span>
+    </>
+  ) : (
+    children
+  );
   if (!local) {
     const preview = !!cwd && previewable && !isAbsolutePath(target.path);
     return (
@@ -274,7 +295,7 @@ function ActiveFileRef({ target, variant, children }: { target: FileTarget; vari
         className={className}
         onClick={preview && cwd ? () => actions.openPreviewDrawer(cwd, target.path, target.line) : copy}
       >
-        {children}
+        {inner}
       </button>
     );
   }
@@ -325,7 +346,7 @@ function ActiveFileRef({ target, variant, children }: { target: FileTarget; vari
       )}
     >
       <button type="button" title={label} className={className} onClick={open}>
-        {children}
+        {inner}
       </button>
     </ContextMenu>
   );

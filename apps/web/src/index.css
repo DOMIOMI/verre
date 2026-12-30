@@ -610,12 +610,28 @@ html.dark[data-paper-grain="true"]::after {
   color: var(--info-foreground);
 }
 .chat-markdown .chat-file-ref-link {
-  color: var(--info-foreground);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+  vertical-align: -0.18em;
+  padding: 0.1rem 0.45rem;
+  border-radius: 0.45rem;
+  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+  color: var(--foreground);
+  font-size: 0.85em;
+  font-weight: 500;
+  line-height: 1.35;
+  transition:
+    background-color 120ms,
+    border-color 120ms;
 }
 .chat-markdown .chat-file-ref-link:hover,
 .chat-markdown .chat-file-ref-link[data-popup-open] {
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  background: color-mix(in srgb, var(--accent) 85%, transparent);
+  border-color: color-mix(in srgb, var(--ring) 40%, transparent);
+  text-decoration: none;
 }
 .chat-markdown blockquote {
   border-inline-start: 2px solid color-mix(in srgb, currentcolor 35%, transparent);

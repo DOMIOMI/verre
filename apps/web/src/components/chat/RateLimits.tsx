@@ -66,6 +66,20 @@ export function formatSpan(ms: number, t: Translate) {
   return t("time.days", { n: Math.round(hours / 24) });
 }
 
+export function shortResetSpan(limit: RateLimit, now: number) {
+  if (limit.resetsAt == null || limit.resetsAt <= now) return null;
+  const totalMinutes = Math.max(1, Math.round((limit.resetsAt - now) / 60_000));
+  if (totalMinutes < 60) return `${totalMinutes}m`;
+  if (totalMinutes < 24 * 60) {
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    return minutes > 0 && hours < 10 ? `${hours}h ${minutes}m` : `${hours}h`;
+  }
+  const days = Math.floor(totalMinutes / (24 * 60));
+  const hours = Math.floor((totalMinutes % (24 * 60)) / 60);
+  return hours > 0 && days < 7 ? `${days}d ${hours}h` : `${days}d`;
+}
+
 export function resetLabel(limit: RateLimit, now: number, t: Translate) {
   if (limit.resetsAt == null) return null;
   if (limit.resetsAt <= now) return t("usage.reset");
@@ -189,11 +203,13 @@ export function RateLimitBadge({ source }: { source: RateLimitSource }) {
         {shown.map((limit) => {
           const tone = limitLevel(limit);
           const percent = shownPercent(limit, display);
+          const resetShort = shortResetSpan(limit, now);
           return (
             <span key={limit.label} className="inline-flex items-center gap-1.5">
               <span className="text-muted-foreground">{shortLimitLabel(limit.label, labels)}</span>
               <UsageHairline fill={percent} tone={tone} className="w-5" />
               <span className={usageValueClass(tone)}>{percent}%</span>
+              {resetShort ? <span className="tabular-nums text-muted-foreground/80">· {resetShort}</span> : null}
             </span>
           );
         })}
