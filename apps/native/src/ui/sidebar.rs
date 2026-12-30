@@ -1455,8 +1455,16 @@ impl Render for SidebarView {
                 })
         });
         let usage_button = usage::overview_button(&self.model, cx);
-        let switcher = hosts::switcher(&self.model, cx)
-            .map(|switcher| div().occlude().min_w_0().flex().child(switcher));
+        // One column no wider than its content or the room there is: the menu's own wrapper would
+        // not let a long name shrink in a row.
+        let switcher = hosts::switcher(&self.model, cx).map(|switcher| {
+            div()
+                .occlude()
+                .min_w_0()
+                .grid()
+                .grid_cols_max_content(1)
+                .child(switcher)
+        });
         let _ = window;
 
         let header = div()
