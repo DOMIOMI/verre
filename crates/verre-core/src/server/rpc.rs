@@ -863,6 +863,8 @@ fn management_never_accepts_launch_configuration() {
     assert!(management_patch(&json!({"autoUpdate":true})));
     assert!(management_patch(&json!({"betaUpdates":true})));
     assert!(!management_patch(&json!({"betaUpdates":1})));
+    assert!(management_patch(&json!({"autoDenySeconds":30})));
+    assert!(!management_patch(&json!({"autoDenySeconds":"30"})));
     assert!(!management_patch(&json!({"customAcpAgents":[]})));
     assert!(!management_patch(
         &json!({"idleReleaseMinutes":5, "port":5})
