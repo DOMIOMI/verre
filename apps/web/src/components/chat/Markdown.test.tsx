@@ -20,7 +20,7 @@ vi.hoisted(() => {
   });
 });
 
-const { Markdown } = await import("./Markdown");
+const { Markdown, picturePath } = await import("./Markdown");
 
 const render = (text: string) => renderToStaticMarkup(<Markdown text={text} />);
 
@@ -65,4 +65,19 @@ it("links a table of contents to the headings that exist", () => {
   expect(html).toContain('data-anchor="\u6545\u969c\u6392\u67e5"');
   expect(html).toContain('data-anchor="usage-1"');
   expect(html.match(/<a /g)).toHaveLength(3);
+});
+
+it("never reads a document's picture from another server", () => {
+  for (const [document, href] of [
+    ["a/b.md", "//evil/share/a.png"],
+    ["a/b.md", "%2F%5Cevil/share/a.png"],
+    ["b.md", "x/..///evil/share/a.png"],
+    ["C:/w/b.md", "../..///evil/share/a.png"],
+    ["//nas/docs/b.md", "//evil/docs/a.png"],
+    ["a/b.md", "https://evil/a.png"],
+  ] as const) {
+    expect(picturePath(document, href), href).toBeNull();
+  }
+  expect(picturePath("a/b.md", "my%20pic.png")).toBe("a/my pic.png");
+  expect(picturePath("\\\\NAS\\docs\\b.md", "a.png")).toBe("//NAS/docs/a.png");
 });

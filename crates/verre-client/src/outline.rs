@@ -196,10 +196,6 @@ fn headings(tree: &Node) -> HashMap<String, usize> {
 }
 
 /// A link's address without its percent signs.
-pub fn decoded(url: &str) -> String {
-    percent_decode(url)
-}
-
 fn fragment(url: &str) -> Option<String> {
     Some(percent_decode(url.strip_prefix('#')?).to_lowercase())
 }
@@ -449,6 +445,23 @@ pub fn beside(document: &str, href: &str) -> String {
     format!("{}{}", parts.join("/"), if line { fragment } else { "" })
 }
 
+/// The file a document's picture at `url` is read from. None on a server other than the document's
+/// own: Windows would sign in to it as soon as the path is looked at.
+pub fn picture_path(document: &str, url: &str) -> Option<String> {
+    fn share(path: &str) -> Option<String> {
+        let mut parts = path.split(['/', '\\']);
+        if parts.next() != Some("") || parts.next() != Some("") {
+            return None;
+        }
+        let share: Vec<&str> = parts.filter(|part| !part.is_empty()).take(2).collect();
+        Some(share.join("/").to_lowercase())
+    }
+    let path = beside(document, &percent_decode(url));
+    share(&path)
+        .is_none_or(|named| share(document) == Some(named))
+        .then_some(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -566,6 +579,27 @@ mod tests {
         assert_eq!(beside("/w/docs/a.md", "b.md"), "/w/docs/b.md");
         assert_eq!(beside("a/b.md", "https://x.test/y"), "https://x.test/y");
         assert_eq!(beside("a/b.md", "/etc/x"), "/etc/x");
+    }
+
+    #[test]
+    fn a_picture_is_never_read_from_another_server() {
+        for (document, url) in [
+            ("a/b.md", "//evil/share/a.png"),
+            ("a/b.md", "%2F%5Cevil/share/a.png"),
+            ("b.md", "x/..///evil/share/a.png"),
+            ("C:/w/b.md", "../..///evil/share/a.png"),
+            ("//nas/docs/b.md", "//evil/docs/a.png"),
+        ] {
+            assert_eq!(picture_path(document, url), None, "{document} {url}");
+        }
+        assert_eq!(
+            picture_path("a/b.md", "my%20pic.png").as_deref(),
+            Some("a/my pic.png")
+        );
+        assert_eq!(
+            picture_path(r"\\NAS\docs\b.md", "a.png").as_deref(),
+            Some("//NAS/docs/a.png")
+        );
     }
 
     #[test]

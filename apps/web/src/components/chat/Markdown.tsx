@@ -262,6 +262,18 @@ function besideDocument(document: string, href: string) {
   return parts.join("/") + (/^#L\d/.test(fragment) ? fragment : "");
 }
 
+/** The file a document's picture is read from. Null for one from the web, and on a server other than
+ * the document's own: Windows would sign in to it as soon as the path is looked at. */
+export function picturePath(document: string, href: string) {
+  const named = safeDecode(href);
+  if (/^[a-z][a-z0-9+.-]+:/i.test(named)) return null;
+  const share = (path: string) =>
+    /^[\\/]{2}/.test(path) ? path.split(/[\\/]+/).slice(1, 3).join("/").toLowerCase() : null;
+  const path = besideDocument(document, named);
+  const server = share(path);
+  return server === null || server === share(document) ? path : null;
+}
+
 function resolveHome(path: string, home: string | undefined) {
   if (!home || !/^~(?=[\\/]|$)/.test(path)) return path;
   const separator = home.includes("\\") ? "\\" : "/";
@@ -433,7 +445,7 @@ function AnchorLink({ anchor, label, children }: { anchor: string; label?: strin
 function DocumentImage({ href, alt }: { href: string; alt: string }) {
   const document = use(DocumentContext);
   const [src, setSrc] = useState<string | null>(null);
-  const path = document && !/^(?:[a-z][a-z0-9+.-]+:|\/\/)/i.test(href) ? besideDocument(document.path, safeDecode(href)) : null;
+  const path = document && picturePath(document.path, href);
   const cwd = document?.cwd ?? "";
   useEffect(() => {
     setSrc(null);

@@ -390,6 +390,10 @@ impl Repository {
         else {
             return Ok(None);
         };
+        // A link back to this repository would be read inside itself without end.
+        if root == self.root {
+            return Ok(None);
+        }
         let inner = Self::discover(&root).await?;
         Ok(inner.filter(|inner| inner.root == root))
     }
@@ -707,6 +711,10 @@ pub(crate) fn read_file(
         None if !workspace_only && path.is_absolute() => path,
         None => return Err(bad_request("File preview requires a workspace directory")),
     };
+    #[cfg(windows)]
+    if cwd.is_some_and(|cwd| on_another_server(&target, cwd)) {
+        return Err(bad_request("Path is outside the workspace"));
+    }
     let canonical = fs::canonicalize(&target)
         .map(files::display_path)
         .map_err(|error| files::cannot_read(&target, &error, false))?;
@@ -968,6 +976,20 @@ fn valid_preview_name(name: &str) -> bool {
                 "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
             )
         })
+}
+
+/// Windows signs in to a server as soon as a path on it is looked at, so a document must not get
+/// one looked at by naming it.
+#[cfg(windows)]
+fn on_another_server(path: &Path, cwd: &Path) -> bool {
+    let share = |path: &Path| match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_) => None,
+            _ => Some(prefix.as_os_str().to_string_lossy().to_lowercase()),
+        },
+        _ => None,
+    };
+    share(path).is_some_and(|path| Some(path) != share(cwd))
 }
 
 fn check_preview_target(path: &Path, cwd: Option<&Path>) -> Result<()> {
@@ -2301,6 +2323,32 @@ mod tests {
         assert_eq!(diff.filter.as_deref(), Some("pointer"));
         assert!(diff.old_text.is_none() && diff.new_text.is_none() && diff.diff.is_none());
         assert!(!ran.exists(), "looking at changes runs no filter");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_path_on_another_server_is_refused_unread() {
+        let refused = |path: &str, cwd: &str| on_another_server(Path::new(path), Path::new(cwd));
+        assert!(refused("//evil/share/a.png", r"C:\work"));
+        assert!(refused(r"\\evil\share\a.png", r"\\wsl$\Ubuntu\work"));
+        assert!(!refused(r"\\WSL$\Ubuntu\work\a.png", r"\\wsl$\Ubuntu\work"));
+        assert!(!refused(r"D:\a.png", r"C:\work"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_submodule_linked_to_its_own_repository_is_not_read_forever() {
+        let temp = tempfile::tempdir().unwrap();
+        let cwd = temp.path();
+        git(cwd, &["init", "-q"]);
+        std::os::unix::fs::symlink(".", cwd.join("sub")).unwrap();
+        fs::write(
+            cwd.join(".gitmodules"),
+            "[submodule \"sub\"]\n\tpath = sub\n\turl = ./sub\n",
+        )
+        .unwrap();
+        commit(cwd);
+        assert!(!git_status(cwd).await.unwrap().dirty);
     }
 
     #[tokio::test]

@@ -33,13 +33,14 @@ pub fn forget_pictures(cx: &mut App) {
 
 /// The picture at `url` in the document of `links`; without a document nothing is ever read.
 pub fn picture(links: &Links, url: &str) -> ImageSource {
-    let Some(document) = &links.document else {
+    let path = links
+        .document
+        .as_ref()
+        .and_then(|document| outline::picture_path(document, url));
+    let Some(path) = path else {
         return ImageSource::Resource(Resource::Embedded(SharedString::default()));
     };
-    let key = (
-        links.cwd.clone().unwrap_or_default(),
-        outline::beside(document, &outline::decoded(url)),
-    );
+    let key = (links.cwd.clone().unwrap_or_default(), path);
     let links = links.clone();
     ImageSource::from(move |window: &mut Window, cx: &mut App| {
         match cx.default_global::<Pictures>().0.get(&key).cloned() {
