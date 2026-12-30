@@ -1963,7 +1963,12 @@ fn is_known_wide_removal(source: &Value) -> bool {
             "can't tell",
             "can't follow",
             "not ruled out",
+            "can't rule out",
             "could not be checked",
+            "could not be fully checked",
+            "could not check it",
+            "cannot be statically resolved",
+            "relative glob target",
         ]
         .iter()
         .any(|words| lower.contains(words));
@@ -2678,12 +2683,17 @@ mod tests {
             ));
             assert!(can_allow(mode, "Edit", "", None));
             assert!(can_allow(mode, "Bash", follow, None));
-            assert!(can_allow(
-                mode,
-                "Bash",
+            for unknown in [
                 "Dangerous rm operation not ruled out",
-                None
-            ));
+                "Claude Code can\u{2019}t be sure it read this command the way the shell will, so it can\u{2019}t rule out a dangerous removal.",
+                "This shell -c script runs rm and could not be checked",
+                "This command could not be fully checked for dangerous rm operations",
+                "Claude Code could not check it for dangerous removals",
+                "This command's removal target cannot be statically resolved to a directory.",
+                "This command also changes directories, so this relative glob target requires explicit approval",
+            ] {
+                assert!(can_allow(mode, "Bash", unknown, None), "{unknown}");
+            }
             assert!(!can_allow(mode, "Bash", follow, Some("wide_removal")));
             assert!(!can_allow(
                 mode,

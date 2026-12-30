@@ -5373,6 +5373,37 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn turning_auto_allow_off_does_not_wait_for_history_work() {
+        let (_root, core, thread, session) = asking(&[]);
+        set_auto_allow(&core, &thread, true);
+        let busy = core.history_edits.read().await;
+        let off = tokio::spawn({
+            let core = core.clone();
+            let thread_id = thread.summary().id;
+            async move {
+                core.update_thread_everywhere(ThreadUpdateParams {
+                    thread_id,
+                    title: None,
+                    archived: None,
+                    pinned: None,
+                    auto_deny: None,
+                    auto_allow: Some(false),
+                })
+                .await
+            }
+        });
+        elapse(0).await;
+        assert!(!off.is_finished());
+        assert!(!thread.summary().auto_allow);
+        approval(&thread, "r", None, true);
+        elapse(1).await;
+        assert_eq!(resolution(&thread, "r"), None);
+        assert!(session.replies.lock().unwrap().is_empty());
+        drop(busy);
+        assert!(!off.await.unwrap().unwrap().auto_allow);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn failed_auto_allow_hands_the_request_to_the_user() {
         let (_root, core, thread, session) = asking(&[]);
         set_auto_allow(&core, &thread, true);

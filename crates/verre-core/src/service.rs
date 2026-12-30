@@ -1747,18 +1747,26 @@ impl Core {
             .map(|(id, _)| id.clone())
             .collect();
         for id in due {
-            let actor = self.sessions.get(&id);
-            if actor.as_ref().is_some_and(|actor| !actor.quiet_for(idle)) {
+            if self
+                .sessions
+                .get(&id)
+                .is_some_and(|actor| !actor.quiet_for(idle))
+            {
                 continue;
             }
-            self.end_auto_allow(&id);
-            if let Some(actor) = actor {
-                actor.overlay_changed();
-            } else if let Ok(Some(thread)) = self.store.get(&id) {
-                self.publish(ServerEvent::ThreadsUpserted {
-                    threads: vec![self.overlay(thread)],
-                });
-            }
+            self.stop_auto_allow(&id);
+        }
+    }
+
+    /// Ends allowing by itself and shows it, without waiting for history work or a state write.
+    pub(crate) fn stop_auto_allow(&self, id: &str) {
+        self.end_auto_allow(id);
+        if let Some(actor) = self.sessions.get(id) {
+            actor.overlay_changed();
+        } else if let Ok(Some(thread)) = self.store.get(id) {
+            self.publish(ServerEvent::ThreadsUpserted {
+                threads: vec![self.overlay(thread)],
+            });
         }
     }
 
