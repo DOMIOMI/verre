@@ -200,6 +200,49 @@ export async function closeEmbeddedBrowser(): Promise<void> {
   await invoke("browser_close");
 }
 
+export function canUseTerminal() {
+  return state.chrome !== "web" && !!window.__TAURI_INTERNALS__?.invoke;
+}
+
+export async function startEmbeddedTerminal(cwd: string): Promise<void> {
+  const invoke = window.__TAURI_INTERNALS__?.invoke;
+  if (!invoke) throw new Error("Only available in the desktop app");
+  await invoke("terminal_start", { cwd });
+}
+
+export async function writeEmbeddedTerminal(input: string): Promise<void> {
+  const invoke = window.__TAURI_INTERNALS__?.invoke;
+  if (!invoke) throw new Error("Only available in the desktop app");
+  await invoke("terminal_write", { input });
+}
+
+export async function closeEmbeddedTerminal(): Promise<void> {
+  const invoke = window.__TAURI_INTERNALS__?.invoke;
+  if (!invoke) return;
+  await invoke("terminal_close");
+}
+
+export function listenTerminalOutput(handler: (chunk: string) => void): (() => void) | null {
+  if (state.chrome === "web") return null;
+  const internals = window.__TAURI_INTERNALS__;
+  const invoke = internals?.invoke;
+  const transform = internals?.transformCallback;
+  if (!invoke || !transform) return null;
+  let active = true;
+  const id = transform((message) => {
+    if (active && typeof message.payload === "string") handler(message.payload);
+  });
+  const sub = invoke("plugin:event|listen", { event: "verre:terminal-output", target: { kind: "Any" }, handler: id })
+    .then((eventId) => eventId)
+    .catch(() => null);
+  return () => {
+    active = false;
+    void sub.then((eventId) => {
+      if (eventId !== null) void invoke("plugin:event|unlisten", { event: "verre:terminal-output", eventId }).catch(() => {});
+    });
+  };
+}
+
 /** Opens a host's own page: an isolated window of the desktop app, or a browser tab. */
 export async function openHostWindow(address: string) {
   const invoke = state.chrome === "web" ? undefined : window.__TAURI_INTERNALS__?.invoke;

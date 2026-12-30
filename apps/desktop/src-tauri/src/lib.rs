@@ -7,6 +7,7 @@ mod core;
 mod files;
 mod fonts;
 mod placement;
+mod terminal;
 mod updater;
 
 use std::error::Error;
@@ -102,12 +103,16 @@ pub fn run() -> Result<()> {
         }));
     }
     let app = builder
+        .manage(terminal::TerminalState::default())
         .invoke_handler(tauri::generate_handler![
             browser::browser_open,
             browser::browser_bounds,
             browser::browser_navigate,
             browser::browser_action,
             browser::browser_close,
+            terminal::terminal_start,
+            terminal::terminal_write,
+            terminal::terminal_close,
             files::save_download,
             files::open_host,
             files::desktop_recovery,
@@ -190,6 +195,9 @@ pub fn run() -> Result<()> {
             ..
         } => show_main_window(app),
         RunEvent::ExitRequested { api, code, .. } => {
+            if let Some(term) = app.try_state::<terminal::TerminalState>() {
+                term.kill_all();
+            }
             if let Some(state) = app.try_state::<CoreShutdown>() {
                 if let Some(shutdown) = state.0.lock().unwrap().take() {
                     api.prevent_exit();

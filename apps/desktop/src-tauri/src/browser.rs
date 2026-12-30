@@ -38,7 +38,9 @@ pub async fn browser_open(
     let position = LogicalPosition::new(x.max(0.0), y.max(0.0));
     let size = LogicalSize::new(width.max(1.0), height.max(1.0));
     if let Some(existing) = window.app_handle().get_webview(BROWSER_LABEL) {
-        existing.navigate(parsed).map_err(|error| error.to_string())?;
+        existing
+            .navigate(parsed)
+            .map_err(|error| error.to_string())?;
         existing
             .set_position(position)
             .map_err(|error| error.to_string())?;
@@ -88,7 +90,9 @@ pub async fn browser_navigate(window: WebviewWindow, url: String) -> Result<Stri
     let parsed = parse_http_url(&url)?;
     let final_url = parsed.to_string();
     if let Some(existing) = window.app_handle().get_webview(BROWSER_LABEL) {
-        existing.navigate(parsed).map_err(|error| error.to_string())?;
+        existing
+            .navigate(parsed)
+            .map_err(|error| error.to_string())?;
     }
     Ok(final_url)
 }

@@ -12,6 +12,7 @@ import { BrowserPanel } from "./drawer/BrowserPanel";
 import { ChangesPanel } from "./drawer/ChangesPanel";
 import { PreviewPanel } from "./drawer/PreviewPanel";
 import { SidePanel } from "./drawer/SidePanel";
+import { TerminalPanel } from "./drawer/TerminalPanel";
 import { useMediaQuery, useNow } from "./hooks";
 import { RawLogPanel } from "./RawLogPanel";
 import { Button } from "./ui/button";
@@ -78,6 +79,8 @@ export function RightDrawer({ threadId }: { threadId: string }) {
           <PreviewPanel key={`${drawer.cwd}\n${drawer.path}`} cwd={drawer.cwd} path={drawer.path} line={drawer.line} />
         ) : drawer.kind === "browser" ? (
           <BrowserPanel url={drawer.url} />
+        ) : drawer.kind === "terminal" ? (
+          <TerminalPanel cwd={drawer.cwd} />
         ) : drawer.kind === "side" ? (
           <SidePanel key={threadId} threadId={threadId} />
         ) : (

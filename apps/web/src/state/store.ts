@@ -149,6 +149,7 @@ export type RightDrawer =
   | { kind: "child"; threadId: string; fromParentId?: string }
   | { kind: "preview"; cwd: string; path: string; line?: number }
   | { kind: "browser"; url: string }
+  | { kind: "terminal"; cwd: string }
   | { kind: "side" };
 
 /** Find within the primary thread view. Opened by Ctrl+F or a search result. */
@@ -2496,6 +2497,10 @@ export const actions = {
 
   openBrowserDrawer(url = "https://google.com") {
     set({ rightDrawer: { kind: "browser", url } });
+  },
+
+  openTerminalDrawer(cwd = "") {
+    set({ rightDrawer: { kind: "terminal", cwd } });
   },
 
   async openExternal(cwd: string, target: OpenTarget, path?: string, line?: number) {

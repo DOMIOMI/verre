@@ -296,6 +296,24 @@ function SubSessionsPill({ summary }: { summary: ThreadSummary }) {
   );
 }
 
+function TerminalToggleButton({ cwd }: { cwd: string }) {
+  const active = useStore((s) => s.rightDrawer?.kind === "terminal");
+  return (
+    <Tip label="Terminal">
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label="Terminal"
+        aria-pressed={active}
+        className={cn(active && "bg-accent text-foreground")}
+        onClick={() => (active ? actions.closeDrawer() : actions.openTerminalDrawer(cwd))}
+      >
+        <SquareTerminalIcon />
+      </Button>
+    </Tip>
+  );
+}
+
 function BrowserToggleButton() {
   const active = useStore((s) => s.rightDrawer?.kind === "browser");
   return (
@@ -517,6 +535,7 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
         <SidePill threadId={threadId} />
         <SubSessionsPill summary={summary} />
         <ChangesPill threadId={threadId} cwd={cwd} />
+        <TerminalToggleButton cwd={cwd ?? ""} />
         <BrowserToggleButton />
         {local && cwd ? <OpenMenu cwd={cwd} /> : null}
         <Menu>
