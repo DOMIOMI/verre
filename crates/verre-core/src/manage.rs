@@ -47,6 +47,9 @@ impl Core {
         self: &Arc<Self>,
         params: ThreadUpdateParams,
     ) -> Result<ThreadSummary> {
+        if params.auto_allow == Some(false) {
+            self.stop_auto_allow(&params.thread_id);
+        }
         let _change = self.history_edits.write().await;
         self.apply_thread_update(params).await
     }

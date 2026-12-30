@@ -79,13 +79,15 @@ the subscribing browser (RFC 8291) and signed with a key Verre keeps in
 Paired remote browsers share the UI over HTTPS with strict host-only guards:
 
 - **Allowed**: list/search/open/fork/rollback/rewind threads, send/steer/queue
-  or interrupt turns, answer approvals/questions, inspect raw logs, view
+  or interrupt turns, answer approvals/questions, have a thread allow its tool
+  requests by itself (it lasts until turned off, released or left idle, even if
+  the device is revoked), inspect raw logs, view
   read-only Git status/diff/worktrees and file previews (capped at 256 KiB text /
   4 MiB raster image) **only inside known project roots**, save that device's
   own UI preferences, turn push notifications on or off for itself, revoke
   its own pairing, and remove a manually added project that has no sessions
   (`projects.remove`, which only narrows what remote devices can reach).
-- **Optional HTTPS management pairing**: a separate, explicitly generated code grants directory listing, `projects.add`, and a limited `settings.update` (agent enabled flags, idle timeout, notifications, automatic updates and automatic titles, which use the host agent's quota), and can have the host install the newest signed Verre release. Adding a project expands what **all paired devices** can reach. Only use this with a device you trust to access the host. The API checks the grant against the stored device on each privileged call. Ordinary codes, existing pairings and LAN devices never receive this grant. Revoke the device to remove it.
+- **Optional HTTPS management pairing**: a separate, explicitly generated code grants directory listing, `projects.add`, and a limited `settings.update` (agent enabled flags, idle timeout, how long a tool request waits before it is declined, notifications, automatic updates and automatic titles, which use the host agent's quota), and can have the host install the newest signed Verre release. Adding a project expands what **all paired devices** can reach. Only use this with a device you trust to access the host. The API checks the grant against the stored device on each privileged call. Ordinary codes, existing pairings and LAN devices never receive this grant. Revoke the device to remove it.
 - **Host-only (blocked remotely)**: reading files outside known projects, changing launch commands or environment variables,
   `agents.authenticate`, `workspace.openExternal`, `voice.install` /
   `voice.uninstall`, `remote.set` / `remote.createPairing`, `app.notify`,
