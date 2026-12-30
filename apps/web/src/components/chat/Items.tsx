@@ -30,7 +30,7 @@ import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, us
 import { flushSync } from "react-dom";
 import type { ConfigOption, Item, ItemOf, ToolKind } from "~/api/types";
 import { htmlLangTag, type Translate, useLang, useT } from "~/i18n";
-import { clockTime, formatCountdown, formatDuration, formatTokens, startTime } from "~/lib/format";
+import { basename, clockTime, formatCountdown, formatDuration, formatTokens, startTime } from "~/lib/format";
 import { cn, copyText } from "~/lib/utils";
 import { actions, useStore } from "~/state/store";
 import { AgentIcon } from "../AgentIcon";
@@ -41,7 +41,7 @@ import { ChildOutcome, exitCodeOf } from "./ChildOutcome";
 import { Markdown } from "./Markdown";
 import { recordedLabel } from "./optionChoices";
 import { QuestionCard, useQuestionTitle } from "./QuestionCard";
-import { useUnobservedBefore } from "./threadContext";
+import { useThreadCwd, useUnobservedBefore } from "./threadContext";
 import { useFindReveal } from "./threadFind";
 import { diffStats } from "./diffLines";
 import { DiffBlock, JsonBlock, TerminalBlock, TextBlock } from "./ToolDetails";
@@ -143,6 +143,7 @@ export const UserMessage = memo(function UserMessage({
   onRewindFiles?: () => void;
 }) {
   const t = useT();
+  const cwd = useThreadCwd();
   const [copied, setCopied] = useState(false);
   const editText = editLabel ?? t("history.rollback");
   const text = item.content.map((block) => (block.type === "text" ? block.text : "")).join("\n");
@@ -171,19 +172,28 @@ export const UserMessage = memo(function UserMessage({
           })}
         </div>
       ) : null}
-      {text ? (
+      {text || files.length > 0 ? (
         <div className="min-w-0 max-w-[80%] rounded-2xl bg-message px-4 py-2.5 text-message-foreground">
-          <CollapsibleUserText itemId={item.id} text={text} />
+          {text ? <CollapsibleUserText itemId={item.id} text={text} /> : null}
           {files.length > 0 ? (
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {files.map((file, index) =>
-                file.type === "file" ? (
-                  <span key={index} className="inline-flex max-w-full items-center gap-1 rounded-md bg-background/60 px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-                    <FileIcon className="size-3 shrink-0" />
-                    <span className="truncate">{file.path}</span>
-                  </span>
-                ) : null,
-              )}
+            <div className={cn("flex flex-wrap gap-1.5", text && "mt-2")}>
+              {files.map((file, index) => {
+                if (file.type !== "file") return null;
+                const label = file.name || basename(file.path) || file.path;
+                const isAbs = /^[A-Za-z]:[\\/]|^\\\\|^\/|^~[\\/]/.test(file.path);
+                return (
+                  <button
+                    key={index}
+                    type="button"
+                    title={file.path}
+                    onClick={() => actions.openPreviewDrawer(isAbs ? "" : (cwd ?? ""), file.path)}
+                    className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-border/60 bg-background/60 px-2 py-0.5 text-xs text-foreground/85 transition-colors hover:bg-background/90"
+                  >
+                    <FileIcon className="size-3 shrink-0 text-muted-foreground" />
+                    <span className="truncate font-medium">{label}</span>
+                  </button>
+                );
+              })}
             </div>
           ) : null}
         </div>

@@ -208,7 +208,7 @@ export interface ComposerProps {
 export function Composer(props: ComposerProps) {
   const t = useT();
   const host = useHostName();
-  const { text: draft, attachments } = useStore((s) => s.drafts[props.draftKey] ?? emptyDraft);
+  const { text: draft, attachments, files: attachedFiles } = useStore((s) => s.drafts[props.draftKey] ?? emptyDraft);
   const [trigger, setTrigger] = useState<Trigger | null>(null);
   const [highlightKey, setHighlightKey] = useState<string | null>(null);
   const [files, setFiles] = useState<{ cwd: string; paths: string[] }>({ cwd: "", paths: [] });
@@ -481,16 +481,12 @@ export function Composer(props: ComposerProps) {
     else openTrigger(`/${draft}`, 1);
   };
 
-  const mentionPaths = (paths: string[]) => {
+  const attachFilePaths = (paths: string[]) => {
     if (paths.length === 0) return;
-    actions.updateDraft(props.draftKey, (current) => {
-      const separator = current.text === "" || /\s$/.test(current.text) ? "" : " ";
-      return {
-        ...current,
-        text: `${current.text}${separator}${paths.map((path) => `@${path}`).join(" ")} `,
-        mentioned: [...new Set([...current.mentioned, ...paths])],
-      };
-    });
+    actions.updateDraft(props.draftKey, (current) => ({
+      ...current,
+      files: [...new Set([...(current.files ?? []), ...paths])],
+    }));
     requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
@@ -517,7 +513,7 @@ export function Composer(props: ComposerProps) {
     for (const { ref } of rejected) void removeAttachment(ref).catch(() => undefined);
     if (tooLarge || rejected.length) toast.error(t("composer.imageTooLarge"));
     const rest = paths.filter((path) => !handled.has(path));
-    if (hostId === null) mentionPaths(rest);
+    if (hostId === null) attachFilePaths(rest);
     else if (rest.some((path) => !images.includes(path))) toast.info(t("composer.filesOtherHost", { host: host ?? "" }));
     else if (rest.length > 0) toast.error(t("composer.imageUpload"));
   };
@@ -571,19 +567,19 @@ export function Composer(props: ComposerProps) {
   const addFilesRef = useRef(addFiles);
   addFilesRef.current = addFiles;
 
-  const hasContent = draft.trim().length > 0 || attachments.length > 0;
+  const hasContent = draft.trim().length > 0 || attachments.length > 0 || attachedFiles.length > 0;
   const leavingCommand = props.readOnly ? null : threadLeavingCommand(draft, props.commands);
   const canSend = hasContent && !props.readOnly && !props.sendBlocked && !leavingCommand && !sending;
   const unconfirmed = useStore((s) => !!s.unconfirmedDrafts[props.draftKey]);
   const draftNotice = useStore((s) => s.draftNotices[props.draftKey]);
-  const unknownCommand = props.readOnly ? null : unlistedCommand(draft, props.commands, attachments.length);
+  const unknownCommand = props.readOnly ? null : unlistedCommand(draft, props.commands, attachments.length + attachedFiles.length);
   const completingCommand = trigger?.kind === "command" && suggestions.length > 0 &&
     !suggestions.some((item) => item.label.toLowerCase() === "/" + unknownCommand?.toLowerCase());
 
   const submit = () => {
     if (!canSend) return;
     const question = props.onSideQuestion ? sideQuestionOf(draft) : null;
-    if (question !== null && attachments.length > 0) {
+    if (question !== null && (attachments.length > 0 || attachedFiles.length > 0)) {
       toast.error(t("side.textOnly"));
       return;
     }
@@ -783,8 +779,8 @@ export function Composer(props: ComposerProps) {
             </div>
           </div>
         ) : null}
-        {attachments.length > 0 ? (
-          <div className="flex flex-wrap gap-2 px-3 pt-3">
+        {attachments.length > 0 || attachedFiles.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2 px-3 pt-3">
             {attachments.map((attachment) => (
               <div key={attachment.id} className="relative size-16 overflow-hidden rounded-lg border border-border/80 bg-background">
                 {attachment.url ? (
@@ -813,6 +809,37 @@ export function Composer(props: ComposerProps) {
                 </button>
               </div>
             ))}
+            {attachedFiles.map((path) => {
+              const name = basename(path) || path;
+              const isAbs = /^[A-Za-z]:[\\/]|^\\\\|^\/|^~[\\/]/.test(path);
+              return (
+                <div
+                  key={path}
+                  title={path}
+                  className="inline-flex max-w-56 items-center gap-1.5 rounded-lg border border-border/80 bg-background/80 ps-2.5 pe-1.5 py-1.5 text-xs text-foreground shadow-xs"
+                >
+                  <button
+                    type="button"
+                    onClick={() => actions.openPreviewDrawer(isAbs ? "" : (props.cwd ?? ""), path)}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left outline-none hover:text-foreground focus-visible:underline"
+                  >
+                    <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="truncate font-medium">{name}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("composer.removeAttachment")}
+                    onClick={() => actions.updateDraft(props.draftKey, (current) => ({
+                      ...current,
+                      files: (current.files ?? []).filter((item) => item !== path),
+                    }))}
+                    className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         ) : null}
         <textarea

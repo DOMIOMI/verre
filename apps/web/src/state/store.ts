@@ -84,6 +84,7 @@ interface Draft {
   text: string;
   attachments: DraftAttachment[];
   mentioned: string[];
+  files: string[];
 }
 
 /** A message that left the composer and has not reached its agent yet. */
@@ -110,7 +111,7 @@ type StoredDraft = DraftRecord<SendAttempt>;
 /** Why the composer warns about a draft: it will not survive a restart, or some images did not. */
 export type DraftNotice = "notKept" | "imagesLost";
 
-export const emptyDraft: Draft = { text: "", attachments: [], mentioned: [] };
+export const emptyDraft: Draft = { text: "", attachments: [], mentioned: [], files: [] };
 
 export function newDraftKey(cwd: string | null) {
   const path = normalizePathKey(cwd);
@@ -1412,6 +1413,7 @@ function applyStoredDraft(drafts: Map<string, Draft>, key: string, stored: Store
   drafts.set(key, {
     text: stored.text,
     mentioned: stored.mentioned,
+    files: stored.files ?? [],
     attachments: (stored.attachments ?? []).map((attachment) => ({ ...attachment, id: nextAttachmentId(), url: "" })),
   });
   if (stored.images) setDraftNotice(key, "imagesLost");
@@ -1499,7 +1501,7 @@ function returnOutgoing(key: string, id: string) {
   const typed = get().drafts[key];
   const draft = typed ? joinDrafts(current.draft, typed) : current.draft;
   const drafts = { ...get().drafts };
-  if (draft.text || draft.attachments.length) drafts[key] = draft;
+  if (draft.text || draft.attachments.length || draft.files.length) drafts[key] = draft;
   if (typed) sendAttempts.delete(key);
   set({ outgoing, drafts });
   persistDrafts(key);
@@ -2164,12 +2166,23 @@ export const actions = {
       );
       if (get().outgoing[key]?.id !== id) return;
       patchOutgoing(key, id, { stage: "requested" });
+      const attachedFiles = draft.files ?? [];
+      const extraMentions = attachedFiles.filter((path) => !draft.text.includes(`@${path}`));
+      const textParts = [
+        draft.text.trim(),
+        extraMentions.map((path) => `@${path}`).join(" "),
+      ].filter(Boolean);
+      const text = textParts.join("\n");
+      const filePaths = [
+        ...new Set([
+          ...draft.mentioned.filter((path) => draft.text.includes(`@${path}`)),
+          ...attachedFiles,
+        ]),
+      ];
       await deliver([
-        ...(draft.text.trim() ? [{ type: "text" as const, text: draft.text }] : []),
+        ...(text ? [{ type: "text" as const, text }] : []),
         ...images,
-        ...draft.mentioned
-          .filter((path) => draft.text.includes(`@${path}`))
-          .map((path) => ({ type: "file" as const, path, name: basename(path) })),
+        ...filePaths.map((path) => ({ type: "file" as const, path, name: basename(path) })),
       ]);
       patchOutgoing(key, id, running ? null : { stage: "delivered" });
       setTimeout(() => patchOutgoing(key, id, null), DELIVERED_MS);
@@ -2688,9 +2701,13 @@ export const actions = {
     const drafts = { ...get().drafts };
     const previous = drafts[key] ?? emptyDraft;
     const draft = update(previous);
-    const changed = draft.text !== previous.text || draft.attachments !== previous.attachments || draft.mentioned !== previous.mentioned;
+    const changed =
+      draft.text !== previous.text ||
+      draft.attachments !== previous.attachments ||
+      draft.mentioned !== previous.mentioned ||
+      draft.files !== previous.files;
     if (changed && !isSending(get(), key)) sendAttempts.delete(key);
-    if (draft.text || draft.attachments.length || draft.mentioned.length) drafts[key] = draft;
+    if (draft.text || draft.attachments.length || draft.mentioned.length || draft.files.length) drafts[key] = draft;
     else delete drafts[key];
     if (draft.attachments.length && get().draftNotices[key] === "imagesLost") setDraftNotice(key, null);
     if (changed && get().unconfirmedDrafts[key]) {
@@ -2707,14 +2724,16 @@ export const actions = {
    * part of it has no data left to restore. */
   restoreDraft(key: string, content: ContentBlock[]): boolean {
     const text = content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
-    const mentioned = content.flatMap((block) => (block.type === "file" ? [block.path] : []));
+    const filePaths = content.flatMap((block) => (block.type === "file" ? [block.path] : []));
+    const mentioned = filePaths.filter((path) => text.includes(`@${path}`));
+    const files = filePaths.filter((path) => !text.includes(`@${path}`));
     const images = content.filter((block) => block.type === "image");
     const attachments = images.flatMap(({ mimeType, data }) => {
       if (!data) return [];
       const blob = new Blob([Uint8Array.from(atob(data), (char) => char.charCodeAt(0))], { type: mimeType });
       return [{ id: nextAttachmentId(), mimeType, size: blob.size, blob, url: URL.createObjectURL(blob) }];
     });
-    actions.updateDraft(key, (current) => joinDrafts<DraftAttachment>({ text, mentioned, attachments }, current));
+    actions.updateDraft(key, (current) => joinDrafts<DraftAttachment>({ text, mentioned, files, attachments }, current));
     actions.uploadAttachments(attachments);
     return attachments.length === images.length;
   },

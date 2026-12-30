@@ -1,5 +1,6 @@
 import type { ItemOf } from "~/api/types";
 import { useT } from "~/i18n";
+import { basename } from "~/lib/format";
 import { type Outgoing, useStore } from "~/state/store";
 import { useNow } from "../hooks";
 import { Spinner } from "../ui/primitives";
@@ -23,6 +24,7 @@ export function OutgoingMessage({ message, agentName }: { message: Outgoing; age
     content: [
       ...(draft.text.trim() ? [{ type: "text" as const, text: draft.text }] : []),
       ...draft.attachments.map(({ mimeType, url }) => ({ type: "image" as const, mimeType, data: "", uri: url })),
+      ...(draft.files ?? []).map((path) => ({ type: "file" as const, path, name: basename(path) })),
     ],
   };
   const starting = connected && message.starting && stage === "requested";

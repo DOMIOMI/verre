@@ -1,7 +1,9 @@
-import { CheckIcon, CodeIcon, CopyIcon, ExternalLinkIcon, EyeIcon, FolderOpenIcon, WrapTextIcon } from "lucide-react";
+import { CheckIcon, CodeIcon, CopyIcon, ExternalLinkIcon, EyeIcon, FolderOpenIcon, RefreshCwIcon, WrapTextIcon } from "lucide-react";
 import { type Token, type Tokens } from "marked";
-import { createContext, Fragment, memo, type MouseEvent, type ReactNode, use, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, memo, type MouseEvent, type ReactNode, use, useEffect, useMemo, useRef, useState } from "react";
+import { client } from "~/api/client";
 import { useT } from "~/i18n";
+import { basename } from "~/lib/format";
 import { type TableCopyFormat, copyTable } from "~/lib/markdownClipboard";
 import { cn, copyText } from "~/lib/utils";
 import { usePrefs } from "~/state/prefs";
@@ -432,6 +434,199 @@ function MathView({ tex, raw, display, renderMath }: { tex: string; raw: string;
   );
 }
 
+const SAFE_DATA_IMAGE = /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=\s]+$/i;
+const IMAGE_CACHE_LIMIT = 64;
+const localImageCache = new Map<string, string>();
+
+function cacheLocalImage(key: string, src: string) {
+  if (localImageCache.has(key)) localImageCache.delete(key);
+  localImageCache.set(key, src);
+  if (localImageCache.size > IMAGE_CACHE_LIMIT) {
+    const oldest = localImageCache.keys().next().value;
+    if (oldest !== undefined) localImageCache.delete(oldest);
+  }
+}
+
+function RenderedImage({ src, alt, filename }: { src: string; alt: string; filename?: string }) {
+  const t = useT();
+  return (
+    <span className="my-2 block">
+      <button
+        type="button"
+        aria-label={t("image.expand")}
+        onClick={() => actions.openLightbox({ src, alt: alt || t("item.image"), filename })}
+        className="block max-w-full cursor-zoom-in rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <img
+          src={src}
+          alt={alt}
+          loading="lazy"
+          className="max-h-96 max-w-full rounded-xl border border-border/70 bg-card/40 object-contain"
+        />
+      </button>
+    </span>
+  );
+}
+
+function LocalMarkdownImage({ target, alt }: { target: FileTarget; alt: string }) {
+  const t = useT();
+  const local = useIsLocalDesktop();
+  const cwd = useThreadCwd();
+  const home = useStore((s) => s.app?.homeDir);
+  const path = resolveHome(target.path, home);
+  const openCwd = isAbsolutePath(target.path) ? "" : (cwd ?? "");
+  const canRead = local || !isAbsolutePath(target.path);
+  const cacheKey = `${openCwd}\n${path}`;
+  const cached = canRead ? localImageCache.get(cacheKey) : undefined;
+  const [state, setState] = useState<{ status: "loading" } | { status: "ready"; src: string } | { status: "error" }>(() =>
+    cached ? { status: "ready", src: cached } : { status: "loading" },
+  );
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!canRead) return;
+    const hit = localImageCache.get(cacheKey);
+    if (hit) {
+      setState({ status: "ready", src: hit });
+      return;
+    }
+    let cancelled = false;
+    setState({ status: "loading" });
+    void client()
+      .request("workspace.readFile", { cwd: openCwd, path })
+      .then(async (result) => {
+        if (cancelled) return;
+        const { content } = result;
+        if (content.kind === "image") {
+          const src = `data:${content.mimeType};base64,${content.base64}`;
+          cacheLocalImage(cacheKey, src);
+          setState({ status: "ready", src });
+          return;
+        }
+        if (content.kind === "text" && /\.svg$/i.test(path) && !content.truncated) {
+          const { default: DOMPurify } = await import("dompurify");
+          if (cancelled) return;
+          const sanitized = DOMPurify.sanitize(content.text, {
+            USE_PROFILES: { svg: true, svgFilters: true },
+            FORBID_TAGS: ["script", "foreignObject", "iframe", "object", "embed"],
+            FORBID_ATTR: ["href", "xlink:href"],
+          });
+          if (sanitized.trim()) {
+            const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sanitized)}`;
+            cacheLocalImage(cacheKey, src);
+            setState({ status: "ready", src });
+            return;
+          }
+        }
+        setState({ status: "error" });
+      })
+      .catch(() => {
+        if (!cancelled) setState({ status: "error" });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canRead, cacheKey, openCwd, path, attempt]);
+
+  const name = basename(path) || path;
+  if (!canRead || state.status === "error") {
+    return (
+      <span className="inline-flex items-center gap-1.5 align-baseline">
+        <FileRef target={target} variant="link">
+          [{alt || name}]
+        </FileRef>
+        {canRead ? (
+          <button
+            type="button"
+            aria-label={t("common.retry")}
+            onClick={() => setAttempt((n) => n + 1)}
+            className="inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <RefreshCwIcon className="size-3" />
+          </button>
+        ) : null}
+      </span>
+    );
+  }
+  if (state.status === "loading") {
+    return <span className="text-muted-foreground">[{alt || name}]</span>;
+  }
+
+  const copy = () => void copyText(path).then(() => toast.success(t("common.copied")));
+  const image = <RenderedImage src={state.src} alt={alt || name} filename={name} />;
+  if (!local) return image;
+  return (
+    <ContextMenu
+      className="max-w-[min(24rem,calc(100vw-2rem))]"
+      content={() => (
+        <>
+          <div title={path} dir="rtl" className="truncate px-2 pt-1 pb-1.5 text-left font-mono text-2xs text-muted-foreground">
+            <bdi>{path}</bdi>
+          </div>
+          <MenuItem onClick={() => actions.openPreviewDrawer(openCwd, path)}>
+            <EyeIcon />
+            {t("open.preview")}
+          </MenuItem>
+          <MenuItem onClick={() => void actions.openExternal(openCwd, "folder", path)}>
+            <FolderOpenIcon />
+            {t("open.reveal")}
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem onClick={copy}>
+            <CopyIcon />
+            {t("open.copyFilePath")}
+          </MenuItem>
+        </>
+      )}
+    >
+      {image}
+    </ContextMenu>
+  );
+}
+
+function RemoteMarkdownImage({ href, alt }: { href: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+  const t = useT();
+  if (failed) {
+    return <WebLink href={href}>[{alt || href}]</WebLink>;
+  }
+  return (
+    <span className="my-2 block">
+      <button
+        type="button"
+        aria-label={t("image.expand")}
+        onClick={() => actions.openLightbox({ src: href, alt: alt || t("item.image") })}
+        className="block max-w-full cursor-zoom-in rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <img
+          src={href}
+          alt={alt}
+          loading="lazy"
+          onError={() => setFailed(true)}
+          className="max-h-96 max-w-full rounded-xl border border-border/70 bg-card/40 object-contain"
+        />
+      </button>
+    </span>
+  );
+}
+
+function MarkdownImage({ href, alt }: { href: string; alt: string }) {
+  const fileRefs = use(FileRefsContext);
+  const cwd = useThreadCwd();
+  const decoded = decode(href).trim();
+  const target = useMemo(() => (fileRefs ? linkPath(decoded, !!cwd) : null), [fileRefs, decoded, cwd]);
+  if (SAFE_DATA_IMAGE.test(decoded)) {
+    return <RenderedImage src={decoded} alt={alt} />;
+  }
+  if (/^https?:\/\//i.test(decoded)) {
+    return <RemoteMarkdownImage href={decoded} alt={alt} />;
+  }
+  if (target) {
+    return <LocalMarkdownImage target={target} alt={alt} />;
+  }
+  return <span className="text-muted-foreground">[{alt || href}]</span>;
+}
+
 function inline(tokens: Token[] | undefined, renderMath: MathRenderFn | null, keyPrefix = "", plain = false): ReactNode {
   if (!tokens) return null;
   return tokens.map((token, index) => {
@@ -492,7 +687,11 @@ function inline(tokens: Token[] | undefined, renderMath: MathRenderFn | null, ke
       }
       case "image": {
         const image = token as Tokens.Image;
-        return <span key={key} className="text-muted-foreground">[{image.text || image.href}]</span>;
+        return plain ? (
+          <span key={key} className="text-muted-foreground">[{image.text || image.href}]</span>
+        ) : (
+          <MarkdownImage key={key} href={image.href} alt={decode(image.text)} />
+        );
       }
       case "html":
         return <Fragment key={key}>{token.raw}</Fragment>;

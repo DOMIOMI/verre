@@ -50,8 +50,18 @@ describe("stored images", () => {
     expect(readStoredDraft(stored)).toEqual(stored);
   });
 
-  it("keeps a draft that is only an uploaded image", () => {
+  it("keeps a draft that is only an uploaded image or attached file", () => {
     expect(storeDraft({ text: "", mentioned: [], attachments: [uploaded] })).not.toBeNull();
+    expect(storeDraft({ text: "", mentioned: [], attachments: [], files: ["/tmp/spec.pdf"] })).toEqual({
+      text: "",
+      mentioned: [],
+      files: ["/tmp/spec.pdf"],
+    });
+    expect(readStoredDraft({ text: "", mentioned: [], files: ["/tmp/spec.pdf"] })).toEqual({
+      text: "",
+      mentioned: [],
+      files: ["/tmp/spec.pdf"],
+    });
     expect(storeDraft({ text: "", mentioned: [], attachments: [uploading] })).toBeNull();
     expect(storeDraft({ text: "", mentioned: ["a"], attachments: [] })).toBeNull();
     expect(storeDraft(undefined)).toBeNull();
@@ -68,9 +78,14 @@ describe("stored images", () => {
 
 describe("joinDrafts", () => {
   it("puts a returned message above what was typed since", () => {
-    const sent = { text: "First", mentioned: ["a.ts"], attachments: [1] };
-    const typed = { text: "Second", mentioned: ["a.ts", "b.ts"], attachments: [2] };
-    expect(joinDrafts(sent, typed)).toEqual({ text: "First\n\nSecond", mentioned: ["a.ts", "b.ts"], attachments: [1, 2] });
+    const sent = { text: "First", mentioned: ["a.ts"], attachments: [1], files: ["/a.pdf"] };
+    const typed = { text: "Second", mentioned: ["a.ts", "b.ts"], attachments: [2], files: ["/a.pdf", "/b.pdf"] };
+    expect(joinDrafts(sent, typed)).toEqual({
+      text: "First\n\nSecond",
+      mentioned: ["a.ts", "b.ts"],
+      attachments: [1, 2],
+      files: ["/a.pdf", "/b.pdf"],
+    });
     expect(joinDrafts(sent, { text: " ", mentioned: [], attachments: [] }).text).toBe("First");
   });
 });

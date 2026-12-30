@@ -25,7 +25,7 @@ use open::that_detached as open_in_system;
 use system_open::open_in_system;
 
 const TEXT_LIMIT: usize = 256 * 1024;
-const IMAGE_LIMIT: usize = 4 * 1024 * 1024;
+const IMAGE_LIMIT: usize = 20 * 1024 * 1024;
 pub(crate) const PDF_LIMIT: usize = 16 * 1024 * 1024;
 const GIT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -459,7 +459,7 @@ pub(crate) fn read_file(
         }
     } else if let Some((mime_type, magic)) = image {
         if size_bytes > IMAGE_LIMIT as u64 {
-            unsupported("Image exceeds 4 MB preview limit")
+            unsupported("Image exceeds 20 MB preview limit")
         } else if data.starts_with(magic)
             && match extension.as_str() {
                 "webp" => data.get(8..12) == Some(b"WEBP"),
@@ -1323,7 +1323,7 @@ mod tests {
         drop(image);
         assert_eq!(
             read_file(Some(&cwd), "image.png", true).unwrap().content,
-            unsupported("Image exceeds 4 MB preview limit"),
+            unsupported("Image exceeds 20 MB preview limit"),
         );
 
         let pdf_bytes = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n";
