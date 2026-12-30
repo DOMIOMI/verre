@@ -45,25 +45,59 @@ export function BrowserPanel({ url }: { url: string }) {
   const [address, setAddress] = useState(url);
   const [activeUrl, setActiveUrl] = useState(url);
 
+  const lastKeyRef = useRef("");
+  const inFlightRef = useRef(false);
+  const pendingRef = useRef(false);
+
   const syncBounds = useCallback(() => {
     if (!native || !viewportRef.current) return;
     const rect = measureViewport(viewportRef.current);
-    void setEmbeddedBrowserBounds(rect, !document.hidden && rect.width > 1 && rect.height > 1).catch(() => undefined);
+    const visible = !document.hidden && rect.width > 1 && rect.height > 1;
+    const key = `${rect.x},${rect.y},${rect.width},${rect.height},${visible ? 1 : 0}`;
+    if (key === lastKeyRef.current) return;
+    if (inFlightRef.current) {
+      pendingRef.current = true;
+      return;
+    }
+    lastKeyRef.current = key;
+    inFlightRef.current = true;
+    void setEmbeddedBrowserBounds(rect, visible)
+      .catch(() => undefined)
+      .finally(() => {
+        inFlightRef.current = false;
+        if (pendingRef.current) {
+          pendingRef.current = false;
+          syncBounds();
+        }
+      });
   }, [native]);
 
   useEffect(() => {
     const normalized = normalizeUrl(url);
     setAddress(normalized);
     setActiveUrl(normalized);
-    if (!native || !viewportRef.current) return;
-    const rect = measureViewport(viewportRef.current);
-    void openEmbeddedBrowser(normalized, rect)
-      .then((resolved) => {
-        setAddress(resolved);
-        setActiveUrl(resolved);
-      })
-      .catch((error: unknown) => toast.error(errorMessage(error)));
-  }, [url, native]);
+    if (!native) return;
+    let cancelled = false;
+    const frame = requestAnimationFrame(() => {
+      if (cancelled || !viewportRef.current) return;
+      const rect = measureViewport(viewportRef.current);
+      lastKeyRef.current = `${rect.x},${rect.y},${rect.width},${rect.height},${!document.hidden && rect.width > 1 && rect.height > 1 ? 1 : 0}`;
+      void openEmbeddedBrowser(normalized, rect)
+        .then((resolved) => {
+          if (cancelled) return;
+          setAddress(resolved);
+          setActiveUrl(resolved);
+          requestAnimationFrame(syncBounds);
+        })
+        .catch((error: unknown) => {
+          if (!cancelled) toast.error(errorMessage(error));
+        });
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+    };
+  }, [url, native, syncBounds]);
 
   useEffect(() => {
     if (!native) return;
@@ -71,14 +105,18 @@ export function BrowserPanel({ url }: { url: string }) {
     if (!el) return;
     const observer = new ResizeObserver(syncBounds);
     observer.observe(el);
+    observer.observe(document.documentElement);
     window.addEventListener("resize", syncBounds);
+    window.addEventListener("verre:drawer-layout", syncBounds);
     document.addEventListener("visibilitychange", syncBounds);
-    const frame = requestAnimationFrame(syncBounds);
+    const interval = window.setInterval(syncBounds, 250);
     return () => {
-      cancelAnimationFrame(frame);
+      window.clearInterval(interval);
       observer.disconnect();
       window.removeEventListener("resize", syncBounds);
+      window.removeEventListener("verre:drawer-layout", syncBounds);
       document.removeEventListener("visibilitychange", syncBounds);
+      lastKeyRef.current = "";
       void closeEmbeddedBrowser().catch(() => undefined);
     };
   }, [native, syncBounds]);

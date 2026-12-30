@@ -1,5 +1,6 @@
 use tauri::{
-    webview::WebviewBuilder, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl, WebviewWindow,
+    webview::WebviewBuilder, LogicalPosition, LogicalSize, Manager, Rect, Url, WebviewUrl,
+    WebviewWindow,
 };
 
 use super::require_local_window;
@@ -37,14 +38,17 @@ pub async fn browser_open(
     let final_url = parsed.to_string();
     let position = LogicalPosition::new(x.max(0.0), y.max(0.0));
     let size = LogicalSize::new(width.max(1.0), height.max(1.0));
+    let bounds = Rect {
+        position: position.into(),
+        size: size.into(),
+    };
     if let Some(existing) = window.app_handle().get_webview(BROWSER_LABEL) {
         existing
             .navigate(parsed)
             .map_err(|error| error.to_string())?;
         existing
-            .set_position(position)
+            .set_bounds(bounds)
             .map_err(|error| error.to_string())?;
-        existing.set_size(size).map_err(|error| error.to_string())?;
         existing.show().map_err(|error| error.to_string())?;
         return Ok(final_url);
     }
@@ -74,11 +78,12 @@ pub async fn browser_bounds(
         existing.hide().map_err(|error| error.to_string())?;
         return Ok(());
     }
+    let bounds = Rect {
+        position: LogicalPosition::new(x.max(0.0), y.max(0.0)).into(),
+        size: LogicalSize::new(width.max(1.0), height.max(1.0)).into(),
+    };
     existing
-        .set_position(LogicalPosition::new(x.max(0.0), y.max(0.0)))
-        .map_err(|error| error.to_string())?;
-    existing
-        .set_size(LogicalSize::new(width.max(1.0), height.max(1.0)))
+        .set_bounds(bounds)
         .map_err(|error| error.to_string())?;
     existing.show().map_err(|error| error.to_string())?;
     Ok(())
