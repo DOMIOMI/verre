@@ -2786,7 +2786,21 @@ mod tests {
             "检查一下TLS的HTTPS证书"
         );
         assert_eq!(join_spelled_letters("A B testing"), "AB testing");
+        assert_eq!(join_spelled_letters("the C I is red"), "the CI is red");
+        assert_eq!(join_spelled_letters("C I挂了"), "CI挂了");
+        assert_eq!(
+            join_spelled_letters("the A P I was slow"),
+            "the API was slow"
+        );
+        assert_eq!(
+            join_spelled_letters("over T L S I think"),
+            "over TLS I think"
+        );
         for unchanged in [
+            "When I press C I see a menu with options A B and C",
+            "options A B C and D",
+            "vitamin C I think",
+            "按 A B 两组测试",
             "Plan A",
             "I am here",
             "Run A, then B",

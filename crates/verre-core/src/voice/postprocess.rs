@@ -1,4 +1,7 @@
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, HashSet},
+    ops::Range,
+};
 
 use verre_agent_api::Result;
 use verre_proto::rpc::VoiceSettings;
@@ -361,6 +364,17 @@ pub(super) fn remove_fillers(text: &str) -> String {
     collapsed
 }
 
+/// Two-letter names people spell out; any other two capitals are more often two things.
+const SPELLED_PAIRS: &[&str] = &[
+    "AI", "CD", "CI", "CV", "DB", "DM", "GB", "HR", "ID", "IM", "IO", "IP", "IT", "JS", "KB", "MB",
+    "ML", "MR", "OK", "OS", "PC", "PM", "PR", "PS", "QA", "TB", "TS", "TV", "UI", "UX", "VM",
+];
+/// Names whose last letter is an I rather than the word that follows them.
+const ENDING_IN_I: &[&str] = &[
+    "ABI", "API", "ASCII", "CGI", "CLI", "DPI", "GUI", "HDMI", "JNI", "MIDI", "OCI", "PCI", "SPI",
+    "TUI", "WSGI",
+];
+
 /// Joins capitals the model spelled out one by one, such as "P N P M" or "H T T P S".
 pub(super) fn join_spelled_letters(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
@@ -371,6 +385,15 @@ pub(super) fn join_spelled_letters(text: &str) -> String {
                 .get(at + 1)
                 .is_none_or(|next| !next.is_ascii_alphanumeric())
     };
+    let word_after = |end: usize| -> String {
+        if chars.get(end + 1) != Some(&' ') {
+            return String::new();
+        }
+        chars[end + 2..]
+            .iter()
+            .take_while(|c| c.is_ascii_alphabetic())
+            .collect()
+    };
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     while at < chars.len() {
@@ -379,11 +402,56 @@ pub(super) fn join_spelled_letters(text: &str) -> String {
             while end + 2 < chars.len() && chars[end + 1] == ' ' && single(end + 2) {
                 end += 2;
             }
-            if end > at {
-                out.extend((at..=end).step_by(2).map(|index| chars[index]));
-                at = end + 1;
-                continue;
+            let mut word: String = (at..=end).step_by(2).map(|index| chars[index]).collect();
+            let next = word_after(end);
+            if word.len() > 1 && word.ends_with('I') && !next.is_empty() {
+                let named = match word.as_str() {
+                    // "press C I see" against "the C I is red".
+                    "AI" | "CI" | "UI" => matches!(
+                        next.as_str(),
+                        "is" | "has"
+                            | "for"
+                            | "and"
+                            | "build"
+                            | "builds"
+                            | "check"
+                            | "checks"
+                            | "fails"
+                            | "failed"
+                            | "job"
+                            | "jobs"
+                            | "model"
+                            | "models"
+                            | "passed"
+                            | "passes"
+                            | "pipeline"
+                            | "run"
+                            | "runs"
+                            | "status"
+                            | "test"
+                            | "tests"
+                    ),
+                    word => ENDING_IN_I.contains(&word),
+                };
+                if !named {
+                    word.pop();
+                    end -= 2;
+                }
             }
+            let listed = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".starts_with(&word) || word == "XYZ";
+            let joined = match word.len() {
+                1 => false,
+                2 if word == "AB" => next.to_ascii_lowercase().starts_with("test"),
+                2 => SPELLED_PAIRS.contains(&word.as_str()),
+                _ => !listed,
+            };
+            if joined {
+                out.push_str(&word);
+            } else {
+                out.extend(&chars[at..=end]);
+            }
+            at = end + 1;
+            continue;
         }
         out.push(chars[at]);
         at += 1;
@@ -1377,8 +1445,58 @@ fn unwrap_reply(reply: &str) -> &str {
     }
 }
 
-fn has_self_correction_cue(text: &str) -> bool {
-    const ZH_CUES: &[&str] = &[
+/// Whether `text` is nothing but the sounds people make before correcting themselves.
+fn is_hesitation(text: &str) -> bool {
+    text.chars().all(|c| {
+        !c.is_alphanumeric()
+            || matches!(
+                c,
+                '呃' | '嗯' | '啊' | '哦' | '噢' | '额' | '诶' | '哎' | '唉'
+            )
+    }) || matches!(
+        text.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_ascii_lowercase()
+            .as_str(),
+        "oh" | "uh" | "um" | "hmm" | "no" | "actually" | "sorry"
+    )
+}
+
+/// Where each clause starts and ends, without the mark that closes it.
+fn clauses(text: &str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        let closes = match c {
+            '，' | '。' | '；' | '！' | '？' | ';' | '!' | '?' | '\n' => true,
+            // Not the one inside 1.5, 1,000 or main.rs.
+            '.' | ',' => chars
+                .peek()
+                .is_none_or(|(_, next)| !next.is_ascii_alphanumeric()),
+            _ => false,
+        };
+        if closes {
+            out.push(start..at);
+            start = at + c.len_utf8();
+        }
+    }
+    out.push(start..text.len());
+    out
+}
+
+/// Where the speaker takes something back: the words doing it, in lower-case `text`.
+fn correction_cues(text: &str) -> Vec<Range<usize>> {
+    // Those that only count at the start of a clause, where they are not part of a statement.
+    const LEADING: &[&str] = &[
+        "等等",
+        "等一下",
+        "等会儿",
+        "actually no",
+        "wait no",
+        "no, actually",
+        "no, make it",
+    ];
+    const ANYWHERE: &[&str] = &[
         "不对",
         "算了",
         "反了",
@@ -1386,31 +1504,92 @@ fn has_self_correction_cue(text: &str) -> bool {
         "不是，",
         "不是,",
         "不用了，还是",
-        "算了还是",
-        "等等，",
-        "等等,",
-        "等一下，",
-        "等一下,",
-        "等会儿，",
-        "等会儿,",
         "不行，还是",
         "不行,还是",
         "还是改成",
-    ];
-    if ZH_CUES.iter().any(|cue| text.contains(cue)) {
-        return true;
-    }
-    let lower = text.to_ascii_lowercase();
-    [
-        "actually no",
-        "wait no",
         "never mind",
+        "nevermind",
         "scratch that",
-        "no, actually",
-        "no, make it",
-    ]
-    .iter()
-    .any(|cue| lower.contains(cue))
+    ];
+    let clauses = clauses(text);
+    let mut cues = Vec::new();
+    for cue in ANYWHERE {
+        for (at, _) in text.match_indices(cue) {
+            let (before, after) = (&text[..at], &text[at + cue.len()..]);
+            let last = before.chars().last();
+            let next = after.chars().next();
+            let taken_back = match *cue {
+                "不对" => {
+                    last != Some('对') && !next.is_some_and(|c| "称齐应劲外等付头口".contains(c))
+                }
+                "算了" => {
+                    !last.is_some_and(|c| "计打结预推核换运估测清".contains(c))
+                        && !next.is_some_and(|c| "一算下个几两很半好".contains(c))
+                }
+                "不是，" | "不是," => !last.is_some_and(|c| "是要".contains(c)),
+                "never mind" | "nevermind" => !["the", "about", "what", "if", "how", "why", "that"]
+                    .contains(&after.split_whitespace().next().unwrap_or_default()),
+                _ => true,
+            };
+            if taken_back {
+                cues.push(at..at + cue.len());
+            }
+        }
+    }
+    for clause in &clauses {
+        let body = &text[clause.clone()];
+        for cue in LEADING {
+            // With its own comma, or whole: 等等其他配置 goes on with a sentence.
+            let Some(at) = body.find(cue).filter(|at| is_hesitation(&body[..*at])) else {
+                // "no, actually" spans the clause's end.
+                if text[clause.start..].trim_start().starts_with(cue) && cue.contains(',') {
+                    let start = text.len() - text[clause.start..].trim_start().len();
+                    cues.push(start..start + cue.len());
+                }
+                continue;
+            };
+            let start = clause.start + at;
+            let rest = &body[at + cue.len()..];
+            if cue.is_ascii() || rest.trim().is_empty() {
+                cues.push(start..start + cue.len());
+            }
+        }
+    }
+    cues.sort_by_key(|cue| cue.start);
+    cues
+}
+
+/// What of `text` still stands: without each correction and the clause it takes back. What
+/// follows a correction stays, so it is checked like the rest.
+fn standing(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    let clauses = clauses(text);
+    let mut dropped: Vec<Range<usize>> = Vec::new();
+    for cue in correction_cues(&lower) {
+        let Some(own) = clauses.iter().rposition(|clause| clause.start <= cue.start) else {
+            continue;
+        };
+        let mut from = clauses[own].start;
+        if is_hesitation(&text[from..cue.start]) {
+            from = clauses[..own]
+                .iter()
+                .rev()
+                .find(|clause| !is_hesitation(&text[(*clause).clone()]))
+                .map_or(from, |before| before.start);
+        }
+        dropped.push(from..cue.end);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for range in dropped {
+        if range.start > at {
+            out.push_str(&text[at..range.start]);
+        }
+        out.push('，');
+        at = at.max(range.end);
+    }
+    out.push_str(&text[at..]);
+    out
 }
 
 fn has_english_word(lower: &str, word: &str) -> bool {
@@ -1457,163 +1636,477 @@ fn pronoun_perspective_flipped(original: &str, reply: &str) -> bool {
         && has_english_word(&rep, "your")
 }
 
-fn count_strong_prohibitions(text: &str) -> usize {
-    let zh_markers: &[&str] = &[
-        "先不要",
-        "暂时不要",
-        "暂时不",
-        "千万别",
-        "不要",
-        "先不",
-        "不能",
-        "不得",
-        "禁止",
-        "别",
-        "勿",
-    ];
-    let mut count = count_non_overlapping_markers(text, zh_markers);
-    let lower = text.to_ascii_lowercase();
-    let en_markers: &[&str] = &[
-        "do not ",
-        "don't ",
-        "dont ",
-        "must not ",
-        "should not ",
-        "never ",
-    ];
-    count += count_non_overlapping_markers(&lower, en_markers);
-    count
+/// A word that denies or forbids. `strong` ones carry the sentence's meaning by themselves; the
+/// others only count as a rewording of one.
+struct Negation {
+    start: usize,
+    end: usize,
+    strong: bool,
 }
 
-fn count_reply_negation_coverage(reply: &str) -> usize {
-    let mut total = 0usize;
-    for clause in reply.split(['，', '。', '；', '！', '？', ',', '.', ';', '!', '?', '\n']) {
-        let trimmed = clause.trim();
-        if trimmed.is_empty() {
+/// The negations of one clause in lower case.
+fn negations(clause: &str) -> Vec<Negation> {
+    // Neither denies anything. Longest first, before the negations they contain.
+    const NEUTRAL: &[&str] = &[
+        "不得不",
+        "不得已",
+        "不好意思",
+        "差不多",
+        "不仅",
+        "不但",
+        "不过",
+        "不同",
+        "不错",
+        "不断",
+        "不管",
+        "不论",
+        "不少",
+        "不止",
+        "不久",
+        "不如",
+        "不然",
+        "不妨",
+        "不客气",
+        "没问题",
+        "没关系",
+        "没事",
+        "是否",
+        "特别",
+        "个别",
+        "分别",
+        "区别",
+        "级别",
+        "类别",
+        "识别",
+        "判别",
+        "辨别",
+        "告别",
+        "性别",
+        "差别",
+        "鉴别",
+        "派别",
+        "别的",
+        "别人",
+        "别名",
+        "别处",
+        "别说",
+        "无论",
+        "无线",
+        "无非",
+        "非常",
+        "非得",
+        "未来",
+        "勿扰",
+        "why don't",
+        "why not",
+        "isn't it",
+        "aren't they",
+        "aren't you",
+        "doesn't it",
+        "don't you",
+        "can't we",
+        "no problem",
+        "not only",
+        "or not",
+        "no matter",
+        "no doubt",
+    ];
+    const STRONG: &[&str] = &[
+        "不需要",
+        "不允许",
+        "不要",
+        "不能",
+        "不得",
+        "不可",
+        "不许",
+        "不准",
+        "不用",
+        "不必",
+        "不会",
+        "不是",
+        "不再",
+        "先不",
+        "暂不",
+        "暂时不",
+        "没有",
+        "无需",
+        "无须",
+        "无法",
+        "禁止",
+        "严禁",
+        "切勿",
+        "尚未",
+        "别",
+        "勿",
+        "未",
+        "没",
+    ];
+    const WEAK: &[&str] = &[
+        "避免", "以免", "跳过", "停止", "取消", "否则", "除非", "不", "无", "非", "免",
+    ];
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < clause.len() {
+        let rest = &clause[at..];
+        if let Some(word) = NEUTRAL.iter().find(|word| rest.starts_with(**word)) {
+            at += word.len();
             continue;
         }
-        let zh_strong = count_non_overlapping_markers(
-            trimmed,
-            &[
-                "先不要",
-                "暂时不要",
-                "暂时不",
-                "千万别",
-                "不要",
-                "先不",
-                "不能",
-                "不得",
-                "禁止",
-                "别",
-                "勿",
-                "避免",
-                "跳过",
-                "停止",
-            ],
-        );
-        let lower = trimmed.to_ascii_lowercase();
-        let en_strong = count_non_overlapping_markers(
-            &lower,
-            &[
-                "do not ",
-                "don't ",
-                "dont ",
-                "must not ",
-                "should not ",
-                "never ",
-                "avoid ",
-                "skip ",
-                "without ",
-                "hold off ",
-                "refrain ",
-                " not ",
-            ],
-        );
-        let mut clause_neg = zh_strong + en_strong;
-        if clause_neg == 0 && (trimmed.contains(['不', '没', '非', '免']) || lower.contains("n't"))
-        {
-            clause_neg = 1;
-        }
-        if clause_neg > 0 {
-            let has_coord = ["或", "以及", "及", "和", "与"]
-                .iter()
-                .any(|c| trimmed.contains(c))
-                || [" or ", " nor "].iter().any(|c| lower.contains(c));
-            if has_coord && (zh_strong > 0 || en_strong > 0) {
-                clause_neg += 1;
+        let mut chars = rest.chars();
+        let first = chars.next().unwrap_or_default();
+        if first.is_ascii_alphabetic() {
+            let len = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '\''))
+                .unwrap_or(rest.len());
+            let word = &rest[..len];
+            let glued =
+                clause[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || "-_./".contains(c));
+            let next = rest[len..].chars().next();
+            let strong = match word {
+                // Neither an answer nor "no no, don't".
+                "no" => {
+                    next == Some(' ')
+                        && !matches!(
+                            clause[..at].split_whitespace().last(),
+                            None | Some("no" | "oh")
+                        )
+                }
+                "not" | "never" | "cannot" | "without" | "none" | "nothing" | "neither" | "nor"
+                | "dont" | "cant" | "wont" | "doesnt" | "didnt" | "isnt" => true,
+                _ => word.ends_with("n't"),
+            };
+            let weak = matches!(
+                word,
+                "avoid"
+                    | "skip"
+                    | "refrain"
+                    | "unless"
+                    | "stop"
+                    | "off"
+                    | "no"
+                    | "forbid"
+                    | "prevent"
+            );
+            if (strong || weak) && !glued {
+                found.push(Negation {
+                    start: at,
+                    end: at + len,
+                    strong,
+                });
             }
-            total += clause_neg;
+            at += len;
+            continue;
         }
+        // A question such as 能不能 or 有没有 denies nothing.
+        if matches!(chars.next(), Some('不' | '没')) && chars.next() == Some(first) {
+            at += first.len_utf8() * 2 + '不'.len_utf8();
+            continue;
+        }
+        let word = |words: &[&str]| {
+            words
+                .iter()
+                .find(|word| rest.starts_with(**word))
+                .map(|word| word.len())
+        };
+        let strong = word(STRONG);
+        if let Some(len) = strong.or_else(|| word(WEAK)) {
+            found.push(Negation {
+                start: at,
+                end: at + len,
+                strong: strong.is_some(),
+            });
+            at += len;
+        } else {
+            at += first.len_utf8();
+        }
+    }
+    found
+}
+
+/// How much of a text is denied.
+#[derive(Default)]
+struct Denied {
+    strong: usize,
+    all: usize,
+    /// Words joining several things under one negation, as in 不要提交或推送.
+    joined: usize,
+}
+
+fn denied(text: &str) -> Denied {
+    let mut total = Denied::default();
+    for clause in clauses(text) {
+        let clause = &text[clause];
+        let mut found = negations(clause);
+        if found.is_empty() {
+            continue;
+        }
+        // Said twice in a row it is one: 不要不要删.
+        found.dedup_by(|next, previous| {
+            let again = next.start == previous.end;
+            if again {
+                previous.end = next.end;
+            }
+            again
+        });
+        total.all += found.len();
+        total.strong += found.iter().filter(|word| word.strong).count();
+        total.joined += ["、", "或", "以及", "和", "与", " or ", " nor ", " and "]
+            .iter()
+            .map(|word| clause.matches(word).count())
+            .sum::<usize>();
     }
     total
 }
 
-fn count_non_overlapping_markers(haystack: &str, markers: &[&str]) -> usize {
-    let mut count = 0;
-    let mut idx = 0;
-    while idx < haystack.len() {
-        let rest = &haystack[idx..];
-        if let Some(matched) = markers.iter().find(|m| rest.starts_with(**m)) {
-            count += 1;
-            idx += matched.len();
-        } else {
-            idx += rest.chars().next().map_or(1, char::len_utf8);
-        }
+/// The word a negation is about: two Chinese characters or one English word.
+fn denied_word(after: &str) -> Option<&str> {
+    let after = after.trim_start_matches([' ', '再', '去', '把', '将', '直', '接']);
+    let mut chars = after.char_indices();
+    let (_, first) = chars.next()?;
+    if first.is_ascii_alphabetic() {
+        let len = after
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(after.len());
+        let word = &after[..len];
+        const EMPTY: &[&str] = &[
+            "be", "to", "the", "a", "an", "any", "it", "this", "that", "have", "been",
+        ];
+        return (len > 2 && !EMPTY.contains(&word)).then_some(word);
     }
-    count
+    let (at, second) = chars.next()?;
+    (is_cjk(first) && is_cjk(second)).then(|| &after[..at + second.len_utf8()])
 }
 
-fn extract_critical_tokens(text: &str, include_numbers: bool) -> Vec<String> {
-    let mut tokens = Vec::new();
-    for raw in text.split_whitespace() {
-        let trimmed = raw.trim_matches(|c: char| {
-            matches!(
-                c,
-                ',' | ';'
-                    | '!'
-                    | '?'
-                    | '.'
-                    | '('
-                    | ')'
-                    | '['
-                    | ']'
-                    | '{'
-                    | '}'
-                    | '"'
-                    | '\''
-                    | '`'
-                    | '，'
-                    | '。'
-                    | '、'
-                    | '；'
-                    | '！'
-                    | '？'
-            )
-        });
-        if trimmed.is_empty() {
+/// Whether something `from` denies is asked for in `to`, which never denies it.
+fn loses_denial(from: &str, to: &str) -> bool {
+    let affirmed = |word: &str| {
+        let mut seen = false;
+        for clause in clauses(to) {
+            let clause = &to[clause];
+            let found = if word.is_ascii() {
+                has_english_word(clause, word)
+            } else {
+                clause.contains(word)
+            };
+            if found && !negations(clause).is_empty() {
+                return false;
+            }
+            seen |= found;
+        }
+        seen
+    };
+    clauses(from).into_iter().any(|clause| {
+        let clause = &from[clause];
+        negations(clause)
+            .iter()
+            .any(|negation| denied_word(&clause[negation.end..]).is_some_and(affirmed))
+    })
+}
+
+/// Every number written in digits, whatever stands next to it.
+fn written_numbers(text: &str) -> HashSet<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let digit = |at: usize| chars.get(at).is_some_and(char::is_ascii_digit);
+    let mut found = HashSet::new();
+    let mut at = 0;
+    while at < chars.len() {
+        if !digit(at) {
+            at += 1;
             continue;
         }
-        let is_version = trimmed.strip_prefix(['v', 'V']).is_some_and(|rest| {
-            rest.contains('.') && rest.chars().all(|c| c.is_ascii_digit() || c == '.')
-        });
-        if is_protected_token(trimmed) || is_version {
-            tokens.push(trimmed.to_ascii_lowercase());
-            continue;
+        let start = at;
+        let mut number = String::new();
+        while digit(at) || (matches!(chars.get(at), Some('.' | ',')) && digit(at + 1)) {
+            if chars[at] != ',' {
+                number.push(chars[at]);
+            }
+            at += 1;
         }
-        if include_numbers
-            && trimmed.len() >= 2
-            && trimmed.chars().all(|c| c.is_ascii_digit() || c == '.')
-            && trimmed.chars().any(|c| c.is_ascii_digit())
-        {
-            tokens.push(trimmed.to_owned());
+        // The numbers of a list the reply was laid out as.
+        let opens_line = chars[..start]
+            .iter()
+            .rev()
+            .take_while(|c| **c != '\n')
+            .all(|c| c.is_whitespace());
+        let list_mark = matches!(chars.get(at), Some('.' | '、' | ')' | '）'));
+        if !(opens_line && list_mark) {
+            found.insert(number);
         }
     }
-    tokens
+    found
+}
+
+/// The numbers `text` says in words, as digits, and those that are surely amounts.
+fn spoken_numbers(text: &str) -> (HashSet<String>, HashSet<String>) {
+    const SMALL: [&str; 20] = [
+        "zero",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+    ];
+    const TENS: [&str; 8] = [
+        "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+    ];
+    let mut possible = written_numbers(&normalize_spoken_versions_and_units(text));
+    let mut sure = HashSet::new();
+    let chars: Vec<char> = text.chars().collect();
+    let mut at = 0;
+    while at < chars.len() {
+        let start = at;
+        while at < chars.len() && is_zh_num_char(chars[at]) {
+            at += 1;
+        }
+        if at == start {
+            at += 1;
+            continue;
+        }
+        let run = &chars[start..at];
+        let digits = |run: &[char]| -> String { run.iter().filter_map(|c| zh_digit(*c)).collect() };
+        possible.extend(digits(run).chars().map(String::from));
+        let rest = |from: usize| {
+            let len = chars[from..]
+                .iter()
+                .take_while(|c| is_zh_num_char(**c))
+                .count();
+            &chars[from..from + len]
+        };
+        match chars.get(at) {
+            // 一万两千
+            Some('万') => {
+                let more = rest(at + 1);
+                if let Some(value) = parse_zh_amount(run) {
+                    let small = match more {
+                        [one] => zh_digit(*one)
+                            .and_then(|c| c.to_digit(10))
+                            .map(|n| n * 1000),
+                        more => parse_zh_amount(more),
+                    };
+                    let value = u64::from(value) * 10_000 + u64::from(small.unwrap_or(0));
+                    possible.insert(value.to_string());
+                    possible.insert(format!("{}", value as f64 / 10_000.));
+                }
+                at += 1 + more.len();
+                continue;
+            }
+            // 三点五, 三点半
+            Some('点') => {
+                let more = digits(rest(at + 1));
+                if let Some(value) = parse_zh_small_int(run) {
+                    possible.insert(format!("{value}.{more}"));
+                    possible.insert((value + 12).to_string());
+                }
+                if chars.get(at + 1) == Some(&'半') {
+                    possible.insert("30".to_owned());
+                }
+            }
+            _ => {}
+        }
+        if let Some(value) = parse_zh_amount(run) {
+            possible.insert(value.to_string());
+            // 十分 and 百分之 are words of their own.
+            if run.len() > 1 && chars.get(at) != Some(&'分') {
+                sure.insert(value.to_string());
+            }
+        }
+    }
+    let (mut total, mut part) = (0u64, None::<u64>);
+    for word in text.split(|c: char| !c.is_ascii_alphabetic()).chain([""]) {
+        let word = word.to_ascii_lowercase();
+        let small = SMALL.iter().position(|name| *name == word);
+        let ten = TENS.iter().position(|name| *name == word);
+        match (small, ten, word.as_str(), part) {
+            (Some(value), ..) => {
+                let value = value as u64;
+                possible.insert(value.to_string());
+                part = Some(part.filter(|part| part % 10 == 0 && *part > 0).unwrap_or(0) + value);
+            }
+            (_, Some(value), ..) => {
+                part = Some(
+                    part.filter(|part| part % 100 == 0).unwrap_or(0) + (value as u64 + 2) * 10,
+                );
+            }
+            (.., "hundred", Some(value)) => part = Some(value * 100),
+            (.., "thousand", Some(value)) => {
+                total += value * 1000;
+                part = Some(0);
+            }
+            (.., "and", Some(_)) => {}
+            _ => {
+                if part.is_some() || total > 0 {
+                    possible.insert((total + part.unwrap_or(0)).to_string());
+                }
+                (total, part) = (0, None);
+            }
+        }
+    }
+    (possible, sure)
+}
+
+/// Whether a number of `required` is missing from `reply`, or one of `reply` is not in `original`.
+fn numbers_changed(original: &str, required: &str, reply: &str) -> bool {
+    let missing = |from: &str, to: &str| {
+        let (written, (said, _), (_, sure)) = (
+            written_numbers(to),
+            spoken_numbers(to),
+            spoken_numbers(from),
+        );
+        written_numbers(from)
+            .iter()
+            .chain(&sure)
+            .any(|number| !written.contains(number) && !said.contains(number))
+    };
+    missing(required, reply) || missing(reply, original)
+}
+
+/// Paths, flags, file names, addresses and versions, in lower case.
+fn technical_tokens(text: &str) -> Vec<String> {
+    text.split(|c: char| {
+        c.is_whitespace() || is_cjk(c) || "，。、；：！？“”‘’（）《》【】".contains(c)
+    })
+    .filter_map(|raw| {
+        let token = raw.trim_matches(|c: char| ",;:!?.()[]{}\"'`".contains(c));
+        let is_version = token.strip_prefix(['v', 'V']).is_some_and(|rest| {
+            rest.contains('.') && rest.chars().all(|c| c.is_ascii_digit() || c == '.')
+        });
+        (is_protected_token(token) || is_version).then(|| token.to_ascii_lowercase())
+    })
+    .collect()
+}
+
+/// Whether `text` holds `token` whole, not as a part of a longer one.
+fn holds_token(text: &str, token: &str) -> bool {
+    let continues =
+        |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    text.match_indices(token).any(|(at, _)| {
+        let edge = |own: Option<char>, other: Option<char>| !(continues(own) && continues(other));
+        edge(token.chars().next(), text[..at].chars().last())
+            && edge(
+                token.chars().last(),
+                text[at + token.len()..].chars().next(),
+            )
+    })
 }
 
 /// Validates an LLM cleanup/polish reply using heuristic safety checks to reject empty replies,
-/// runaway answers, extreme truncation, accidental language translation, dropped prohibitions, or
-/// altered technical tokens (paths, flags, versions, URLs).
+/// runaway answers, extreme truncation, accidental language translation, negations dropped or
+/// added, and altered numbers or technical tokens (paths, flags, versions, URLs). What the speaker
+/// takes back, as in 三十秒，不对，二十五秒, may go; everything around it is checked.
 pub(super) fn validate_cleanup_output<'a>(
     original: &str,
     reply: &'a str,
@@ -1647,18 +2140,27 @@ pub(super) fn validate_cleanup_output<'a>(
     if pronoun_perspective_flipped(original, reply) {
         return Err("pronoun_flipped");
     }
-    if !has_self_correction_cue(original) {
-        let orig_prohibitions = count_strong_prohibitions(original);
-        if orig_prohibitions > 0 && count_reply_negation_coverage(reply) < orig_prohibitions {
-            return Err("negation_dropped");
-        }
-        let reply_lower = reply.to_ascii_lowercase();
-        let include_numbers = mode != CleanupMode::Polish;
-        for token in extract_critical_tokens(original, include_numbers) {
-            if !reply_lower.contains(&token) {
-                return Err("technical_token_changed");
-            }
-        }
+    let lower = |text: &str| text.to_ascii_lowercase().replace('’', "'");
+    let (said, reply_lower) = (lower(original), lower(reply));
+    let required = standing(&said);
+    let (all, kept, now) = (denied(&said), denied(&required), denied(&reply_lower));
+    // Two denials may have become one with "or", or one of those two.
+    if kept.strong > now.all + now.joined.saturating_sub(kept.joined)
+        || loses_denial(&required, &reply_lower)
+    {
+        return Err("negation_dropped");
+    }
+    if now.strong > all.all + all.joined || loses_denial(&reply_lower, &said) {
+        return Err("negation_added");
+    }
+    if technical_tokens(&required)
+        .iter()
+        .any(|token| !holds_token(&reply_lower, token))
+    {
+        return Err("technical_token_changed");
+    }
+    if numbers_changed(&said, &required, &reply_lower) {
+        return Err("number_changed");
     }
     Ok(reply)
 }
@@ -1890,6 +2392,163 @@ mod tests {
             ),
             Err("language_drift")
         );
+    }
+
+    #[test]
+    fn keeps_the_original_when_a_reply_changes_its_meaning() {
+        for (original, reply, problem) in [
+            (
+                "检查一下配置对不对，不要删除数据库",
+                "检查一下配置，删除数据库",
+                "negation_dropped",
+            ),
+            (
+                "看看这样对不对，不要动 /etc/hosts",
+                "看看这样，不要动 /etc/passwd",
+                "technical_token_changed",
+            ),
+            (
+                "看看这样对不对，不要动/etc/hosts",
+                "看看这样对不对，不要动/etc/hosts2",
+                "technical_token_changed",
+            ),
+            (
+                "算了一下账单，不要付款",
+                "算了账单，付款",
+                "negation_dropped",
+            ),
+            (
+                "Never mind the color, do not delete the logs",
+                "Ignore the color, delete the logs",
+                "negation_dropped",
+            ),
+            (
+                "把超时改成 30 秒，不对，25 秒，不要重启服务",
+                "把超时改成 25 秒，重启服务",
+                "negation_dropped",
+            ),
+            ("无需重启服务", "重启服务", "negation_dropped"),
+            ("这个分支不用合并", "这个分支合并", "negation_dropped"),
+            (
+                "这两个分支没有合并过",
+                "这两个分支合并过",
+                "negation_dropped",
+            ),
+            (
+                "You can’t delete this",
+                "You can delete this",
+                "negation_dropped",
+            ),
+            (
+                "We cannot deploy today",
+                "We can deploy today",
+                "negation_dropped",
+            ),
+            (
+                "There is no backup",
+                "There is a backup",
+                "negation_dropped",
+            ),
+            (
+                "不要删除日志，重启服务",
+                "删除日志，不要重启服务",
+                "negation_dropped",
+            ),
+            (
+                "不要改 a 和 b，不要删 c",
+                "不要改 a 和 b，删 c",
+                "negation_dropped",
+            ),
+            ("删除测试分支", "不要删除测试分支", "negation_added"),
+            (
+                "Delete the test branch",
+                "Do not delete the test branch",
+                "negation_added",
+            ),
+            (
+                "Set the limit to 25 retries",
+                "Set the limit to 250 retries",
+                "number_changed",
+            ),
+            ("把超时改成30秒", "把超时改成300秒", "number_changed"),
+            ("看最近7天的日志", "看最近1天的日志", "number_changed"),
+            ("把超时改成三十秒", "把超时改成五十秒", "number_changed"),
+            ("一共一万两千条", "一共 2000 条", "number_changed"),
+            (
+                "No changes to the config",
+                "Changes to the config",
+                "negation_dropped",
+            ),
+            (
+                "算了一下账单，不要付款给供应商",
+                "算了一下账单，付款给供应商",
+                "negation_dropped",
+            ),
+        ] {
+            for mode in [CleanupMode::Clean, CleanupMode::Polish] {
+                assert_eq!(
+                    validate_cleanup_output(original, reply, mode),
+                    Err(problem),
+                    "{original} -> {reply}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn accepts_replies_that_only_reword() {
+        for (original, reply) in [
+            (
+                "嗯那个你帮我看看这个能不能跑起来",
+                "帮我看看这个能不能跑起来。",
+            ),
+            ("把超时改成 30 秒，不对，改成 25 秒", "把超时改成 25 秒。"),
+            ("把超时改成三十秒，呃，不对，二十五秒", "把超时改成 25 秒。"),
+            ("不用重启服务", "无需重启服务。"),
+            ("不要提交或推送", "不要提交，也不要推送。"),
+            ("没有 A 也没有 B 更没有 C 啊", "没有 A、B 和 C。"),
+            (
+                "先跑测试然后再看日志最后写总结",
+                "1. 跑测试\n2. 看日志\n3. 写总结",
+            ),
+            ("特别是分别处理这三个文件", "分别处理这 3 个文件。"),
+            ("这个差不多了，不过还要改一下", "基本完成，但还需要修改。"),
+            ("set it to twenty five retries", "Set it to 25 retries."),
+            ("it takes one thousand two hundred ms", "It takes 1,200 ms."),
+            ("um I don't think it is ready", "I don't think it's ready."),
+            ("use 30 seconds, wait no, 25 seconds", "Use 25 seconds."),
+            (
+                "用npm装一下src/app.ts里的依赖",
+                "用 npm 装一下 src/app.ts 里的依赖。",
+            ),
+            ("百分之三十五的请求十分慢", "35% 的请求十分慢。"),
+            ("不要不要不要删那个", "不要删那个。"),
+            ("no no don't do that", "Don't do that."),
+            ("今天下午三点半开会", "今天下午 3:30 开会。"),
+            ("今天下午三点半开会", "今天 15:30 开会。"),
+            ("大概一万两千条数据", "大概 12000 条数据。"),
+            ("大概一万五千条千万别删", "大概 1.5 万条，千万别删。"),
+            ("把比例调到一点五倍", "把比例调到 1.5 倍。"),
+            ("找两三个人试试", "找 2-3 个人试试。"),
+            ("你看能不能别每次都问我", "能否不要每次都问我？"),
+            ("是不是因为没装依赖啊", "是不是没装依赖？"),
+            ("别的先不用管", "其他的暂时不用管。"),
+            ("不知道为啥跑不起来", "不清楚为何无法运行。"),
+            (
+                "so yeah I don't know why it's not working",
+                "I don't know why it isn't working.",
+            ),
+            ("第一先改登录页第二再改注册页", "1. 改登录页\n2. 改注册页"),
+            ("这个不是问题问题是太慢了", "这不是问题，问题是太慢了。"),
+        ] {
+            for mode in [CleanupMode::Clean, CleanupMode::Polish] {
+                assert_eq!(
+                    validate_cleanup_output(original, reply, mode),
+                    Ok(reply),
+                    "{original}"
+                );
+            }
+        }
     }
 
     #[test]
