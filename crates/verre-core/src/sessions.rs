@@ -3931,7 +3931,7 @@ impl Timeline {
                 }
                 ItemKind::AgentMessage { text, .. } if !text.trim().is_empty() => {
                     if let Some(turn) = turns.last_mut() {
-                        turn.reply = Some(preview(text));
+                        turn.reply = Some(verre_proto::excerpt::reply_preview(text));
                     }
                 }
                 _ => {}

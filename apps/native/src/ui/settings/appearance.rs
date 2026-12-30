@@ -25,7 +25,7 @@ use verre_client::{
 use super::super::dialogs;
 use super::{
     SettingsView,
-    parts::{card_surface, group, row, section_title, segmented, subtitle, switch},
+    parts::{card_surface, group, row, section_title, segmented, segmented_wide, subtitle, switch},
 };
 use crate::{
     model::now_ms,
@@ -57,7 +57,33 @@ struct Fonts {
     _subscriptions: [Subscription; 2],
 }
 
-/// An installed family, drawn in its own face. An empty value is the default.
+/// Whether a font holds the Latin letters. Some symbol fonts draw pictures in their place, which
+/// a full stop as large as a letter gives away.
+fn readable(text: &TextSystem, id: FontId) -> bool {
+    let width = |ch| text.advance(id, px(16.), ch).map(|size| size.width).ok();
+    let Some(letters) = "AZaz09".chars().map(width).collect::<Option<Vec<_>>>() else {
+        return false;
+    };
+    let (Some(stop), Some(letter)) = (width('.'), width('M')) else {
+        return false;
+    };
+    if stop * 10. < letter * 7. {
+        return true;
+    }
+    // One width for all is a code font, unless its full stop is as tall as a letter. Linux gives
+    // every glyph the height of the line, which tells nothing.
+    let height = |ch| {
+        text.typographic_bounds(id, px(16.), ch)
+            .map(|bounds| bounds.size.height)
+            .ok()
+    };
+    let (stop, letter) = (height('.'), height('M'));
+    letters.iter().all(|width| *width == letters[0])
+        && (stop == letter || stop.zip(letter).is_some_and(|(a, b)| a * 2. < b))
+}
+
+/// An installed family: its name in the interface's font, so that it can be read, and a sample of
+/// its own. An empty value is the default.
 #[derive(Clone)]
 struct Family {
     value: SharedString,
@@ -73,10 +99,25 @@ impl SearchableListItem for Family {
 
     fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
         div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(dp(8.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(self.label.clone()),
+            )
             .when(!self.value.is_empty(), |d| {
-                d.font_family(self.value.clone())
+                d.child(
+                    div()
+                        .flex_none()
+                        .font_family(self.value.clone())
+                        .child("Aa"),
+                )
             })
-            .child(self.label.clone())
     }
 
     fn value(&self) -> &SharedString {
@@ -652,6 +693,12 @@ impl SettingsView {
         names.retain(|name| !name.starts_with('.') && !name.starts_with('@'));
         names.sort_by_key(|name| name.to_lowercase());
         names.dedup_by_key(|name| name.to_lowercase());
+        // Nor are those that hold only symbols, which no interface can be read in.
+        let (interface, code) = (sans.clone(), mono.clone());
+        names.retain(|name| {
+            let id = text.resolve_font(&font(SharedString::from(name.clone())));
+            *name == interface || *name == code || readable(&text, id)
+        });
         let fixed: Vec<String> = names
             .iter()
             .filter(|name| {
@@ -756,6 +803,8 @@ impl SettingsView {
             ThemePref::Dark => "dark",
             ThemePref::System => "system",
         };
+        let (sans_set, mono_set) = (!ui.font_sans.is_empty(), !ui.font_mono.is_empty());
+        let reset_font = store.tr("composer.resetDefault");
         let font_style = match ui.font_style {
             FontStyle::Sans => "sans",
             FontStyle::Serif => "serif",
@@ -946,15 +995,45 @@ impl SettingsView {
         );
         let (interface_control, code_control) = match &self.appearance.fonts {
             Some(fonts) => {
-                let picker = |state: &Entity<SelectState<SearchableVec<Family>>>, name| {
+                let picker = |state: &Entity<SelectState<SearchableVec<Family>>>,
+                              name,
+                              key: &'static str,
+                              changed: bool,
+                              cx: &mut Context<Self>| {
+                    let list = state.clone();
                     div()
-                        .w(dp(224.))
-                        .child(Select::new(state).small().accessibility_label(name))
+                        .flex()
+                        .items_center()
+                        .gap(dp(4.))
+                        .child(
+                            div()
+                                .w(dp(224.))
+                                .child(Select::new(state).small().accessibility_label(name)),
+                        )
+                        .when(changed, |d| {
+                            d.child(
+                                widgets::icon_button_xs(key, "rotate-ccw", reset_font, cx)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        list.update(cx, |list, cx| {
+                                            let first = Some(IndexPath::default());
+                                            list.set_selected_index(first, window, cx)
+                                        });
+                                        this.pref(key, "", cx);
+                                    })),
+                            )
+                        })
                         .into_any_element()
                 };
+                let (interface, code) = (fonts.interface.clone(), fonts.mono.clone());
                 (
-                    Some(picker(&fonts.interface, interface_label.clone())),
-                    Some(picker(&fonts.mono, code_label.clone())),
+                    Some(picker(
+                        &interface,
+                        interface_label.clone(),
+                        "fontSans",
+                        sans_set,
+                        cx,
+                    )),
+                    Some(picker(&code, code_label.clone(), "fontMono", mono_set, cx)),
                 )
             }
             None => (None, None),
@@ -1414,7 +1493,7 @@ impl SettingsView {
                 .text_color(muted)
                 .child(text)
         };
-        let appearance_control = segmented(
+        let appearance_control = segmented_wide(
             "editor-appearance",
             vec![
                 ("light", light.clone()),
@@ -1597,13 +1676,21 @@ impl SettingsView {
                         .child(
                             div()
                                 .flex_1()
+                                .min_w_0()
                                 .child(
                                     div()
                                         .text_sm()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(title),
                                 )
-                                .child(div().mt(dp(2.)).text_xs().text_color(muted).child(hint)),
+                                .child(
+                                    div()
+                                        .mt(dp(2.))
+                                        .whitespace_normal()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(hint),
+                                ),
                         )
                         .child(
                             widgets::icon_button_xs("editor-close", "x", cancel.clone(), cx)

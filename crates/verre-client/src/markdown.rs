@@ -6,9 +6,11 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use markdown::mdast::Node;
-use markdown::ParseOptions;
 
-use crate::math;
+use crate::{
+    math,
+    outline::{self, Tag},
+};
 
 /// Scheme of the links that stand for a local file.
 const FILE_SCHEME: &str = "verre-ref:";
@@ -288,7 +290,7 @@ pub fn code_path(text: &str, has_cwd: bool) -> Option<FileTarget> {
 }
 
 /// `decodeURIComponent`, keeping the text as written when it is not valid.
-fn percent_decode(value: &str) -> String {
+pub(crate) fn percent_decode(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
@@ -443,6 +445,8 @@ pub enum LinkTarget {
     File(FileTarget),
     /// Source ids of a citation.
     Citation(String),
+    /// A heading of the same text.
+    Anchor,
     /// Nothing: another scheme, or a path that cannot be resolved.
     Inert,
 }
@@ -457,6 +461,9 @@ pub fn link_target(url: &str, has_cwd: bool) -> LinkTarget {
             path: percent_decode(path),
             line,
         });
+    }
+    if url.starts_with('#') {
+        return LinkTarget::Anchor;
     }
     if let Some(sources) = url.strip_prefix(CITE_SCHEME) {
         return LinkTarget::Citation(percent_decode(sources));
@@ -487,6 +494,8 @@ pub enum Files {
     Absolute,
     /// Also paths relative to the thread's folder.
     Folder,
+    /// A file shown as a document: absolute paths, links and pictures beside it.
+    Document,
 }
 
 /// Text inside brackets must not start or end a link of its own.
@@ -502,7 +511,7 @@ fn escape_label(text: &str) -> String {
 }
 
 /// A code span holding `content`, whatever backticks it has itself.
-fn code_span(content: &str) -> String {
+pub(crate) fn code_span(content: &str) -> String {
     let longest = content.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let fence = "`".repeat(longest + 1);
     let pad = if content.starts_with(['`', ' ']) || content.ends_with(['`', ' ']) {
@@ -795,6 +804,8 @@ fn bare_url(before: &str, rest: &str) -> Option<(usize, String)> {
 struct Inline<'a> {
     links: Files,
     agent: bool,
+    /// Whether the renderer reads HTML, so that all but the kept tags are escaped.
+    tags: bool,
     sources: &'a mut HashMap<String, usize>,
 }
 
@@ -872,6 +883,42 @@ impl Inline<'_> {
         Some((len, code_span(path)))
     }
 
+    /// What a `<` at `at` becomes when tags are read, and how much of the text that takes.
+    fn angle(text: &str, at: usize, open: &mut Vec<&'static str>) -> (usize, String) {
+        let rest = &text[at..];
+        if let Some((len, tag)) = outline::tag(rest) {
+            let after = &rest[len..];
+            let line = after.split('\n').next().unwrap_or_default();
+            let kept = match tag {
+                Tag::Break => true,
+                Tag::Open(name) => {
+                    let end = line.to_ascii_lowercase().find(&format!("</{name}>"));
+                    let inside = end.is_some_and(|end| !line[..end].contains('|'));
+                    if inside {
+                        open.push(name);
+                    }
+                    inside
+                }
+                Tag::Close(name) => open.pop_if(|last| *last == name).is_some(),
+            };
+            if kept {
+                // Alone on its line a tag would start a block of HTML.
+                let before = text[..at].rsplit('\n').next().unwrap_or_default();
+                let alone =
+                    line.trim().is_empty() && !before.contains(|c: char| c.is_alphanumeric());
+                let apart = if alone { "\u{200b}" } else { "" };
+                return (len, format!("{apart}{}", outline::kept(tag)));
+            }
+        }
+        let inner = &rest[1..];
+        let end = inner.find(['<', '>', ' ', '\n']).unwrap_or(inner.len());
+        let link = inner[end..].starts_with('>')
+            && (scheme_len(&inner[..end]).is_some_and(|len| len > 1)
+                || inner[..end].contains('@') && !inner.starts_with('/'));
+        let html = inner.starts_with(|c: char| c.is_ascii_alphabetic() || "/!?".contains(c));
+        (1, if html && !link { "\\<" } else { "<" }.to_owned())
+    }
+
     /// Rewrites one run of prose, adding a hard break at each newline.
     fn prose(&mut self, text: &str, out: &mut String) {
         let cells = cells(text);
@@ -883,6 +930,7 @@ impl Inline<'_> {
                 .map_or(text.len(), |cell| cell.end);
             math::inline_len(&text[..end], at)
         };
+        let mut open = Vec::new();
         let mut at = 0;
         while at < text.len() {
             let rest = &text[at..];
@@ -947,6 +995,11 @@ impl Inline<'_> {
                 }
                 '!' if rest[1..].starts_with('[') => {
                     if let Some((len, alt, destination)) = Self::link(&rest[1..]) {
+                        if self.links == Files::Document && local_picture(&rest[3 + alt.len()..]) {
+                            out.push_str(&rest[..1 + len]);
+                            at += 1 + len;
+                            continue;
+                        }
                         out.push_str(&Self::image(alt, destination));
                         at += 1 + len;
                         continue;
@@ -981,6 +1034,12 @@ impl Inline<'_> {
                         at += tag.len;
                         continue;
                     }
+                    if self.tags {
+                        let (len, written) = Self::angle(text, at, &mut open);
+                        out.push_str(&written);
+                        at += len;
+                        continue;
+                    }
                 }
                 '\u{E200}' if self.agent => {
                     if let Some((len, link)) =
@@ -1008,6 +1067,16 @@ impl Inline<'_> {
     }
 }
 
+/// Whether what follows a picture's name is the path of a file rather than an address.
+fn local_picture(tail: &str) -> bool {
+    tail.strip_prefix('(').is_some_and(|target| {
+        let target = target.trim_start_matches([' ', '<']);
+        scheme_len(target.split([')', '>']).next().unwrap_or_default())
+            .is_none_or(|scheme| scheme == 1)
+            && !target.starts_with("//")
+    })
+}
+
 /// Where the table cells of a run of prose lie, when it may hold a formula.
 fn cells(text: &str) -> Vec<Range<usize>> {
     fn walk(node: &Node, out: &mut Vec<Range<usize>>) {
@@ -1026,7 +1095,7 @@ fn cells(text: &str) -> Vec<Range<usize>> {
     }
     let mut out = Vec::new();
     if text.contains('|') && text.contains(['$', '\\']) {
-        if let Ok(tree) = markdown::to_mdast(text, &ParseOptions::gfm()) {
+        if let Some(tree) = outline::parse_with(text, false) {
             walk(&tree, &mut out);
         }
     }
@@ -1074,11 +1143,24 @@ fn block(text: &str, line: &str, agent: bool) -> Option<(String, usize)> {
 /// answers carry. Text appended to `text` keeps the earlier output unchanged in the common
 /// case, so a streaming reply is parsed as it grows.
 pub fn display(text: &str, agent: bool, files: Files) -> String {
+    if outline::mentions_tag(text) {
+        // Code this reads differently than the parser does could still hold other HTML, and
+        // then none is read.
+        let shown = rewrite(text, agent, files, true);
+        if outline::parse(&shown).is_some_and(|tree| outline::only_kept(&tree)) {
+            return outline::finish(shown);
+        }
+    }
+    outline::finish(rewrite(text, agent, files, false))
+}
+
+fn rewrite(text: &str, agent: bool, files: Files, tags: bool) -> String {
     let mut out = String::with_capacity(text.len() + text.len() / 16);
     let mut sources = HashMap::new();
     let mut inline = Inline {
         links: files,
         agent,
+        tags,
         sources: &mut sources,
     };
     let mut prose_from = 0;
@@ -1136,14 +1218,6 @@ pub fn display(text: &str, agent: bool, files: Files) -> String {
 
 // --- tables --------------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Align {
-    None,
-    Left,
-    Center,
-    Right,
-}
-
 /// The most columns a table in `source` has, read off the line of dashes under its header.
 pub fn table_columns(source: &str) -> usize {
     source
@@ -1159,103 +1233,6 @@ pub fn table_columns(source: &str) -> usize {
         })
         .max()
         .unwrap_or(0)
-}
-
-/// A table's cells as rendered text; the first row is the header.
-#[derive(Debug, Clone, Default)]
-pub struct Table {
-    pub rows: Vec<Vec<String>>,
-    pub align: Vec<Align>,
-}
-
-fn collapsed(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-impl Table {
-    fn columns(&self) -> usize {
-        self.rows.iter().map(Vec::len).max().unwrap_or(0)
-    }
-
-    pub fn markdown(&self) -> String {
-        let columns = self.columns();
-        if columns == 0 {
-            return String::new();
-        }
-        let line = |row: &Vec<String>| {
-            let cells: Vec<String> = (0..columns)
-                .map(|at| {
-                    row.get(at)
-                        .map_or(String::new(), |cell| collapsed(cell).replace('|', "\\|"))
-                })
-                .collect();
-            format!("| {} |", cells.join(" | "))
-        };
-        let rule: Vec<&str> = (0..columns)
-            .map(|at| match self.align.get(at) {
-                Some(Align::Center) => ":---:",
-                Some(Align::Right) => "---:",
-                Some(Align::Left) => ":---",
-                _ => "---",
-            })
-            .collect();
-        let mut lines = vec![line(&self.rows[0]), format!("| {} |", rule.join(" | "))];
-        lines.extend(self.rows[1..].iter().map(line));
-        lines.join("\n")
-    }
-
-    pub fn csv(&self) -> String {
-        let cell = |raw: &String| {
-            let value = collapsed(raw);
-            let body = value.strip_prefix(['+', '-']).unwrap_or(&value);
-            let numeric = body.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-                && body.bytes().filter(|b| *b == b'.').count() <= 1
-                && body.bytes().any(|b| b.is_ascii_digit());
-            // Spreadsheets run a cell starting like a formula.
-            let value = if value.starts_with(['=', '+', '-', '@', '\t', '\r']) && !numeric {
-                format!("'{value}")
-            } else {
-                value
-            };
-            if value.contains(['"', ',', '\r', '\n']) {
-                format!("\"{}\"", value.replace('"', "\"\""))
-            } else {
-                value
-            }
-        };
-        self.rows
-            .iter()
-            .map(|row| row.iter().map(cell).collect::<Vec<_>>().join(","))
-            .collect::<Vec<_>>()
-            .join("\r\n")
-    }
-
-    pub fn html(&self) -> String {
-        let escape = |text: &String| {
-            collapsed(text)
-                .replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;")
-                .replace('"', "&quot;")
-        };
-        let row = |cells: &Vec<String>, tag: &str| {
-            let cells: String = cells
-                .iter()
-                .map(|cell| format!("<{tag}>{}</{tag}>", escape(cell)))
-                .collect();
-            format!("<tr>{cells}</tr>")
-        };
-        let Some((head, body)) = self.rows.split_first() else {
-            return "<table></table>".into();
-        };
-        let body: String = body.iter().map(|cells| row(cells, "td")).collect();
-        let body = if body.is_empty() {
-            body
-        } else {
-            format!("<tbody>{body}</tbody>")
-        };
-        format!("<table><thead>{}</thead>{body}</table>", row(head, "th"))
-    }
 }
 
 #[cfg(test)]
@@ -1474,23 +1451,5 @@ mod tests {
         assert_eq!(table_columns("> a | b | c\n> --- | --- | ---"), 3);
         let wide = format!("{}\n{}|", "| h ".repeat(8), "| --- ".repeat(8));
         assert_eq!(table_columns(&format!("|a|b|\n|-|-|\n\n{wide}")), 8);
-    }
-
-    #[test]
-    fn tables_copy_as_markdown_csv_and_html() {
-        let table = Table {
-            rows: vec![
-                vec!["a".into(), "b|c".into()],
-                vec!["=1+1".into(), "-5".into()],
-                vec!["x,\"y\"".into()],
-            ],
-            align: vec![Align::Left, Align::Right],
-        };
-        assert_eq!(
-            table.markdown(),
-            "| a | b\\|c |\n| :--- | ---: |\n| =1+1 | -5 |\n| x,\"y\" |  |"
-        );
-        assert_eq!(table.csv(), "a,b|c\r\n'=1+1,-5\r\n\"x,\"\"y\"\"\"");
-        assert!(table.html().starts_with("<table><thead><tr><th>a</th>"));
     }
 }

@@ -129,6 +129,29 @@ impl Store {
         self.touch();
     }
 
+    /// Shows a file; `follow` keeps the document its link is in to go back to.
+    pub fn open_preview(&mut self, cwd: String, path: String, line: Option<u32>, follow: bool) {
+        let from = self
+            .right_drawer
+            .take_if(|shown| follow && matches!(shown, RightDrawer::Preview { .. }))
+            .map(Box::new);
+        self.open_drawer(RightDrawer::Preview {
+            cwd,
+            path,
+            line,
+            from,
+        });
+    }
+
+    pub fn preview_back(&mut self) {
+        if let Some(RightDrawer::Preview {
+            from: Some(from), ..
+        }) = self.right_drawer.take()
+        {
+            self.open_drawer(*from);
+        }
+    }
+
     pub fn close_drawer(&mut self) {
         self.right_drawer = None;
         self.touch();

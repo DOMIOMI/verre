@@ -1,4 +1,4 @@
-import { CodeIcon, CopyIcon, DownloadIcon, EyeIcon, FileIcon, FolderOpenIcon, MoreHorizontalIcon, RefreshCwIcon } from "lucide-react";
+import { ArrowLeftIcon, CodeIcon, CopyIcon, DownloadIcon, EyeIcon, FileIcon, FolderOpenIcon, MoreHorizontalIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { client, fetchWorkspacePdf } from "~/api/client";
 import type { PreviewProblem, WorkspaceFileResult } from "~/api/types";
@@ -6,10 +6,10 @@ import { type MessageKey, useT } from "~/i18n";
 import { saveBlob } from "~/lib/download";
 import { basename, formatBytes } from "~/lib/format";
 import { cn, copyText } from "~/lib/utils";
-import { actions, useIsLocalDesktop, useStore } from "~/state/store";
+import { actions, type PreviewDrawer, useIsLocalDesktop, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { useHighlighter } from "../chat/highlight";
-import { Markdown } from "../chat/Markdown";
+import { MarkdownDocument } from "../chat/Markdown";
 import { Button } from "../ui/button";
 import { LazyRows } from "../ui/LazyRows";
 import { Menu, MenuItem, MenuPopup, MenuTrigger, Tip } from "../ui/overlay";
@@ -29,6 +29,20 @@ function supportsInlinePdf(): boolean {
   return true;
 }
 
+/** An SVG with only a view box has no size of its own, and an image of it would shrink to nothing. */
+const SIZELESS_SVG = 480;
+
+function withSize(svg: string) {
+  const root = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
+  if (root.tagName !== "svg" || root.hasAttribute("width") || root.hasAttribute("height")) return svg;
+  const [, , width, height] = (root.getAttribute("viewBox") ?? "").trim().split(/[\s,]+/).map(Number);
+  if (!width || !height || !(width > 0 && height > 0)) return svg;
+  const scale = SIZELESS_SVG / Math.max(width, height);
+  root.setAttribute("width", String(width * scale));
+  root.setAttribute("height", String(height * scale));
+  return new XMLSerializer().serializeToString(root);
+}
+
 function SvgPreview({ text, name }: { text: string; name: string }) {
   const t = useT();
   const [safeSvg, setSafeSvg] = useState<string | null>(null);
@@ -41,11 +55,11 @@ function SvgPreview({ text, name }: { text: string; name: string }) {
     setSafeSvg(null);
     void import("dompurify").then(({ default: DOMPurify }) => {
       if (cancelled) return;
-      const sanitized = DOMPurify.sanitize(text, {
+      const sanitized = withSize(DOMPurify.sanitize(text, {
         USE_PROFILES: { svg: true, svgFilters: true },
         FORBID_TAGS: ["script", "foreignObject", "iframe", "object", "embed"],
         FORBID_ATTR: ["href", "xlink:href"],
-      });
+      }));
       if (!sanitized.trim()) return;
       blobUrl = URL.createObjectURL(new Blob([sanitized], { type: "image/svg+xml" }));
       setSafeSvg(sanitized);
@@ -265,7 +279,7 @@ const PROBLEM: Record<PreviewProblem, MessageKey> = {
 
 /** Read-only preview of one workspace file: source with line numbers, rendered Markdown or an image.
  * Read again when its link is opened again and when a turn ends, and until then left as it is. */
-export function PreviewPanel({ threadId, target }: { threadId: string; target: PreviewTarget }) {
+export function PreviewPanel({ threadId, target }: { threadId: string; target: PreviewDrawer }) {
   const { cwd, path, line } = target;
   const t = useT();
   const settled = useStore((s) => {
@@ -336,7 +350,15 @@ export function PreviewPanel({ threadId, target }: { threadId: string; target: P
   return (
     <>
       <DrawerHeader>
-        <FileIcon className="size-4 shrink-0 text-muted-foreground" />
+        {target.from ? (
+          <Tip label={t("preview.back", { name: basename(target.from.path) })}>
+            <Button size="icon-sm" variant="ghost" aria-label={t("preview.back", { name: basename(target.from.path) })} onClick={actions.previewBack}>
+              <ArrowLeftIcon />
+            </Button>
+          </Tip>
+        ) : (
+          <FileIcon className="size-4 shrink-0 text-muted-foreground" />
+        )}
         <span className="min-w-0 truncate text-sm font-medium" title={result?.resolvedPath ?? path}>
           {name}
         </span>
@@ -405,7 +427,7 @@ export function PreviewPanel({ threadId, target }: { threadId: string; target: P
           <>
             {isMarkdown && mode === "preview" ? (
               <div className="px-5 py-4 text-sm leading-relaxed">
-                <Markdown text={content.text} />
+                <MarkdownDocument text={content.text} cwd={cwd} path={path} />
               </div>
             ) : isSvg && mode === "preview" ? (
               <SvgPreview text={content.text} name={name} />

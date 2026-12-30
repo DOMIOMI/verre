@@ -1,4 +1,5 @@
 import type { Question } from "~/api/types";
+import type { Translate } from "~/i18n";
 
 export interface QuestionDraft {
   selected: string[];
@@ -119,4 +120,10 @@ export function buildQuestionAnswers(
     }
   }
   return result;
+}
+
+/** Yes or No for a question whose only answers are `true` and `false`, which are still what is sent. */
+export function yesNo(question: Pick<Question, "choices">, label: string, t: Translate): string | null {
+  if (question.choices.length !== 2 || !question.choices.every((choice) => choice.label === "true" || choice.label === "false")) return null;
+  return t(label === "true" ? "request.yes" : "request.no");
 }

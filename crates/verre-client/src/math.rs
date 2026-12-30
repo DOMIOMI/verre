@@ -52,9 +52,56 @@ pub fn is_closed_fence(source: &str) -> bool {
         .is_some_and(|last| last.len() >= run && run >= 3 && last.chars().all(|c| c == mark))
 }
 
+/// A formula's number, taken out of TeX that has just one and just one line: the rest, and the
+/// number as TeX of its own.
+pub fn numbered(tex: &str) -> Option<(String, String)> {
+    let start = tex.find("\\tag")?;
+    let after = &tex[start + 4..];
+    let (bare, after) = match after.strip_prefix('*') {
+        Some(after) => (true, after),
+        None => (false, after),
+    };
+    let inner = after.trim_start().strip_prefix('{')?;
+    let mut depth = 1;
+    let mut escaped = false;
+    let end = inner.char_indices().find_map(|(at, ch)| {
+        match ch {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            _ => {}
+        }
+        (depth == 0).then_some(at)
+    })?;
+    let label = &inner[..end];
+    let rest = format!("{}{}", &tex[..start], &inner[end + 1..]);
+    if label.trim().is_empty() || rest.contains("\\tag") || rest.contains("\\\\") {
+        return None;
+    }
+    let label = if bare {
+        format!("\\text{{{label}}}")
+    } else {
+        format!("\\text{{({label})}}")
+    };
+    Some((rest.trim().to_owned(), label))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn takes_out_the_one_number_of_a_line() {
+        let numbered = |tex| super::numbered(tex);
+        let pair = |rest: &str, label: &str| Some((rest.to_owned(), label.to_owned()));
+        assert_eq!(numbered("E=mc^2 \\tag{1}"), pair("E=mc^2", "\\text{(1)}"));
+        assert_eq!(numbered("a\\tag*{A{b}}"), pair("a", "\\text{A{b}}"));
+        assert_eq!(numbered("a \\tag{1} \\tag{2}"), None);
+        assert_eq!(numbered("a \\\\ b \\tag{1}"), None);
+        assert_eq!(numbered("a \\tag{1"), None);
+        assert_eq!(numbered("a"), None);
+    }
 
     #[test]
     fn splits_delimiters_from_tex() {

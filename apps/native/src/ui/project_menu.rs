@@ -8,7 +8,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
-    format::{path_key, tilde_path},
+    format::{path_key, project_place, tilde_path},
     sidebar::{folder_choices, is_quick_chat_folder, is_scratch_or_temp},
     updates,
 };
@@ -206,6 +206,12 @@ impl Render for ProjectMenu {
                     }
                 }))
                 .on_click(cx.listener(move |this, _, window, cx| this.choose(index, window, cx)));
+            let place = match &entry {
+                Entry::Quick => None,
+                Entry::Folder(project) => {
+                    project_place(&self.model.read(cx).store.projects, &project.path)
+                }
+            };
             let spoken = match &entry {
                 Entry::Quick => quick_name.to_string(),
                 Entry::Folder(project) => {
@@ -219,7 +225,7 @@ impl Render for ProjectMenu {
                     selected.is_none(),
                 ),
                 Entry::Folder(project) => (
-                    row.child(widgets::monogram(&project.name, cx))
+                    row.child(widgets::monogram(&project.name, place.as_deref(), cx))
                         .child(
                             div()
                                 .flex_1()
@@ -234,7 +240,9 @@ impl Render for ProjectMenu {
                                 )
                                 .child(
                                     div()
-                                        .truncate()
+                                        .text_ellipsis_start()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
                                         .font_family(rows::mono(cx))
                                         .text_xs()
                                         .text_color(muted)

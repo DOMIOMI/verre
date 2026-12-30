@@ -33,6 +33,7 @@ import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRe
 import type { Project, ThreadSummary } from "~/api/types";
 import { useT } from "~/i18n";
 import { normalizePathKey as normalize, relativeTime, startTime } from "~/lib/format";
+import { projectPlaces } from "~/lib/projects";
 import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
 import { ariaShortcut, formatShortcut, useBinding } from "~/lib/keyboard";
 import { cn, copyText } from "~/lib/utils";
@@ -282,7 +283,7 @@ const ThreadRow = memo(function ThreadRow({
           parentId ? "ps-4" : "ps-2.5",
           inProject && (parentId ? "ps-6" : "ps-4.5"),
           active
-            ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
+            ? "bg-sidebar-row-active text-sidebar-foreground light:not-focus-visible:ring-1 light:not-focus-visible:ring-inset light:not-focus-visible:ring-sidebar-border/70"
             : "text-sidebar-foreground hover:bg-sidebar-row-hover data-popup-open:bg-sidebar-row-hover",
         )}
       >
@@ -496,7 +497,7 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
           className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-sidebar-row-hover"
         >
           {project.exists && real ? (
-            <ProjectMonogram name={project.name} className={cn("size-4 shrink-0", project.hidden && "opacity-55")} />
+            <ProjectMonogram name={project.name} place={suffix} className={cn("size-4 shrink-0", project.hidden && "opacity-55")} />
           ) : project.exists ? (
             <FolderIcon className="size-4 shrink-0 text-sidebar-muted-foreground" />
           ) : (
@@ -1203,14 +1204,7 @@ export function SidebarContent() {
       .flatMap(([, list]) => list)
       .sort(byPinThenRecent);
 
-    const nameCounts = new Map<string, number>();
-    for (const project of shown) nameCounts.set(project.name.toLowerCase(), (nameCounts.get(project.name.toLowerCase()) ?? 0) + 1);
-    const suffixes = new Map<string, string>();
-    for (const project of shown) {
-      if ((nameCounts.get(project.name.toLowerCase()) ?? 0) < 2) continue;
-      const parts = project.path.split(/[\\/]/).filter(Boolean);
-      suffixes.set(project.path, parts.at(-2) ?? "");
-    }
+    const suffixes = projectPlaces(projects);
 
     const activeThread = activeId ? (threads[activeId] ?? openSummary) : undefined;
     const rawActiveKey = activeThread ? normalize(activeThread.cwd) : null;

@@ -33,8 +33,9 @@ import type { SearchHit, ThreadSummary } from "~/api/types";
 import { ensureLocale, loadedTranslations, useT } from "~/i18n";
 import { exportThreadAsMarkdown } from "~/lib/exportThread";
 import { canAttach, copyThreadMarkdown } from "./ThreadMenuActions";
-import { relativeTime, samePath } from "~/lib/format";
+import { relativeTime } from "~/lib/format";
 import { binding, formatShortcut } from "~/lib/keyboard";
+import { projectLabel } from "~/lib/projects";
 import { cn } from "~/lib/utils";
 import { setTheme, setThemeId, usePrefs } from "~/state/prefs";
 import { BUILT_IN_THEMES, type BuiltInTheme, type CustomTheme, resolveTheme } from "~/styles/themes";
@@ -193,11 +194,10 @@ export function CommandPalette() {
   const sections = useMemo(() => {
     const where = (thread: ThreadSummary) => {
       const agent = agents.find((a) => a.id === thread.agentId)?.name ?? thread.agentId;
-      const matched = thread.cwd ? projects.find((p) => samePath(p.path, thread.cwd)) : undefined;
       const place =
         isQuickChatFolder(thread.cwd, projects, app)
           ? t("sidebar.quickChats")
-          : (matched?.name ?? thread.cwd?.split(/[\\/]/).filter(Boolean).at(-1));
+          : thread.cwd && projectLabel(projects, thread.cwd);
       return [agent, place, thread.archived ? t("sidebar.archived") : null].filter(Boolean).join(" · ");
     };
     const threadEntry = (thread: ThreadSummary, detail?: ReactNode, itemId?: string): Entry => ({

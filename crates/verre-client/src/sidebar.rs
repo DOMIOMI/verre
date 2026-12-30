@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use verre_proto::{rpc::AppInfo, Project, ThreadSource, ThreadStatus, ThreadSummary};
 
 use crate::{
-    format::{basename, path_key, tilde_path},
+    format::{basename, path_key, project_places, tilde_path},
     prefs::{SidebarOrder, SidebarScope},
     store::{compare_active, is_active_root, Store},
     thread_state::{self, Attention},
@@ -617,23 +617,7 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
         .collect();
     other.sort_by(by_pin_then_recent);
 
-    let mut names: HashMap<String, usize> = HashMap::new();
-    for project in &shown {
-        *names.entry(project.name.to_lowercase()).or_default() += 1;
-    }
-    let suffixes: HashMap<&str, String> = shown
-        .iter()
-        .filter(|project| names[&project.name.to_lowercase()] > 1)
-        .map(|project| {
-            let parts: Vec<&str> = project
-                .path
-                .split(['\\', '/'])
-                .filter(|part| !part.is_empty())
-                .collect();
-            let parent = parts.len().checked_sub(2).map_or("", |at| parts[at]);
-            (project.path.as_str(), parent.to_owned())
-        })
-        .collect();
+    let suffixes = project_places(&store.projects);
 
     let turned_off: HashSet<String> = all
         .iter()

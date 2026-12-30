@@ -1,10 +1,11 @@
 //! The turns of a thread and where the reader is among them, ported from
 //! `apps/web/src/components/chat/TurnRail.tsx`.
 
-use verre_proto::{rpc::ThreadTurn, ContentBlock, Item, ItemKind};
-
-/// Characters a preview keeps.
-const PREVIEW: usize = 160;
+use verre_proto::{
+    excerpt::{self, PREVIEW},
+    rpc::ThreadTurn,
+    ContentBlock, Item, ItemKind,
+};
 
 /// Text on one line, cut with "…".
 fn preview<'a>(parts: impl Iterator<Item = &'a str>) -> String {
@@ -37,7 +38,7 @@ fn loaded(items: &[Item]) -> Vec<ThreadTurn> {
         match &item.kind {
             ItemKind::UserMessage { content } => {
                 if let (Some(turn), Some(text)) = (turns.last_mut(), reply.take()) {
-                    turn.reply = Some(preview([text].into_iter()));
+                    turn.reply = Some(excerpt::reply_preview(text));
                 }
                 let text = content.iter().filter_map(|block| match block {
                     ContentBlock::Text { text } => Some(text.as_str()),
@@ -56,9 +57,15 @@ fn loaded(items: &[Item]) -> Vec<ThreadTurn> {
         }
     }
     if let (Some(turn), Some(text)) = (turns.last_mut(), reply) {
-        turn.reply = Some(preview([text].into_iter()));
+        turn.reply = Some(excerpt::reply_preview(text));
     }
     turns
+}
+
+/// Every how many turns the rail draws a strip, so strips stay apart on a rail `height` tall.
+pub fn strip_stride(count: usize, height: f32) -> usize {
+    const APART: f32 = 5.;
+    ((count.saturating_sub(1) as f32 * APART / height.max(1.)).ceil() as usize).max(1)
 }
 
 /// Every turn: the loaded items, plus the core's directory for history before them.

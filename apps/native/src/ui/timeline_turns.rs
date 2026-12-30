@@ -205,11 +205,25 @@ impl TimelineView {
         let foreground = theme::color(cx, "foreground");
         let muted = theme::color(cx, "mutedForeground");
         let strips = self.turns.strips.clone();
+        let stride = turns::strip_stride(count, height);
         let paint = canvas(
             move |bounds, _, _| strips.set(bounds),
             move |bounds, _, window, _| {
-                for index in 0..count {
-                    let distance = hover.map(|hover| hover.abs_diff(index));
+                // Where strips stand for several turns, a slider shows what is in view.
+                if let Some((first, last)) = shown.filter(|_| stride > 1) {
+                    let at =
+                        |index: usize| bounds.size.height * (index as f32 / (count - 1) as f32);
+                    let end = px(4. * zoom);
+                    let slider = Bounds::new(
+                        point(bounds.left(), bounds.top() + at(first) - end),
+                        size(bounds.size.width / 2., at(last) - at(first) + end * 2.),
+                    );
+                    window.paint_quad(
+                        fill(slider, foreground.opacity(0.5)).corner_radii(px(4. * zoom)),
+                    );
+                }
+                for index in (0..count).filter(|at| at % stride == 0 || hover == Some(*at)) {
+                    let distance = hover.map(|hover| hover.abs_diff(index).div_ceil(stride));
                     let color = if distance == Some(0) {
                         foreground.opacity(0.7)
                     } else if shown.is_some_and(|(a, b)| (a..=b).contains(&index)) {

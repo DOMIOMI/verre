@@ -25,7 +25,8 @@ import {
 import { type SyntheticEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ItemOf, ThreadSummary } from "~/api/types";
 import { useT } from "~/i18n";
-import { basename, tildePath } from "~/lib/format";
+import { tildePath } from "~/lib/format";
+import { projectLabel } from "~/lib/projects";
 import { exportThreadAsMarkdown } from "~/lib/exportThread";
 import { digitOf } from "~/lib/digit";
 import { formatShortcut, useBinding } from "~/lib/keyboard";
@@ -432,10 +433,6 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
   const app = useStore((s) => s.app);
   const projects = useStore((s) => s.projects);
   const parent = useStore((s) => (summary.parent ? s.threads[summary.parent.threadId] : undefined));
-  const projectName = useStore((s) => {
-    const cwd = summary.cwd?.replace(/[\\/]+$/, "").toLowerCase();
-    return cwd ? s.projects.find((project) => project.path.replace(/[\\/]+$/, "").toLowerCase() === cwd)?.name : undefined;
-  });
   const local = useIsLocalDesktop();
   const attaching = useStore((s) => !!s.attaching[threadId]);
   const [editing, setEditing] = useState(false);
@@ -458,7 +455,7 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
     (modelOption && prepare(modelOption, t).find((choice) => choice.value === modelOption.currentValue)?.label) ??
     (summary.model && recordedLabel(modelOption, summary.model, t));
   const source = summary.source !== "verre" ? t("thread.from", { source: sourceLabel(summary, agent?.name, t) }) : null;
-  const projectLabel = cwd ? (quickChat ? t("sidebar.quickChats") : (projectName ?? basename(cwd))) : null;
+  const place = cwd ? (quickChat ? t("sidebar.quickChats") : projectLabel(projects, cwd)) : null;
 
   useEffect(() => {
     if (cwd && !quickChat && idle) {
@@ -507,10 +504,10 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
             ) : summary.live && !editing ? (
               <span className="size-1.5 shrink-0 rounded-full bg-success" aria-label={t("thread.live")} />
             ) : null}
-            {projectLabel ? <span className="max-w-36 truncate">{projectLabel}</span> : null}
+            {place ? <span className="max-w-36 truncate" title={place}>{place}</span> : null}
           </button>
         </Tip>
-        {projectLabel ? <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/45" /> : null}
+        {place ? <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/45" /> : null}
         {summary.parent ? (
           <>
             <button

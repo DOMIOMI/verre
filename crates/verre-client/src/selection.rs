@@ -4,12 +4,14 @@
 
 use std::ops::Range;
 
-use markdown::{mdast::Node, ParseOptions};
+use markdown::mdast::Node;
 use verre_proto::{ContentBlock, Item, ItemKind, ToolCall, ToolContent, ToolStatus};
 
 use crate::{
     markdown::{display, Files, VISUALIZATION},
     math,
+    outline::{self, Tag},
+    terminal,
     timeline::{self, Segment},
 };
 
@@ -236,18 +238,11 @@ fn floor(text: &str, at: usize) -> usize {
     at
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
-}
-
-pub(crate) fn parse(source: &str) -> Option<Node> {
-    let mut options = ParseOptions::gfm();
-    options.constructs.math_flow = true;
-    options.constructs.math_text = true;
-    markdown::to_mdast(source, &options).ok()
 }
 
 fn span_of(node: &Node) -> Option<Range<usize>> {
@@ -259,7 +254,7 @@ fn span_of(node: &Node) -> Option<Range<usize>> {
 /// rendered page: a blank line after a paragraph or heading, a line per list item, table row
 /// and code line, tabs between cells, no list markers, and math as its source.
 pub fn markdown_fragment(source: &str, range: Range<usize>) -> (String, String) {
-    let Some(tree) = parse(source) else {
+    let Some(tree) = outline::parse(source) else {
         let text = source[range].to_owned();
         let html = escape(&text);
         return (text, html);
@@ -344,7 +339,16 @@ impl Writer<'_> {
         };
         match node {
             Node::Text(text) => self.value(span, &text.value.replace('\n', " ")),
-            Node::Html(html) => self.value(span, &html.value),
+            Node::Html(html) => match outline::kept_tag(&html.value) {
+                Some(Tag::Break) => {
+                    self.emit("\n");
+                    "<br>".into()
+                }
+                Some(Tag::Open(tag)) => format!("<{tag}>"),
+                Some(Tag::Close(tag)) => format!("</{tag}>"),
+                None => self.value(span, &html.value),
+            },
+            Node::InlineCode(code) if outline::list_mark(&code.value).is_some() => String::new(),
             Node::InlineCode(code) => {
                 let inner = &self.source[span.clone()];
                 let ticks = inner.len() - inner.trim_start_matches('`').len();
@@ -439,10 +443,10 @@ impl Writer<'_> {
             }
             Node::List(list) => {
                 let spread = list.spread
-                    || list
-                        .children
-                        .iter()
-                        .any(|item| matches!(item, Node::ListItem(item) if item.spread));
+                    || list.children.iter().any(|item| {
+                        matches!(item, Node::ListItem(item) if item.spread
+                                && !item.children.iter().any(outline::starts_at_zero))
+                    });
                 self.breaks = self.breaks.max(1);
                 let inner = self.children(node, !spread);
                 self.breaks = self.breaks.max(1);
@@ -454,6 +458,10 @@ impl Writer<'_> {
                 wrap("li", inner)
             }
             Node::Blockquote(_) => {
+                // The line naming an alert is drawn as its title.
+                if let Some((_, text)) = outline::alert(node) {
+                    self.range.start = self.range.start.max(text);
+                }
                 let inner = self.children(node, false);
                 wrap("blockquote", inner)
             }
@@ -612,7 +620,7 @@ pub fn paragraph_at(kind: Kind, text: &str, offset: usize) -> Range<usize> {
         }
     }
     match kind {
-        Kind::Markdown => parse(text)
+        Kind::Markdown => outline::parse(text)
             .and_then(|tree| find(&tree, offset))
             .unwrap_or_else(|| line_at(text, offset)),
         Kind::Plain => line_at(text, offset),
@@ -743,7 +751,9 @@ impl Reader<'_> {
             for (at, content) in timeline::body(call).iter().enumerate() {
                 match content {
                     ToolContent::Text { text } => {
-                        self.push(top, id, format!("c{at}"), Kind::Plain, || shown(text).0);
+                        self.push(top, id, format!("c{at}"), Kind::Plain, || {
+                            terminal::shown(text).0
+                        });
                     }
                     ToolContent::Diff { .. } => {
                         self.push(top, id, format!("c{at}"), Kind::Plain, || {
@@ -759,7 +769,9 @@ impl Reader<'_> {
                             });
                         }
                         if !output.is_empty() {
-                            self.push(top, id, format!("c{at}"), Kind::Plain, || shown(output).0);
+                            self.push(top, id, format!("c{at}"), Kind::Plain, || {
+                                terminal::shown(output).0
+                            });
                         }
                     }
                     _ => {}

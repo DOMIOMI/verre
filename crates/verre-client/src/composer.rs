@@ -95,6 +95,11 @@ pub fn is_danger(option: &ConfigOption, choice: &ConfigChoice) -> bool {
 
 /// Some agents report a choice only by its id ("acceptEdits"). Show that id as words.
 fn readable(name: &str, value: &str) -> String {
+    match (name, value) {
+        ("true", "true") => return "On".to_owned(),
+        ("false", "false") => return "Off".to_owned(),
+        _ => {}
+    }
     let id = name == value
         && name.starts_with(|c: char| c.is_ascii_alphabetic())
         && name

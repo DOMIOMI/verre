@@ -144,12 +144,21 @@ export type SettingsSection = "general" | "threads" | "appearance" | "notificati
 
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = ["general", "threads", "appearance", "notifications", "keyboard", "agents", "voice", "remote", "storage", "about"];
 
+export interface PreviewDrawer {
+  kind: "preview";
+  cwd: string;
+  path: string;
+  line?: number;
+  /** The file whose link led here. */
+  from?: PreviewDrawer;
+}
+
 export type RightDrawer =
   | { kind: "raw" }
   | { kind: "changes" }
   | { kind: "children"; parentId: string }
   | { kind: "child"; threadId: string; fromParentId?: string }
-  | { kind: "preview"; cwd: string; path: string; line?: number }
+  | PreviewDrawer
   | { kind: "side" };
 
 /** Find within the primary thread view. Opened by Ctrl+F or a search result. */
@@ -2793,8 +2802,16 @@ export const actions = {
     return result;
   },
 
-  openPreviewDrawer(cwd: string, path: string, line?: number) {
-    set({ rightDrawer: { kind: "preview", cwd, path, ...(line ? { line } : {}) } });
+  /** `follow`: from a link in the file being shown, which Back then returns to. */
+  openPreviewDrawer(cwd: string, path: string, line?: number, follow = false) {
+    const shown = get().rightDrawer;
+    const from = follow && shown?.kind === "preview" ? shown : undefined;
+    set({ rightDrawer: { kind: "preview", cwd, path, ...(line ? { line } : {}), ...(from ? { from } : {}) } });
+  },
+
+  previewBack() {
+    const shown = get().rightDrawer;
+    if (shown?.kind === "preview" && shown.from) set({ rightDrawer: shown.from });
   },
 
   async openExternal(cwd: string, target: OpenTarget, path?: string, line?: number) {

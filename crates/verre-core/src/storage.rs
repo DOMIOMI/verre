@@ -10,7 +10,9 @@ use rusqlite::{
     params, Connection, ErrorCode, OptionalExtension, Row, Transaction, TransactionBehavior,
 };
 use verre_agent_api::{session_is_internal, Result};
-use verre_proto::{rpc::SearchHit, ThreadParent, ThreadSource, ThreadStatus, ThreadSummary};
+use verre_proto::{
+    excerpt::plain_snippet, rpc::SearchHit, ThreadParent, ThreadSource, ThreadStatus, ThreadSummary,
+};
 
 use crate::{
     history::Mark,
@@ -799,12 +801,15 @@ impl Index {
                 hits.push(SearchHit {
                     thread,
                     item_id,
-                    snippet: merge_adjacent_marks(&snippet.replace('\u{1}', ""))
-                        .replace('&', "&amp;")
-                        .replace('<', "&lt;")
-                        .replace('>', "&gt;")
-                        .replace('\u{2}', "<mark>")
-                        .replace('\u{3}', "</mark>"),
+                    snippet: plain_snippet(
+                        &merge_adjacent_marks(&snippet.replace('\u{1}', "")),
+                        1000,
+                    )
+                    .replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;")
+                    .replace('\u{2}', "<mark>")
+                    .replace('\u{3}', "</mark>"),
                 });
             }
         }

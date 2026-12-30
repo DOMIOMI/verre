@@ -17,6 +17,7 @@ import {
   selectQuestionChoice,
   setQuestionFreeText,
   suggestedAnswers,
+  yesNo,
 } from "./questionForm";
 import { keepQuestionProgress, questionProgress } from "./questionProgress";
 import { questionShortcutIndex } from "./questionShortcuts";
@@ -292,7 +293,7 @@ export const QuestionCard = memo(function QuestionCard({
                             )}
                           </span>
                           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                            <span className="text-sm font-medium leading-5">{choice.label}</span>
+                            <span className="text-sm font-medium leading-5">{yesNo(activeQuestion, choice.label, t) ?? choice.label}</span>
                             {choice.description && choice.description !== choice.label ? (
                               <span className="text-xs leading-snug text-muted-foreground">{choice.description}</span>
                             ) : null}

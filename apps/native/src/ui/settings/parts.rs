@@ -206,7 +206,19 @@ pub fn segmented<S: Into<Segment>>(
     + 'static,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    segmented_disabled(id, options, selected, false, on_select, cx)
+    segments(id, options, selected, false, false, on_select, cx)
+}
+
+/// `segmented` over the whole width, in equal parts.
+pub fn segmented_wide<S: Into<Segment>>(
+    id: &'static str,
+    options: Vec<S>,
+    selected: &str,
+    on_select: impl Fn(&mut SettingsView, &'static str, &mut Window, &mut Context<SettingsView>)
+    + 'static,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    segments(id, options, selected, false, true, on_select, cx)
 }
 
 pub fn segmented_disabled<S: Into<Segment>>(
@@ -214,6 +226,19 @@ pub fn segmented_disabled<S: Into<Segment>>(
     options: Vec<S>,
     selected: &str,
     disabled: bool,
+    on_select: impl Fn(&mut SettingsView, &'static str, &mut Window, &mut Context<SettingsView>)
+    + 'static,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    segments(id, options, selected, disabled, false, on_select, cx)
+}
+
+fn segments<S: Into<Segment>>(
+    id: &'static str,
+    options: Vec<S>,
+    selected: &str,
+    disabled: bool,
+    wide: bool,
     on_select: impl Fn(&mut SettingsView, &'static str, &mut Window, &mut Context<SettingsView>)
     + 'static,
     cx: &mut Context<SettingsView>,
@@ -243,6 +268,7 @@ pub fn segmented_disabled<S: Into<Segment>>(
                 .h(dp(24.))
                 .px(dp(10.))
                 .flex()
+                .when(wide, |d| d.flex_1().justify_center())
                 .items_center()
                 .rounded(dp(6.))
                 .text_xs()

@@ -104,6 +104,7 @@ pub fn drawn(source: &str) -> Vec<Range<usize>> {
     fn walk(node: &Node, out: &mut Vec<Range<usize>>) {
         let drawn = match node {
             Node::InlineMath(_) | Node::Math(_) => true,
+            Node::InlineCode(code) => crate::outline::list_mark(&code.value).is_some(),
             Node::Code(code) => code.lang.as_deref().is_some_and(|lang| {
                 math::is_math_lang(lang) || lang.eq_ignore_ascii_case("mermaid")
             }),
@@ -119,7 +120,7 @@ pub fn drawn(source: &str) -> Vec<Range<usize>> {
         }
     }
     let mut out = Vec::new();
-    if let Some(tree) = crate::selection::parse(source) {
+    if let Some(tree) = crate::outline::parse(source) {
         walk(&tree, &mut out);
     }
     out

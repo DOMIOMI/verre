@@ -15,7 +15,7 @@ import { Dialog, DialogDescription, DialogFooter, DialogPopup, DialogTitle } fro
 import { Spinner } from "../ui/primitives";
 import { focusComposer } from "./Composer";
 import { isNativeForkTurnId, resolveMessageEditActions } from "./historyEdit";
-import { ThreadCwdContext, UnobservedCallsContext } from "./threadContext";
+import { JumpContext, ThreadCwdContext, UnobservedCallsContext } from "./threadContext";
 import { AgentContent, AnswerFooter, AgentMessage, NoticeRow, PlanCard, Reasoning, RequestItem, ToolCallRow, TurnEnd, UserMessage } from "./Items";
 import { OutgoingMessage } from "./OutgoingMessage";
 import { SelectionActions } from "./SelectionActions";
@@ -60,6 +60,8 @@ const WINDOW_ROWS = INITIAL_ROWS + PAGE_ROWS;
 const BOTTOM_SLACK = 48;
 /** What `pt-14` adds over `pt-4`: enough to keep the find bar off the first line. */
 const FIND_ROOM_PX = 40;
+/** Kept above what a link in a message jumps to. */
+const JUMP_ROOM_PX = 16;
 const USER_INTENT_MS = 320;
 const TOUCH_DRAG_PX = 10;
 const MAX_ANCHOR_BACKFILL_PAGES = 3;
@@ -1208,6 +1210,18 @@ function ScrollingTimeline({
       writeScrollTop(scroller, scroller.scrollTop + (findOpen ? FIND_ROOM_PX : -FIND_ROOM_PX));
     }
   }, [findOpen, writeScrollTop]);
+  const jumpTo = useCallback(
+    (target: Element) => {
+      const scroller = scrollerRef.current;
+      if (!scroller?.contains(target)) return target.scrollIntoView({ block: "start" });
+      if (followRef.current === "following") commitRelease(scroller);
+      const room = JUMP_ROOM_PX + (findRoomRef.current ? FIND_ROOM_PX : 0);
+      writeScrollTop(scroller, scroller.scrollTop + target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - room);
+      syncAtBottom(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < BOTTOM_SLACK);
+      persistMemory(scroller, false);
+    },
+    [commitRelease, persistMemory, syncAtBottom, writeScrollTop],
+  );
   const revealSeqRef = useRef(0);
   const [content, setContent] = useState<HTMLDivElement | null>(null);
   const attachContent = useCallback((element: HTMLDivElement | null) => {
@@ -1839,6 +1853,7 @@ function ScrollingTimeline({
           ) : (
             <Fragment>
               <FindRevealContext value={revealContext}>
+                <JumpContext value={jumpTo}>
                 <TimelineRows
                   rows={rows}
                   model={model}
@@ -1848,6 +1863,7 @@ function ScrollingTimeline({
                   onToggleFold={toggleFold}
                   onOpenFold={openFold}
                 />
+                </JumpContext>
               </FindRevealContext>
             </Fragment>
           )}

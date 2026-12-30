@@ -1,6 +1,7 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { CheckIcon, CopyIcon, DownloadIcon, XIcon, ZoomInIcon, ZoomOutIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useT } from "~/i18n";
 import { saveBlob } from "~/lib/download";
 import { cn } from "~/lib/utils";
@@ -52,11 +53,24 @@ export function ImageLightbox() {
   const lightbox = useStore((s) => s.lightbox);
   const [zoomed, setZoomed] = useState(false);
   const [copied, setCopied] = useState(false);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
 
   useEffect(() => {
     setZoomed(false);
     setCopied(false);
   }, [lightbox?.src]);
+
+  /** Switches between fitted and actual size, keeping the point `at` (0 to 1 each way) in the middle. */
+  const zoom = (at: { x: number; y: number }) => {
+    flushSync(() => setZoomed((value) => !value));
+    const frame = frameRef.current;
+    const image = frame?.querySelector("img");
+    if (!frame || !image) return;
+    const outer = frame.getBoundingClientRect();
+    const inner = image.getBoundingClientRect();
+    frame.scrollBy(inner.left + inner.width * at.x - outer.left - outer.width / 2, inner.top + inner.height * at.y - outer.top - outer.height / 2);
+  };
 
   const copyImage = async () => {
     if (!lightbox) return;
@@ -103,7 +117,7 @@ export function ImageLightbox() {
                   variant="ghost"
                   className="text-white/85 hover:bg-white/15 hover:text-white"
                   aria-label={zoomed ? t("image.fit") : t("image.actualSize")}
-                  onClick={() => setZoomed((value) => !value)}
+                  onClick={() => zoom({ x: 0.5, y: 0.5 })}
                 >
                   {zoomed ? <ZoomOutIcon /> : <ZoomInIcon />}
                 </Button>
@@ -144,7 +158,8 @@ export function ImageLightbox() {
             </div>
           </div>
           <div
-            className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-6 sm:p-10"
+            ref={frameRef}
+            className="flex min-h-0 flex-1 overflow-auto p-6 sm:p-10"
             onClick={(event) => {
               if (event.target === event.currentTarget) actions.closeLightbox();
             }}
@@ -153,10 +168,29 @@ export function ImageLightbox() {
               <img
                 src={lightbox.src}
                 alt={lightbox.alt || t("item.image")}
-                onClick={() => setZoomed((value) => !value)}
+                draggable={false}
+                onClick={(event) => {
+                  if (dragRef.current?.moved) return;
+                  const box = event.currentTarget.getBoundingClientRect();
+                  zoom({ x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height });
+                }}
+                onPointerDown={(event) => {
+                  dragRef.current = null;
+                  const frame = frameRef.current;
+                  if (!zoomed || !frame || event.button || event.pointerType !== "mouse") return;
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  dragRef.current = { x: event.clientX, y: event.clientY, left: frame.scrollLeft, top: frame.scrollTop, moved: false };
+                }}
+                onPointerMove={(event) => {
+                  const drag = dragRef.current;
+                  if (!drag || !event.buttons) return;
+                  const [x, y] = [event.clientX - drag.x, event.clientY - drag.y];
+                  drag.moved ||= Math.hypot(x, y) > 4;
+                  if (drag.moved) frameRef.current?.scrollTo(drag.left - x, drag.top - y);
+                }}
                 className={cn(
-                  "rounded-lg bg-background/5 shadow-2xl transition-transform select-none",
-                  zoomed ? "max-w-none cursor-zoom-out" : "max-h-[86vh] max-w-[92vw] cursor-zoom-in object-contain",
+                  "m-auto shrink-0 rounded-lg bg-background/5 shadow-2xl select-none",
+                  zoomed ? "max-w-none cursor-zoom-out active:cursor-grabbing" : "max-h-[86vh] max-w-[92vw] cursor-zoom-in object-contain",
                 )}
               />
             ) : null}

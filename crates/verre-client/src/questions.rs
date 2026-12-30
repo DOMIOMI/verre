@@ -165,6 +165,24 @@ pub fn answers(
     Some(result)
 }
 
+/// The key of Yes or No for a question whose only answers are `true` and `false`, which are still
+/// what is sent.
+pub fn yes_no(question: &Question, label: &str) -> Option<&'static str> {
+    let choices = &question.choices;
+    if choices.len() != 2
+        || !choices
+            .iter()
+            .all(|c| c.label == "true" || c.label == "false")
+    {
+        return None;
+    }
+    Some(if label == "true" {
+        "request.yes"
+    } else {
+        "request.no"
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

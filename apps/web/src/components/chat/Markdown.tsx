@@ -1,7 +1,11 @@
-import { CheckIcon, CodeIcon, CopyIcon, ExternalLinkIcon, EyeIcon, FolderOpenIcon, WrapTextIcon } from "lucide-react";
+import {
+  CheckIcon, CodeIcon, CopyIcon, ExternalLinkIcon, EyeIcon, FolderOpenIcon, InfoIcon, LightbulbIcon, type LucideIcon, MessageSquareWarningIcon,
+  OctagonAlertIcon, TriangleAlertIcon, WrapTextIcon,
+} from "lucide-react";
 import { type Token, type Tokens } from "marked";
-import { createContext, Fragment, memo, type MouseEvent, type ReactNode, use, useMemo, useRef, useState } from "react";
-import { useT } from "~/i18n";
+import { type CSSProperties, createContext, Fragment, memo, type MouseEvent, type ReactNode, use, useEffect, useMemo, useRef, useState } from "react";
+import { client } from "~/api/client";
+import { type MessageKey, useT } from "~/i18n";
 import { type TableCopyFormat, copyTable } from "~/lib/markdownClipboard";
 import { cn, copyText } from "~/lib/utils";
 import { usePrefs } from "~/state/prefs";
@@ -10,9 +14,9 @@ import { toast } from "~/state/toast";
 import { Button } from "../ui/button";
 import { ContextMenu, Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, Tip } from "../ui/overlay";
 import { useHighlighter } from "./highlight";
-import { type CitationToken, type FileRefToken, isClosedFence, isMathCodeLang, lexMarkdown, type MathRenderFn, type MathToken, tokensContainMath, useMathRenderer, type VisualizationToken } from "./math";
+import { type AlertKind, answerMarkdown, type CitationToken, type FileRefToken, type FootnoteToken, isClosedFence, isMathCodeLang, lexMarkdown, type MathRenderFn, type MathToken, tokensContainMath, useMathRenderer, type VisualizationToken } from "./math";
 import { MermaidBlock } from "./MermaidBlock";
-import { useThreadCwd } from "./threadContext";
+import { DocumentContext, JumpContext, ThreadCwdContext, useThreadCwd } from "./threadContext";
 import { Visualization } from "./Visualization";
 
 function CodeBlock({ code, lang }: { code: string; lang?: string }) {
@@ -69,7 +73,7 @@ function MarkdownTable({ table, renderMath }: { table: Tokens.Table; renderMath:
   const handleCopy = (format: TableCopyFormat) => {
     const el = tableRef.current;
     if (!el) return;
-    void copyTable(el, format).then((ok) => {
+    void copyTable(el, answerMarkdown(table.raw).trim(), format).then((ok) => {
       if (!ok) return;
       setCopied(true);
       setTimeout(() => setCopied(false), 1200);
@@ -124,7 +128,7 @@ function MarkdownTable({ table, renderMath }: { table: Tokens.Table; renderMath:
 }
 
 function safeHref(href: string) {
-  return /^(https?:|mailto:|#)/i.test(href) ? href : undefined;
+  return /^(https?:|mailto:)/i.test(href) ? href : undefined;
 }
 
 interface FileTarget {
@@ -244,6 +248,20 @@ function linkPath(href: string, hasCwd: boolean): FileTarget | null {
     : null;
 }
 
+/** A path written in a document, from the folder of that document. */
+function besideDocument(document: string, href: string) {
+  if (/^(?:[a-z][a-z0-9+.-]*:|[\\/#~])/i.test(href)) return href;
+  const [path = "", fragment = ""] = href.split(/(?=[?#])/);
+  const parts = document.split(/[\\/]/).slice(0, -1);
+  for (const part of path.split(/[\\/]/)) {
+    if (part === "..") {
+      if (!parts.length || parts.at(-1) === "..") parts.push(part);
+      else parts.pop();
+    } else if (part !== ".") parts.push(part);
+  }
+  return parts.join("/") + (/^#L\d/.test(fragment) ? fragment : "");
+}
+
 function resolveHome(path: string, home: string | undefined) {
   if (!home || !/^~(?=[\\/]|$)/.test(path)) return path;
   const separator = home.includes("\\") ? "\\" : "/";
@@ -267,6 +285,7 @@ function ActiveFileRef({ target, variant, children }: { target: FileTarget; vari
   const local = useIsLocalDesktop();
   const cwd = useThreadCwd();
   const home = useStore((s) => s.app?.homeDir);
+  const inDocument = !!use(DocumentContext);
   const label = target.line ? `${target.path}:${target.line}` : target.path;
   const className = cn("chat-file-ref", variant === "link" && "chat-file-ref-link");
   const copy = () => void copyText(target.path).then(() => toast.success(t("common.copied")));
@@ -278,7 +297,7 @@ function ActiveFileRef({ target, variant, children }: { target: FileTarget; vari
         type="button"
         title={label}
         className={className}
-        onClick={preview && cwd ? () => actions.openPreviewDrawer(cwd, target.path, target.line) : copy}
+        onClick={preview && cwd ? () => actions.openPreviewDrawer(cwd, target.path, target.line, inDocument) : copy}
       >
         {children}
       </button>
@@ -289,7 +308,7 @@ function ActiveFileRef({ target, variant, children }: { target: FileTarget; vari
   const directory = /[\\/]$/.test(target.path);
   /** A network path is only touched from the menu, where its full address is shown. */
   const network = /^[\\/]{2}/.test(path);
-  const preview = () => actions.openPreviewDrawer(openCwd, path, target.line);
+  const preview = () => actions.openPreviewDrawer(openCwd, path, target.line, inDocument);
   const reveal = () => void actions.openExternal(openCwd, "folder", path);
   const edit = () => void actions.openExternal(openCwd, "editor", path, target.line);
   const open = (event: MouseEvent) => {
@@ -381,7 +400,8 @@ function InlineCode({ text }: { text: string }) {
 
 function LocalLink({ href, text, children }: { href: string; text: string; children: ReactNode }) {
   const cwd = useThreadCwd();
-  const target = useMemo(() => linkPath(href, !!cwd), [href, cwd]);
+  const document = use(DocumentContext);
+  const target = useMemo(() => linkPath(document ? besideDocument(document.path, href) : href, !!cwd), [href, cwd, document]);
   return target ? (
     <FileRef target={target} variant="link">
       {children}
@@ -389,6 +409,111 @@ function LocalLink({ href, text, children }: { href: string; text: string; child
   ) : (
     <code>{text}</code>
   );
+}
+
+/** A link to another part of the same text. */
+function AnchorLink({ anchor, label, children }: { anchor: string; label?: string; children: ReactNode }) {
+  const jump = use(JumpContext);
+  return (
+    <a
+      href={`#${encodeURIComponent(anchor)}`}
+      aria-label={label}
+      onClick={(event) => {
+        event.preventDefault();
+        const target = event.currentTarget.closest(".chat-markdown")?.querySelector(`[data-anchor="${CSS.escape(anchor)}"]`);
+        if (target) jump(target);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+/** A picture a document names in its own folder; one from the web is only named. */
+function DocumentImage({ href, alt }: { href: string; alt: string }) {
+  const document = use(DocumentContext);
+  const [src, setSrc] = useState<string | null>(null);
+  const path = document && !/^(?:[a-z][a-z0-9+.-]+:|\/\/)/i.test(href) ? besideDocument(document.path, safeDecode(href)) : null;
+  const cwd = document?.cwd ?? "";
+  useEffect(() => {
+    setSrc(null);
+    if (!path) return;
+    let active = true;
+    client()
+      .request("workspace.readFile", { cwd, path })
+      .then(({ content }) => {
+        if (!active) return;
+        if (content.kind === "image") setSrc(`data:${content.mimeType};base64,${content.base64}`);
+        else if (content.kind === "text" && /\.svg$/i.test(path) && !content.truncated) setSrc(`data:image/svg+xml,${encodeURIComponent(content.text)}`);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [cwd, path]);
+  return src ? <img src={src} alt={alt} title={alt || undefined} className="inline-block max-w-full" /> : <span className="text-muted-foreground">[{alt || href}]</span>;
+}
+
+const ALERTS: Record<AlertKind, { icon: LucideIcon; title: MessageKey }> = {
+  note: { icon: InfoIcon, title: "markdown.note" },
+  tip: { icon: LightbulbIcon, title: "markdown.tip" },
+  important: { icon: MessageSquareWarningIcon, title: "markdown.important" },
+  warning: { icon: TriangleAlertIcon, title: "markdown.warning" },
+  caution: { icon: OctagonAlertIcon, title: "markdown.caution" },
+};
+
+function Alert({ kind, children }: { kind: AlertKind; children: ReactNode }) {
+  const t = useT();
+  const { icon: Icon, title } = ALERTS[kind];
+  return (
+    <div className="chat-markdown-alert" data-alert={kind}>
+      <div className="chat-markdown-alert-title" data-find-skip>
+        <Icon className="size-[1.1em] shrink-0" />
+        {t(title)}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Footnotes({ notes, children }: { notes: FootnoteToken[]; children: (tokens: Token[], key: string) => ReactNode }) {
+  const t = useT();
+  return (
+    <ol className="chat-markdown-footnotes">
+      {notes.map((note) => (
+        <li key={note.number} data-anchor={`fn:${note.number}`}>
+          {children(note.tokens ?? [], `fn${note.number}.`)}
+          <AnchorLink anchor={`fnref:${note.number}`} label={t("markdown.backToText")}>
+            ↩
+          </AnchorLink>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+const STYLED = { sub: "sub", sup: "sup", kbd: "kbd" } as const;
+
+/** The few tags without attributes that only style their words; every other tag stays text. */
+function withTags(tokens: Token[]): Token[] {
+  if (!tokens.some((token) => token.type === "html")) return tokens;
+  const out: Token[] = [];
+  for (let at = 0; at < tokens.length; at++) {
+    const token = tokens[at]!;
+    const tag = token.type === "html" ? /^<(br|sub|sup|kbd)\s*\/?>$/i.exec(token.raw.trim())?.[1]?.toLowerCase() : undefined;
+    if (tag === "br") {
+      out.push({ type: "br", raw: token.raw });
+      continue;
+    }
+    const end = tag ? tokens.findIndex((other, index) => index > at && other.type === "html" && other.raw.toLowerCase() === `</${tag}>`) : -1;
+    if (end < 0) {
+      out.push(token);
+      continue;
+    }
+    out.push({ type: "styled", raw: token.raw, tag, tokens: tokens.slice(at + 1, end) });
+    at = end;
+  }
+  return out;
 }
 
 function TagFileRef({ path, line, endLine }: { path: string; line?: number; endLine?: number }) {
@@ -442,7 +567,7 @@ function MathView({ tex, raw, display, renderMath }: { tex: string; raw: string;
 
 function inline(tokens: Token[] | undefined, renderMath: MathRenderFn | null, keyPrefix = "", plain = false): ReactNode {
   if (!tokens) return null;
-  return tokens.map((token, index) => {
+  return withTags(tokens).map((token, index) => {
     const key = `${keyPrefix}${index}`;
     switch (token.type) {
       case "text":
@@ -477,12 +602,9 @@ function inline(tokens: Token[] | undefined, renderMath: MathRenderFn | null, ke
       case "link": {
         const link = token as Tokens.Link;
         const href = safeHref(decode(link.href));
-        if (href?.startsWith("#")) {
-          return (
-            <a key={key} href={href}>
-              {inline(link.tokens, renderMath, `${key}.`, true)}
-            </a>
-          );
+        if (link.href.startsWith("#")) {
+          const words = inline(link.tokens, renderMath, `${key}.`, true);
+          return link.anchor ? <AnchorLink key={key} anchor={link.anchor}>{words}</AnchorLink> : <Fragment key={key}>{words}</Fragment>;
         }
         if (href) {
           return (
@@ -500,7 +622,20 @@ function inline(tokens: Token[] | undefined, renderMath: MathRenderFn | null, ke
       }
       case "image": {
         const image = token as Tokens.Image;
-        return <span key={key} className="text-muted-foreground">[{image.text || image.href}]</span>;
+        return <DocumentImage key={key} href={decode(image.href)} alt={decode(image.text)} />;
+      }
+      case "styled": {
+        const Tag = STYLED[token.tag as keyof typeof STYLED];
+        return <Tag key={key}>{inline(token.tokens, renderMath, `${key}.`, plain)}</Tag>;
+      }
+      case "footnoteRef": {
+        const { number, raw } = token as FootnoteToken;
+        if (!number) return <Fragment key={key}>{raw}</Fragment>;
+        return (
+          <sup key={key} data-anchor={`fnref:${number}`}>
+            <AnchorLink anchor={`fn:${number}`}>{number}</AnchorLink>
+          </sup>
+        );
       }
       case "html":
         return <Fragment key={key}>{token.raw}</Fragment>;
@@ -541,7 +676,7 @@ function blocks(tokens: Token[], renderMath: MathRenderFn | null, keyPrefix = ""
       case "heading": {
         const heading = token as Tokens.Heading;
         const Tag = `h${Math.min(6, heading.depth + 1)}` as "h2";
-        return <Tag key={key}>{inline(heading.tokens, renderMath, `${key}.`)}</Tag>;
+        return <Tag key={key} data-anchor={heading.anchor}>{inline(heading.tokens, renderMath, `${key}.`)}</Tag>;
       }
       case "math": {
         const math = token as MathToken;
@@ -566,8 +701,17 @@ function blocks(tokens: Token[], renderMath: MathRenderFn | null, keyPrefix = ""
         }
         return <CodeBlock key={key} code={code.text} lang={lang} />;
       }
-      case "blockquote":
-        return <blockquote key={key}>{blocks((token as Tokens.Blockquote).tokens, renderMath, `${key}.`, streaming)}</blockquote>;
+      case "blockquote": {
+        const quote = token as Tokens.Blockquote;
+        const content = blocks(quote.tokens, renderMath, `${key}.`, streaming);
+        return quote.alert ? <Alert key={key} kind={quote.alert}>{content}</Alert> : <blockquote key={key}>{content}</blockquote>;
+      }
+      case "footnotes":
+        return (
+          <Footnotes key={key} notes={token.tokens as FootnoteToken[]}>
+            {(tokens, prefix) => blocks(tokens, renderMath, prefix, streaming)}
+          </Footnotes>
+        );
       case "hr":
         return <hr key={key} />;
       case "list": {
@@ -579,8 +723,10 @@ function blocks(tokens: Token[], renderMath: MathRenderFn | null, keyPrefix = ""
               : listItemInline(item.tokens, renderMath, `${key}.${itemIndex}.`, streaming)}
           </li>
         ));
+        const start = Number(list.start || 1);
+        const digits = String(start + list.items.length - 1).length;
         return list.ordered ? (
-          <ol key={key} start={list.start === "" ? undefined : Number(list.start)}>
+          <ol key={key} start={start} style={digits > 2 ? ({ "--extra-digits": digits - 2 } as CSSProperties) : undefined}>
             {items}
           </ol>
         ) : (
@@ -591,7 +737,7 @@ function blocks(tokens: Token[], renderMath: MathRenderFn | null, keyPrefix = ""
         return <MarkdownTable key={key} table={token as Tokens.Table} renderMath={renderMath} />;
       }
       case "html":
-        return <p key={key}>{token.raw}</p>;
+        return /^(?:\s*<br\s*\/?>)+\s*$/i.test(token.raw) ? <br key={key} /> : <p key={key}>{token.raw}</p>;
       case "text": {
         const text = token as Tokens.Text;
         return <p key={key}>{text.tokens ? inline(text.tokens, renderMath, `${key}.`) : decode(text.text)}</p>;
@@ -610,6 +756,28 @@ function listItemInline(tokens: Token[], renderMath: MathRenderFn | null, keyPre
     }
     return <Fragment key={index}>{blocks([token], renderMath, `${keyPrefix}${index}.`, streaming)}</Fragment>;
   });
+}
+
+const FRONT_MATTER = /^---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
+
+/** A file shown as a document: its links and pictures lead from its folder, and the block of
+ * properties at its start folds into one line. */
+export function MarkdownDocument({ text, cwd, path }: { text: string; cwd: string; path: string }) {
+  const document = useMemo(() => ({ cwd, path }), [cwd, path]);
+  const [front, properties] = FRONT_MATTER.exec(text) ?? ["", ""];
+  return (
+    <DocumentContext value={document}>
+      <ThreadCwdContext value={cwd || null}>
+        {properties?.trim() ? (
+          <details className="mb-3 text-xs text-muted-foreground">
+            <summary className="cursor-pointer truncate">{properties.trim().split(/\r?\n/).join(" · ")}</summary>
+            <pre className="mt-1.5 overflow-x-auto rounded-md bg-muted/60 px-3 py-2 font-mono">{properties}</pre>
+          </details>
+        ) : null}
+        <Markdown text={text.slice(front.length)} />
+      </ThreadCwdContext>
+    </DocumentContext>
+  );
 }
 
 export const Markdown = memo(function Markdown({

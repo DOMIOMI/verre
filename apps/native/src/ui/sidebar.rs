@@ -375,7 +375,7 @@ impl SidebarView {
             sidebar::Dot::Running => theme::color(cx, "info"),
         });
         let icon = if exists && real {
-            widgets::monogram(&name, cx)
+            widgets::monogram(&name, suffix.as_deref(), cx)
                 .when(hidden, |d| d.opacity(0.55))
                 .into_any_element()
         } else {
@@ -1038,7 +1038,9 @@ impl SidebarView {
             Note::Missing => "sidebar.missing",
         });
         div()
-            .h(dp(29.))
+            .min_h(dp(29.))
+            .py(dp(4.))
+            .pr(dp(10.))
             .flex()
             .items_center()
             .pl(dp(match (in_project, nested) {
@@ -1049,8 +1051,7 @@ impl SidebarView {
             }))
             .text_xs()
             .text_color(theme::color(cx, "sidebarMutedForeground"))
-            .truncate()
-            .child(text)
+            .child(div().flex_1().min_w_0().whitespace_normal().child(text))
             .into_any_element()
     }
 

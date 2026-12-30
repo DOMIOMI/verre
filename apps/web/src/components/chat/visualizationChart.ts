@@ -18,13 +18,20 @@ function finite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-function numberFormat(spec: Record<string, unknown>) {
+/** Enough places to tell the ticks of a range apart, for a chart that names none. */
+function places(min: number, max: number, percent: boolean) {
+  const step = ((max - min) / 4) * (percent ? 100 : 1);
+  return Math.min(12, Math.max(2, Math.ceil(-Math.log10(step)) + 1));
+}
+
+function numberFormat(spec: Record<string, unknown>, min: number, max: number) {
   const format = record(spec.valueFormat) ? spec.valueFormat : {};
   const digits = (value: unknown) => finite(value) && Number.isInteger(value) && value >= 0 && value <= 10 ? value : undefined;
   const minimum = digits(format.minimumFractionDigits) ?? 0;
-  const maximum = Math.max(minimum, digits(format.maximumFractionDigits) ?? digits(spec.valueDecimals) ?? 2);
+  const percent = format.style === "percent";
+  const maximum = Math.max(minimum, digits(format.maximumFractionDigits) ?? digits(spec.valueDecimals) ?? places(min, max, percent));
   return new Intl.NumberFormat(undefined, {
-    style: format.style === "percent" ? "percent" : "decimal",
+    style: percent ? "percent" : "decimal",
     minimumFractionDigits: minimum,
     maximumFractionDigits: maximum,
   });
@@ -74,8 +81,56 @@ function chart(data: unknown): Chart | null {
   return {
     title: typeof data.title === "string" ? data.title : names.join(" · "),
     description: typeof data.description === "string" ? data.description : "",
-    type, axis, labels: labels.map(String), series, min, max, format: numberFormat(spec),
+    type, axis, labels: labels.map(String), series, min, max, format: numberFormat(spec, min, max),
   };
+}
+
+/** The narrowest and widest an x label is cut to, and the space between two. */
+const LABEL_MIN = 72;
+const LABEL_MAX = 140;
+const LABEL_GAP = 8;
+
+/** The x labels that fit beside each other: the first and last always, the rest at even steps
+ * wherever they touch neither. `x` places a point; labels stay between `left` and `right`. */
+export function axisLabels(
+  labels: string[],
+  x: (index: number) => number,
+  left: number,
+  right: number,
+  measure: (text: string) => number,
+) {
+  const last = labels.length - 1;
+  const step = last ? x(1) - x(0) : right - left;
+  const room = Math.max(LABEL_MIN, Math.min(LABEL_MAX, step - LABEL_GAP));
+  const place = (index: number) => {
+    let text = labels[index]!;
+    let width = measure(text);
+    if (width > room) {
+      const chars = [...text];
+      let [low, high] = [0, chars.length - 1];
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2);
+        if (measure(`${chars.slice(0, middle).join("")}…`) <= room) low = middle;
+        else high = middle - 1;
+      }
+      text = `${chars.slice(0, low).join("").trimEnd()}…`;
+      width = measure(text);
+    }
+    return { index, text, width, x: Math.max(left, Math.min(right - width, x(index) - width / 2)) };
+  };
+  const shown = [place(0)];
+  if (!last) return shown;
+  const end = place(last);
+  if (end.x < shown[0]!.x + shown[0]!.width + LABEL_GAP) return shown;
+  const placed = Array.from({ length: last - 1 }, (_, at) => place(at + 1));
+  const widest = Math.max(shown[0]!.width, end.width, ...placed.map((label) => label.width));
+  const stride = Math.max(1, Math.ceil((widest + LABEL_GAP) / step));
+  for (let at = stride; at < last; at += stride) {
+    const label = placed[at - 1]!;
+    const before = shown.at(-1)!;
+    if (label.x >= before.x + before.width + LABEL_GAP && label.x + label.width + LABEL_GAP <= end.x) shown.push(label);
+  }
+  return [...shown, end];
 }
 
 export function readCharts(html: string): Chart[] | null {

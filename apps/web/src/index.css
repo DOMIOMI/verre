@@ -461,6 +461,11 @@ html.dark[data-paper-grain="true"]::after {
 .chat-markdown {
   overflow-wrap: anywhere;
 }
+/* Korean breaks between words, not syllables; a word too long for its line still breaks. */
+:lang(ko) {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
 .chat-markdown :is(pre, code, kbd, .font-mono),
 .chat-prose :is(pre, code, kbd, .font-mono) {
   font-family: var(--font-mono);
@@ -524,11 +529,11 @@ html.dark[data-paper-grain="true"]::after {
   font-size: 1em;
 }
 .chat-markdown ul {
-  padding-inline-start: 1.25rem;
+  padding-inline-start: 1.43em;
   list-style-type: disc;
 }
 .chat-markdown ol {
-  padding-inline-start: 1.5rem;
+  padding-inline-start: calc(1.72em + var(--extra-digits, 0) * 1ch);
   list-style-type: decimal;
 }
 .chat-markdown ol > li::marker {
@@ -539,12 +544,6 @@ html.dark[data-paper-grain="true"]::after {
 }
 .chat-markdown ul ul ul {
   list-style-type: square;
-}
-.chat-markdown ol ol {
-  list-style-type: lower-alpha;
-}
-.chat-markdown ol ol ol {
-  list-style-type: lower-roman;
 }
 .chat-markdown li + li {
   margin-top: 0.25rem;
@@ -557,7 +556,7 @@ html.dark[data-paper-grain="true"]::after {
   list-style-type: none;
 }
 .chat-markdown li.task-list-item input[type="checkbox"] {
-  margin-inline: -1.25rem 0.35em;
+  margin-inline: -1.43em 0.35em;
 }
 /* T3 Code's checkbox, in the theme's colours instead of the system accent. */
 .chat-markdown input[type="checkbox"] {
@@ -620,6 +619,60 @@ html.dark[data-paper-grain="true"]::after {
 .chat-markdown blockquote {
   border-inline-start: 2px solid color-mix(in srgb, currentcolor 35%, transparent);
   padding-inline-start: 0.8rem;
+}
+.chat-markdown-alert {
+  --alert: var(--info-foreground);
+  margin: 0.65rem 0;
+  border-inline-start: 2px solid var(--alert);
+  padding-inline-start: 0.8rem;
+}
+.chat-markdown-alert[data-alert="tip"] {
+  --alert: var(--success-foreground);
+}
+.chat-markdown-alert[data-alert="important"] {
+  --alert: var(--primary);
+}
+.chat-markdown-alert[data-alert="warning"] {
+  --alert: var(--warning-foreground);
+}
+.chat-markdown-alert[data-alert="caution"] {
+  --alert: var(--error-foreground);
+}
+.chat-markdown-alert-title {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  font-weight: 600;
+  color: var(--alert);
+}
+.chat-markdown-alert > :nth-child(2) {
+  margin-top: 0.25rem;
+}
+.chat-markdown-alert > :last-child {
+  margin-bottom: 0;
+}
+.chat-markdown .chat-markdown-footnotes {
+  margin-top: 1rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.5rem;
+  font-size: 0.9em;
+  color: var(--muted-foreground);
+}
+.chat-markdown-footnotes li > p {
+  display: inline;
+}
+.chat-markdown [data-anchor] {
+  scroll-margin-top: 1rem;
+}
+.chat-markdown :is(sub, sup) {
+  line-height: 0;
+}
+.chat-markdown kbd {
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 0.25rem;
+  padding: 0.05em 0.35em;
+  font-size: 0.85em;
 }
 .chat-markdown hr {
   margin: 1rem 0;
@@ -744,6 +797,12 @@ html[data-code-wrap="true"] .code-wrap-line {
 }
 .chat-math-block .katex-display {
   margin: 0.25rem 0;
+}
+/* KaTeX lays a formula's number over its right edge: a wide one gets room beside it instead. */
+.chat-math-block .katex-display > .katex > .katex-html:has(> .katex-tag) {
+  width: max-content;
+  min-width: 100%;
+  padding-inline: 4em;
 }
 .chat-math-fallback {
   margin: 0;

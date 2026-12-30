@@ -1,9 +1,9 @@
 //! Port of `apps/web/src/lib/format.ts`. Calendar dates need the local time zone, so the UI
 //! formats those itself.
 
-use std::{borrow::Cow, fmt::Write as _};
+use std::{borrow::Cow, collections::HashMap, fmt::Write as _};
 
-use verre_proto::ThreadSource;
+use verre_proto::{Project, ThreadSource};
 
 use crate::i18n;
 
@@ -222,6 +222,60 @@ pub fn basename(path: &str) -> &str {
     path.split(['\\', '/'])
         .rfind(|part| !part.is_empty())
         .unwrap_or(path)
+}
+
+/// For projects that share a name, the nearest folder above each that none of the others has at
+/// that height: `api` in `northwind/services` and in `contoso/services` are told apart by
+/// `northwind` and `contoso`.
+pub fn project_places(projects: &[Project]) -> HashMap<&str, String> {
+    let parents = |project: &Project| -> Vec<String> {
+        let parts = project.path.split(['\\', '/']).rev();
+        let parts = parts.filter(|part| !part.is_empty());
+        parts.skip(1).map(str::to_owned).collect()
+    };
+    let mut named: HashMap<String, Vec<(&str, Vec<String>)>> = HashMap::new();
+    for project in projects {
+        named
+            .entry(project.name.to_lowercase())
+            .or_default()
+            .push((&project.path, parents(project)));
+    }
+    let mut places = HashMap::new();
+    for same in named.values().filter(|same| same.len() > 1) {
+        for (at, (path, own)) in same.iter().enumerate() {
+            let unique = own.iter().enumerate().find(|(height, parent)| {
+                same.iter().enumerate().all(|(other, (_, parents))| {
+                    other == at
+                        || parents
+                            .get(*height)
+                            .is_none_or(|p| p.to_lowercase() != parent.to_lowercase())
+                })
+            });
+            let place = unique.map_or_else(
+                || own.iter().rev().cloned().collect::<Vec<_>>().join("/"),
+                |(_, parent)| parent.clone(),
+            );
+            places.insert(*path, place);
+        }
+    }
+    places
+}
+
+/// The project `cwd` belongs to, told apart from others of its name.
+pub fn project_label(projects: &[Project], cwd: &str) -> String {
+    let Some(project) = projects.iter().find(|p| same_path(&p.path, cwd)) else {
+        return basename(cwd).to_owned();
+    };
+    match project_place(projects, cwd) {
+        Some(place) => format!("{} · {place}", project.name),
+        None => project.name.clone(),
+    }
+}
+
+/// What tells the project at `cwd` apart from others of its name, when there are any.
+pub fn project_place(projects: &[Project], cwd: &str) -> Option<String> {
+    let project = projects.iter().find(|p| same_path(&p.path, cwd))?;
+    project_places(projects).remove(project.path.as_str())
 }
 
 /// `path` as shown: without the `\\?\` prefix Windows adds to long paths.

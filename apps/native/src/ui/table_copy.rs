@@ -1,45 +1,20 @@
 //! The copy menu under a Markdown table: Markdown, CSV or a rich table
 //! (`MarkdownTable` in `apps/web/src/components/chat/Markdown.tsx`).
 
-use std::time::Duration;
+use std::{rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::component::{
     Sizable as _,
     button::{Button, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::{Scrollbar, ScrollbarMode},
-    text::TableData,
+    text::{TableData, TextViewState},
 };
 use gpui_kit::*;
-use verre_client::markdown::{Align, Table};
+use verre_client::tables::Table;
 
 use super::widgets::{self, dp};
 use crate::{desktop, model::Model};
-
-/// The kit hands over plain cell text and the table's source, whose second line aligns.
-fn table(data: &TableData) -> Table {
-    let align = data
-        .markdown
-        .lines()
-        .nth(1)
-        .unwrap_or_default()
-        .trim()
-        .trim_matches('|')
-        .split('|')
-        .map(|cell| {
-            let cell = cell.trim();
-            match (cell.starts_with(':'), cell.ends_with(':')) {
-                (true, true) => Align::Center,
-                (false, true) => Align::Right,
-                (true, false) => Align::Left,
-                (false, false) => Align::None,
-            }
-        })
-        .collect();
-    let mut rows = vec![data.headers.clone()];
-    rows.extend(data.rows.iter().cloned());
-    Table { rows, align }
-}
 
 #[derive(Clone, Copy)]
 enum Format {
@@ -50,11 +25,11 @@ enum Format {
 
 fn copy(table: &Table, format: Format, window: &mut Window, cx: &mut App) {
     let text = match format {
-        Format::Markdown => table.markdown(),
+        Format::Markdown => table.markdown().to_owned(),
         Format::Csv => table.csv(),
         Format::Rich => {
             let html = table.html();
-            if desktop::clipboard::write_html(window, &html, &table.markdown()) {
+            if desktop::clipboard::write_html(window, &html, table.markdown()) {
                 return;
             }
             // Without a rich clipboard the HTML goes as text, as in the web app.
@@ -74,7 +49,14 @@ fn table_scroll(data: &TableData, window: &mut Window, cx: &mut App) -> Option<S
 
 /// The row under one table: the scrollbar of a table wider than the chat, which a plain mouse
 /// wheel cannot move, and the copy button.
-pub fn menu(data: &TableData, model: &Entity<Model>, window: &mut Window, cx: &mut App) -> Div {
+pub fn menu(
+    data: &TableData,
+    written: &Arc<str>,
+    shown: &Entity<TextViewState>,
+    model: &Entity<Model>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
     let scroll = table_scroll(data, window, cx);
     let copied = window.use_keyed_state("table-copied", cx, |_, _| false);
     let done = *copied.read(cx);
@@ -85,7 +67,14 @@ pub fn menu(data: &TableData, model: &Entity<Model>, window: &mut Window, cx: &m
         (Format::Rich, store.tr("table.copyRich")),
     ];
     let tooltip = store.tr(if done { "common.copied" } else { "table.copy" });
-    let table = table(data);
+    let start = data.span.as_ref().map(|span| span.start);
+    let (written, shown, drawn) = (written.clone(), shown.clone(), data.markdown.clone());
+    let table = Rc::new(move |cx: &App| {
+        let text = shown.read(cx).rendered_text();
+        start
+            .and_then(|start| Table::at(&written, text.source(), start))
+            .or_else(|| Table::first(&drawn))
+    });
     let button = Button::new("table-copy")
         .on_click(|_, _, _| {})
         .ghost()
@@ -96,6 +85,9 @@ pub fn menu(data: &TableData, model: &Entity<Model>, window: &mut Window, cx: &m
             for (format, label) in labels {
                 let (table, copied) = (table.clone(), copied.clone());
                 menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                    let Some(table) = table(cx) else {
+                        return;
+                    };
                     copy(&table, format, window, cx);
                     copied.update(cx, |done, cx| {
                         *done = true;

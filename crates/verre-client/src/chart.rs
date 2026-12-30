@@ -183,7 +183,13 @@ fn unique(values: &[Value]) -> bool {
         .all(|(at, value)| !values[..at].contains(value))
 }
 
-fn number_format(spec: &Value) -> NumberFormat {
+/// Enough places to tell the ticks of a range apart, for a chart that names none.
+fn places(min: f64, max: f64, percent: bool) -> usize {
+    let step = (max - min) / 4. * if percent { 100. } else { 1. };
+    ((-step.log10()).ceil() + 1.).clamp(2., 12.) as usize
+}
+
+fn number_format(spec: &Value, min: f64, max: f64) -> NumberFormat {
     let format = &spec["valueFormat"];
     let digits = |value: &Value| {
         value
@@ -191,13 +197,14 @@ fn number_format(spec: &Value) -> NumberFormat {
             .filter(|v| v.fract() == 0. && (0. ..=10.).contains(v))
             .map(|v| v as usize)
     };
+    let percent = format["style"] == "percent";
     let minimum = digits(&format["minimumFractionDigits"]).unwrap_or(0);
     let maximum = digits(&format["maximumFractionDigits"])
         .or_else(|| digits(&spec["valueDecimals"]))
-        .unwrap_or(2)
+        .unwrap_or_else(|| places(min, max, percent))
         .max(minimum);
     NumberFormat {
-        percent: format["style"] == "percent",
+        percent,
         minimum,
         maximum,
     }
@@ -303,7 +310,7 @@ fn chart(data: &Value) -> Option<Chart> {
         series,
         min,
         max,
-        format: number_format(spec),
+        format: number_format(spec, min, max),
     })
 }
 
@@ -492,27 +499,70 @@ impl Geometry {
         (((x - self.start) / self.step).round().max(0.) as usize).min(self.count - 1)
     }
 
-    /// The indexes whose x labels are drawn.
-    pub fn labelled(&self) -> Vec<usize> {
-        let room = ((self.span / 65.).floor() as usize).max(1);
-        let stride = (self.count - 1).div_ceil(room).max(1);
-        (0..self.count)
-            .filter(|&at| {
-                at == 0
-                    || at == self.count - 1
-                    || at % stride == 0 && (self.count - 1 - at) as f32 * self.step >= 50.
-            })
-            .collect()
+    /// The x labels that fit beside each other: the first and last always, the rest at even
+    /// steps wherever they touch neither.
+    pub fn labels(&self, labels: &[String], measure: impl Fn(&str) -> f32) -> Vec<Label> {
+        let (left, right) = (self.left, self.left + self.span);
+        let room = (self.step - LABEL_GAP).clamp(LABEL_MIN, LABEL_MAX);
+        let place = |at: usize| {
+            let mut text = labels[at].clone();
+            let mut width = measure(&text);
+            if width > room {
+                let ends: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+                let cut = |count: usize| format!("{}…", text[..ends[count]].trim_end());
+                let (mut low, mut high) = (0, ends.len() - 1);
+                while low < high {
+                    let middle = (low + high).div_ceil(2);
+                    if measure(&cut(middle)) <= room {
+                        low = middle;
+                    } else {
+                        high = middle - 1;
+                    }
+                }
+                text = cut(low);
+                width = measure(&text);
+            }
+            let x = (self.x(at) - width / 2.).min(right - width).max(left);
+            Label { text, x, width }
+        };
+        let last = self.count - 1;
+        let mut shown = vec![place(0)];
+        let clear = |before: &Label, after: &Label| before.x + before.width + LABEL_GAP <= after.x;
+        if last == 0 {
+            return shown;
+        }
+        let end = place(last);
+        if !clear(&shown[0], &end) {
+            return shown;
+        }
+        let placed: Vec<Label> = (1..last).map(place).collect();
+        let widest = placed
+            .iter()
+            .chain([&shown[0], &end])
+            .map(|label| label.width)
+            .fold(0., f32::max);
+        let stride = (((widest + LABEL_GAP) / self.step).ceil() as usize).max(1);
+        for label in placed.into_iter().skip(stride - 1).step_by(stride) {
+            if clear(&shown[shown.len() - 1], &label) && clear(&label, &end) {
+                shown.push(label);
+            }
+        }
+        shown.push(end);
+        shown
     }
 }
 
-/// An x label cut to ten characters.
-pub fn short_label(label: &str) -> String {
-    if label.chars().count() <= 10 {
-        return label.to_owned();
-    }
-    let head: String = label.chars().take(9).collect();
-    format!("{head}…")
+/// The narrowest and widest an x label is cut to, and the space between two.
+const LABEL_MIN: f32 = 72.;
+const LABEL_MAX: f32 = 140.;
+const LABEL_GAP: f32 = 8.;
+
+/// An x label as drawn, from its left edge.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Label {
+    pub text: String,
+    pub x: f32,
+    pub width: f32,
 }
 
 #[cfg(test)]
@@ -590,6 +640,10 @@ mod tests {
         let chart = &read_charts(&block(flat)).unwrap()[0];
         assert_eq!((chart.min, chart.max), (4.5, 5.5));
         assert_eq!(chart.format.format(0.12345, "en-US"), "12.3%");
+        let small = r#"{"spec":{"type":"line","x":"m","y":"v"},"rows":[{"m":"a","v":0.0011},{"m":"b","v":0.0049}]}"#;
+        let chart = &read_charts(&block(small)).unwrap()[0];
+        let ticks = Geometry::ticks(chart).map(|value| chart.format.format(value, "en"));
+        assert_eq!(ticks, ["0", "0.0012", "0.0025", "0.0037", "0.0049"]);
         let plain = NumberFormat {
             percent: false,
             minimum: 0,
@@ -609,16 +663,27 @@ mod tests {
         let json = format!(r#"{{"spec":{{"type":"line","x":"m","y":"v"}},"rows":[{rows}]}}"#);
         let chart = &read_charts(&block(&json)).unwrap()[0];
         let geometry = Geometry::new(chart, 600., 2);
-        let labelled = geometry.labelled();
-        assert_eq!((labelled[0], *labelled.last().unwrap()), (0, 39));
-        assert!(labelled.len() <= 10);
-        assert!(labelled[..labelled.len() - 1]
-            .iter()
-            .skip(1)
-            .all(|&at| geometry.x(39) - geometry.x(at) >= 50.));
         assert_eq!(geometry.pick(-5.), 0);
         assert_eq!(geometry.pick(geometry.x(7) + 1.), 7);
         assert_eq!(geometry.pick(5000.), 39);
-        assert_eq!(short_label("September 2026"), "September…");
+        // Dates, then long names, in type about 6px to a letter and 11px to an ideograph.
+        let measure = |text: &str| {
+            text.chars()
+                .map(|c| if c.is_ascii() { 6. } else { 11. })
+                .sum::<f32>()
+        };
+        for (names, width) in [
+            (vec!["2026-01-01".to_owned(); 40], 600.),
+            (vec!["2026-01-01".to_owned(); 40], 360.),
+            (vec!["\u{5317}\u{4eac}".repeat(5); 40], 600.),
+        ] {
+            let labels = Geometry::new(chart, width, 2).labels(&names, measure);
+            assert!(labels.len() > 2);
+            assert!(labels
+                .windows(2)
+                .all(|pair| pair[0].x + pair[0].width + 8. <= pair[1].x));
+            let end = labels.last().unwrap();
+            assert!(labels[0].x >= 0. && end.x + end.width <= width);
+        }
     }
 }

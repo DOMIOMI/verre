@@ -61,17 +61,54 @@ fn find_defaults(cx: &App) -> Defaults {
 }
 
 /// Where Inter and the code font leave CJK, in the web's order.
-const CJK: [&str; 2] = ["Microsoft YaHei UI", "PingFang SC"];
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+fn cjk(_: &str, _: &App) -> Vec<String> {
+    ["Microsoft YaHei UI", "PingFang SC"]
+        .map(str::to_owned)
+        .to_vec()
+}
+
+/// The installed sans families for CJK, the one drawn for the interface's language first. Without
+/// one named, a weight the family lacks is taken from any other, often a serif.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn cjk(language: &str, cx: &App) -> Vec<String> {
+    let first = match language {
+        "zh-Hant" => "TC",
+        "ja" => "JP",
+        "ko" => "KR",
+        _ => "SC",
+    };
+    let installed = cx.text_system().all_font_names();
+    let regions = ["SC", "TC", "JP", "KR"];
+    std::iter::once(first)
+        .chain(regions.into_iter().filter(|region| *region != first))
+        .flat_map(|region| {
+            let adobe = match region {
+                "JP" => "Source Han Sans".to_owned(),
+                "KR" => "Source Han Sans K".to_owned(),
+                region => format!("Source Han Sans {region}"),
+            };
+            [
+                format!("Noto Sans CJK {region}"),
+                format!("Noto Sans {region}"),
+                adobe,
+            ]
+        })
+        .chain(["WenQuanYi Micro Hei", "Droid Sans Fallback"].map(str::to_owned))
+        .filter(|name| installed.contains(name))
+        .collect()
+}
 
 /// What all of a window's text inherits: the web's line height and where CJK goes.
 ///
 /// The web's CSS asks for Inter's cv11 and ss01 too, but the Inter it ships lacks them, so it
 /// draws the default glyphs and so does this.
-pub fn style_root(window: &mut Window, cx: &mut App) {
+pub fn style_root(language: &str, window: &mut Window, cx: &mut App) {
+    let cjk = cjk(language, cx);
     Root::update(window, cx, |root, _, cx| {
         let text = &mut root.style().text;
         text.line_height = Some(relative(10. / 7.));
-        text.font_fallbacks = Some(FontFallbacks::from_fonts(CJK.map(str::to_owned).to_vec()));
+        text.font_fallbacks = Some(FontFallbacks::from_fonts(cjk));
         cx.notify();
     });
 }
@@ -89,6 +126,11 @@ pub fn color(cx: &App, role: &str) -> Hsla {
         a: rgba.a,
     }
     .into()
+}
+
+/// The interface's size: its rem size, which `apply` sets.
+pub fn scale(cx: &App) -> f32 {
+    Theme::global(cx).font_size.into()
 }
 
 pub fn is_dark(cx: &App) -> bool {

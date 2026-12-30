@@ -46,11 +46,23 @@ fn as_png(image: &Image, cx: &App) -> Result<Image, String> {
     Ok(Image::from_bytes(ImageFormat::Png, bytes))
 }
 
+/// Sizes in window pixels: the stage, the picture at its own size and the room around it.
+#[derive(Clone, Copy)]
+struct Layout {
+    stage: Size<f32>,
+    natural: Size<f32>,
+    room: f32,
+}
+
 pub struct Lightbox {
     model: Entity<Model>,
     picture: Picture,
     zoomed: bool,
     copied: bool,
+    scroll: ScrollHandle,
+    /// Where the button went down on the picture, and the place the view had then.
+    drag: Option<(Point<Pixels>, Point<Pixels>)>,
+    dragged: bool,
     focus: FocusHandle,
     revert: Task<()>,
 }
@@ -70,8 +82,54 @@ impl Lightbox {
             picture,
             zoomed: false,
             copied: false,
+            scroll: ScrollHandle::new(),
+            drag: None,
+            dragged: false,
             focus: cx.focus_handle(),
             revert: Task::ready(()),
+        }
+    }
+
+    /// Switches between fitted and actual size, keeping the point `at` of the picture, 0 to 1 each
+    /// way, in the middle.
+    fn zoom(&mut self, at: Point<f32>, layout: Layout, cx: &mut Context<Self>) {
+        self.zoomed = !self.zoomed;
+        let offset = if self.zoomed {
+            let along = |stage: f32, size: f32, at: f32| {
+                let content = stage.max(size + layout.room);
+                let middle = (content - size) / 2. + size * at - stage / 2.;
+                px(-middle.clamp(0., content - stage))
+            };
+            let (stage, natural) = (layout.stage, layout.natural);
+            point(
+                along(stage.width, natural.width, at.x),
+                along(stage.height, natural.height, at.y),
+            )
+        } else {
+            point(px(0.), px(0.))
+        };
+        self.scroll.set_offset(offset);
+        cx.notify();
+    }
+
+    /// Moves the picture with the pointer.
+    fn drag(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some((from, offset)) = self.drag else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.drag = None;
+            return;
+        }
+        let moved = event.position - from;
+        self.dragged |= f32::from(moved.x).hypot(f32::from(moved.y)) > 4.;
+        if self.dragged {
+            let max = self.scroll.max_offset();
+            self.scroll.set_offset(point(
+                (offset.x + moved.x).clamp(-max.x, px(0.)),
+                (offset.y + moved.y).clamp(-max.y, px(0.)),
+            ));
+            cx.notify();
         }
     }
 
@@ -186,14 +244,39 @@ impl Render for Lightbox {
                 )
             });
         let viewport = window.viewport_size();
-        let picture = natural.map(|(width, height)| {
-            let fit = if zoomed {
-                1.0
-            } else {
-                (f32::from(viewport.width) * 0.92 / width)
-                    .min(f32::from(viewport.height) * 0.86 / height)
-                    .min(1.0)
+        let stage = viewport.map(f32::from);
+        let room = 80. * scale;
+        let layout = natural.map(|(width, height)| Layout {
+            stage,
+            natural: size(width, height),
+            room,
+        });
+        let fit = layout.map(|layout| {
+            (stage.width * 0.92 / layout.natural.width)
+                .min(stage.height * 0.86 / layout.natural.height)
+                .min(1.0)
+        });
+        // The part of a picture under the pointer, as `zoom` takes it.
+        let part = move |at: Point<Pixels>| {
+            let (Some(layout), Some(fit)) = (layout, fit) else {
+                return point(0.5, 0.5);
             };
+            let along = |at: Pixels, stage: f32, size: f32| {
+                ((f32::from(at) - (stage - size * fit) / 2.) / (size * fit)).clamp(0., 1.)
+            };
+            point(
+                along(at.x, stage.width, layout.natural.width),
+                along(at.y, stage.height, layout.natural.height),
+            )
+        };
+        let content = layout.filter(|_| zoomed).map(|layout| {
+            size(
+                px(stage.width.max(layout.natural.width + room)),
+                px(stage.height.max(layout.natural.height + room)),
+            )
+        });
+        let picture = natural.map(|(width, height)| {
+            let fit = if zoomed { 1.0 } else { fit.unwrap_or(1.0) };
             img(self.picture.image.clone())
                 .flex_none()
                 .w(px(width * fit))
@@ -208,6 +291,7 @@ impl Render for Lightbox {
             .occlude()
             .track_focus(&self.focus)
             .bg(black().opacity(0.8))
+            .on_mouse_move(cx.listener(|this, event, _, cx| this.drag(event, cx)))
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();
@@ -219,17 +303,23 @@ impl Render for Lightbox {
                     .id("lightbox-stage")
                     .size_full()
                     .overflow_scroll()
+                    .track_scroll(&self.scroll)
                     .child(
                         // Grows with a picture larger than the window, so all of it can be reached.
                         div()
                             .id("lightbox-backdrop")
-                            .min_w_full()
-                            .min_h_full()
+                            .map(|d| match content {
+                                Some(content) => d.w(content.width).h(content.height),
+                                None => d.size_full(),
+                            })
                             .flex()
                             .items_center()
                             .justify_center()
-                            .p(dp(40.))
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if !std::mem::take(&mut this.dragged) {
+                                    cx.emit(DismissEvent)
+                                }
+                            }))
                             .children(picture.map(|picture| {
                                 div()
                                     .id("lightbox-picture")
@@ -237,17 +327,32 @@ impl Render for Lightbox {
                                     .shadow_2xl()
                                     .map(|d| {
                                         if zoomed {
-                                            d.cursor(CursorStyle::Arrow)
+                                            d.cursor(CursorStyle::OpenHand)
                                         } else {
                                             d.cursor_pointer()
                                         }
                                     })
                                     .child(picture)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.zoomed = !this.zoomed;
-                                        cx.notify();
-                                    }))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, event: &MouseDownEvent, _, _| {
+                                            this.dragged = false;
+                                            this.drag = this
+                                                .zoomed
+                                                .then(|| (event.position, this.scroll.offset()));
+                                        }),
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, event: &ClickEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            this.drag = None;
+                                            if !std::mem::take(&mut this.dragged)
+                                                && let Some(layout) = layout
+                                            {
+                                                this.zoom(part(event.position()), layout, cx);
+                                            }
+                                        },
+                                    ))
                             })),
                     ),
             )
@@ -271,9 +376,10 @@ impl Render for Lightbox {
                             if zoomed { "zoom-out" } else { "zoom-in" },
                             zoom_label,
                         )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.zoomed = !this.zoomed;
-                            cx.notify();
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(layout) = layout {
+                                this.zoom(point(0.5, 0.5), layout, cx);
+                            }
                         })),
                     )
                     .child(

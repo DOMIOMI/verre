@@ -22,7 +22,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use verre_client::{markdown::VISUALIZATION, math};
+use verre_client::{markdown::VISUALIZATION, math, outline};
 
 use super::{
     chart, lightbox,
@@ -207,6 +207,43 @@ impl MarkdownPlugin for InlineMath {
             .child(img(ImageSource::Render(set.image.clone())).size_full())
             .on_mouse_down(MouseButton::Right, latex_menu(&self.links, tex));
         Some(InlineElement::new(element).with_baseline(px(set.baseline)))
+    }
+}
+
+/// The labels `outline` writes for lists the kit cannot number.
+struct ListMarks;
+
+impl MarkdownPlugin for ListMarks {
+    fn name(&self) -> &str {
+        "verre-mark"
+    }
+
+    fn parse(&self, node: &mdast::Node, _: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
+        let mdast::Node::InlineCode(code) = node else {
+            return None;
+        };
+        let label = outline::list_mark(&code.value)?;
+        Some(
+            MarkdownNode::new("verre-mark", label.to_owned())
+                .text("")
+                .markdown(""),
+        )
+    }
+
+    fn render_inline(
+        &self,
+        node: &MarkdownNode,
+        context: &InlineRenderContext,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Option<InlineElement> {
+        let label = node.data::<String>()?.clone();
+        let element = div()
+            .pr(dp(6.))
+            .text_size(context.font_size())
+            .text_color(theme::color(cx, "foreground").opacity(0.85))
+            .child(SharedString::from(label));
+        Some(InlineElement::new(element))
     }
 }
 
@@ -449,26 +486,58 @@ impl Blocks {
         let size = f32::from(style.font_size.to_pixels(window.rem_size())) * MATH_SCALE;
         let id = node.source_range().map_or(0, |range| range.start);
         let selected = tint(self.view, node, cx);
-        let content = match formula(tex, true, size, style.color, window, cx) {
-            Ok(set) => {
+        let numbered = math::numbered(tex).and_then(|(rest, label)| {
+            let set = formula(&rest, true, size, style.color, window, cx).ok()?;
+            let label = formula(&label, false, size, style.color, window, cx).ok()?;
+            Some((set, Some(label)))
+        });
+        let made = match numbered {
+            Some(made) => Ok(made),
+            None => formula(tex, true, size, style.color, window, cx).map(|set| (set, None)),
+        };
+        let picture = |set: Set| {
+            div()
+                .flex_none()
+                .w(px(set.width))
+                .h(px(set.height))
+                .child(img(ImageSource::Render(set.image)).size_full())
+        };
+        let content = match made {
+            Ok((set, label)) => {
+                let room = label
+                    .as_ref()
+                    .map(|label| px(label.width) + dp(12.).to_pixels(window.rem_size()));
                 let mut row = div()
                     .id(("formula", id))
-                    .w_full()
+                    .flex_grow_1()
+                    .max_w_full()
+                    .when_some(room, |d, room| d.pl(room))
                     .flex()
                     .py(dp(4.))
                     .overflow_x_scroll()
                     // Auto margins centre it, and leave a wider one to start at the left.
-                    .child(
-                        div()
-                            .flex_none()
-                            .mx_auto()
-                            .w(px(set.width))
-                            .h(px(set.height))
-                            .child(img(ImageSource::Render(set.image)).size_full()),
-                    );
+                    .child(picture(set).mx_auto());
                 // The wheel over a formula still scrolls the conversation.
                 row.style().restrict_scroll_to_axis = Some(true);
-                row.into_any_element()
+                // A number stands at the right edge, on a line of its own when both do not fit.
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_end()
+                    .child(row)
+                    .when_some(label.zip(room), |d, (label, room)| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .w(room)
+                                .flex()
+                                .justify_end()
+                                .child(picture(label)),
+                        )
+                    })
+                    .into_any_element()
             }
             Err(error) => div()
                 .flex()
@@ -649,6 +718,7 @@ pub fn extensions(
         view,
         links: links.clone(),
     })
+    .plugin(ListMarks)
     .plugin(Blocks {
         view,
         links: links.clone(),

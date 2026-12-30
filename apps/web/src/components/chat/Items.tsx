@@ -151,7 +151,7 @@ export const UserMessage = memo(function UserMessage({
   const t = useT();
   const [copied, setCopied] = useState(false);
   const editText = editLabel ?? t("history.rollback");
-  const text = item.content.map((block) => (block.type === "text" ? block.text : "")).join("\n");
+  const text = item.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
   const images = item.content.filter((block) => block.type === "image");
   const files = item.content.filter((block) => block.type === "file");
   return (

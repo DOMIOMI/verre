@@ -199,6 +199,8 @@ pub enum RightDrawer {
         cwd: String,
         path: String,
         line: Option<u32>,
+        /// The document whose link opened this one.
+        from: Option<Box<RightDrawer>>,
     },
     Side,
 }

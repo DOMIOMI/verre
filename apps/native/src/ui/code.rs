@@ -20,6 +20,7 @@ use gpui_kit::*;
 use serde_json::Value;
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxSet};
 use verre_client::selection::shown;
+use verre_client::terminal::{self, Color};
 use verre_client::{
     format::{relative_to_cwd, reveal_hidden},
     timeline::{DiffLine, DiffRow, LineKind, diff_lines, diff_rows, unwrap_shell},
@@ -665,6 +666,36 @@ fn running_cursor(cx: &App) -> impl IntoElement {
         )
 }
 
+/// Printed text as drawn, with its colours in those of the theme.
+fn terminal_text(text: &str, cx: &App) -> (String, Vec<(Range<usize>, HighlightStyle)>, bool) {
+    let (text, styles, truncated) = terminal::shown(text);
+    let highlights = styles
+        .into_iter()
+        .map(|(range, style)| {
+            let color = style.color.map(|color| {
+                theme::color(
+                    cx,
+                    match color {
+                        Color::Red => "errorForeground",
+                        Color::Green => "successForeground",
+                        Color::Yellow => "warningForeground",
+                        Color::Blue => "infoForeground",
+                        Color::Magenta => "primary",
+                        Color::Gray => "mutedForeground",
+                    },
+                )
+            });
+            let highlight = HighlightStyle {
+                color,
+                font_weight: style.bold.then_some(FontWeight::BOLD),
+                ..HighlightStyle::default()
+            };
+            (range, highlight)
+        })
+        .collect();
+    (text, highlights, truncated)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn terminal_block(
     key: &str,
@@ -677,7 +708,7 @@ pub fn terminal_block(
     cx: &App,
 ) -> AnyElement {
     let muted = theme::color(cx, "mutedForeground");
-    let (text, truncated) = shown(output);
+    let (text, highlights, truncated) = terminal_text(output, cx);
     let exit = exit_code.map(|code| {
         let label = model
             .read(cx)
@@ -713,23 +744,23 @@ pub fn terminal_block(
                 .px(dp(12.))
                 .py(dp(8.))
                 .when(!text.is_empty(), |d| {
-                    d.child(selectable(select.clone(), text, Vec::new()))
+                    d.child(selectable(select.clone(), text, highlights))
                 })
                 .when(running, |d| d.child(running_cursor(cx)))
-                .children(copy_whole(key, || output.to_owned(), truncated)),
+                .children(copy_whole(key, || terminal::plain(output), truncated)),
         )
     });
     panel(cx).children(head).children(body).into_any_element()
 }
 
-/// Plain output of a tool, as written.
+/// Plain output of a tool.
 pub fn text_block(key: &str, text: &str, select: Option<Slot>, cx: &App) -> AnyElement {
-    let (body, truncated) = shown(text);
+    let (body, highlights, truncated) = terminal_text(text, cx);
     scroll_box(format!("text:{key}"), 256.)
         .child(
             mono_text(cx)
-                .child(selectable(select, body, Vec::new()))
-                .children(copy_whole(key, || text.to_owned(), truncated)),
+                .child(selectable(select, body, highlights))
+                .children(copy_whole(key, || terminal::plain(text), truncated)),
         )
         .into_any_element()
 }

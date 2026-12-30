@@ -31,7 +31,7 @@ use verre_proto::{
 use super::widgets::dp;
 use super::{
     code, history,
-    markdown::{Links, MarkdownCache, Parsed, Source},
+    markdown::{Links, MarkdownCache, Parsed, Scroller, Source},
     motion, rows,
     timeline_find::{FIND_ROOM, Matches},
     timeline_quote::Quoting,
@@ -1123,6 +1123,11 @@ impl TimelineView {
             let color = theme::color(cx, "foreground");
             motion::caret(item.id.clone(), parsed.state.clone(), parsed.end, color)
         });
+        let size = if look == Look::Nested {
+            super::markdown::SMALL
+        } else {
+            self.model.read(cx).store.ui.chat_font_size as f32
+        };
         div()
             .w_full()
             // Faded as a whole, so links and code keep their own colours, as on the web.
@@ -1134,7 +1139,7 @@ impl TimelineView {
                 &item.id,
                 "",
                 &parsed.state,
-                super::markdown::view(&parsed, &links, cx).selectable(false),
+                super::markdown::view(&parsed, &links, size, cx).selectable(false),
             ))
             .children(caret)
             .children(fallback.map(|answer| turn_footer::answer_footer(&item.id, answer)))
@@ -1179,7 +1184,12 @@ impl TimelineView {
                 div()
                     .w_full()
                     .text_sm()
-                    .child(super::markdown::view(&parsed, &links, cx))
+                    .child(super::markdown::view(
+                        &parsed,
+                        &links,
+                        super::markdown::SMALL,
+                        cx,
+                    ))
                     .into_any_element()
             }
             ToolContent::Unsupported {
@@ -1204,6 +1214,14 @@ impl TimelineView {
         }
     }
 
+    /// Scrolls until `line` is near the top, no longer following the end.
+    pub fn show_line(&mut self, line: Bounds<Pixels>, cx: &mut Context<Self>) {
+        self.cancel_jump();
+        self.list
+            .scroll_by(line.top() - self.list.viewport_bounds().top() - px(48.));
+        cx.notify();
+    }
+
     /// Markdown of this thread, whose relative paths name files in its folder.
     fn parsed(
         &mut self,
@@ -1212,10 +1230,8 @@ impl TimelineView {
         agent: bool,
         cx: &mut Context<Self>,
     ) -> (Parsed, Links) {
-        let links = Links {
-            model: self.model.clone(),
-            cwd: self.cwd(cx),
-        };
+        let mut links = Links::new(&self.model, self.cwd(cx));
+        links.scroller = Some(Scroller::Timeline(cx.weak_entity()));
         let source = Source {
             agent,
             files: if links.cwd.is_some() {
@@ -1313,12 +1329,15 @@ impl TimelineView {
                 .text_sm()
                 .text_color(muted)
                 .opacity(muted_opacity(cx))
-                .child(self.selecting.paint.markdown(
-                    &id,
-                    "thought",
-                    &parsed.state,
-                    super::markdown::view(&parsed, &links, cx).selectable(false),
-                ));
+                .child(
+                    self.selecting.paint.markdown(
+                        &id,
+                        "thought",
+                        &parsed.state,
+                        super::markdown::view(&parsed, &links, super::markdown::SMALL, cx)
+                            .selectable(false),
+                    ),
+                );
             if !streaming {
                 return body.into_any_element();
             }

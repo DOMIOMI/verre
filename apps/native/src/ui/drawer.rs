@@ -20,6 +20,7 @@ use gpui_kit::*;
 use verre_client::{
     format::{basename, bytes, relative_to_cwd, split_name},
     markdown::Files,
+    outline,
     store::{RightDrawer, Route, Store},
     thread_state,
     timeline::{changed_count, edited_files, listed_count},
@@ -35,7 +36,7 @@ use verre_proto::{
 use super::widgets::dp;
 use super::{
     actions as app_actions, chrome, code, lightbox,
-    markdown::{Links, MarkdownCache, Source},
+    markdown::{Links, MarkdownCache, Scroller, Source},
     requests::RequestDock,
     rows,
     timeline::TimelineView,
@@ -56,16 +57,17 @@ type FileAction = (
 
 /// A drawer title after its icon, as the web draws it.
 fn heading(icon: &str, title: impl IntoElement, cx: &App) -> Div {
+    let icon = widgets::icon(icon, 16., theme::color(cx, "mutedForeground"));
+    headed(icon, title)
+}
+
+fn headed(lead: impl IntoElement, title: impl IntoElement) -> Div {
     div()
         .min_w_0()
         .flex()
         .items_center()
         .gap(dp(8.))
-        .child(widgets::icon(
-            icon,
-            16.,
-            theme::color(cx, "mutedForeground"),
-        ))
+        .child(lead)
         .child(div().min_w_0().truncate().child(title))
 }
 
@@ -183,6 +185,8 @@ struct Preview {
     pending: bool,
     /// The source view still holds the text of an older read.
     stale: bool,
+    /// The properties of a document are open.
+    properties: bool,
 }
 
 impl Preview {
@@ -498,6 +502,7 @@ pub struct Drawer {
     changes: Changes,
     raw: Option<Raw>,
     preview: Option<Preview>,
+    preview_scroll: ScrollHandle,
     /// `Store::preview_asks` and whether the thread was at rest, when last looked at.
     preview_seen: (u64, bool),
     child: Option<Entity<TimelineView>>,
@@ -524,6 +529,7 @@ impl Drawer {
             changes: Changes::default(),
             raw: None,
             preview: None,
+            preview_scroll: ScrollHandle::new(),
             preview_seen: (0, true),
             child: None,
             child_requests: None,
@@ -822,6 +828,7 @@ impl Drawer {
                 asked: 0,
                 pending: false,
                 stale: false,
+                properties: false,
             });
         }
         let Some(preview) = &mut self.preview else {
@@ -830,6 +837,7 @@ impl Drawer {
         preview.asked += 1;
         preview.pending = true;
         let asked = preview.asked;
+        super::document::forget_pictures(cx);
         let mut params = serde_json::json!({"cwd": cwd, "path": path});
         if let Some(line) = line {
             params["line"] = line.into();
@@ -865,7 +873,10 @@ impl Drawer {
 
     /// Opens what the drawer now points at, and reads it again when a turn has ended.
     fn sync_preview(&mut self, cx: &mut Context<Self>) {
-        let Some(RightDrawer::Preview { cwd, path, line }) = self.drawer.clone() else {
+        let Some(RightDrawer::Preview {
+            cwd, path, line, ..
+        }) = self.drawer.clone()
+        else {
             return;
         };
         let store = &self.model.read(cx).store;
@@ -1866,10 +1877,7 @@ impl Drawer {
                     .child(text),
             )
         };
-        let links = Links {
-            model: self.model.clone(),
-            cwd: None,
-        };
+        let links = Links::new(&self.model, None);
         let mut body = div().flex().flex_col().gap(dp(10.)).p(dp(12.)).text_sm();
         if answers.is_empty() && questions.is_empty() {
             body = body.child(div().text_color(muted).child(empty));
@@ -1884,7 +1892,12 @@ impl Drawer {
                     .parsed(&format!("side:{}", answer.id), &answer.answer, source, cx);
             body = body
                 .child(bubble(answer.question.clone()))
-                .child(super::markdown::view(&parsed, &links, cx));
+                .child(super::markdown::view(
+                    &parsed,
+                    &links,
+                    super::markdown::SMALL,
+                    cx,
+                ));
         }
         for question in &questions {
             body = body.child(bubble(question.question.clone()));
@@ -2204,6 +2217,76 @@ impl Drawer {
             .into_any_element()
     }
 
+    /// Scrolls the previewed document until `line` is near the top.
+    pub fn show_line(&mut self, line: Bounds<Pixels>, cx: &mut Context<Self>) {
+        let mut offset = self.preview_scroll.offset();
+        offset.y -= line.top() - self.preview_scroll.bounds().top() - px(16.);
+        offset.y = offset.y.clamp(-self.preview_scroll.max_offset().y, px(0.));
+        self.preview_scroll.set_offset(offset);
+        cx.notify();
+    }
+
+    /// The properties at the start of a document, one line until opened.
+    fn properties(&self, properties: String, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.preview.as_ref().is_some_and(|p| p.properties);
+        let muted = theme::color(cx, "mutedForeground");
+        let line = properties
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let toggle = {
+            let this = cx.weak_entity();
+            move |cx: &mut App| {
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(preview) = &mut this.preview {
+                        preview.properties = !preview.properties;
+                        cx.notify();
+                    }
+                });
+            }
+        };
+        let clicked = toggle.clone();
+        div()
+            .pb(dp(12.))
+            .text_xs()
+            .text_color(muted)
+            .child(
+                widgets::disclosure(div().id("document-properties"), open, toggle)
+                    .aria_label(line.clone())
+                    .flex()
+                    .items_center()
+                    .gap(dp(4.))
+                    .cursor_pointer()
+                    .child(widgets::icon(
+                        if open {
+                            "chevron-down"
+                        } else {
+                            "chevron-right"
+                        },
+                        12.,
+                        muted,
+                    ))
+                    .child(div().flex_1().min_w_0().truncate().child(line))
+                    .on_click(move |_, _, cx| clicked(cx)),
+            )
+            .when(open, |d| {
+                d.child(
+                    div()
+                        .mt(dp(6.))
+                        .px(dp(12.))
+                        .py(dp(8.))
+                        .rounded(dp(6.))
+                        .bg(theme::color(cx, "muted"))
+                        .font_family(rows::mono(cx))
+                        .whitespace_normal()
+                        .child(properties),
+                )
+            })
+            .into_any_element()
+    }
+
     /// A previewed picture, opening over the window under its file name.
     fn preview_picture(&self, picture: Arc<Image>, name: &str) -> AnyElement {
         let (model, name, shown) = (self.model.clone(), name.to_owned(), picture.clone());
@@ -2378,21 +2461,37 @@ impl Drawer {
                             column = column.child(self.preview_picture(picture, &name));
                         } else {
                             let links = Links {
-                                model: self.model.clone(),
-                                cwd: None,
+                                document: Some(path.clone()),
+                                scroller: Some(Scroller::Drawer(cx.weak_entity())),
+                                ..Links::new(
+                                    &self.model,
+                                    Some(cwd.clone()).filter(|cwd| !cwd.is_empty()),
+                                )
                             };
                             let kind = Source {
                                 agent: false,
-                                files: Files::Absolute,
+                                files: Files::Document,
+                            };
+                            let (properties, text) = match outline::front_matter(&text) {
+                                Some((properties, text)) => (properties.to_owned(), text),
+                                None => (String::new(), text.as_str()),
                             };
                             let parsed =
                                 self.markdown
-                                    .parsed(&format!("preview:{path}"), &text, kind, cx);
+                                    .parsed(&format!("preview:{path}"), text, kind, cx);
                             column = column
                                 .px(dp(20.))
                                 .py(dp(16.))
                                 .text_sm()
-                                .child(super::markdown::view(&parsed, &links, cx));
+                                .when(!properties.trim().is_empty(), |d| {
+                                    d.child(self.properties(properties, cx))
+                                })
+                                .child(super::markdown::view(
+                                    &parsed,
+                                    &links,
+                                    super::markdown::SMALL,
+                                    cx,
+                                ));
                         }
                         column.into_any_element()
                     }
@@ -2460,6 +2559,19 @@ impl Drawer {
             }
         };
         let room = self.header_room(controls, cx);
+        let back = match &self.drawer {
+            Some(RightDrawer::Preview {
+                from: Some(from), ..
+            }) => match from.as_ref() {
+                RightDrawer::Preview { path, .. } => path.rsplit(['/', '\\']).next(),
+                _ => None,
+            },
+            _ => None,
+        };
+        let back = back.map(|name| {
+            let store = &self.model.read(cx).store;
+            store.trv("preview.back", &[("name", name)])
+        });
         let mut actions = Vec::new();
         if rendered_view {
             actions.push(
@@ -2523,7 +2635,19 @@ impl Drawer {
                 );
             }
         }
-        let title = heading("file", name, cx)
+        let title = match back {
+            Some(label) => {
+                let model = self.model.clone();
+                let button = widgets::icon_button("preview-back", "arrow-left", label, cx)
+                    .on_click(move |_, _, cx| {
+                        model.update(cx, |model, cx| model.act(cx, |store| store.preview_back()))
+                    });
+                // As far left as the file's icon it takes the place of.
+                headed(div().ml(dp(-6.)).occlude().child(button), name)
+            }
+            None => heading("file", name, cx),
+        };
+        let title = title
             .when_some(size.filter(|_| room >= 320.), |d, size| {
                 d.child(
                     div()
@@ -2549,6 +2673,7 @@ impl Drawer {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.preview_scroll)
                     .child(body)
                     .into_any_element()
             })

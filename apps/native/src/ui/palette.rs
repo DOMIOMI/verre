@@ -12,7 +12,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
-    format::{basename, same_path},
+    format::project_label,
     i18n,
     palette::{self, Action, ThemeName},
     sidebar::is_quick_chat_folder,
@@ -230,13 +230,7 @@ impl PaletteView {
         let place = if quick {
             Some(store.tr("sidebar.quickChats").to_owned())
         } else {
-            cwd.map(|cwd| {
-                store
-                    .projects
-                    .iter()
-                    .find(|p| same_path(&p.path, cwd))
-                    .map_or_else(|| basename(cwd).to_owned(), |p| p.name.clone())
-            })
+            cwd.map(|cwd| project_label(&store.projects, cwd))
         };
         let archived = thread
             .archived

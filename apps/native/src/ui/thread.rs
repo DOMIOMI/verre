@@ -12,7 +12,7 @@ use gpui_kit::*;
 use verre_client::{
     RequestError,
     composer::recorded_label,
-    format::{basename, path_key, source_label, tilde_path},
+    format::{project_label, source_label, tilde_path},
     keyboard::Command,
     sidebar::is_quick_chat_folder,
     store::{AgentGone, RightDrawer, Route, SendKind, Status, Store},
@@ -482,11 +482,7 @@ impl ThreadView {
             if quick {
                 store.tr("sidebar.quickChats").to_owned()
             } else {
-                store
-                    .projects
-                    .iter()
-                    .find(|p| path_key(&p.path) == path_key(cwd))
-                    .map_or_else(|| basename(cwd).to_owned(), |p| p.name.clone())
+                project_label(&store.projects, cwd)
             }
         });
         let branch = cwd
@@ -682,16 +678,32 @@ impl ThreadView {
         let (source, path) = footer;
         right = right.child(
             widgets::invocable(widgets::icon_button("thread-more", "ellipsis", more, cx))
-                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
                     let mut menu = app_actions::thread_menu(menu, menu_model.clone(), &menu_id, cx);
                     // Where the session comes from and lives, under the actions.
                     if source.is_some() || path.is_some() {
                         menu = menu.separator();
-                        for line in [source.clone(), path.clone()].into_iter().flatten() {
-                            menu = menu.label(line);
-                        }
                     }
-                    menu
+                    if let Some(source) = source.clone() {
+                        menu = menu.label(source);
+                    }
+                    if let Some(path) = path.clone() {
+                        menu = menu.item(
+                            PopupMenuItem::element(move |_, cx| {
+                                div()
+                                    .max_w(dp(240.))
+                                    .py(dp(4.))
+                                    .whitespace_normal()
+                                    .font_family(super::rows::mono(cx))
+                                    .text_size(dp(11.))
+                                    .text_color(theme::color(cx, "mutedForeground"))
+                                    .child(path.clone())
+                            })
+                            .disabled(true),
+                        );
+                    }
+                    // Past twenty rows a menu scrolls, by itself at half the window's height.
+                    menu.max_h(window.viewport_size().height - dp(64.).to_pixels(window.rem_size()))
                 }),
         );
 

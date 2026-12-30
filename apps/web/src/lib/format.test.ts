@@ -6,6 +6,7 @@ describe("contextLevel", () => {
   it("reads token counts, then a reported percentage, and never guesses", () => {
     expect(contextLevel({ ...usage, contextUsed: 25, contextWindow: 200 })).toEqual({ percent: 13, tokens: { used: 25, window: 200 } });
     expect(contextLevel({ ...usage, contextUsed: 300, contextWindow: 200 })?.percent).toBe(100);
+    expect(contextLevel({ ...usage, contextUsed: 0, contextWindow: 200 })?.percent).toBe(0);
     expect(contextLevel({ ...usage, contextPercent: 0 })).toEqual({ percent: 0 });
     expect(contextLevel({ ...usage, contextPercent: 42 })).toEqual({ percent: 42 });
     expect(contextLevel({ ...usage, contextWindow: 200 })).toBeNull();

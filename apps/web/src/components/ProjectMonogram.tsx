@@ -43,12 +43,13 @@ export function projectColorClass(name: string): string {
   return PROJECT_ICON_COLORS[index] ?? PROJECT_ICON_COLORS[0];
 }
 
-export function ProjectMonogram({ name, className }: { name: string; className?: string }) {
+/** `place` sets apart projects of the same name, which would otherwise share a colour. */
+export function ProjectMonogram({ name, place = "", className }: { name: string; place?: string; className?: string }) {
   const text = projectMonogram(name);
   const wide = SINGLE_GLYPH_SCRIPT.test(text);
   return (
     <span aria-hidden="true" data-slot="project-monogram" className={cn("inline-flex size-4 shrink-0 items-center justify-center", className)}>
-      <svg viewBox="0 0 16 16" className={cn("mx-0! size-full font-sans select-none", projectColorClass(name))}>
+      <svg viewBox="0 0 16 16" className={cn("mx-0! size-full font-sans select-none", projectColorClass(name + place))}>
         <rect width="16" height="16" rx="4.5" fill="currentColor" fillOpacity="0.15" />
         <text
           x="8"

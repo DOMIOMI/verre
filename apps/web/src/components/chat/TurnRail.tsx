@@ -4,14 +4,16 @@ import { client } from "~/api/client";
 import type { ThreadTurn } from "~/api/bindings/ThreadTurn";
 import type { Item } from "~/api/types";
 import { useT } from "~/i18n";
+import { cutPreview, replyPreview } from "~/lib/excerpt";
 import { formatShortcut, useBinding } from "~/lib/keyboard";
 import { cn } from "~/lib/utils";
 import { useStore } from "~/state/store";
 import { Button } from "../ui/button";
 import { Tip } from "../ui/overlay";
 
-const PREVIEW = 160;
 const SPACING = 8;
+/** Strips closer than this run into one bar, so only every few turns get one. */
+const STRIPS_APART = 5;
 const STRIP_LEFT = 16;
 const STRIP_WIDTH = 24;
 /** Free space the rail needs left of the conversation text. */
@@ -19,20 +21,15 @@ export const TURN_RAIL_GUTTER = STRIP_LEFT + STRIP_WIDTH + 8;
 /** How far below the top edge a jumped-to prompt lands. */
 export const TURN_TARGET_OFFSET = 24;
 
-function preview(text: string) {
-  const flat = text.split(/\s+/).filter(Boolean).join(" ");
-  return [...flat].length > PREVIEW ? `${[...flat].slice(0, PREVIEW).join("")}…` : flat;
-}
-
 function turnsFromItems(items: Item[]): ThreadTurn[] {
   const turns: ThreadTurn[] = [];
   for (const item of items) {
     if (item.type === "user_message") {
       const text = item.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join(" ");
-      turns.push({ itemId: item.id, ordinal: item.ordinal, prompt: preview(text), reply: null });
+      turns.push({ itemId: item.id, ordinal: item.ordinal, prompt: cutPreview(text), reply: null });
     } else if (item.type === "agent_message" && item.text.trim()) {
       const turn = turns.at(-1);
-      if (turn) turn.reply = preview(item.text);
+      if (turn) turn.reply = replyPreview(item.text);
     }
   }
   return turns;
@@ -157,6 +154,8 @@ export function TurnRail({
   const current = view && view.current >= 0 && view.current < turns.length ? view.current : null;
   const previous = stepTarget(turns, view, -1, atEnd);
   const next = stepTarget(turns, view, 1, atEnd);
+  const height = Math.min((turns.length - 1) * SPACING, Math.max(64, (wheelTarget?.clientHeight ?? 640) - 236));
+  const stride = Math.max(1, Math.ceil(((turns.length - 1) * STRIPS_APART) / height));
   const top = (index: number) => `${(index / (turns.length - 1)) * 100}%`;
   const indexAt = (element: HTMLElement, clientY: number) => {
     const rect = element.getBoundingClientRect();
@@ -214,9 +213,17 @@ export function TurnRail({
             }
           }}
         >
+          {stride > 1 && view && view.first >= 0 ? (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute left-0 min-h-2 w-1/2 rounded-full bg-foreground/50"
+              style={{ top: `calc(${top(view.first)} - 0.25rem)`, height: `calc(${((view.last - view.first) / (turns.length - 1)) * 100}% + 0.5rem)` }}
+            />
+          ) : null}
           {turns.map((turn, index) => {
+            if (index % stride && index !== activeIndex) return null;
             const inView = !!view && index >= view.first && index <= view.last;
-            const distance = activeIndex === null ? null : Math.abs(index - activeIndex);
+            const distance = activeIndex === null ? null : Math.ceil(Math.abs(index - activeIndex) / stride);
             return (
               <span
                 key={turn.itemId}

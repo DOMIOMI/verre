@@ -9,7 +9,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
-    format::{path_key, short_version, tilde_path},
+    format::{path_key, project_place, short_version, tilde_path},
     sidebar::is_quick_chat_folder,
     store::{Route, SendKind, SettingsSection, compose_key},
 };
@@ -393,13 +393,16 @@ impl NewThreadView {
             || store.tr("composer.quickChat").to_owned(),
             |_| store.new_thread_folder_name().unwrap_or_default(),
         );
+        let place = current
+            .as_deref()
+            .and_then(|cwd| project_place(&store.projects, cwd));
         let title = store.tr("composer.project");
         let missing = store.missing_folder();
         let muted = theme::color(cx, "mutedForeground");
         let icon = match &current {
             None => widgets::icon("message-square", 14., muted).into_any_element(),
             Some(_) if missing => widgets::icon("folder-x", 14., muted).into_any_element(),
-            Some(_) => widgets::monogram(&label, cx)
+            Some(_) => widgets::monogram(&label, place.as_deref(), cx)
                 .size(dp(14.))
                 .into_any_element(),
         };
@@ -628,14 +631,9 @@ impl Render for NewThreadView {
             .as_ref()
             .map(|a| a.home_dir.clone())
             .unwrap_or_default();
-        let duplicate = name.as_ref().is_some_and(|name| {
-            store
-                .projects
-                .iter()
-                .filter(|p| p.name.eq_ignore_ascii_case(name))
-                .count()
-                > 1
-        });
+        let place = cwd
+            .as_deref()
+            .and_then(|cwd| project_place(&store.projects, cwd));
         let key = compose_key(cwd.as_deref());
         let outgoing = store.shown_outgoing(&key).cloned();
         let title = store.tr("new.title");
@@ -660,14 +658,14 @@ impl Render for NewThreadView {
                         .child(if missing {
                             widgets::icon("folder-x", 28., muted).into_any_element()
                         } else {
-                            widgets::monogram(name, cx)
+                            widgets::monogram(name, place.as_deref(), cx)
                                 .size(dp(28.))
                                 .text_size(dp(17.))
                                 .into_any_element()
                         })
                         .child(div().truncate().child(name.clone())),
                 )
-                .when(duplicate, |d| {
+                .when(place.is_some(), |d| {
                     d.child(
                         div()
                             .text_xs()

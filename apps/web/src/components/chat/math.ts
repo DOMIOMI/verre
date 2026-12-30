@@ -18,6 +18,31 @@ export interface FileRefToken extends Tokens.Generic {
   endLine?: number;
 }
 
+export type AlertKind = "note" | "tip" | "important" | "warning" | "caution";
+
+export interface FootnoteToken extends Tokens.Generic {
+  type: "footnote" | "footnoteRef";
+  label: string;
+  /** Its place in the list at the end, once a note of that name is found. */
+  number?: number;
+}
+
+/** What `lexMarkdown` finds about a token once the whole text is read. */
+declare module "marked" {
+  namespace Tokens {
+    interface Heading {
+      anchor?: string;
+    }
+    interface Blockquote {
+      alert?: AlertKind;
+    }
+    interface Link {
+      /** The heading a `#link` leads to in the same text, or null when none does. */
+      anchor?: string | null;
+    }
+  }
+}
+
 let loaded: MathRenderFn | null = null;
 let loading: Promise<MathRenderFn | null> | null = null;
 
@@ -305,6 +330,32 @@ const markdownOptions: MarkedExtension = {
       },
     },
     {
+      name: "footnote",
+      level: "block",
+      start(src) {
+        const index = src.search(/^\[\^[^\]\s]+\]:/m);
+        return index < 0 ? undefined : index;
+      },
+      tokenizer(src): FootnoteToken | undefined {
+        const match = /^\[\^([^\]\s]{1,80})\]:[ \t]*([^\n]*(?:\n(?![ \t]*(?:\n|$)|\[\^[^\]\s]+\]:)[^\n]*|(?:\n[ \t]*)+\n(?: {2,}|\t)[^\n]*)*)(?:\n+|$)/.exec(src);
+        if (!match) return undefined;
+        const body = match[2]!.replace(/^(?: {1,4}|\t)/gm, "");
+        return { type: "footnote", raw: match[0], label: match[1]!, tokens: this.lexer.blockTokens(body, []) };
+      },
+    },
+    {
+      name: "footnoteRef",
+      level: "inline",
+      start(src) {
+        const index = src.indexOf("[^");
+        return index < 0 ? undefined : index;
+      },
+      tokenizer(src): FootnoteToken | undefined {
+        const match = /^\[\^([^\]\s]{1,80})\]/.exec(src);
+        return match ? { type: "footnoteRef", raw: match[0], label: match[1]! } : undefined;
+      },
+    },
+    {
       name: "fileRef",
       level: "inline",
       start(src) {
@@ -414,17 +465,85 @@ export function tokensContainMath(tokens: readonly Token[]): boolean {
   return false;
 }
 
-export function lexMarkdown(text: string, agentMessage = false): Token[] {
-  if (!agentMessage || !text.includes("\uE200")) return markdownParser.lexer(text);
-  const tokens = agentParser.lexer(text);
+/** The words of inline tokens, as they are read. */
+export function plainText(tokens: readonly Token[] | undefined): string {
+  return (tokens ?? []).map((token) => {
+    if (token.type === "br") return " ";
+    if (token.type === "html" || token.type === "footnoteRef") return "";
+    if ("tokens" in token && token.tokens) return plainText(token.tokens);
+    return "text" in token ? String(token.text) : token.raw;
+  }).join("");
+}
+
+const ALERT = /^\[!(note|tip|important|warning|caution)\]$/i;
+
+/** GitHub's `> [!NOTE]`: the kind, with its line taken off the quote. */
+function alertOf(quote: Tokens.Blockquote): AlertKind | undefined {
+  const first = quote.tokens[0];
+  if (first?.type !== "paragraph" || !first.tokens) return undefined;
+  const end = first.tokens.findIndex((token) => token.type === "br");
+  const line = end < 0 ? first.tokens : first.tokens.slice(0, end);
+  const kind = ALERT.exec(line.map((token) => token.raw).join("").trim())?.[1];
+  if (!kind) return undefined;
+  if (end < 0) quote.tokens.shift();
+  else first.tokens.splice(0, end + 1);
+  return kind.toLowerCase() as AlertKind;
+}
+
+/** A heading's name in links, as GitHub makes it. */
+function slug(text: string) {
+  return text.trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu, "").replace(/ /g, "-");
+}
+
+function decoded(value: string) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/** Fills in what one token owes to another: numbers of notes and sources, and links to headings. */
+function connect(parser: Marked, tokens: Token[]): Token[] {
   const sources = new Map<string, number>();
-  agentParser.walkTokens(tokens, (token) => {
-    if (token.type !== "citation") return;
-    const citation = token as CitationToken;
-    citation.numbers = citation.sources.map((source) => {
-      if (!sources.has(source)) sources.set(source, sources.size + 1);
-      return sources.get(source)!;
-    });
+  const headings = new Map<string, number>();
+  const links: Tokens.Link[] = [];
+  const notes = new Map<string, FootnoteToken>();
+  const marks: FootnoteToken[] = [];
+  parser.walkTokens(tokens, (token) => {
+    if (token.type === "citation") {
+      const citation = token as CitationToken;
+      citation.numbers = citation.sources.map((source) => {
+        if (!sources.has(source)) sources.set(source, sources.size + 1);
+        return sources.get(source)!;
+      });
+    } else if (token.type === "heading") {
+      const name = slug(plainText(token.tokens));
+      const seen = headings.get(name);
+      headings.set(name, (seen ?? 0) + 1);
+      token.anchor = seen ? `${name}-${seen}` : name;
+      if (seen) headings.set(token.anchor!, 1);
+    } else if (token.type === "link" && token.href.startsWith("#")) links.push(token as Tokens.Link);
+    else if (token.type === "blockquote") (token as Tokens.Blockquote).alert = alertOf(token as Tokens.Blockquote);
+    else if (token.type === "footnote" && !notes.has(token.label)) notes.set(token.label, token as FootnoteToken);
+    else if (token.type === "footnoteRef") marks.push(token as FootnoteToken);
   });
-  return tokens;
+  for (const link of links) {
+    const name = decoded(link.href.slice(1)).toLowerCase();
+    link.anchor = headings.has(name) ? name : null;
+  }
+  if (!notes.size) return tokens;
+  let count = 0;
+  for (const mark of marks) {
+    const note = notes.get(mark.label);
+    if (note) mark.number = note.number ??= ++count;
+  }
+  for (const note of notes.values()) note.number ??= ++count;
+  const list = [...notes.values()].sort((a, b) => a.number! - b.number!);
+  return [...tokens.filter((token) => token.type !== "footnote" || !list.includes(token as FootnoteToken)), { type: "footnotes", raw: "", tokens: list }];
+}
+
+export function lexMarkdown(text: string, agentMessage = false): Token[] {
+  const parser = agentMessage && text.includes("\uE200") ? agentParser : markdownParser;
+  return connect(parser, parser.lexer(text));
 }

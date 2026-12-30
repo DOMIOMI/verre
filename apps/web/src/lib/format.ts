@@ -149,6 +149,6 @@ export interface ContextLevel {
 
 export function contextLevel(usage: TokenUsage | null | undefined): ContextLevel | null {
   const { contextUsed: used, contextWindow: window, contextPercent } = usage ?? {};
-  if (used && window) return { percent: Math.min(100, Math.round((used / window) * 100)), tokens: { used, window } };
+  if (used != null && window) return { percent: Math.min(100, Math.round((used / window) * 100)), tokens: { used, window } };
   return contextPercent === undefined ? null : { percent: contextPercent };
 }

@@ -299,10 +299,7 @@ impl SettingsView {
                     files: Files::Off,
                 };
                 let parsed = self.about.notes.parsed(notes_key, &notes, source, cx);
-                let links = Links {
-                    model: self.model.clone(),
-                    cwd: None,
-                };
+                let links = Links::new(&self.model, None);
                 div()
                     .id(("release-notes", suffix))
                     .mt(dp(8.))
@@ -310,7 +307,7 @@ impl SettingsView {
                     .overflow_y_scroll()
                     .text_sm()
                     .text_color(foreground.opacity(0.9))
-                    .child(markdown::view(&parsed, &links, cx))
+                    .child(markdown::view(&parsed, &links, markdown::SMALL, cx))
             });
             entries.push(
                 div()

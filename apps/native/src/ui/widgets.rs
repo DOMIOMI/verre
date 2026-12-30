@@ -225,9 +225,11 @@ const DARK: [u32; 16] = [
     0x51a2ff, 0x7c86ff, 0xa684ff, 0xc27aff, 0xed6aff, 0xfb64b6, 0xff637e,
 ];
 
-/// The coloured initial of a project, as the web draws it.
-pub fn monogram(name: &str, cx: &App) -> Div {
-    let seed = name.trim().to_lowercase();
+/// The coloured initial of a project, as the web draws it. `place` sets apart projects of the
+/// same name, which would otherwise share a colour.
+pub fn monogram(name: &str, place: Option<&str>, cx: &App) -> Div {
+    let seed = format!("{name}{}", place.unwrap_or_default());
+    let seed = seed.trim().to_lowercase();
     let seed = if seed.is_empty() { "project" } else { &seed };
     let index = seed.chars().fold(0u32, |index, c| {
         (index.wrapping_mul(31).wrapping_add(c as u32)) % 16

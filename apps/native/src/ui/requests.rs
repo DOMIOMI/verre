@@ -699,10 +699,7 @@ impl RequestDock {
             },
             cx,
         );
-        let links = Links {
-            model: self.model.clone(),
-            cwd: None,
-        };
+        let links = Links::new(&self.model, None);
         let store = &self.model.read(cx).store;
         let agent = store
             .threads
@@ -853,12 +850,12 @@ impl RequestDock {
             div()
                 .flex()
                 .gap(dp(6.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(markdown::view(&parsed, &links, cx)),
-                )
+                .child(div().flex_1().min_w_0().child(markdown::view(
+                    &parsed,
+                    &links,
+                    markdown::SMALL,
+                    cx,
+                )))
                 .when(!question.required, |d| {
                     d.child(div().text_xs().text_color(muted).child(labels.0))
                 }),
@@ -866,6 +863,10 @@ impl RequestDock {
         let free_text_active = !question.multi_select && !answer.free_text.trim().is_empty();
         for (index, choice) in question.choices.iter().enumerate() {
             let selected = !free_text_active && answer.selected.contains(&choice.label);
+            let label = questions::yes_no(&question, &choice.label).map_or_else(
+                || choice.label.clone(),
+                |key| self.model.read(cx).store.tr(key).to_owned(),
+            );
             let id = request_id.clone();
             body = body.child(
                 div()
@@ -877,9 +878,9 @@ impl RequestDock {
                     })
                     .aria_label(match &choice.description {
                         Some(more) if *more != choice.label && !more.is_empty() => {
-                            format!("{}. {more}", choice.label)
+                            format!("{label}. {more}")
                         }
-                        _ => choice.label.to_string(),
+                        _ => label.clone(),
                     })
                     .aria_toggled(selected.into())
                     .flex()
@@ -913,7 +914,7 @@ impl RequestDock {
                         },
                     )))
                     .child(
-                        div().flex_1().child(choice.label.clone()).when_some(
+                        div().flex_1().child(label).when_some(
                             choice
                                 .description
                                 .clone()

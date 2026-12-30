@@ -5,6 +5,7 @@ import type { AgentInfo, ConfigOption, SlashCommand, WorktreeInfo } from "~/api/
 import { useT } from "~/i18n";
 import { allTurnedOff } from "~/lib/agents";
 import { basename, samePath, shortVersion, tildePath } from "~/lib/format";
+import { projectPlaces } from "~/lib/projects";
 import { cn } from "~/lib/utils";
 import { getPrefs, rememberAgentOption, resolveSavedAgentOptions, savePrefs, usePrefs } from "~/state/prefs";
 import { actions, newDraftKey, useStore, shownOutgoing } from "~/state/store";
@@ -91,10 +92,7 @@ export function NewThread({ projectPath, agentId: routeAgent }: { projectPath: s
   const draftKey = newDraftKey(effectiveCwd);
   const missingFolder = !!selectedProject && !selectedProject.exists;
   const selectedName = effectiveCwd ? (selectedProject?.name ?? (basename(effectiveCwd) || tildePath(effectiveCwd, home))) : null;
-  const duplicateProjectName = useMemo(
-    () => !!selectedName && visibleProjects.filter((p) => p.name.toLowerCase() === selectedName.toLowerCase()).length > 1,
-    [selectedName, visibleProjects],
-  );
+  const place = useMemo(() => (selectedProject ? projectPlaces(projects).get(selectedProject.path) : undefined), [selectedProject, projects]);
   const optionContext = JSON.stringify([agent?.id, agent?.version, effectiveCwd]);
   const realProjectCwd = effectiveCwd && !isScratchOrTempPath(effectiveCwd) && !isQuickChatFolder(effectiveCwd, projects, app) ? effectiveCwd : null;
   const worktreeCwd = effectiveCwd && !missingFolder && !isQuickChatFolder(effectiveCwd, projects, app) ? effectiveCwd : null;
@@ -381,11 +379,11 @@ export function NewThread({ projectPath, agentId: routeAgent }: { projectPath: s
                 {selectedProject && !selectedProject.exists ? (
                   <FolderXIcon className="size-7 shrink-0 text-muted-foreground/70 max-sm:size-6" />
                 ) : (
-                  <ProjectMonogram name={selectedName} className="size-7 shrink-0 max-sm:size-6" />
+                  <ProjectMonogram name={selectedName} place={place} className="size-7 shrink-0 max-sm:size-6" />
                 )}
                 <span className="min-w-0 truncate">{selectedName}</span>
               </h1>
-              {duplicateProjectName ? (
+              {place ? (
                 <p className="mt-1 truncate font-mono text-xs text-muted-foreground/75">{tildePath(effectiveCwd, home)}</p>
               ) : null}
             </>

@@ -85,6 +85,8 @@ pub struct Shell {
     sidebar: Entity<SidebarView>,
     main: Main,
     route: Option<Route>,
+    /// The language the window was last set up for.
+    language: Option<&'static str>,
     drawer: Entity<Drawer>,
     resize: Option<Resize>,
     collapsed: bool,
@@ -288,6 +290,7 @@ impl Shell {
             sidebar,
             main: Main::Empty,
             route: None,
+            language: None,
             drawer,
             resize: None,
             collapsed,
@@ -337,7 +340,16 @@ impl Shell {
 
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let store = &self.model.read(cx).store;
-        set_component_locale(store.language());
+        let language = store.language();
+        if self.language != Some(language) {
+            self.language = Some(language);
+            set_component_locale(language);
+            // The window's root holds this view, which is being updated.
+            window.defer(cx, move |window, cx| {
+                theme::style_root(language, window, cx)
+            });
+        }
+        let store = &self.model.read(cx).store;
         let route = store.route.clone();
         let collapsed = store.ui.sidebar_collapsed;
         let prompt = store.detach_prompt.clone();

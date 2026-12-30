@@ -6,6 +6,7 @@ mod chrome;
 mod code;
 mod composer;
 mod dialogs;
+mod document;
 mod drawer;
 mod export;
 mod find;
@@ -134,7 +135,6 @@ pub fn open_main_window(
         if hidden && cfg!(target_os = "linux") {
             let _ = window.update(cx, |_, window, _| window.minimize_window());
         }
-        let _ = window.update(cx, |_, window, cx| theme::style_root(window, cx));
         desktop::attach(window, cx);
         // A later launch brings the window forward, unless it was the login entry.
         while let Some(args) = launches.recv().await {

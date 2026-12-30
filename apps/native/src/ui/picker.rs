@@ -177,6 +177,8 @@ impl Picker {
             .flex()
             .items_start()
             .gap(dp(8.))
+            // A list too long for its box scrolls instead of pressing its rows together.
+            .flex_none()
             .min_h(dp(28.))
             .px(dp(8.))
             .py(dp(4.))

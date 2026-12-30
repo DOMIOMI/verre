@@ -5,6 +5,7 @@ import { useT } from "~/i18n";
 import { cn } from "~/lib/utils";
 import { relativeToCwd } from "~/lib/format";
 import { revealHidden } from "~/lib/hiddenText";
+import { type TerminalColor, terminalSpans } from "~/lib/terminalText";
 import { OpenFileButton } from "../OpenFileButton";
 import { LazyRows } from "../ui/LazyRows";
 import { type DiffLine, diffLines, diffRows, diffStats } from "./diffLines";
@@ -13,6 +14,29 @@ import { useThreadCwd } from "./threadContext";
 
 const panel = "min-w-0 overflow-hidden rounded-lg border bg-muted/60 dark:bg-white/[0.02]";
 const mono = "font-mono text-xs leading-relaxed";
+
+const TERMINAL_COLOR: Record<TerminalColor, string> = {
+  red: "text-error-foreground",
+  green: "text-success-foreground",
+  yellow: "text-warning-foreground",
+  blue: "text-info-foreground",
+  magenta: "text-primary",
+  gray: "text-muted-foreground",
+};
+
+/** Printed text with its colours in those of the theme. */
+function TerminalText({ text }: { text: string }) {
+  const spans = useMemo(() => terminalSpans(text), [text]);
+  return spans.map((span, index) =>
+    span.color || span.bold ? (
+      <span key={index} className={cn(span.color && TERMINAL_COLOR[span.color], span.bold && "font-bold")}>
+        {span.text}
+      </span>
+    ) : (
+      span.text
+    ),
+  );
+}
 
 export function TerminalBlock({ command, output, exitCode, running }: { command: string | null; output: string; exitCode: number | null; running?: boolean }) {
   const t = useT();
@@ -31,7 +55,7 @@ export function TerminalBlock({ command, output, exitCode, running }: { command:
       ) : null}
       {output || running ? (
         <pre className={cn(mono, "max-h-72 overflow-auto whitespace-pre-wrap break-words px-3 py-2 text-secondary-label")}>
-          {output}
+          <TerminalText text={output} />
           {running ? <span className="inline-block h-3 w-1.5 translate-y-0.5 animate-pulse bg-muted-foreground/60" /> : null}
         </pre>
       ) : null}
@@ -162,5 +186,5 @@ export function JsonBlock({ label, value }: { label: string; value: JsonValue })
 }
 
 export function TextBlock({ text }: { text: string }) {
-  return <pre className={cn(mono, "max-h-64 overflow-auto whitespace-pre-wrap break-words text-secondary-label")}>{text}</pre>;
+  return <pre className={cn(mono, "max-h-64 overflow-auto whitespace-pre-wrap break-words text-secondary-label")}><TerminalText text={text} /></pre>;
 }

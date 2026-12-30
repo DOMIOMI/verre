@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import type { Project } from "~/api/types";
 import { useT } from "~/i18n";
 import { basename, samePath, tildePath } from "~/lib/format";
+import { projectPlaces } from "~/lib/projects";
 import { cn } from "~/lib/utils";
 import { useCanManageHost } from "~/state/store";
 import { ProjectMonogram } from "../ProjectMonogram";
@@ -55,6 +56,7 @@ export function ProjectPicker({
     return projects.find((project) => samePath(project.path, value)) ?? allProjects?.find((project) => samePath(project.path, value));
   }, [projects, allProjects, value]);
 
+  const places = useMemo(() => projectPlaces(allProjects ?? projects), [allProjects, projects]);
   const currentName = value ? (current?.name ?? (basename(value) || tildePath(value, home))) : t("composer.quickChat");
   const quickOption = useMemo<PickerOption>(() => ({ kind: "quick", key: "__quick__", label: t("composer.quickChat") }), [t]);
   const projectOptions = useMemo<PickerOption[]>(
@@ -158,7 +160,7 @@ export function ProjectPicker({
           current && !current.exists ? (
             <FolderXIcon className="size-3.5 shrink-0 text-muted-foreground/70" />
           ) : (
-            <ProjectMonogram name={currentName} className="size-3.5 shrink-0" />
+            <ProjectMonogram name={currentName} place={current && places.get(current.path)} className="size-3.5 shrink-0" />
           )
         ) : (
           <MessageSquareIcon />
@@ -211,10 +213,12 @@ export function ProjectPicker({
                           </>
                         ) : (
                           <>
-                            <ProjectMonogram name={option.project.name} className="size-4 shrink-0" />
+                            <ProjectMonogram name={option.project.name} place={places.get(option.project.path)} className="size-4 shrink-0" />
                             <span className="flex min-w-0 flex-1 flex-col">
                               <span className="truncate font-medium text-foreground">{option.project.name}</span>
-                              <span className="truncate font-mono text-[11px] text-muted-foreground">{tildePath(option.project.path, home)}</span>
+                              <span dir="rtl" className="truncate text-left font-mono text-[11px] text-muted-foreground">
+                                <bdi>{tildePath(option.project.path, home)}</bdi>
+                              </span>
                             </span>
                             {option.project.pinned ? <PinIcon className="size-3 shrink-0 text-muted-foreground/60" aria-label={t("sidebar.pin")} /> : null}
                           </>

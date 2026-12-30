@@ -482,8 +482,7 @@ fn paint(
     let at = |x: f32, y: f32| bounds.origin + point(px(x * z), px(y * z));
     let area = |x: f32, y: f32, w: f32, h: f32| Bounds::new(at(x, y), size(px(w * z), px(h * z)));
     let font = window.text_style().font();
-    // Text whose baseline is at `y`, `anchor` of the way along it at `x`.
-    let text = |value: &str, x: f32, y: f32, anchor: f32, window: &mut Window, cx: &mut App| {
+    let shape = |value: &str, window: &Window| {
         let run = TextRun {
             len: value.len(),
             font: font.clone(),
@@ -492,13 +491,14 @@ fn paint(
             underline: None,
             strikethrough: None,
         };
-        let size = px(11. * z);
-        let line = window.text_system().shape_line(
-            SharedString::from(value.to_owned()),
-            size,
-            &[run],
-            None,
-        );
+        let value = SharedString::from(value.to_owned());
+        window
+            .text_system()
+            .shape_line(value, px(11. * z), &[run], None)
+    };
+    // Text whose baseline is at `y`, `anchor` of the way along it at `x`.
+    let text = |value: &str, x: f32, y: f32, anchor: f32, window: &mut Window, cx: &mut App| {
+        let line = shape(value, window);
         let height = px(14. * z);
         let above = (height - line.ascent - line.descent) / 2. + line.ascent;
         let origin = at(x, y) - point(line.width() * anchor, above);
@@ -513,20 +513,11 @@ fn paint(
         ));
         text(label, geometry.left - 8., y + 4., 1., window, cx);
     }
-    let count = chart.labels.len();
-    for index in geometry.labelled() {
-        let anchor = if count == 1 {
-            0.5
-        } else if index == count - 1 {
-            1.
-        } else if index == 0 {
-            0.
-        } else {
-            0.5
-        };
-        let label = chart::short_label(&chart.labels[index]);
-        let y = geometry.height + 32.;
-        text(&label, geometry.x(index), y, anchor, window, cx);
+    let labels = geometry.labels(&chart.labels, |label| {
+        f32::from(shape(label, window).width()) / z
+    });
+    for label in labels {
+        text(&label.text, label.x, geometry.height + 32., 0., window, cx);
     }
     let cursor = geometry.x(selected);
     let mut y = PLOT_TOP;

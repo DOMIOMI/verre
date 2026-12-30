@@ -1,5 +1,5 @@
-import { type PointerEvent, useLayoutEffect, useRef, useState } from "react";
-import type { Chart } from "./visualizationChart";
+import { type PointerEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { axisLabels, type Chart } from "./visualizationChart";
 
 const colors = [
   "text-blue-600 dark:text-blue-400", "text-orange-600 dark:text-orange-400",
@@ -7,6 +7,9 @@ const colors = [
   "text-pink-600 dark:text-pink-400", "text-cyan-600 dark:text-cyan-400",
   "text-amber-600 dark:text-amber-400", "text-indigo-600 dark:text-indigo-400",
 ];
+
+const AXIS_FONT = 11;
+let ruler: CanvasRenderingContext2D | null = null;
 
 export function ChartFigure({ chart }: { chart: Chart }) {
   const { labels, series, min, max, format } = chart;
@@ -39,7 +42,13 @@ export function ChartFigure({ chart }: { chart: Chart }) {
   };
   const level = (value: number) => 12 + height * (1 - (value - min) / (max - min));
   const barWidth = (step * 0.75) / series.length;
-  const labelStride = Math.ceil((labels.length - 1) / Math.max(1, Math.floor(span / 65))) || 1;
+  const axis = useMemo(() => {
+    if (!host.current || !width) return [];
+    ruler ??= document.createElement("canvas").getContext("2d");
+    if (ruler) ruler.font = `${AXIS_FONT}px ${getComputedStyle(host.current).fontFamily}`;
+    const measure = (text: string) => ruler?.measureText(text).width ?? text.length * AXIS_FONT;
+    return axisLabels(labels, (index) => start + index * step, left, left + span, measure);
+  }, [labels, width, start, step, left, span]);
   const readout = series.map(({ name, values }) => {
     const value = values[selected];
     return { name, text: value == null ? "—" : format.format(value) };
@@ -72,7 +81,7 @@ export function ChartFigure({ chart }: { chart: Chart }) {
           event.preventDefault();
           event.stopPropagation();
         }}
-        fontSize={11}
+        fontSize={AXIS_FONT}
         fill="currentColor"
       >
         {ticks.map((value, index) => (
@@ -81,16 +90,9 @@ export function ChartFigure({ chart }: { chart: Chart }) {
             <text x={left - 8} dy="0.35em" textAnchor="end">{tickText[index]}</text>
           </g>
         ))}
-        {labels.map((label, index) => {
-          const last = index === labels.length - 1;
-          if (index && !last && (index % labelStride || (labels.length - 1 - index) * step < 50)) return null;
-          const anchor = labels.length === 1 ? "middle" : last ? "end" : index === 0 ? "start" : "middle";
-          return (
-            <text key={index} x={position(index)} y={height + 32} textAnchor={anchor}>
-              {label.length > 10 ? `${label.slice(0, 9)}…` : label}
-            </text>
-          );
-        })}
+        {axis.map(({ index, text, x }) => (
+          <text key={index} x={x} y={height + 32}>{text}</text>
+        ))}
         <line x1={position(selected)} x2={position(selected)} y1={12} y2={height + 12} stroke="currentColor" strokeDasharray="3 3" strokeOpacity={0.55} />
         {series.map(({ name, values }, seriesIndex) => (
           <g key={name} className={colors[seriesIndex]}>

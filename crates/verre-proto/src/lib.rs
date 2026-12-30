@@ -10,6 +10,7 @@ use serde_json::Value;
 use ts_rs::TS;
 
 pub mod diff;
+pub mod excerpt;
 pub mod math;
 pub mod rpc;
 
