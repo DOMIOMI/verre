@@ -1131,6 +1131,23 @@ pub enum Align {
     Right,
 }
 
+/// The most columns a table in `source` has, read off the line of dashes under its header.
+pub fn table_columns(source: &str) -> usize {
+    source
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim_start_matches(['>', ' ', '\t']).trim_end();
+            let dashes = line.contains('|')
+                && line.contains('-')
+                && line
+                    .chars()
+                    .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'));
+            dashes.then(|| line.trim_matches('|').split('|').count())
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 /// A table's cells as rendered text; the first row is the header.
 #[derive(Debug, Clone, Default)]
 pub struct Table {
@@ -1422,6 +1439,15 @@ mod tests {
             "\"[www&#46;x.test/\\$a\\$](<http://www.x.test/$a$>)\""
         );
         assert_eq!(shown("<http://x.test/$a$>"), "<http://x.test/$a$>");
+    }
+
+    #[test]
+    fn counts_the_columns_of_the_widest_table() {
+        assert_eq!(table_columns("a | b\n--- a rule ---\n---\n"), 0);
+        assert_eq!(table_columns("| a | b |\n|---|:-:|\n| 1 | 2 |"), 2);
+        assert_eq!(table_columns("> a | b | c\n> --- | --- | ---"), 3);
+        let wide = format!("{}\n{}|", "| h ".repeat(8), "| --- ".repeat(8));
+        assert_eq!(table_columns(&format!("|a|b|\n|-|-|\n\n{wide}")), 8);
     }
 
     #[test]

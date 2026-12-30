@@ -24,6 +24,7 @@ use gpui_kit::*;
 use verre_client::{
     markdown::{
         FileTarget, Files, LinkTarget, display, is_absolute_path, link_target, previewable,
+        table_columns,
     },
     store::RightDrawer,
 };
@@ -149,23 +150,6 @@ fn has_tasks(source: &str) -> bool {
             .iter()
             .any(|mark| line.starts_with(mark))
     })
-}
-
-/// The most columns a table in `source` has, read off the line of dashes under its header.
-fn table_columns(source: &str) -> usize {
-    source
-        .lines()
-        .filter_map(|line| {
-            let line = line.trim_start_matches(['>', ' ', '\t']).trim_end();
-            let dashes = line.contains('|')
-                && line.contains('-')
-                && line
-                    .chars()
-                    .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'));
-            dashes.then(|| line.trim_matches('|').split('|').count())
-        })
-        .max()
-        .unwrap_or(0)
 }
 
 /// Opens web and mail links in the system browser.
@@ -544,18 +528,4 @@ pub fn view(parsed: &Parsed, links: &Links, cx: &App) -> TextView {
                 )
                 .child(Clipboard::new("copy-code").value(code))
         })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn counts_the_columns_of_the_widest_table() {
-        assert_eq!(table_columns("a | b\n--- a rule ---\n---\n"), 0);
-        assert_eq!(table_columns("| a | b |\n|---|:-:|\n| 1 | 2 |"), 2);
-        assert_eq!(table_columns("> a | b | c\n> --- | --- | ---"), 3);
-        let wide = format!("{}\n{}|", "| h ".repeat(8), "| --- ".repeat(8));
-        assert_eq!(table_columns(&format!("|a|b|\n|-|-|\n\n{wide}")), 8);
-    }
 }
