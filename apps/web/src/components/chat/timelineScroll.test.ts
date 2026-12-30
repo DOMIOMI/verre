@@ -3,8 +3,8 @@ import { type FollowMode, shouldAutoLoadNewer, shouldAutoLoadOlder, shouldPrefil
 
 describe("shouldAutoLoadOlder", () => {
   const now = 1000;
-  const shouldLoad = (mode: FollowMode, top: number, height: number, up = 0, down = 0) =>
-    shouldAutoLoadOlder(mode, { scrollTop: top, clientHeight: 700, scrollHeight: height }, up, down, now, 48);
+  const shouldLoad = (mode: FollowMode, top: number, height: number, up = 0, down = 0, dropsLatest = false) =>
+    shouldAutoLoadOlder(mode, { scrollTop: top, clientHeight: 700, scrollHeight: height }, up, down, now, 48, dropsLatest);
 
   it("does not walk back history when the latest collapsed page fits the viewport", () => {
     expect(shouldLoad("following", 0, 700)).toBe(false);
@@ -19,7 +19,17 @@ describe("shouldAutoLoadOlder", () => {
 
   it("keeps the latest short window stable without new upward intent", () => {
     expect(shouldLoad("released", 0, 700)).toBe(false);
-    expect(shouldLoad("released", 20, 725, 900)).toBe(false);
+  });
+
+  it("goes on past folded pages after one scroll up, however long each page takes", () => {
+    expect(shouldLoad("released", 0, 700, 900)).toBe(true);
+    expect(shouldLoad("released", 20, 725, 900)).toBe(true);
+  });
+
+  it("asks for another scroll before dropping latest messages still in view", () => {
+    expect(shouldLoad("released", 0, 700, 900, 0, true)).toBe(false);
+    expect(shouldLoad("released", 0, 700, 1200, 0, true)).toBe(true);
+    expect(shouldLoad("released", 0, 6000, 900, 0, true)).toBe(true);
   });
 
   it("allows upward navigation even when the page has no scroll range", () => {
@@ -49,6 +59,12 @@ describe("shouldAutoLoadNewer", () => {
     const short = { scrollTop: 0, clientHeight: 700, scrollHeight: 700 };
     expect(shouldAutoLoadNewer("released", short, 0, 0)).toBe(true);
     expect(shouldAutoLoadNewer("following", short, 0, 0)).toBe(false);
+  });
+
+  it("adds nothing below a short window while the reader heads up", () => {
+    const short = { scrollTop: 0, clientHeight: 700, scrollHeight: 700 };
+    expect(shouldAutoLoadNewer("released", short, 1200, 900)).toBe(false);
+    expect(shouldAutoLoadNewer("released", short, 900, 1200)).toBe(true);
   });
 });
 

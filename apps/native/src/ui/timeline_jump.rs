@@ -33,6 +33,7 @@ impl TimelineView {
         then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) {
         self.cancel_jump();
+        self.scroll.upward.set(false);
         let (jumps, seq) = (self.jumps.clone(), self.jumps.get());
         let (sender, loaded) = tokio::sync::oneshot::channel();
         let thread = self.thread_id.clone();

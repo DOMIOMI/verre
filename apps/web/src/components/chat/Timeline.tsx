@@ -6,7 +6,7 @@ import type { ConfigOption, ContentBlock, Item, RewindFilesResult } from "~/api/
 import { useT } from "~/i18n";
 import { formatDuration, samePath } from "~/lib/format";
 import { cn } from "~/lib/utils";
-import { actions, isCatalogStub, newDraftKey, type OpenThread, shownOutgoing, timelineThread, useStore } from "~/state/store";
+import { actions, isCatalogStub, newDraftKey, olderKeepsLatest, type OpenThread, shownOutgoing, timelineThread, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { useNow } from "../hooks";
 import { isQuickChatFolder } from "~/lib/quickChats";
@@ -1123,14 +1123,15 @@ function ScrollingTimeline({
       void prefillLatest(scroller);
       return;
     }
+    const opened = useStore.getState().open[threadId];
     // A collapsed tool-heavy tail can fit entirely in the viewport. Being at the
     // top then does not mean the reader wants to leave the latest messages.
     if (!shouldAutoLoadOlder(
       followRef.current, scroller, userUpUntilRef.current, userDownUntilRef.current,
-      performance.now(), BOTTOM_SLACK,
+      performance.now(), BOTTOM_SLACK, !!opened && !olderKeepsLatest(opened),
     )) return;
     void revealOlder();
-  }, [prefillLatest, revealOlder]);
+  }, [threadId, prefillLatest, revealOlder]);
   const continueUpwardRef = useRef(continueUpward);
   continueUpwardRef.current = continueUpward;
 
@@ -1261,6 +1262,8 @@ function ScrollingTimeline({
       if (row < 0) return;
       if (followRef.current === "following") commitRelease(scroller);
       windowAnchorRef.current = null;
+      userUpUntilRef.current = 0;
+      userDownUntilRef.current = 0;
       const currentFirst = all.findIndex((entry) => last(entry).ordinal >= effectiveStartRef.current);
       if (currentFirst < 0 || row < currentFirst || row >= currentFirst + WINDOW_ROWS) {
         setStartOrdinal(first(all[Math.max(0, row - PAGE_ROWS)]!).ordinal);

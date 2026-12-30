@@ -4364,11 +4364,8 @@ fn page_item_bytes(item: &Item, bodies: Bodies) -> usize {
     let bytes = estimated_item_bytes(item, PAGE_BYTE_BUDGET);
     match &item.kind {
         ItemKind::ToolCall(tool) if collapsed::collapses(tool, bytes, bodies) => {
-            let shown = tool
-                .title
-                .len()
-                .saturating_add(collapsed::INLINE_TOOL_BYTES);
-            shown.min(bytes)
+            let ids = item.id.len() + item.turn_id.as_deref().map_or(0, str::len);
+            (ids + collapsed::shown_bytes(tool)).min(bytes)
         }
         _ => bytes,
     }
@@ -5192,6 +5189,46 @@ mod tests {
             .items(7, Some(9), Some(2), Bodies::All)
             .items
             .is_empty());
+    }
+
+    #[test]
+    fn a_page_of_collapsed_calls_reaches_its_item_limit() {
+        let (_root, core) = test_core();
+        let mut state = Timeline::new(new_summary("fake", "calls", "calls".into(), None));
+        for i in 0..600 {
+            state.item(ItemDraft {
+                id: format!("toolu_{i:024}"),
+                ts: Some(i),
+                turn_id: Some("turn".into()),
+                kind: ItemKind::ToolCall(ToolCall {
+                    call_id: format!("toolu_{i:024}"),
+                    kind: ToolKind::Execute,
+                    name: Some("Bash".into()),
+                    title: "Run the tests of the changed crate and show what failed".into(),
+                    status: ToolStatus::Completed,
+                    input: None,
+                    output: None,
+                    content: vec![ToolContent::Text {
+                        text: "x".repeat(8 * 1024),
+                    }],
+                    locations: Vec::new(),
+                    child_thread_ids: Vec::new(),
+                }),
+            });
+        }
+        let thread = Thread::new(&core, state);
+        let page = thread.items(u64::MAX, None, Some(500), Bodies::None);
+        assert_eq!(page.items.len(), 500);
+        let sent = serde_json::to_vec(&page).unwrap().len();
+        assert!(sent <= PAGE_BYTE_BUDGET, "sent {sent} bytes");
+        assert!(
+            sent * 2
+                > page
+                    .items
+                    .iter()
+                    .map(|item| page_item_bytes(item, Bodies::None))
+                    .sum()
+        );
     }
 
     #[test]

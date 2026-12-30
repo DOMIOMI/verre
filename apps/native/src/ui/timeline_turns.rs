@@ -14,6 +14,7 @@ use verre_client::{
 use verre_proto::rpc::{ThreadTurn, ThreadTurnsResult};
 
 use super::timeline::TimelineView;
+use super::timeline_scroll::Toward;
 use super::widgets::{self, dp};
 use super::{keys, rows};
 use crate::theme;
@@ -27,7 +28,7 @@ const SPACING: f32 = 8.;
 const TARGET_OFFSET: f32 = 24.;
 
 /// The first and last rows in view, the viewport's size and whether older history remains.
-pub type Seen = (Option<(usize, usize)>, Size<Pixels>, bool);
+pub type Seen = (Option<(usize, usize)>, Size<Pixels>, bool, bool);
 
 pub struct Turns {
     pub list: Rc<Vec<ThreadTurn>>,
@@ -457,16 +458,18 @@ impl TimelineView {
                     this.visible_rows(),
                     this.list.viewport_bounds().size,
                     this.scroll.has_older,
+                    this.scroll.upward.get(),
                 );
                 if drawn.replace(seen) != seen {
-                    let newer = this.wants_newer(cx);
+                    let page = this.wants_page(cx);
                     let view = view.clone();
                     window.on_next_frame(move |_, cx| {
                         view.update(cx, |this, cx| {
-                            if newer {
-                                this.load_newer(cx);
+                            match page {
+                                Some(Toward::Older) => this.load_older(false, cx),
+                                Some(Toward::Newer) => this.load_newer(cx),
+                                None => this.prefill(cx),
                             }
-                            this.prefill(cx);
                             cx.notify();
                         })
                     });

@@ -25,6 +25,35 @@ const OLDER_HEADER: f32 = 56.;
 /// Rows from the top at which older history is read.
 pub const PREFETCH_ROWS: usize = 6;
 
+/// Which way to read more history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Toward {
+    Older,
+    Newer,
+}
+
+/// The history that can be read now.
+#[derive(Clone, Copy)]
+pub struct Reach {
+    /// The reader heads up and older history remains.
+    pub older: bool,
+    /// Older history fits beside the latest messages, or they are not loaded anyway.
+    pub keeps_latest: bool,
+    /// The reader does not head up and newer history remains. In a window too short to scroll
+    /// the two directions would otherwise keep replacing each other.
+    pub newer: bool,
+}
+
+/// The page to read when `first` to `last` of `rows` are in view. A reader who still sees the
+/// end does not lose it to older history without scrolling for it.
+pub fn next_page((first, last): (usize, usize), rows: usize, reach: Reach) -> Option<Toward> {
+    let near_end = last + PREFETCH_ROWS >= rows;
+    if reach.older && first < PREFETCH_ROWS && (reach.keeps_latest || !near_end) {
+        return Some(Toward::Older);
+    }
+    (reach.newer && near_end).then_some(Toward::Newer)
+}
+
 /// Where the reader was in one thread, kept in memory only.
 #[derive(Clone, PartialEq)]
 struct Position {
@@ -55,6 +84,11 @@ pub struct Scroll {
     pub has_older: bool,
     pub loading_older: bool,
     last_top: (usize, Pixels),
+    /// Whether the reader last scrolled up. Rows too few to scroll count as following the end
+    /// whatever the reader does, so reading back goes by this.
+    pub upward: Rc<Cell<bool>>,
+    /// The top of the view as a mouse button went down here, maybe on the scrollbar.
+    pressed_top: Option<(usize, Pixels)>,
     pub zoom: f32,
     pub autoscroll: Option<Autoscroll>,
 }
@@ -78,6 +112,8 @@ impl Scroll {
             has_older: false,
             loading_older: false,
             last_top: (0, px(0.)),
+            upward: Rc::default(),
+            pressed_top: None,
             zoom: 1.,
             autoscroll: None,
         }
@@ -139,12 +175,15 @@ impl TimelineView {
         let id = self.thread_id.clone();
         let first = self.first_item(cx);
         let (stalled, drawn) = (self.scroll.stalled.clone(), self.turns.drawn.clone());
+        let (list, upward) = (self.list.clone(), self.scroll.upward.clone());
+        let restoring = !self.scroll.restored;
         self.model.update(cx, |model, cx| {
             model.act(cx, |store| {
                 let thread = id.clone();
                 store.load_older(
                     &id,
-                    || true,
+                    // Going back to the latest messages meanwhile must not lose them.
+                    move || keep_latest || restoring || upward.get() || !list.is_following_tail(),
                     keep_latest,
                     move |store, paged| {
                         let unmoved = store
@@ -163,9 +202,16 @@ impl TimelineView {
         });
     }
 
+    pub(super) fn may_read_older(&self) -> bool {
+        self.scroll.upward.get()
+            && self.scroll.restored
+            && self.scroll.has_older
+            && !self.scroll.stalled.get()
+    }
+
     /// Reads older history as the reader nears the top.
     pub(super) fn near_top_reached(&mut self, cx: &mut Context<Self>) {
-        if !self.scroll.stalled.get() {
+        if self.may_read_older() {
             self.load_older(false, cx);
         }
     }
@@ -187,6 +233,7 @@ impl TimelineView {
 
     pub(super) fn follow(&mut self) {
         self.scroll.restored = true;
+        self.scroll.upward.set(false);
         self.list.set_follow_mode(FollowMode::Tail);
         self.list.scroll_to_end();
     }
@@ -204,6 +251,33 @@ impl TimelineView {
         cx.notify();
     }
 
+    pub(super) fn mouse_pressed(&mut self) {
+        let top = self.list.logical_scroll_top();
+        self.scroll.pressed_top = Some((top.item_ix, top.offset_in_item));
+    }
+
+    /// Dragging the scrollbar moves the list without telling anyone.
+    pub(super) fn mouse_released(&mut self, cx: &mut Context<Self>) {
+        let Some(pressed) = self.scroll.pressed_top.take() else {
+            return;
+        };
+        let top = self.list.logical_scroll_top();
+        let released = (top.item_ix, top.offset_in_item);
+        // Pages read meanwhile only move the rows down, so a lower index is the reader's doing.
+        if !self.list.is_following_tail() && released < pressed {
+            self.scroll.upward.set(true);
+            if top.item_ix < PREFETCH_ROWS {
+                self.near_top_reached(cx);
+            }
+        } else if released > pressed
+            && self.list.max_offset_for_scrollbar().y > px(0.)
+            && self.at_bottom()
+        {
+            self.scroll.upward.set(false);
+        }
+        self.after_scroll(cx);
+    }
+
     pub fn scroll_step(&mut self, step: Step, cx: &mut Context<Self>) {
         let viewport = self.list.viewport_bounds().size.height;
         let line = px(40. * self.scroll.zoom);
@@ -213,6 +287,8 @@ impl TimelineView {
         let current = -self.list.scroll_px_offset_for_scrollbar().y;
         let by = |delta: Pixels| (current.min(max) + delta).max(px(0.)) - current;
         self.scroll.restored = true;
+        let up = matches!(step, Step::LineUp | Step::PageUp | Step::Top);
+        self.scroll.upward.set(up);
         match step {
             Step::LineUp => self.list.scroll_by(by(-line)),
             Step::PageUp => self.list.scroll_by(by(-page)),
@@ -223,10 +299,7 @@ impl TimelineView {
             Step::Bottom => self.follow(),
             Step::LineDown | Step::PageDown => {}
         }
-        if matches!(step, Step::LineUp | Step::PageUp | Step::Top)
-            && self.scroll.has_older
-            && self.list.logical_scroll_top().item_ix < PREFETCH_ROWS
-        {
+        if self.list.logical_scroll_top().item_ix < PREFETCH_ROWS {
             self.near_top_reached(cx);
         }
         self.after_scroll(cx);
@@ -276,11 +349,12 @@ impl TimelineView {
     /// Scrolls by `delta` for a held pointer, reading older history near the top.
     pub(super) fn nudge(&mut self, delta: Pixels, cx: &mut Context<Self>) {
         if delta < px(0.) || !self.list.is_following_tail() {
+            self.scroll.upward.set(delta < px(0.));
             let max = self.list.max_offset_for_scrollbar().y;
             let current = -self.list.scroll_px_offset_for_scrollbar().y;
             self.list
                 .scroll_by((current.min(max) + delta).max(px(0.)) - current);
-            if delta < px(0.) && self.list.logical_scroll_top().item_ix < PREFETCH_ROWS {
+            if self.list.logical_scroll_top().item_ix < PREFETCH_ROWS {
                 self.near_top_reached(cx);
             }
             self.after_scroll(cx);
@@ -361,11 +435,8 @@ impl TimelineView {
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.scroll.stalled.set(false);
                             this.scroll.restored = true;
-                            // Keeps the reader where they are rather than pinned to the end.
-                            if this.list.is_following_tail() {
-                                this.list.scroll_to(ListOffset::default());
-                            }
-                            this.load_older(false, cx);
+                            this.scroll.upward.set(true);
+                            this.near_top_reached(cx);
                         })),
                 )
                 .into_any_element(),
@@ -505,11 +576,44 @@ impl TimelineView {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: the kit exports its own `test` attribute.
-    use super::{Step, step};
+    use super::{PREFETCH_ROWS, Reach, Step, Toward, next_page, step};
     use gpui_kit::Keystroke;
 
     fn press(source: &'static str) -> Option<Step> {
         step(&Keystroke::parse(source).unwrap())
+    }
+
+    #[test]
+    fn history_is_read_one_way_at_a_time() {
+        let reach = |older, keeps_latest, newer| Reach {
+            older,
+            keeps_latest,
+            newer,
+        };
+        // A long run of folded steps is one row, however many pages it takes.
+        assert_eq!(
+            next_page((0, 1), 2, reach(true, true, false)),
+            Some(Toward::Older)
+        );
+        assert_eq!(next_page((0, 1), 2, reach(false, true, false)), None);
+        assert_eq!(next_page((0, 1), 2, reach(true, false, false)), None);
+        assert_eq!(
+            next_page((0, 1), 2, reach(false, true, true)),
+            Some(Toward::Newer)
+        );
+        let far = 3 * PREFETCH_ROWS;
+        assert_eq!(
+            next_page((0, 2), far, reach(true, false, false)),
+            Some(Toward::Older)
+        );
+        assert_eq!(
+            next_page((PREFETCH_ROWS, far - 1), far, reach(true, true, false)),
+            None
+        );
+        assert_eq!(
+            next_page((PREFETCH_ROWS, far - 1), far, reach(false, true, true)),
+            Some(Toward::Newer)
+        );
     }
 
     #[test]

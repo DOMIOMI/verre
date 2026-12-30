@@ -55,6 +55,28 @@ pub(crate) fn collapsed(tool: &ToolCall) -> ToolCall {
     }
 }
 
+/// About how many bytes the collapsed form of a call takes, without the ids of its item.
+pub(crate) fn shown_bytes(tool: &ToolCall) -> usize {
+    /// Field names, numbers and the kind and status of the call.
+    const FRAME: usize = 320;
+    let files: usize = tool
+        .content
+        .iter()
+        .map(|block| match block {
+            ToolContent::Diff { path, .. } => path.len() + 48,
+            _ => 0,
+        })
+        .sum();
+    let locations: usize = tool.locations.iter().map(|l| l.path.len() + 24).sum();
+    let children: usize = tool.child_thread_ids.iter().map(|id| id.len() + 4).sum();
+    let activity = match tool.status {
+        ToolStatus::InProgress => ACTIVITY_CHARS,
+        _ => 0,
+    };
+    let name = tool.name.as_deref().map_or(0, str::len);
+    FRAME + tool.call_id.len() + tool.title.len() + name + files + locations + children + activity
+}
+
 fn omitted(tool: &ToolCall) -> ToolContent {
     let files = tool
         .content

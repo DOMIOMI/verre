@@ -35,7 +35,7 @@ use super::{
     motion, rows,
     timeline_find::{FIND_ROOM, Matches},
     timeline_quote::Quoting,
-    timeline_scroll::{PREFETCH_ROWS, Scroll, Touched},
+    timeline_scroll::{PREFETCH_ROWS, Reach, Scroll, Touched, Toward, next_page},
     timeline_select::{Selecting, Slot},
     timeline_turns::Turns,
     turn_footer, widgets,
@@ -153,7 +153,6 @@ pub struct TimelineView {
     follows: HashMap<String, (ScrollHandle, Rc<Cell<bool>>)>,
     scroll_signal: u64,
     working_since: HashMap<String, i64>,
-    near_top: Rc<Cell<bool>>,
     pub(super) scroll: Scroll,
     /// Whether the rows are a window over older history, where the end is not the latest.
     detached: bool,
@@ -191,22 +190,16 @@ impl TimelineView {
         // bounds while following.
         let list = ListState::new(0, ListAlignment::Top, px(600.));
         list.set_follow_mode(FollowMode::Tail);
-        let near_top = Rc::new(Cell::new(false));
         {
-            let near_top = near_top.clone();
             let entity = cx.weak_entity();
             list.set_scroll_handler(move |event, _, cx| {
-                let close = event.visible_range.start < PREFETCH_ROWS;
-                let older = close && !near_top.replace(true);
-                if !close {
-                    near_top.set(false);
-                }
+                let near_top = event.visible_range.start < PREFETCH_ROWS;
                 // The list is still borrowed here.
                 let entity = entity.clone();
                 cx.defer(move |cx| {
                     cx.set_global(Touched(Some(entity.clone())));
                     let _ = entity.update(cx, |this, cx| {
-                        if older {
+                        if near_top {
                             this.near_top_reached(cx);
                         }
                         this.after_scroll(cx);
@@ -246,7 +239,6 @@ impl TimelineView {
             tall: Rc::default(),
             scroll_signal: 0,
             working_since: HashMap::new(),
-            near_top,
             scroll: Scroll::new(cx),
             detached: false,
             edits: Edits::default(),
@@ -546,9 +538,6 @@ impl TimelineView {
             self.reanchor(anchor, had_older, cx);
         }
         self.restore(cx);
-        if !has_more {
-            self.near_top.set(false);
-        }
         self.refresh_turns(cx);
         cx.notify();
     }
@@ -569,17 +558,19 @@ impl TimelineView {
         });
     }
 
-    /// Reads newer history once the end of the window is near or the window is too short to
-    /// scroll.
-    pub(super) fn wants_newer(&self, cx: &App) -> bool {
-        self.detached
-            && !self.newer_failed.get()
-            && self
-                .thread(self.model.read(cx))
-                .is_some_and(|thread| !thread.loading_newer && !thread.loading_older)
-            && self
-                .visible_rows()
-                .is_some_and(|(_, last)| last + PREFETCH_ROWS >= self.entries.len())
+    /// The history to read next without being asked, when the rows drawn end near an edge of
+    /// what is loaded. Asked again after each page, as a folded one adds no row.
+    pub(super) fn wants_page(&self, cx: &App) -> Option<Toward> {
+        let thread = self.thread(self.model.read(cx))?;
+        if thread.loading_newer || thread.loading_older {
+            return None;
+        }
+        let reach = Reach {
+            older: self.may_read_older(),
+            keeps_latest: thread.older_keeps_latest(),
+            newer: self.detached && !self.scroll.upward.get() && !self.newer_failed.get(),
+        };
+        next_page(self.visible_rows()?, self.entries.len(), reach)
     }
 
     fn newer_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -2260,10 +2251,18 @@ impl Render for TimelineView {
                     }
                 }),
             )
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                let delta = event.delta.pixel_delta(px(20.)).y;
+                if delta != px(0.) && this.scroll.upward.replace(delta > px(0.)) != (delta > px(0.))
+                {
+                    cx.notify();
+                }
+            }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::select_press))
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                 let view = cx.weak_entity();
                 cx.set_global(Touched(Some(view)));
+                this.mouse_pressed();
                 // Any press ends autoscroll; a middle press elsewhere starts it again.
                 this.stop_autoscroll(cx);
                 this.press_outside_bar(event.position, cx)
@@ -2304,14 +2303,14 @@ impl Render for TimelineView {
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, window, cx| {
                     this.selection_released(event.position, window, cx);
-                    // The end of a scrollbar drag.
-                    this.after_scroll(cx);
+                    this.mouse_released(cx);
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, window, cx| {
-                    this.selection_released(event.position, window, cx)
+                    this.selection_released(event.position, window, cx);
+                    this.mouse_released(cx);
                 }),
             )
             .child(list(self.list.clone(), cx.processor(Self::render_row)).size_full())

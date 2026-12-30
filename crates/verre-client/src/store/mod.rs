@@ -251,6 +251,12 @@ impl OpenThread {
         }
     }
 
+    /// Whether another older page fits without giving up the latest messages, or they are not
+    /// among what is shown.
+    pub fn older_keeps_latest(&self) -> bool {
+        self.history.is_some() || self.items.len() + open::HISTORY_PAGE as usize <= open::MAX_LOADED
+    }
+
     fn last_user_ordinal(&self) -> Option<u64> {
         self.items
             .iter()

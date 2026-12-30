@@ -531,6 +531,11 @@ const HISTORY_PAGE = 500;
 const MAX_LOADED = 4000;
 const MAX_WINDOW = MAX_LOADED - HISTORY_PAGE;
 
+/** Whether another older page fits without giving up the latest messages, or they are not among
+ * what is shown. */
+export const olderKeepsLatest = (thread: OpenThread) =>
+  !!thread.history || thread.items.length + HISTORY_PAGE <= MAX_LOADED;
+
 /** Tool bodies read at once. The core refuses every request past its limit per connection, so a file
  * edited hundreds of times must not use it up. */
 const TOOL_BODY_READS = 4;

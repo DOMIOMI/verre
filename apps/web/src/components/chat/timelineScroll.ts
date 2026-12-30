@@ -13,7 +13,8 @@ export function loadAheadPx(scroller: Pick<HTMLElement, "clientHeight">): number
 }
 
 /** Mirrors shouldAutoLoadOlder for a reader heading down through a detached history window. A window
- * too short for the viewport, as after a jump to an old turn, fills without waiting for a scroll. */
+ * too short for the viewport, as after a jump to an old turn, fills without waiting for a scroll,
+ * unless the reader heads up: the pages above and below would keep replacing each other. */
 export function shouldAutoLoadNewer(
   mode: FollowMode,
   scroller: Pick<HTMLElement, "scrollTop" | "scrollHeight" | "clientHeight">,
@@ -21,11 +22,14 @@ export function shouldAutoLoadNewer(
   downwardUntil: number,
 ): boolean {
   if (mode === "following") return false;
-  if (scroller.scrollHeight <= scroller.clientHeight + 1) return true;
+  if (scroller.scrollHeight <= scroller.clientHeight + 1) return upwardUntil <= downwardUntil;
   if (downwardUntil <= upwardUntil) return false;
   return scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= loadAheadPx(scroller);
 }
 
+/** One scroll up is enough: a page of folded steps can add no height, and a slow host answers long
+ * after the scroll. Only pages that would drop the latest messages from under a reader who still
+ * sees them wait for the next one. */
 export function shouldAutoLoadOlder(
   mode: FollowMode,
   scroller: Pick<HTMLElement, "scrollTop" | "scrollHeight" | "clientHeight">,
@@ -33,10 +37,11 @@ export function shouldAutoLoadOlder(
   downwardUntil: number,
   now: number,
   bottomSlack: number,
+  dropsLatest: boolean,
 ): boolean {
   if (mode === "following" || downwardUntil > upwardUntil) return false;
   const distanceFromBottom = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
-  if (distanceFromBottom < bottomSlack && now > upwardUntil) return false;
+  if (distanceFromBottom < bottomSlack && now > upwardUntil && (upwardUntil === 0 || dropsLatest)) return false;
   return scroller.scrollTop <= loadAheadPx(scroller);
 }
 
