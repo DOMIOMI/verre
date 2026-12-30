@@ -17,7 +17,10 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::Value;
-use verre_client::store::{Route, SettingsSection, Store};
+use verre_client::{
+    store::{Route, SettingsSection, Store},
+    updates,
+};
 
 use super::{chrome, widgets, widgets::dp};
 use crate::{autostart, model::Model, theme};
@@ -62,10 +65,7 @@ pub struct SettingsView {
 
 /// Whether the window may change what the shown computer owns.
 fn can_manage(store: &Store) -> bool {
-    store
-        .app
-        .as_ref()
-        .is_some_and(|app| !app.remote_client || app.manage_host)
+    updates::manages(store.app.as_ref())
 }
 
 impl SettingsView {

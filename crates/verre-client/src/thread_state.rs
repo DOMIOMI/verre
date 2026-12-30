@@ -111,6 +111,7 @@ pub(crate) mod tests {
             unseen_failure_id: None,
             open_question: false,
             auto_deny: false,
+            auto_allow: false,
         }
     }
 

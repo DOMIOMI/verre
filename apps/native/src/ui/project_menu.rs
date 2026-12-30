@@ -10,6 +10,7 @@ use gpui_kit::*;
 use verre_client::{
     format::{path_key, tilde_path},
     sidebar::{folder_choices, is_quick_chat_folder, is_scratch_or_temp},
+    updates,
 };
 use verre_proto::Project;
 
@@ -158,10 +159,8 @@ impl Render for ProjectMenu {
         let quick_name = store.tr("composer.quickChat");
         let none = store.tr("composer.noProjects");
         let add_label = store.tr("composer.addFolder");
-        let remote = store
-            .host
-            .is_some()
-            .then(|| store.tr("remote.addFolderLocal"));
+        let remote =
+            (!updates::manages(store.app.as_ref())).then(|| store.tr("remote.addFolderLocal"));
         let older_label = store.trv(
             "sidebar.olderProjects",
             &[("n", &entries.len().saturating_sub(older_at).to_string())],

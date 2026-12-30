@@ -14,6 +14,7 @@ use verre_client::{
     format::countdown,
     markdown::Files,
     questions::{self, Answer},
+    timeline::is_pending_request,
 };
 use verre_proto::{
     InteractionRequest, ItemKind, PermissionOptionKind, Question, RequestBody, RequestResolution,
@@ -21,6 +22,7 @@ use verre_proto::{
 
 use super::widgets::dp;
 use super::{
+    dialogs,
     markdown::{self, Links, MarkdownCache, Source},
     rows, widgets,
 };
@@ -95,7 +97,7 @@ impl RequestDock {
                     .items
                     .iter()
                     .filter_map(|item| match &item.kind {
-                        ItemKind::Request(request) if request.resolution.is_none() => {
+                        ItemKind::Request(request) if is_pending_request(item) => {
                             Some(request.clone())
                         }
                         _ => None,
@@ -348,6 +350,7 @@ impl RequestDock {
         let RequestBody::Permission { options } = &request.body else {
             return div().into_any_element();
         };
+        let auto_allow = self.auto_allow_button(request, cx);
         let focus = self
             .options
             .entry(request.request_id.clone())
@@ -494,9 +497,36 @@ impl RequestDock {
                             }
                         }
                     }))
-                    .children(buttons),
+                    .children(buttons)
+                    .children(auto_allow),
             )
             .into_any_element()
+    }
+
+    /// Turns on allowing by itself, after a warning, from a request it would cover.
+    fn auto_allow_button(
+        &self,
+        request: &InteractionRequest,
+        cx: &App,
+    ) -> Option<impl IntoElement + use<>> {
+        let store = &self.model.read(cx).store;
+        let thread = &store.open.get(&self.thread_id)?.summary;
+        if !request.can_auto_allow || !store.can_auto_allow(thread) {
+            return None;
+        }
+        let (model, id) = (self.model.clone(), self.thread_id.clone());
+        let button = Button::new(SharedString::from(format!(
+            "auto-allow:{}",
+            request.request_id
+        )))
+        .small()
+        .h(dp(28.))
+        .ghost()
+        .text_color(theme::color(cx, "mutedForeground"))
+        .icon(widgets::lucide("shield-off"))
+        .label(store.tr("request.autoAllow"))
+        .on_click(move |_, window, cx| dialogs::auto_allow(model.clone(), &id, window, cx));
+        Some(div().flex_1().flex().justify_end().child(button))
     }
 
     fn question_card(

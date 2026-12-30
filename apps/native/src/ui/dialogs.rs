@@ -8,7 +8,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 use tokio::sync::oneshot;
-use verre_client::store::Route;
+use verre_client::{store::Route, updates};
 use verre_proto::ThreadSummary;
 
 use super::{folders, widgets::dp};
@@ -378,7 +378,12 @@ pub fn delete(model: Entity<Model>, id: &str, window: &mut Window, cx: &mut App)
     });
 }
 pub fn add_project(model: Entity<Model>, window: &mut Window, cx: &mut App) {
-    if model.read(cx).store.host.is_some() {
+    let store = &model.read(cx).store;
+    if !updates::manages(store.app.as_ref()) {
+        let message = store.tr("remote.addFolderLocal");
+        model.update(cx, |model, cx| {
+            model.act(cx, |store| store.toast_info(message))
+        });
         return;
     }
     folders::browse(model.clone(), window, cx, move |path, cx| {
@@ -401,6 +406,36 @@ pub fn add_project(model: Entity<Model>, window: &mut Window, cx: &mut App) {
         });
     });
 }
+
+/// Says what allowing by itself means before turning it on for a thread.
+pub fn auto_allow(model: Entity<Model>, id: &str, window: &mut Window, cx: &mut App) {
+    let store = &model.read(cx).store;
+    let description = [
+        store.tr("autoAllow.body"),
+        store.tr("autoAllow.exceptions"),
+        store.tr("autoAllow.ends"),
+    ]
+    .join("\n\n");
+    let (title, cancel, action) = (
+        store.tr("autoAllow.title").to_owned(),
+        store.tr("common.cancel"),
+        store.tr("autoAllow.confirm"),
+    );
+    let id = id.to_owned();
+    confirm(
+        title,
+        description,
+        cancel,
+        action,
+        true,
+        window,
+        cx,
+        move |_, cx| {
+            super::actions::update_thread(&model, &id, serde_json::json!({"autoAllow": true}), cx)
+        },
+    );
+}
+
 pub fn archive_project(
     model: Entity<Model>,
     path: &str,

@@ -933,6 +933,54 @@ fn badge(icon: &str, label: &str, role: &str, cx: &App) -> Div {
         .child(label.to_owned())
 }
 
+impl ThreadView {
+    /// Stays under the composer while the thread allows by itself; a click turns it off.
+    fn auto_allow_badge(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let store = &self.model.read(cx).store;
+        store
+            .open
+            .get(&self.thread_id)
+            .filter(|open| open.summary.auto_allow)?;
+        let (on, off) = (store.tr("autoAllow.on"), store.tr("autoAllow.off"));
+        let color = theme::color(cx, "warningForeground");
+        let surface = theme::color(cx, "warningSurface");
+        let (model, id) = (self.model.clone(), self.thread_id.clone());
+        let badge = div()
+            .id("auto-allow")
+            .role(Role::Button)
+            .aria_label(SharedString::from(format!("{on}. {off}")))
+            .tab_index(0)
+            .h(dp(24.))
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(dp(6.))
+            .px(dp(8.))
+            .rounded_full()
+            .border_1()
+            .border_color(theme::color(cx, "warning").opacity(0.4))
+            .bg(surface.opacity(0.6))
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(color)
+            .cursor_pointer()
+            .hover(|s| s.bg(surface))
+            .focus_visible(|s| s.bg(surface))
+            .child(widgets::icon("shield-off", 14., color))
+            .child(div().min_w_0().truncate().child(on))
+            .child(widgets::icon("x", 12., color))
+            .on_click(move |_, _, cx| {
+                app_actions::update_thread(&model, &id, serde_json::json!({"autoAllow": false}), cx)
+            });
+        Some(
+            div()
+                .flex()
+                .px(dp(4.))
+                .child(widgets::with_tooltip(badge, off)),
+        )
+    }
+}
+
 impl Render for ThreadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let header = self.header(window, cx);
@@ -963,6 +1011,7 @@ impl Render for ThreadView {
                 .child(self.requests.clone())
                 .children(card)
                 .child(self.composer.clone())
+                .children(self.auto_allow_badge(cx))
                 .into_any_element(),
         );
         div()

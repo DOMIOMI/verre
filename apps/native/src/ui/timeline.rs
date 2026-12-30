@@ -1899,6 +1899,11 @@ impl TimelineView {
             }
             None => (String::new(), false),
         };
+        let outcome = if request.auto_allowed {
+            store.tr("request.autoAllowed").to_owned()
+        } else {
+            outcome
+        };
         let muted = theme::color(cx, "mutedForeground");
         div()
             .flex()

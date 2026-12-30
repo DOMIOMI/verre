@@ -6,13 +6,16 @@ use gpui_kit::*;
 use serde_json::json;
 use verre_client::{
     checks::bounded_number,
+    format::wait,
     prefs::{BypassScope, LOCALE_LABELS, LOCALES, SidebarOrder},
     store::Store,
 };
 
 use super::{
     SettingsView, can_manage,
-    parts::{group, note, row, section_title, segmented, select, subtitle, switch},
+    parts::{
+        group, note, row, section_title, segmented, segmented_disabled, select, subtitle, switch,
+    },
 };
 use crate::{
     autostart, theme,
@@ -244,6 +247,16 @@ impl SettingsView {
         };
         let no_agent = capable.is_empty();
         let title_row = hosts::row_label(title_label.clone(), store, cx);
+        let auto_deny = store.settings.as_ref().map(|s| s.auto_deny_seconds);
+        let waits: Vec<(&'static str, SharedString)> =
+            [("30", 30), ("60", 60), ("120", 120), ("300", 300)]
+                .map(|(value, seconds)| {
+                    (
+                        value,
+                        wait(seconds, |key, vars| store.trv(key, vars)).into(),
+                    )
+                })
+                .into();
         let day_options: Vec<(&'static str, SharedString)> = [("7", 7), ("14", 14), ("30", 30)]
             .into_iter()
             .map(|(value, n)| {
@@ -275,6 +288,8 @@ impl SettingsView {
             "settings.hideDisabledHistoryHint",
             "settings.titles",
             "settings.permissions",
+            "settings.autoDenyWait",
+            "settings.autoDenyWaitHint",
             "settings.bypassMemory",
             "settings.bypassMemoryHint",
             "settings.bypassMemory.project",
@@ -301,6 +316,8 @@ impl SettingsView {
             hide_hint,
             titles_title,
             permissions_title,
+            wait_label,
+            wait_hint,
             bypass_label,
             bypass_hint,
             bypass_project,
@@ -392,6 +409,21 @@ impl SettingsView {
             |this, on, cx| this.patch(json!({ "autoTitle": on }), cx),
             cx,
         );
+        let wait_row = hosts::row_label(wait_label, &self.model.read(cx).store, cx);
+        let wait_control = segmented_disabled(
+            "auto-deny-wait",
+            waits,
+            &auto_deny
+                .map(|seconds| seconds.to_string())
+                .unwrap_or_default(),
+            !manage || auto_deny.is_none(),
+            |this, value, _, cx| {
+                if let Ok(seconds) = value.parse::<u32>() {
+                    this.patch(json!({ "autoDenySeconds": seconds }), cx);
+                }
+            },
+            cx,
+        );
         let bypass_control = segmented(
             "bypass",
             vec![("project", bypass_project), ("global", bypass_global)],
@@ -427,12 +459,10 @@ impl SettingsView {
             ))
             .child(subtitle(permissions_title, false, cx))
             .child(group(
-                vec![row(
-                    bypass_label,
-                    Some(bypass_hint),
-                    Some(bypass_control),
-                    cx,
-                )],
+                vec![
+                    row(wait_row, Some(wait_hint), Some(wait_control), cx),
+                    row(bypass_label, Some(bypass_hint), Some(bypass_control), cx),
+                ],
                 cx,
             ))
             .into_any_element()

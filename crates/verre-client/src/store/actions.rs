@@ -211,7 +211,17 @@ impl Store {
         });
     }
 
-    /// `patch` holds `title`, `archived`, `pinned` or `autoDeny`.
+    /// Whether the thread's tool approvals can be allowed without asking.
+    pub fn can_auto_allow(&self, thread: &verre_proto::ThreadSummary) -> bool {
+        !thread.archived
+            && (thread.live || thread.resumable)
+            && self
+                .agents
+                .iter()
+                .any(|agent| agent.id == thread.agent_id && agent.capabilities.auto_allow)
+    }
+
+    /// `patch` holds `title`, `archived`, `pinned`, `autoDeny` or `autoAllow`.
     pub fn update_thread(
         &mut self,
         thread_id: &str,

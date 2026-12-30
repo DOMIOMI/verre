@@ -4,9 +4,10 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 use tokio::sync::oneshot;
 use verre_client::{
-    format::resume_command,
+    format::{resume_command, wait},
     store::{RightDrawer, Route},
     thread_state::has_unseen_failure,
+    updates,
 };
 use verre_proto::rpc::OpenTarget;
 
@@ -15,6 +16,15 @@ use crate::{model::Model, theme};
 
 // Dispatched by buttons; keys are matched against the saved shortcuts by the shell.
 gpui_kit::actions!(verre, [OpenPalette, NewThread]);
+
+/// The wait of a host that has not said its own.
+const DEFAULT_AUTO_DENY_SECONDS: u32 = 120;
+
+pub fn update_thread(model: &Entity<Model>, id: &str, patch: serde_json::Value, cx: &mut App) {
+    model.update(cx, |model, cx| {
+        model.act(cx, |store| store.update_thread(id, patch, |_, _| {}))
+    });
+}
 
 pub fn navigate(model: &Entity<Model>, route: Route, cx: &mut App) {
     model.update(cx, |model, cx| {
@@ -140,10 +150,7 @@ pub fn thread_menu(
     let busy = verre_client::thread_state::is_busy(thread.status);
     let parent = thread.parent.as_ref().map(|p| p.thread_id.clone());
     let has_items = store.open.get(id).is_some_and(|o| !o.items.is_empty());
-    let manages = store
-        .app
-        .as_ref()
-        .is_some_and(|a| !a.remote_client || a.manage_host);
+    let manages = updates::manages(store.app.as_ref());
     let tr = |key: &str| store.tr(key);
     let local = store.host.is_none();
     let (viewed, folder, terminal) = (
@@ -183,7 +190,6 @@ pub fn thread_menu(
         tr("thread.exportMarkdown"),
         tr("thread.copyId"),
         tr("open.copyPath"),
-        tr("thread.autoDeny"),
         tr(if thread.live {
             "thread.detach"
         } else {
@@ -357,28 +363,50 @@ pub fn thread_menu(
         && (thread.live || thread.resumable)
         && !thread.archived
     {
-        let (model, id, on) = (model.clone(), id.clone(), thread.auto_deny);
-        menu = menu.item(
-            PopupMenuItem::new(labels[12])
-                .checked(on)
-                .on_click(move |_, _, cx| {
-                    let id = id.clone();
-                    model.update(cx, |model, cx| {
-                        model.act(cx, |store| {
-                            store.update_thread(
-                                &id,
-                                serde_json::json!({"autoDeny": !on}),
-                                |_, _| {},
-                            )
-                        })
-                    });
-                }),
+        let can_allow = store.can_auto_allow(&thread);
+        let seconds = store
+            .settings
+            .as_ref()
+            .map_or(DEFAULT_AUTO_DENY_SECONDS, |s| s.auto_deny_seconds);
+        let time = wait(seconds, |key, vars| store.trv(key, vars));
+        let deny = store.trv("thread.autoDeny", &[("time", &time)]);
+        let (heading, ask, allow) = (
+            tr("thread.toolRequests"),
+            tr("thread.toolRequestsWait"),
+            tr("thread.autoAllow"),
         );
+        let (allows, denies) = (thread.auto_allow, thread.auto_deny && !thread.auto_allow);
+        let reply = |label: String, checked: bool, deny: bool| {
+            let (model, id) = (model.clone(), id.clone());
+            let mut patch = serde_json::json!({ "autoDeny": deny });
+            if can_allow {
+                patch["autoAllow"] = false.into();
+            }
+            PopupMenuItem::new(label)
+                .checked(checked)
+                .on_click(move |_, _, cx| update_thread(&model, &id, patch.clone(), cx))
+        };
+        menu = menu
+            .separator()
+            .label(heading)
+            .item(reply(ask.to_owned(), !allows && !denies, false))
+            .item(reply(deny, denies, true));
+        if can_allow {
+            let (model, id) = (model.clone(), id.clone());
+            menu = menu.item(PopupMenuItem::new(allow).checked(allows).on_click(
+                move |_, window, cx| {
+                    if !allows {
+                        dialogs::auto_allow(model.clone(), &id, window, cx)
+                    }
+                },
+            ));
+        }
+        menu = menu.separator();
     }
     if thread.live || (thread.resumable && !thread.archived) {
         let (model, id, live) = (model.clone(), id.clone(), thread.live);
         menu = menu.item(
-            item(labels[13], if live { "unplug" } else { "plug" }).on_click(move |_, _, cx| {
+            item(labels[12], if live { "unplug" } else { "plug" }).on_click(move |_, _, cx| {
                 let id = id.clone();
                 model.update(cx, |model, cx| {
                     model.act(cx, |store| {
@@ -400,11 +428,11 @@ pub fn thread_menu(
         menu = if supported {
             let (model, id) = (model.clone(), id.clone());
             menu.item(
-                item(labels[14], "trash")
+                item(labels[13], "trash")
                     .on_click(move |_, window, cx| dialogs::delete(model.clone(), &id, window, cx)),
             )
         } else {
-            let label = labels[14].to_owned();
+            let label = labels[13].to_owned();
             let spoken = format!("{label}. {unsupported}");
             menu.item(
                 PopupMenuItem::element(move |_, cx| {

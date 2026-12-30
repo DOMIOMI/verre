@@ -1,7 +1,7 @@
 //! The folder browser (`FolderBrowser.tsx`): the core lists directories, the path field is the
 //! choice, and the system dialog is one button away.
 
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
@@ -17,14 +17,15 @@ use crate::{model::Model, theme};
 
 type Choose = Rc<dyn Fn(String, &mut App)>;
 
-/// The folder last listed; the browser opens there again.
+/// The folder last listed on each computer; the browser opens there again.
 #[derive(Default)]
-struct LastFolder(Option<String>);
+struct LastFolder(HashMap<Option<String>, String>);
 
 impl Global for LastFolder {}
 
 struct FolderBrowser {
     model: Entity<Model>,
+    host: Option<String>,
     input: Entity<InputState>,
     listing: Option<FsListResult>,
     loading: bool,
@@ -44,7 +45,12 @@ pub fn browse(
     let choose: Choose = Rc::new(choose);
     let browser = cx.new(|cx| FolderBrowser::new(model, choose, window, cx));
     window.open_dialog(cx, move |dialog, _, _| {
-        dialog.title(title).w(px(576.)).child(browser.clone())
+        dialog
+            .title(title)
+            .w(px(576.))
+            // Enter opens the typed path; it does not close the dialog.
+            .on_ok(|_, _, _| false)
+            .child(browser.clone())
     });
 }
 
@@ -55,7 +61,8 @@ impl FolderBrowser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let placeholder = model.read(cx).store.tr("folder.drives");
+        let store = &model.read(cx).store;
+        let (placeholder, host) = (store.tr("folder.drives"), store.host.clone());
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let subscription = cx.subscribe_in(
             &input,
@@ -71,6 +78,7 @@ impl FolderBrowser {
         );
         let mut this = Self {
             model,
+            host,
             input,
             listing: None,
             loading: false,
@@ -78,7 +86,7 @@ impl FolderBrowser {
             choose,
             _subscription: subscription,
         };
-        let last = cx.default_global::<LastFolder>().0.clone();
+        let last = cx.default_global::<LastFolder>().0.get(&this.host).cloned();
         this.show(last, false, window, cx);
         this
     }
@@ -114,7 +122,9 @@ impl FolderBrowser {
                 this.loading = false;
                 match result {
                     Ok(Ok(listing)) => {
-                        cx.default_global::<LastFolder>().0 = Some(listing.path.clone());
+                        cx.default_global::<LastFolder>()
+                            .0
+                            .insert(this.host.clone(), listing.path.clone());
                         let shown = listing.path.clone();
                         this.input
                             .update(cx, |input, cx| input.set_value(shown, window, cx));
