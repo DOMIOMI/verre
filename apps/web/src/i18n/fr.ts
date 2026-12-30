@@ -118,6 +118,7 @@ export const fr: Record<MessageKey, string> = {
   "thread.acknowledgeFailure": "Marquer comme vu",
   "thread.rawLog": "Journal brut",
   "thread.from": "depuis {source}",
+  "drawer.collapse": "Réduire le panneau de droite",
   "drawer.child": "Sous-session",
   "drawer.openFull": "Ouvrir en grand",
   "thread.attach": "Reprendre la session",

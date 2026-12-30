@@ -118,6 +118,7 @@ export const de: Record<MessageKey, string> = {
   "thread.acknowledgeFailure": "Als gesehen markieren",
   "thread.rawLog": "Rohprotokoll",
   "thread.from": "aus {source}",
+  "drawer.collapse": "Rechten Bereich einklappen",
   "drawer.child": "Subsitzung",
   "drawer.openFull": "Vollständig öffnen",
   "thread.attach": "Sitzung fortsetzen",

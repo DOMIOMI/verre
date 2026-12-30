@@ -118,6 +118,7 @@ export const es: Record<MessageKey, string> = {
   "thread.acknowledgeFailure": "Marcar como visto",
   "thread.rawLog": "Registro sin procesar",
   "thread.from": "desde {source}",
+  "drawer.collapse": "Contraer panel derecho",
   "drawer.child": "Sesión secundaria",
   "drawer.openFull": "Abrir completa",
   "thread.attach": "Reanudar sesión",

@@ -116,6 +116,7 @@ export const en = {
   "thread.acknowledgeFailure": "Mark as viewed",
   "thread.rawLog": "Raw log",
   "thread.from": "from {source}",
+  "drawer.collapse": "Collapse right panel",
   "drawer.child": "Child session",
   "drawer.openFull": "Open full",
   "thread.attach": "Resume session",

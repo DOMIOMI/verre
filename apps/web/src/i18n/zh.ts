@@ -118,6 +118,7 @@ export const zh: Record<MessageKey, string> = {
   "thread.acknowledgeFailure": "标为已查看",
   "thread.rawLog": "原始日志",
   "thread.from": "来自 {source}",
+  "drawer.collapse": "收起右侧面板",
   "drawer.child": "子会话",
   "drawer.openFull": "完整打开",
   "thread.attach": "恢复会话",

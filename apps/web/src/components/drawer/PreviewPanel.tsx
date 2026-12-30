@@ -1,4 +1,4 @@
-import { CodeIcon, CopyIcon, DownloadIcon, EyeIcon, FileIcon, FolderOpenIcon, MoreHorizontalIcon, RefreshCwIcon, XIcon } from "lucide-react";
+import { CodeIcon, CopyIcon, DownloadIcon, EyeIcon, FileIcon, FolderOpenIcon, MoreHorizontalIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { client, fetchWorkspacePdf } from "~/api/client";
 import type { WorkspaceFileResult } from "~/api/types";
@@ -13,7 +13,7 @@ import { Markdown } from "../chat/Markdown";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger, Tip } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
-import { DrawerHeader } from "./DrawerHeader";
+import { DrawerCloseButton, DrawerHeader } from "./DrawerHeader";
 
 const EXECUTABLE = /\.(?:exe|msi|dll|dmg|appimage|so|dylib|pkg|deb|rpm|iso)$/i;
 const PER_LINE_LIMIT = 4000;
@@ -333,11 +333,7 @@ export function PreviewPanel({ cwd, path, line }: { cwd: string; path: string; l
               </MenuPopup>
             </Menu>
           ) : null}
-          <Tip label={t("common.close")}>
-            <Button size="icon-sm" variant="ghost" aria-label={t("common.close")} onClick={actions.closeDrawer}>
-              <XIcon />
-            </Button>
-          </Tip>
+          <DrawerCloseButton />
         </div>
       </DrawerHeader>
       <div className="min-h-0 flex-1 overflow-auto">

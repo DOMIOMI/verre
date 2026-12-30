@@ -118,6 +118,7 @@ export const ko: Record<MessageKey, string> = {
   "thread.acknowledgeFailure": "확인한 것으로 표시",
   "thread.rawLog": "원본 로그",
   "thread.from": "{source}에서",
+  "drawer.collapse": "오른쪽 패널 접기",
   "drawer.child": "하위 세션",
   "drawer.openFull": "전체 화면으로 열기",
   "thread.attach": "세션 재개",

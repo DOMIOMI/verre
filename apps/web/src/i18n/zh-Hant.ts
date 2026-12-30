@@ -118,6 +118,7 @@ export const zhHant: Record<MessageKey, string> = {
   "thread.acknowledgeFailure": "標為已查看",
   "thread.rawLog": "原始日誌",
   "thread.from": "來自 {source}",
+  "drawer.collapse": "收合右側面板",
   "drawer.child": "子工作階段",
   "drawer.openFull": "完整開啟",
   "thread.attach": "恢復工作階段",

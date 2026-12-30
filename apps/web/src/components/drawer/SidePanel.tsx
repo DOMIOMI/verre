@@ -1,4 +1,4 @@
-import { ArrowUpIcon, CircleAlertIcon, Trash2Icon, XIcon } from "lucide-react";
+import { ArrowUpIcon, CircleAlertIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { SideAnswer } from "~/api/types";
 import { useT } from "~/i18n";
@@ -7,7 +7,7 @@ import { Markdown } from "../chat/Markdown";
 import { Button } from "../ui/button";
 import { Tip } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
-import { DrawerHeader } from "./DrawerHeader";
+import { DrawerCloseButton, DrawerHeader } from "./DrawerHeader";
 
 const NO_QUESTIONS: SideQuestion[] = [];
 const NO_ANSWERS: SideAnswer[] = [];
@@ -57,11 +57,7 @@ export function SidePanel({ threadId }: { threadId: string }) {
             </Button>
           </Tip>
         ) : null}
-        <Tip label={t("common.close")}>
-          <Button size="icon-sm" variant="ghost" aria-label={t("common.close")} onClick={actions.closeDrawer}>
-            <XIcon />
-          </Button>
-        </Tip>
+        <DrawerCloseButton />
       </DrawerHeader>
       <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
         {answers.length + questions.length === 0 ? <p className="m-auto max-w-64 text-center text-sm text-muted-foreground">{t("side.empty")}</p> : null}

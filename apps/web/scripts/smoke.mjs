@@ -601,7 +601,7 @@ try {
   await waitFor(() => evaluate(`document.querySelector('[data-right-drawer="side"]').innerText.includes("Side answer: And then?")`), "second side question");
   assert.equal(await edits(), promptCount, "side questions stay out of the conversation");
   assert.equal(await evaluate(`document.querySelector("textarea[data-composer]").value`), "", "a side question clears the composer");
-  await click('[data-right-drawer="side"] button[aria-label="Close"]');
+  await click('[data-right-drawer="side"] button[aria-label="Collapse right panel"]');
   await waitFor(() => evaluate(`!document.querySelector("[data-right-drawer]")`), "closed side panel");
   await click("button", "Search");
   await click('[role="dialog"] input');
