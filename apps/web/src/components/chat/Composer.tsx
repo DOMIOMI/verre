@@ -33,12 +33,21 @@ function sideQuestionOf(text: string) {
 /** `@` offers files and the agent's own mention targets, such as Codex skills. */
 type Trigger = { kind: "mention" | "command"; query: string; start: number; end: number };
 
-function findTrigger(text: string, caret: number): Trigger | null {
+/** Scripts written without spaces between words, so a mention may follow a character directly. */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
+/** Whether an `@` after this character starts a mention rather than continuing an address or a path. */
+function startsMention(previous: string | undefined) {
+  if (!previous || /[\s([{"']/.test(previous) || UNSPACED.test(previous)) return true;
+  return previous > "\u007f" && !/[\p{L}\p{N}\p{M}]/u.test(previous);
+}
+
+export function findTrigger(text: string, caret: number): Trigger | null {
   const before = text.slice(0, caret);
   const command = /^\/(\S*)$/.exec(before);
   if (command) return { kind: "command", query: command[1]!, start: 0, end: caret };
-  const mention = /(^|\s)@([^\s@]*)$/.exec(before);
-  if (mention) return { kind: "mention", query: mention[2]!, start: caret - mention[2]!.length - 1, end: caret };
+  const mention = /@([^\s@]*)$/.exec(before);
+  if (mention && startsMention([...before.slice(0, mention.index)].at(-1))) return { kind: "mention", query: mention[1]!, start: mention.index, end: caret };
   return null;
 }
 
@@ -149,6 +158,14 @@ export function insertComposerBlock(draftKey: string, block: string) {
 
 const PENDING_FOCUS_TTL_MS = 5_000;
 let pendingFocus: { key: string; expiresAt: number } | null = null;
+
+/** The conversation the keyboard was last handed to, so coming to another one takes it over. */
+let enteredKey: string | null = null;
+
+/** Whether the page has a real keyboard, so focusing a text field opens none over the page. */
+export function hasKeyboard() {
+  return matchMedia("(pointer: fine)").matches;
+}
 
 /** Focuses the composer for `draftKey` once mounted, placing the caret at the end. */
 export function focusComposer(draftKey: string) {
@@ -366,8 +383,12 @@ export function Composer(props: ComposerProps) {
         return () => cancelAnimationFrame(frame);
       }
     }
-    const idle = !document.activeElement || document.activeElement === document.body;
-    if (props.autoFocus && idle && matchMedia("(pointer: fine)").matches) textareaRef.current?.focus();
+    if (!props.autoFocus) return;
+    // Coming from the sidebar leaves the focus on the row or button that was pressed.
+    const active = document.activeElement;
+    const entered = enteredKey !== props.draftKey && !active?.closest("input, textarea, select, [contenteditable='true'], [role='dialog'], [role='menu']");
+    enteredKey = props.draftKey;
+    if ((entered || !active || active === document.body) && hasKeyboard()) textareaRef.current?.focus();
   }, [props.autoFocus, props.draftKey, props.readOnly]);
 
   useEffect(() => {
@@ -730,11 +751,14 @@ export function Composer(props: ComposerProps) {
         </div>
       ) : null}
       {props.queue && props.queue.length > 0 ? (
-        <div className="mb-1.5 flex flex-col gap-1 px-1">
+        <div className="mb-1.5 flex max-h-32 flex-col gap-1 overflow-y-auto px-1">
+          {props.queue.length > 4 ? (
+            <div className="px-2.5 text-xs text-muted-foreground">{t("composer.queuedCount", { n: props.queue.length })}</div>
+          ) : null}
           {props.queue.map((entry, index) => (
             <div
               key={entry.id}
-              className="flex items-center gap-2 rounded-lg border border-border/70 bg-card/75 px-2.5 py-1 text-xs text-muted-foreground"
+              className="flex shrink-0 items-center gap-2 rounded-lg border border-border/70 bg-card/75 px-2.5 py-1 text-xs text-muted-foreground"
             >
               <span className="shrink-0 font-medium text-foreground/80">{t(props.running ? "composer.queued" : "composer.queueHeld")}</span>
               <span className="min-w-0 flex-1 truncate">{queuedPreview(entry.content)}</span>
@@ -1048,7 +1072,7 @@ export function Composer(props: ComposerProps) {
                   aria-label={stop.label}
                   disabled={props.stopping === "asked"}
                   onClick={stop.run}
-                  className="flex size-9 shrink-0 cursor-pointer disabled:cursor-default disabled:opacity-64 items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-[0_1px_rgb(255_255_255/16%)] transition-colors hover:bg-destructive sm:size-8"
+                  className="relative flex size-9 shrink-0 pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 cursor-pointer disabled:cursor-default disabled:opacity-64 items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-[0_1px_rgb(255_255_255/16%)] transition-colors hover:bg-destructive sm:size-8"
                 >
                   {props.stopping === "asked" ? <Spinner className="size-3.5" /> : stopIcon}
                 </button>
@@ -1061,7 +1085,7 @@ export function Composer(props: ComposerProps) {
                   aria-label={t("composer.send")}
                   disabled={!canSend && !(dictating && !props.sendBlocked && !sending)}
                   onClick={() => submit()}
-                  className="relative flex size-9 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs shadow-message-action/24 transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] enabled:hover:scale-105 enabled:hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none sm:size-8"
+                  className="relative flex size-9 shrink-0 pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs shadow-message-action/24 transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] enabled:hover:scale-105 enabled:hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none sm:size-8"
                 >
                   {sending || sendsAfterVoice ? (
                     <Spinner className="size-3.5" />

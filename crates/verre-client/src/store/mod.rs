@@ -292,6 +292,9 @@ pub struct VoiceProgress {
     pub error: Option<String>,
 }
 
+/// How long after leaving the window a request seen there but not answered is brought up again.
+const REMIND_AFTER_MS: i64 = 10_000;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Timer {
     Toast(u64),
@@ -305,6 +308,8 @@ enum Timer {
     /// A start has taken long enough for its hint.
     SlowStart,
     Stuck(String),
+    /// The window has been left for long enough to bring its open request up again.
+    Remind,
 }
 
 /// What the app knows when it starts.
@@ -437,6 +442,11 @@ pub struct Store {
     pub ui: prefs::Ui,
     pub filters: Filters,
     pub visible: bool,
+    /// The window has the keyboard. One behind another window, or beside the one being worked in,
+    /// is not being looked at: its agent would wait there unnoticed.
+    focused: bool,
+    /// Threads whose request made no alert because the user was looking at it.
+    pub(crate) quiet_requests: HashSet<String>,
     /// The desktop badge, as last computed.
     pub badge: Badge,
     /// Bumped on every change the UI might show.
@@ -478,6 +488,8 @@ impl Store {
             host: init.host,
             agents_loading: true,
             visible: init.visible,
+            focused: init.visible,
+            quiet_requests: HashSet::new(),
             system_locales: init.system_locales,
             now: init.now,
             ..Store::default()
@@ -620,6 +632,8 @@ impl Store {
             }
         } else if error.is(ErrorCode::PermissionsWidened) {
             self.tr("error.permissionsWidened").to_owned()
+        } else if error.is(ErrorCode::Busy) && error.message == "Thread input queue is full" {
+            self.tr("error.queueFull").to_owned()
         } else if error.is(ErrorCode::AuthRequired) && !error.message.starts_with("JSON-RPC") {
             // What an agent says about signing in is its own; without that, the card says more.
             self.tr("composer.needsSignIn").to_owned()
@@ -697,7 +711,10 @@ impl Store {
     }
 
     fn schedule(&mut self, delay: i64, timer: Timer) {
-        if matches!(timer, Timer::Prefs | Timer::Recovery | Timer::Updates(_)) {
+        if matches!(
+            timer,
+            Timer::Prefs | Timer::Recovery | Timer::Updates(_) | Timer::Remind
+        ) {
             self.timers.retain(|(_, existing)| *existing != timer);
         }
         self.timers.push((self.now + delay, timer));
@@ -712,6 +729,7 @@ impl Store {
             Timer::Updates(machine) => self.scheduled_update_check(machine),
             Timer::SlowStart => self.touch(),
             Timer::Stuck(thread_id) => self.stop_ignored(&thread_id),
+            Timer::Remind => self.remind_of_requests(),
         }
     }
 
@@ -1116,7 +1134,7 @@ impl Store {
     // --- alerts ---------------------------------------------------------------------------------
 
     pub(crate) fn thread_visible(&self, thread_id: &str) -> bool {
-        self.visible && self.route.thread() == Some(thread_id)
+        self.visible && self.focused && self.route.thread() == Some(thread_id)
     }
 
     pub fn notification_settings(&self) -> NotificationSettings {
@@ -1202,6 +1220,32 @@ impl Store {
             self.resume_deferred();
         }
         self.touch();
+    }
+
+    pub fn set_focused(&mut self, focused: bool) {
+        self.focused = focused;
+        self.timers.retain(|(_, timer)| *timer != Timer::Remind);
+        if focused {
+            self.seen();
+        } else if !self.quiet_requests.is_empty() {
+            self.schedule(REMIND_AFTER_MS, Timer::Remind);
+        }
+    }
+
+    /// A request that arrived on screen made no alert; leaving without answering it makes one.
+    fn remind_of_requests(&mut self) {
+        let host = self.host.clone();
+        for id in std::mem::take(&mut self.quiet_requests) {
+            let thread = self
+                .threads
+                .get(&id)
+                .or_else(|| self.open.get(&id).map(|open| &open.summary))
+                .filter(|thread| thread.status == verre_proto::ThreadStatus::AwaitingInput)
+                .cloned();
+            if let Some(thread) = thread {
+                self.alert(&thread, NotificationKind::Input, host.as_deref(), false);
+            }
+        }
     }
 
     /// The window was focused or came back: the open thread has been read.

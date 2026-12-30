@@ -27,6 +27,7 @@ import type { ItemOf, ThreadSummary } from "~/api/types";
 import { useT } from "~/i18n";
 import { basename, tildePath } from "~/lib/format";
 import { exportThreadAsMarkdown } from "~/lib/exportThread";
+import { digitOf } from "~/lib/digit";
 import { formatShortcut, useBinding } from "~/lib/keyboard";
 import { cn, copyText } from "~/lib/utils";
 import { type OpenThread, actions, canAskSide, useAgentGone, useCanManageHost, useIsLocalDesktop, useStore } from "~/state/store";
@@ -45,7 +46,7 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, Tip } from "../u
 import { Badge, Spinner } from "../ui/primitives";
 import { useHeaderChromeClass, useIntegratedTitleBar, useWindowDragProps } from "../WindowChrome";
 import { RpcFailure } from "~/api/protocol";
-import { Composer } from "./Composer";
+import { Composer, focusComposer, hasKeyboard } from "./Composer";
 import { RequestItem } from "./Items";
 import { SignInCard } from "./NewThread";
 import { prepare, recordedLabel } from "./optionChoices";
@@ -211,13 +212,33 @@ function DockedRequest({ item, threadId, below }: { item: ItemOf<"request">; thr
   useLayoutEffect(() => {
     placedAt.current = performance.now();
   }, [below]);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const hadFocus = useRef(false);
+  useLayoutEffect(() => {
+    const card = cardRef.current;
+    // Answered: what the user types next is meant for the message box, not for a card that is gone.
+    return () => {
+      const active = document.activeElement;
+      if (hadFocus.current && hasKeyboard() && (!active || active === document.body || card?.contains(active))) focusComposer(threadId);
+    };
+  }, [threadId]);
   const early = (event: SyntheticEvent) => {
     if (performance.now() - placedAt.current >= SETTLE_MS) return;
     event.preventDefault();
     event.stopPropagation();
   };
   return (
-    <div data-item-id={item.id} data-docked-request className="shrink-0" onClickCapture={early} onKeyDownCapture={(event) => (/^([1-9]|Enter| )$/.test(event.key) ? early(event) : undefined)}>
+    <div
+      ref={cardRef}
+      data-item-id={item.id}
+      data-docked-request
+      className="shrink-0"
+      onFocusCapture={() => { hadFocus.current = true; }}
+      onBlurCapture={(event) => { if (event.relatedTarget) hadFocus.current = false; }}
+      onPointerDownCapture={() => { hadFocus.current = true; }}
+      onClickCapture={early}
+      onKeyDownCapture={(event) => (digitOf(event) || event.key === "Enter" || event.key === " " ? early(event) : undefined)}
+    >
       <RequestItem item={item} threadId={threadId} />
     </div>
   );
@@ -256,6 +277,7 @@ function InlineTitle({ threadId, title, editing, onEditingChange }: { threadId: 
         data-no-drag
         onFocus={(event) => event.currentTarget.select()}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Enter") {
             event.preventDefault();
             finish(event.currentTarget.value);

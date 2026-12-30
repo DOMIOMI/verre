@@ -30,8 +30,7 @@ pub fn drawer_shown(model: &Model) -> bool {
 
 /// Room a header keeps at its end for the caption buttons.
 pub fn end_inset(slot: Slot, model: &Model) -> f32 {
-    // A narrow window's drawer lies over the header instead of beside it.
-    if !custom_caption() || (slot == Slot::Main && drawer_shown(model) && !model.narrow) {
+    if !custom_caption() || (slot == Slot::Main && drawer_shown(model) && !model.drawer_covers) {
         return 0.;
     }
     CAPTION_WIDTH * 3. + 14.
@@ -78,7 +77,23 @@ pub fn expand_button(model: &Entity<Model>, cx: &App) -> Option<Div> {
     } else {
         ("sidebar.expand", "panel-left-open")
     };
+    let (waiting, dot) = store.hidden_attention();
     let label = keys::hint(state, store.tr(key), Command::Sidebar);
+    let spoken = match waiting {
+        0 => None,
+        1 => Some(store.tr("sidebar.waitingOne").to_owned()),
+        n => Some(store.trv("sidebar.waiting", &[("n", &n.to_string())])),
+    }
+    .map(|waiting| format!("{}, {waiting}", store.tr(key)));
+    let dot = dot.map(|color| {
+        div()
+            .absolute()
+            .top(widgets::dp(3.))
+            .right(widgets::dp(3.))
+            .size(widgets::dp(8.))
+            .rounded_full()
+            .bg(theme::color(cx, color))
+    });
     let tag = hosts::tag(store, cx);
     let model = model.clone();
     Some(
@@ -89,8 +104,14 @@ pub fn expand_button(model: &Entity<Model>, cx: &App) -> Option<Div> {
             .items_center()
             .gap(widgets::dp(8.))
             .child(
-                widgets::icon_button("expand-sidebar", icon, label, cx)
-                    .on_click(move |_, _, cx| app_actions::toggle_sidebar(&model, cx)),
+                div()
+                    .relative()
+                    .child(
+                        widgets::icon_button("expand-sidebar", icon, label, cx)
+                            .when_some(spoken, |button, spoken| button.accessibility_label(spoken))
+                            .on_click(move |_, _, cx| app_actions::toggle_sidebar(&model, cx)),
+                    )
+                    .children(dot),
             )
             .children(tag),
     )

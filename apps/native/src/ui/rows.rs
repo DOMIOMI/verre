@@ -50,6 +50,9 @@ pub fn message_column(model: &Model, content: AnyElement) -> Div {
 fn chat(model: &Model, content: AnyElement) -> Div {
     div()
         .w_full()
+        // Otherwise layout asks for the narrowest width the content could take on every frame,
+        // which wraps a long draft once at no width at all.
+        .min_w_0()
         .when_some(column_width(model), |d, width| d.max_w(rems(width / 16.)))
         .text_size(rems(model.store.ui.chat_font_size as f32 / 16.))
         .line_height(relative(1.6))

@@ -1379,3 +1379,37 @@ fn a_thread_says_when_its_agent_is_off_or_removed() {
     assert_eq!(h.store.agent_gone("codex"), Some(AgentGone::TurnedOff));
     assert_eq!(h.store.agent_gone("mine"), Some(AgentGone::Removed));
 }
+
+#[test]
+fn a_request_seen_but_left_unanswered_is_brought_up_again() {
+    let mut h = Harness::new();
+    h.open_thread("t", 1, vec![]);
+    let ask = |h: &mut Harness| {
+        for status in ["running", "awaiting_input"] {
+            let mut thread = summary("t");
+            thread["status"] = status.into();
+            h.event(json!({"event": "threads.upserted", "data": {"threads": [thread]}}));
+        }
+        h.drain();
+    };
+    ask(&mut h);
+    assert_eq!(h.pending("app.notify"), 0);
+    h.store.set_focused(false);
+    h.store.set_now(5_000);
+    h.store.set_focused(true);
+    h.store.set_now(50_000);
+    h.drain();
+    assert_eq!(h.pending("app.notify"), 0);
+    h.store.set_focused(false);
+    h.store.set_now(70_000);
+    h.drain();
+    assert_eq!(h.pending("app.notify"), 1);
+
+    // Behind another window the thread on screen does not count as seen.
+    ask(&mut h);
+    assert_eq!(h.pending("app.notify"), 2);
+    let (waiting, dot) = h.store.hidden_attention();
+    assert_eq!((waiting, dot), (0, None));
+    h.store.navigate(Route::Empty, false);
+    assert_eq!(h.store.hidden_attention(), (1, Some("warning")));
+}

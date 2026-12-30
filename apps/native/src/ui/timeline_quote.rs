@@ -14,6 +14,8 @@ use crate::{model::ModelEvent, theme};
 
 const GAP: f32 = 6.;
 const EDGE: f32 = 8.;
+/// The height the button back to the latest message takes at the bottom.
+const JUMP_BUTTON: f32 = 36.;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Ask {
@@ -157,6 +159,11 @@ impl TimelineView {
         true
     }
 
+    /// Whether the selection can go into the message box as a quote.
+    pub(super) fn can_quote(&self, cx: &App) -> bool {
+        self.offers(cx).0 && self.quotable(cx).is_some()
+    }
+
     /// The quote shortcut: quotes a valid selection without the bar.
     pub(super) fn quote_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.offers(cx).0 && self.take_selection(Ask::Quote, window, cx)
@@ -192,7 +199,13 @@ impl TimelineView {
         let (gap, edge) = (px(GAP * zoom), px(EDGE * zoom));
         let size = self.quoting.bar.get().size;
         let top = viewport.top() + edge;
-        let floor = viewport.bottom() - edge;
+        // The button back to the latest message is there while the list is not at its end.
+        let button = if self.at_bottom() && !self.detached() {
+            0.
+        } else {
+            JUMP_BUTTON
+        };
+        let floor = viewport.bottom() - edge - px(button * zoom);
         if floor - top < size.height {
             return None;
         }

@@ -347,7 +347,7 @@ export function CommandPalette() {
                 const next = !activeSummary.archived;
                 void actions.updateThread(activeThreadId, { archived: next }).then((ok) => {
                   if (ok && next) {
-                    toast.info(t("thread.archivedToast"), {
+                    toast.info(t("thread.archivedToast", { title: activeSummary.title }), {
                       label: t("common.undo"),
                       onClick: () => void actions.updateThread(activeThreadId, { archived: false }),
                     });

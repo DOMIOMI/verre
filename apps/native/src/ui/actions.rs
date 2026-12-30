@@ -67,6 +67,7 @@ pub fn toggle_archive(model: &Entity<Model>, id: &str, cx: &mut App) {
             return;
         };
         let archived = !thread.archived;
+        let title = thread.title.clone();
         let unread = model.store.unread.contains_key(&id);
         model.act(cx, |store| {
             let target = id.clone();
@@ -77,7 +78,7 @@ pub fn toggle_archive(model: &Entity<Model>, id: &str, cx: &mut App) {
                     if !ok || !archived {
                         return;
                     }
-                    let message = store.tr("thread.archivedToast");
+                    let message = store.trv("thread.archivedToast", &[("title", &title)]);
                     store.toast_undo(message, target, unread);
                 },
             )

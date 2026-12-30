@@ -981,10 +981,10 @@ impl Drawer {
     // --- views ----------------------------------------------------------------------------------
 
     /// The room a header has for its title and buttons, which the web's narrow-drawer rules
-    /// measure. A narrow window's drawer is as wide as the window allows.
+    /// measure. A drawer over the page is as wide as the window allows.
     fn header_room(&self, controls: f32, cx: &App) -> f32 {
         let model = self.model.read(cx);
-        if model.narrow {
+        if model.drawer_covers {
             return f32::MAX;
         }
         model.store.ui.drawer_width as f32 - controls - 24.

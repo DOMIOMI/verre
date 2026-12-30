@@ -77,6 +77,13 @@ export function ProjectPicker({
         const hay = `${option.project.name} ${option.project.path} ${tildePath(option.project.path, home)}`.toLowerCase();
         return terms.every((term) => hay.includes(term));
       });
+      // The folder the words name goes above one that only has them in its path.
+      const phrase = terms.join(" ");
+      const rank = ({ label }: PickerOption) => {
+        const name = label.toLowerCase();
+        return name === phrase ? 0 : name.startsWith(phrase) ? 1 : terms.every((term) => name.includes(term)) ? 2 : 3;
+      };
+      matched.sort((a, b) => rank(a) - rank(b));
       const groups: PickerGroup[] = [];
       if (quickMatch) groups.push({ value: "quick", items: [quickOption] });
       if (matched.length > 0) groups.push({ value: "projects", separator: quickMatch, items: matched });

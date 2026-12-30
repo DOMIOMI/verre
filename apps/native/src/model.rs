@@ -49,6 +49,8 @@ pub struct Model {
     pub system_dark: bool,
     /// The window is narrower than the two-column layout needs (under 768 design pixels).
     pub narrow: bool,
+    /// The drawer lies over the page instead of beside it.
+    pub drawer_covers: bool,
     /// The sidebar drawer of a narrow window is open.
     pub sidebar_overlay: bool,
     /// A theme draft being edited, shown on the whole app without being saved.
@@ -128,6 +130,7 @@ impl Model {
             theme_key: String::new(),
             system_dark: false,
             narrow: false,
+            drawer_covers: false,
             sidebar_overlay: false,
             theme_preview: None,
             theme_drafts: HashMap::new(),

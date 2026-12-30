@@ -15,7 +15,12 @@ pub struct Capture(pub Option<Recorder>);
 
 impl Global for Capture {}
 
-pub fn press(keystroke: &Keystroke) -> Press {
+/// The digit of a number-row key that types punctuation, as on French keyboards.
+pub fn number_row(keystroke: &Keystroke, cx: &App) -> Option<&'static str> {
+    keyboard::number_row(&keystroke.key, cx.keyboard_layout().name())
+}
+
+pub fn press(keystroke: &Keystroke, cx: &App) -> Press {
     let modifiers = keystroke.modifiers;
     let mac = cfg!(target_os = "macos");
     let primary = if mac {
@@ -24,7 +29,8 @@ pub fn press(keystroke: &Keystroke) -> Press {
         modifiers.control
     };
     let mut shift = modifiers.shift;
-    let key = match keystroke.key.as_str() {
+    let digit = number_row(keystroke, cx);
+    let key = match digit.unwrap_or(&keystroke.key) {
         "up" => "arrowup",
         "down" => "arrowdown",
         "left" => "arrowleft",

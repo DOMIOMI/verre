@@ -19,22 +19,45 @@ import { Spinner } from "./ui/primitives";
 import { DrawerCloseButton, DrawerHeader } from "./drawer/DrawerHeader";
 
 const MAX_VIEWPORT_SHARE = 0.72;
+/** The conversation beside the drawer stays at least this wide; without the room the drawer covers it. */
+const CONVERSATION_MIN = 360;
+const HIDDEN_SIDEBAR = "(max-width: 47.99rem)";
 
-function maxWidth() {
-  return Math.max(DRAWER_MIN, Math.floor(window.innerWidth * MAX_VIEWPORT_SHARE));
+/** The widest the drawer may be beside the conversation, or null when it has to cover it. */
+export function dockedWidth(viewport: number, sidebar: number): number | null {
+  const room = Math.min(Math.floor(viewport * MAX_VIEWPORT_SHARE), viewport - sidebar - CONVERSATION_MIN);
+  return room >= DRAWER_MIN ? room : null;
+}
+
+function useDockedWidth() {
+  const sidebar = usePrefs((s) => (s.sidebarCollapsed ? 0 : s.sidebarWidth));
+  const hidden = useMediaQuery(HIDDEN_SIDEBAR);
+  const [viewport, setViewport] = useState(window.innerWidth);
+  useEffect(() => {
+    const update = () => setViewport(window.innerWidth);
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+  return hidden ? null : dockedWidth(viewport, sidebar);
 }
 
 /** The single right-side inspector slot. Each drawer kind renders its own header and body. */
 export function RightDrawer({ threadId }: { threadId: string }) {
   const drawer = useStore((s) => s.rightDrawer);
   const saved = usePrefs((s) => s.drawerWidth);
-  const desktop = useMediaQuery("(min-width: 48rem)");
+  const widest = useDockedWidth();
+  const docked = widest !== null;
+  const covers = !!drawer && !docked;
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const drag = useRef<{ x: number; width: number } | null>(null);
   const t = useT();
+  useEffect(() => {
+    useStore.setState({ drawerCovers: covers });
+    return () => useStore.setState({ drawerCovers: false });
+  }, [covers]);
   if (!drawer) return null;
 
-  const width = Math.min(dragWidth ?? saved, maxWidth());
+  const width = Math.min(dragWidth ?? saved, widest ?? DRAWER_MIN);
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -45,7 +68,7 @@ export function RightDrawer({ threadId }: { threadId: string }) {
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     const start = drag.current;
     if (!start) return;
-    setDragWidth(Math.min(maxWidth(), clampDrawerWidth(start.width + start.x - event.clientX)));
+    setDragWidth(Math.min(widest ?? DRAWER_MIN, clampDrawerWidth(start.width + start.x - event.clientX)));
   };
   const onPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
     if (!drag.current) return;
@@ -57,13 +80,14 @@ export function RightDrawer({ threadId }: { threadId: string }) {
 
   return (
     <>
-      <div className="fixed inset-0 z-40 bg-black/40 md:hidden" aria-hidden data-no-drag onClick={actions.closeDrawer} />
+      {docked ? null : <div className="fixed inset-0 z-40 bg-black/40" aria-hidden data-no-drag onClick={actions.closeDrawer} />}
       <aside
         data-right-drawer={drawer.kind}
-        style={desktop ? { width } : undefined}
+        style={docked ? { width } : undefined}
         className={cn(
-          "fixed inset-y-0 right-0 z-40 flex min-h-0 w-[min(100vw,32rem)] animate-drawer-in flex-col border-l bg-background pt-[env(safe-area-inset-top)] shadow-xl md:relative md:inset-auto md:z-auto md:shrink-0 md:pt-0 md:shadow-none",
-          dragWidth === null && "md:transition-[width] md:duration-200 md:ease-(--ease-drawer)",
+          "flex min-h-0 animate-drawer-in flex-col border-l bg-background",
+          docked ? "relative shrink-0" : "fixed inset-y-0 right-0 z-40 w-[min(100vw,32rem)] pt-[env(safe-area-inset-top)] shadow-xl",
+          docked && dragWidth === null && "transition-[width] duration-200 ease-(--ease-drawer)",
           dragWidth !== null && "select-none",
         )}
       >
@@ -90,7 +114,8 @@ export function RightDrawer({ threadId }: { threadId: string }) {
           onPointerCancel={onPointerUp}
           onDoubleClick={() => setDrawerWidth(480)}
           className={cn(
-            "absolute inset-y-0 -left-0.5 z-10 hidden w-1 cursor-col-resize transition-colors hover:bg-ring/40 md:block",
+            "absolute inset-y-0 -left-0.5 z-10 w-1 cursor-col-resize transition-colors hover:bg-ring/40",
+            !docked && "hidden",
             dragWidth !== null && "bg-ring/50",
           )}
         />

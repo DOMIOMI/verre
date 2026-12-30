@@ -69,6 +69,8 @@ import {
   useBinding,
 } from "~/lib/keyboard";
 import {
+  browserPopup,
+  browserPopups,
   hasPopup,
   hasSound,
   NOTIFICATION_SOUNDS,
@@ -188,6 +190,10 @@ export function SettingsView({ section }: { section: SettingsSection }) {
   const updateAvailable = useUpdates((s) => !!offeredUpdate(s));
   const host = useHostName();
   const owner = SECTION_OWNER[section];
+  const tabs = useRef<HTMLElement>(null);
+  useEffect(() => {
+    tabs.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ inline: "center", block: "nearest" });
+  }, [section]);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header {...drag} className={cn("flex h-(--workspace-topbar-height) shrink-0 items-center gap-2 px-(--workspace-gutter)", chromeClass)}>
@@ -195,7 +201,7 @@ export function SettingsView({ section }: { section: SettingsSection }) {
         <h1 className="text-sm font-medium">{t("settings.title")}</h1>
       </header>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <nav className="flex shrink-0 gap-1 overflow-x-auto border-b px-(--workspace-gutter) pb-2 [scrollbar-width:none] md:w-52 md:flex-col md:border-b-0 md:px-3 md:pb-0">
+        <nav ref={tabs} className="flex shrink-0 gap-1 overflow-x-auto border-b px-(--workspace-gutter) pb-2 [scrollbar-width:none] md:w-52 md:flex-col md:border-b-0 md:px-3 md:pb-0">
           {SECTIONS.map(({ id, icon: Icon }) => (
             <button
               key={id}
@@ -2494,6 +2500,18 @@ function NotificationsSection() {
     if (result === "failed") toast.error(t("settings.notificationsTestSoundFailed"));
     return result;
   };
+  // Without its desktop app, Verre's popups are the browser's, which the user has to allow.
+  const ownPopups = useStore((s) => !!s.device && !s.device.remoteClient && !s.device.popups);
+  const [allowed, setAllowed] = useState(browserPopups);
+  const askForPopups = async (test: boolean) => {
+    const answer = browserPopups() === "default" ? await Notification.requestPermission() : browserPopups();
+    setAllowed(answer);
+    if (answer === "unsupported") toast.error(t("settings.notificationsBrowserUnsupported"));
+    else if (answer === "denied") toast.error(t("settings.pushBlocked"));
+    else if (test && answer === "granted" && !browserPopup(t("app.name"), t("settings.notificationsTestBody"), "test")) toast.error(t("settings.notificationsBrowserUnsupported"));
+  };
+  const popupHint = { default: "settings.notificationsBrowserAsk", denied: "settings.pushBlocked", unsupported: "settings.notificationsBrowserUnsupported", granted: null } as const;
+  const problem = ownPopups && hasPopup(notif.mode) ? popupHint[allowed] : null;
   const testAlert = () => {
     if (alertsOff) {
       toast.info(t("settings.notificationsTestOff"));
@@ -2505,7 +2523,9 @@ function NotificationsSection() {
       });
     }
     if (hasPopup(notif.mode)) {
-      if (!remoteClient) {
+      if (ownPopups) {
+        void askForPopups(true);
+      } else if (!remoteClient) {
         void client()
           .request("app.notify", {
             title: t("app.name"),
@@ -2535,7 +2555,7 @@ function NotificationsSection() {
         </>
       ) : null}
       <Group className={remoteClient && canManage ? "mt-4" : undefined}>
-        <Row label={t("settings.notificationsMode")} hint={t("settings.notificationsHint")}>
+        <Row label={t("settings.notificationsMode")} hint={t(problem ?? "settings.notificationsHint")}>
           <Menu>
             <MenuTrigger disabled={disabled} render={<Button size="sm" variant="outline" className="min-w-40 justify-between" />}>
               <span className="truncate">{modeLabel(notif.mode)}</span>
@@ -2547,6 +2567,7 @@ function NotificationsSection() {
                 onValueChange={(next) => {
                   const mode = next as NotificationMode;
                   if (hasSound(mode)) unlockNotificationAudio();
+                  if (ownPopups && hasPopup(mode)) void askForPopups(false);
                   patchNotif({ mode });
                 }}
               >

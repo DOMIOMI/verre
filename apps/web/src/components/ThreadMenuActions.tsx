@@ -55,7 +55,7 @@ export function toggleThreadArchive(thread: ThreadSummary, t: ReturnType<typeof 
   const wasUnread = next && !!useStore.getState().unreadCompleted[thread.id];
   void actions.updateThread(thread.id, { archived: next }).then((ok) => {
     if (ok && next) {
-      const notice = toast.info(t("thread.archivedToast"), {
+      const notice = toast.info(t("thread.archivedToast", { title: thread.title }), {
         label: t("common.undo"),
         onClick: () =>
           void actions.updateThread(thread.id, { archived: false }).then((restored) => {

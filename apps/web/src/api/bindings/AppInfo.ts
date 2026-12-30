@@ -28,6 +28,11 @@ indexError?: string,
  */
 selfUpdate: boolean, 
 /**
+ * The desktop app runs this core and shows `app.notify` as a system notification. Without it
+ * a page shows its own.
+ */
+popups: boolean, 
+/**
  * The machine's own clock, unix ms, so a device whose clock is off still counts down right.
  */
 hostTime: number, };

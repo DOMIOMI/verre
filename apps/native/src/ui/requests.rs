@@ -27,12 +27,12 @@ use verre_proto::{
 
 use super::widgets::dp;
 use super::{
-    code, dialogs,
+    code, dialogs, keys,
     markdown::{self, Links, MarkdownCache, Source},
     rows, widgets,
 };
 use crate::{
-    model::{Model, now_ms},
+    model::{Model, ModelEvent, now_ms},
     theme,
 };
 
@@ -58,6 +58,10 @@ pub struct RequestDock {
     /// When each card came to its place, and the card below it there.
     placed: HashMap<String, (Instant, Option<String>)>,
     scroll: ScrollHandle,
+    /// The card the keyboard is in.
+    focused: Option<String>,
+    /// The card answered from the keyboard. The keyboard goes back to the message box with it.
+    left: Option<String>,
     _observe: Subscription,
     _clock: Task<()>,
 }
@@ -89,6 +93,8 @@ impl RequestDock {
             shown: Vec::new(),
             placed: HashMap::new(),
             scroll: ScrollHandle::new(),
+            focused: None,
+            left: None,
             _observe: observe,
             _clock: clock,
         };
@@ -118,6 +124,15 @@ impl RequestDock {
             .unwrap_or_default();
         if pending == self.shown {
             return;
+        }
+        if self
+            .left
+            .take_if(|left| !pending.iter().any(|r| r.request_id == *left))
+            .is_some()
+        {
+            let thread = self.thread_id.clone();
+            self.model
+                .update(cx, |_, cx| cx.emit(ModelEvent::FocusComposer(thread)));
         }
         self.cards
             .retain(|id, _| pending.iter().any(|r| r.request_id == *id));
@@ -153,6 +168,10 @@ impl RequestDock {
         if self.settling(request_id) {
             return;
         }
+        self.left = self
+            .focused
+            .take_if(|focused| focused == request_id)
+            .or(self.left.take());
         let thread = self.thread_id.clone();
         self.model.update(cx, |model, cx| {
             model.act(cx, |store| store.respond(&thread, request_id, resolution))
@@ -599,7 +618,9 @@ impl RequestDock {
                     .on_key_down(cx.listener({
                         let (id, options) = (request.request_id.clone(), options.clone());
                         move |this, event: &KeyDownEvent, _, cx| {
-                            let Some(index) = digit(event) else { return };
+                            let Some(index) = digit(event, cx) else {
+                                return;
+                            };
                             let Some(option) = options.get(index) else {
                                 return;
                             };
@@ -785,7 +806,9 @@ impl RequestDock {
             .on_key_down(cx.listener({
                 let id = request_id.clone();
                 move |this, event: &KeyDownEvent, window, cx| {
-                    let Some(index) = digit(event) else { return };
+                    let Some(index) = digit(event, cx) else {
+                        return;
+                    };
                     let blocked = this.cards.get(&id).is_none_or(|card| {
                         card.collapsed
                             || card
@@ -955,10 +978,10 @@ impl RequestDock {
 }
 
 /// The option a number key names, without modifiers.
-fn digit(event: &KeyDownEvent) -> Option<usize> {
+fn digit(event: &KeyDownEvent, cx: &App) -> Option<usize> {
     let key = &event.keystroke;
     let held = key.modifiers.control || key.modifiers.alt || key.modifiers.platform;
-    match key.key.as_bytes() {
+    match keys::number_row(key, cx).unwrap_or(&key.key).as_bytes() {
         [n @ b'1'..=b'9'] if !held => Some(usize::from(n - b'1')),
         _ => None,
     }
@@ -1019,6 +1042,17 @@ fn card_frame(border: Hsla, surface: Hsla, cx: &App) -> Div {
 impl Render for RequestDock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = self.shown.clone();
+        self.focused = shown
+            .iter()
+            .map(|request| &request.request_id)
+            .find(|id| {
+                let card = self.cards.get(*id).map(|card| &card.focus);
+                let options = self.options.get(*id);
+                card.into_iter()
+                    .chain(options)
+                    .any(|focus| focus.contains_focused(window, cx))
+            })
+            .cloned();
         let cards: Vec<AnyElement> = shown
             .iter()
             .map(|request| {

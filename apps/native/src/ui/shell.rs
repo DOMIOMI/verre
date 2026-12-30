@@ -13,7 +13,7 @@ use verre_client::{
     keyboard::{self, COMMANDS, Command, Press},
     prefs::{
         DRAWER_DEFAULT, DRAWER_MIN, SIDEBAR_DEFAULT, SIDEBAR_MIN, clamp_drawer_width,
-        clamp_sidebar_width, clamp_zoom,
+        clamp_sidebar_width, clamp_zoom, docked_drawer,
     },
     sidebar::{is_quick_chat_folder, is_scratch_or_temp},
     store::{
@@ -45,8 +45,6 @@ use crate::{
     placement, theme,
 };
 
-/// The drawer never takes more than this share of the window.
-const DRAWER_SHARE: f32 = 0.72;
 const PLACEMENT_SETTLED: Duration = Duration::from_millis(500);
 
 enum Main {
@@ -222,9 +220,10 @@ impl Shell {
             // A collapsed sidebar leaves the tree; shortcuts keep working if it held the focus.
             cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
             cx.observe_window_activation(window, |this, window, cx| {
-                if window.is_window_active() {
+                let active = window.is_window_active();
+                this.act(cx, |store| store.set_focused(active));
+                if active {
                     this.model.read(cx).backend.wake();
-                    this.act(cx, |store| store.seen());
                     if cfg!(target_os = "linux") {
                         shown_if_still_active(window, cx);
                     }
@@ -265,7 +264,7 @@ impl Shell {
             if window.window_handle() != own {
                 return;
             }
-            let press = keys::press(&event.keystroke);
+            let press = keys::press(&event.keystroke, cx);
             if let Some(capture) = cx.global::<keys::Capture>().0.clone() {
                 capture(&press, window, cx);
                 cx.stop_propagation();
@@ -834,7 +833,7 @@ impl Shell {
             cx.stop_propagation();
             return;
         }
-        let press = keys::press(&event.keystroke);
+        let press = keys::press(&event.keystroke, cx);
         if !press.is_bare() {
             return;
         }
@@ -1019,7 +1018,7 @@ impl Shell {
 
     fn resize(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let zoom = self.model.read(cx).store.ui.ui_zoom;
-        let max_drawer = self.max_drawer_width(window, cx);
+        let max_drawer = self.docked_drawer(window, cx).unwrap_or(DRAWER_MIN);
         let Some(resize) = &mut self.resize else {
             return;
         };
@@ -1061,10 +1060,19 @@ impl Shell {
         cx.notify();
     }
 
-    fn max_drawer_width(&self, window: &Window, cx: &App) -> f64 {
-        let zoom = self.model.read(cx).store.ui.ui_zoom as f32;
-        let viewport = f32::from(window.viewport_size().width) / zoom;
-        f64::from((viewport * DRAWER_SHARE).floor()).max(DRAWER_MIN)
+    /// The widest the drawer may be beside the page, or `None` when it has to cover it.
+    fn docked_drawer(&self, window: &Window, cx: &App) -> Option<f64> {
+        let model = self.model.read(cx);
+        let ui = &model.store.ui;
+        let viewport = f64::from(f32::from(window.viewport_size().width)) / ui.ui_zoom;
+        let sidebar = if ui.sidebar_collapsed {
+            0.
+        } else {
+            ui.sidebar_width
+        };
+        (!model.narrow)
+            .then(|| docked_drawer(viewport, sidebar))
+            .flatten()
     }
 
     fn handle(&self, panel: Panel, width: f64, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -1163,7 +1171,7 @@ impl Shell {
             .map(|resize| resize.width);
         let width = dragged
             .unwrap_or(saved)
-            .min(self.max_drawer_width(window, cx));
+            .min(self.docked_drawer(window, cx).unwrap_or(DRAWER_MIN));
         div()
             .relative()
             .h_full()
@@ -1415,9 +1423,19 @@ impl Render for Shell {
         let show_drawer = chrome::drawer_shown(self.model.read(cx));
         let narrow = self.model.read(cx).narrow;
         let sidebar = (!narrow).then(|| self.sidebar_column(cx));
-        let drawer = (show_drawer && !narrow).then(|| self.drawer_column(window, cx));
+        let covers = self.docked_drawer(window, cx).is_none();
+        if covers != self.model.read(cx).drawer_covers {
+            let model = self.model.clone();
+            cx.defer(move |cx| {
+                model.update(cx, |model, cx| {
+                    model.drawer_covers = covers;
+                    cx.notify();
+                })
+            });
+        }
+        let drawer = (show_drawer && !covers).then(|| self.drawer_column(window, cx));
         let mut overlays = Vec::new();
-        if narrow && show_drawer {
+        if covers && show_drawer {
             overlays.push(self.overlay(Panel::Drawer, window, cx));
         }
         if narrow && self.model.read(cx).sidebar_overlay {
@@ -1457,7 +1475,7 @@ impl Render for Shell {
             // A held voice shortcut ends when any of its keys comes up.
             .capture_key_up(cx.listener(|this, event: &KeyUpEvent, window, cx| {
                 if let Some(voice) = this.voice(cx) {
-                    let key = keys::press(&event.keystroke).key;
+                    let key = keys::press(&event.keystroke, cx).key;
                     voice.update(cx, |voice, cx| voice.key_up(&key, window, cx));
                 }
             }))

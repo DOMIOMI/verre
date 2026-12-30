@@ -29,6 +29,27 @@ export function hasSound(mode: NotificationMode): boolean {
 
 export type NotificationKind = "complete" | "input" | "error";
 
+/** Whether this browser may show a notification of the page's own. */
+export function browserPopups(): NotificationPermission | "unsupported" {
+  return typeof Notification === "undefined" || !window.isSecureContext ? "unsupported" : Notification.permission;
+}
+
+/** Shows a popup from the page, for a Verre that runs without its desktop app. Tabs share `tag`, so several show one. */
+export function browserPopup(title: string, body: string, tag: string, onClick?: () => void): boolean {
+  if (browserPopups() !== "granted") return false;
+  try {
+    const popup = new Notification(title, { body, tag, icon: "/favicon.svg" });
+    popup.onclick = () => {
+      window.focus();
+      onClick?.();
+      popup.close();
+    };
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 interface Chime {
   taps: Record<NotificationKind, readonly number[]>;
   /** Seconds between taps. */

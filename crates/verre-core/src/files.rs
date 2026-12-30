@@ -269,12 +269,41 @@ pub fn list_with_options(path: &Path, follow_links: bool) -> Result<FsListResult
 /// without being walked; ignored files inside walked folders are not counted.
 const FIND_VISIT_LIMIT: usize = 100_000;
 
-/// Matches in the file name rank above matches elsewhere in the path, which rank above scattered
-/// letters. Inside a Git repository hidden entries are listed and `.gitignore` decides what is
+/// How well a path answers a search, best first: the file's name or stem exactly, then the start
+/// of the name, then anywhere in it, then the folders, and last the letters scattered in order.
+fn rank(path: &str, typed: &str, query: &str) -> Option<(u8, usize, usize, bool, usize)> {
+    let lower = path.to_lowercase();
+    let name = &lower[lower.rfind('/').map_or(0, |index| index + 1)..];
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| match stem {
+        "" => name,
+        stem => stem,
+    });
+    let (tier, offset) = if name == query || stem == query {
+        (0, 0)
+    } else if let Some(offset) = name.find(query) {
+        (if offset == 0 { 1 } else { 2 }, offset)
+    } else if let Some(offset) = lower.find(query) {
+        (3, offset)
+    } else {
+        (4, subsequence(&lower, query)?)
+    };
+    // Capitals are typed on purpose; small letters say nothing about the name's own case.
+    let other_case = typed != query && !path.contains(typed);
+    // The length of the name decides between names that go on; elsewhere the path's does.
+    let length = if tier == 1 || tier == 2 {
+        name.len()
+    } else {
+        0
+    };
+    Some((tier, offset, length, other_case, path.len()))
+}
+
+/// Inside a Git repository hidden entries are listed and `.gitignore` decides what is
 /// noise; elsewhere hidden entries are skipped. `.git` itself is never listed.
 pub fn find(params: FsFindParams) -> Result<FsFindResult> {
     let root = directory(Path::new(&params.cwd))?;
-    let query = display_separators(params.query.to_lowercase());
+    let typed = display_separators(params.query);
+    let query = typed.to_lowercase();
     let in_repository = root.ancestors().any(|dir| dir.join(".git").exists());
     let mut matches = Vec::new();
     for entry in WalkBuilder::new(&root)
@@ -292,18 +321,9 @@ pub fn find(params: FsFindParams) -> Result<FsFindResult> {
             continue;
         }
         let path = display_separators(path.to_string_lossy().into_owned());
-        let lower = path.to_lowercase();
-        let name = lower.rfind('/').map_or(0, |index| index + 1);
-        let (tier, offset) = if let Some(offset) = lower[name..].find(&query) {
-            (0, offset)
-        } else if let Some(offset) = lower.find(&query) {
-            (1, offset)
-        } else if let Some(span) = subsequence(&lower, &query) {
-            (2, span)
-        } else {
-            continue;
-        };
-        matches.push(((tier, offset, path.len()), path));
+        if let Some(rank) = rank(&path, &typed, &query) {
+            matches.push((rank, path));
+        }
     }
     matches.sort_unstable();
     Ok(FsFindResult {
@@ -371,6 +391,23 @@ fn file_search_ranks_names_first_and_lists_hidden_entries_in_repositories() {
         ]
     );
     assert_eq!(search(repo.path(), "ci.yml"), [".github/ci.yml"]);
+
+    fs::create_dir_all(repo.path().join("apps/web/src/components/ui")).unwrap();
+    fs::create_dir_all(repo.path().join("icons")).unwrap();
+    fs::write(
+        repo.path().join("apps/web/src/components/ui/Button.tsx"),
+        "",
+    )
+    .unwrap();
+    for n in 10..50 {
+        fs::write(repo.path().join(format!("icons/button-{n}.svg")), "").unwrap();
+    }
+    for query in ["button", "Button", "ui/button"] {
+        assert_eq!(
+            search(repo.path(), query)[0],
+            "apps/web/src/components/ui/Button.tsx"
+        );
+    }
     assert!(search(repo.path(), "config").is_empty());
 
     let plain = tempfile::tempdir().unwrap();

@@ -135,9 +135,11 @@ const CODE_KEYS: Record<string, string> = {
   PageDown: "pagedown",
 };
 
-/** The physical key, so shortcuts keep working with other keyboard layouts and input methods. */
+/** The letter typed, so shortcuts are on the keys that carry their letter. Its position decides
+ * when the layout or an input method types no Latin letter there. */
 function keyToken(event: KeyboardEvent): string | null {
   const code = event.code;
+  if (/^[a-z]$/i.test(event.key) && !(isMac && event.altKey)) return event.key.toLowerCase();
   if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
   if (/^(Digit|Numpad)[0-9]$/.test(code)) return code.slice(-1);
   if (/^F([1-9]|1[0-9])$/.test(code)) return code.toLowerCase();

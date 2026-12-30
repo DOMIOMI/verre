@@ -239,6 +239,18 @@ fn scheme_len(value: &str) -> Option<usize> {
     .then_some(colon)
 }
 
+/// `README.md:3` names a file at the root of the workspace; without the line it could be any word,
+/// and `localhost:3000` or `example.com:8080` is a server.
+fn root_file_line(raw: &str) -> bool {
+    let target = split_line(raw);
+    let name = target.path.as_str();
+    target.line.is_some()
+        && raw[name.len()..].starts_with(':')
+        && !name.contains(|c: char| c == ':' || is_separator(c) || c.is_whitespace())
+        && looks_like_file(name)
+        && (!domain_like(name) || name.to_ascii_lowercase().ends_with(".sh"))
+}
+
 /// An inline code span that names a local file or folder.
 pub fn code_path(text: &str, has_cwd: bool) -> Option<FileTarget> {
     let raw = text.trim();
@@ -271,7 +283,8 @@ pub fn code_path(text: &str, has_cwd: bool) -> Option<FileTarget> {
         return (looks_like_file(parts[parts.len() - 1]) || UNIX_ROOTS.contains(&parts[0]))
             .then_some(target);
     }
-    (has_cwd && (is_relative_file(path) || is_plain_file(path))).then_some(target)
+    (has_cwd && (is_relative_file(path) || is_plain_file(path) || root_file_line(raw)))
+        .then_some(target)
 }
 
 /// `decodeURIComponent`, keeping the text as written when it is not valid.
@@ -364,7 +377,7 @@ pub fn link_path(href: &str, has_cwd: bool) -> Option<FileTarget> {
         let target = split_line(&path);
         return (!target.path.is_empty()).then_some(target);
     }
-    if scheme_len(raw).is_some() && !windows_absolute(raw) {
+    if scheme_len(raw).is_some() && !windows_absolute(raw) && !root_file_line(raw) {
         return None;
     }
     let target = split_line(&percent_decode(raw));
@@ -1251,6 +1264,19 @@ mod tests {
 
     fn target(path: &str, line: Option<u32>) -> FileTarget {
         FileTarget::new(path, line)
+    }
+
+    #[test]
+    fn a_line_number_marks_a_file_at_the_root() {
+        for raw in ["README.md:3", "main.rs:12:4", "Cargo.toml:7-9"] {
+            assert!(code_path(raw, true).is_some(), "{raw}");
+            assert!(link_path(raw, true).is_some(), "{raw}");
+            assert!(code_path(raw, false).is_none(), "{raw}");
+        }
+        for raw in ["localhost:3000", "example.com:8080", "note:3"] {
+            assert!(code_path(raw, true).is_none(), "{raw}");
+            assert!(link_path(raw, true).is_none(), "{raw}");
+        }
     }
 
     #[test]

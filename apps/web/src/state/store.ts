@@ -39,6 +39,7 @@ import { randomId } from "~/lib/utils";
 import {
   type NotificationKind,
   addBadge,
+  browserPopup,
   computeBadgeState,
   hasPopup,
   hasSound,
@@ -211,6 +212,8 @@ interface State {
   filters: Filters;
   projectExpanded: Record<string, boolean>;
   rightDrawer: RightDrawer | null;
+  /** The drawer lies over the conversation instead of beside it. */
+  drawerCovers: boolean;
   lightbox: LightboxImage | null;
   paletteOpen: boolean;
   find: ThreadFind | null;
@@ -466,6 +469,7 @@ export const useStore = create<State>(() => ({
   route: getDesktopChrome().embeddedCore ? routeFromLocation() : launchRoute(),
   filters: sanitizeFilters(getPrefs().filters),
   projectExpanded: getPrefs().projectExpanded ?? {},
+  drawerCovers: false,
   rightDrawer: initialDrawer(new URLSearchParams(location.search).get("panel")),
   lightbox: null,
   paletteOpen: new URLSearchParams(location.search).get("palette") === "1",
@@ -563,9 +567,30 @@ export function canAskSide(state: Pick<State, "threads" | "open" | "agents">, th
   return !!summary?.resumable && !!state.agents.find((agent) => agent.id === summary.agentId)?.capabilities.sideQuestion;
 }
 
+/** Whether the user is looking at the thread. A window behind another one, or beside the one being
+ * worked in, does not count: its agent would wait there unnoticed. */
 function isThreadVisible(threadId: string) {
   const route = get().route;
-  return route.view === "thread" && route.threadId === threadId && !document.hidden;
+  return route.view === "thread" && route.threadId === threadId && !document.hidden && document.hasFocus();
+}
+
+/** How long after leaving the window a request seen there but not answered is brought up again. */
+const REMIND_AFTER_MS = 10_000;
+let reminder: ReturnType<typeof setTimeout> | undefined;
+/** Threads whose request made no alert because the user was looking at it. */
+const quietRequests = new Set<string>();
+
+/** A request that arrived on screen made no alert; leaving without answering it makes one. */
+function remindOfRequest() {
+  clearTimeout(reminder);
+  if (!quietRequests.size) return;
+  reminder = setTimeout(() => {
+    for (const threadId of quietRequests) {
+      const thread = get().threads[threadId] ?? get().open[threadId]?.summary;
+      if (thread?.status === "awaiting_input") alertThread(thread, "input", hostId, false);
+    }
+    quietRequests.clear();
+  }, REMIND_AFTER_MS);
 }
 
 const ALERTS = {
@@ -583,9 +608,19 @@ function alertThread(thread: ThreadSummary, kind: NotificationKind, host: string
   if (!device || device.remoteClient || !hasPopup(notif.mode)) return;
   const text = translate(resolvedLanguage(usePrefs.getState().language), key);
   const name = hostName(host);
+  const body = name ? `${text} · ${name}` : text;
+  if (!device.popups) {
+    browserPopup(thread.title, body, `${host ?? ""}|${thread.id}`, () => openOnHost(host, thread.id));
+    return;
+  }
   void client()
-    .request("app.notify", { title: thread.title, body: name ? `${text} · ${name}` : text, threadId: thread.id, ...(host ? { hostId: host } : {}) })
+    .request("app.notify", { title: thread.title, body, threadId: thread.id, ...(host ? { hostId: host } : {}) })
     .catch(() => undefined);
+}
+
+function openOnHost(host: string | null, threadId: string) {
+  if (host !== hostId) void switchHost(host, threadId);
+  else actions.navigate({ view: "thread", threadId });
 }
 
 function noticeCompletion(thread: ThreadSummary) {
@@ -602,7 +637,11 @@ function noticeTransitions(threads: ThreadSummary[]) {
   for (const thread of threads) {
     const before = get().threads[thread.id] ?? get().open[thread.id]?.summary;
     const kind = before && transitionKind(before.status, thread);
-    if (kind) alertThread(thread, kind, hostId, isThreadVisible(thread.id));
+    if (!kind) continue;
+    const visible = isThreadVisible(thread.id);
+    if (kind === "input" && visible) quietRequests.add(thread.id);
+    else quietRequests.delete(thread.id);
+    alertThread(thread, kind, hostId, visible);
   }
 }
 
@@ -795,8 +834,7 @@ function handleEvent(event: ServerEvent) {
       actions.setStorage(event.data.status);
       break;
     case "app.navigate":
-      if ((event.data.hostId ?? null) !== hostId) void switchHost(event.data.hostId ?? null, event.data.threadId);
-      else actions.navigate({ view: "thread", threadId: event.data.threadId });
+      openOnHost(event.data.hostId ?? null, event.data.threadId);
       break;
     case "hosts.updated":
       applyHosts(event.data.hosts);
@@ -1231,7 +1269,18 @@ export function startSync() {
     for (const id of Object.keys(get().open)) void actions.openThread(id, true).catch(() => undefined);
   });
   api.start();
+  useStore.subscribe(syncCover);
   window.addEventListener("popstate", (event) => {
+    const closed = leavingCover;
+    leavingCover = false;
+    if (closed || (coverEntry && covers(get()) > 0)) {
+      coverEntry = false;
+      // The page may have been replaced while the cover was open, such as a draft that was sent.
+      history.replaceState({ verreNav: navIndex }, "", routeToUrl(get().route));
+      if (!closed) closeTopCover();
+      return;
+    }
+    coverEntry = false;
     const idx = typeof event.state?.verreNav === "number" ? event.state.verreNav : null;
     if (idx !== null && idx >= 0) {
       navIndex = idx;
@@ -1265,6 +1314,8 @@ export function startSync() {
     reportPresence();
   });
   window.addEventListener("focus", seen);
+  window.addEventListener("focus", () => clearTimeout(reminder));
+  window.addEventListener("blur", remindOfRequest);
   navigator.serviceWorker?.addEventListener("message", (event: MessageEvent) => {
     const data = event.data as { type?: unknown; threadId?: unknown } | null;
     if (data?.type === "verre:open-thread" && typeof data.threadId === "string") {
@@ -1844,6 +1895,41 @@ function takeQueued(threadId: string, queueId: string): Promise<ContentBlock[]> 
   return taken;
 }
 
+/** What lies over the conversation has one history entry of its own, so going back closes it
+ * instead of changing the conversation underneath. */
+let coverEntry = false;
+/** The entry is being dropped because the cover was closed without going back. */
+let leavingCover = false;
+
+function covers(state: State) {
+  return Number(!!state.lightbox) + Number(state.mobileSidebarOpen) + Number(state.drawerCovers && !!state.rightDrawer);
+}
+
+function closeTopCover() {
+  const state = get();
+  if (state.lightbox) actions.closeLightbox();
+  else if (state.mobileSidebarOpen) set({ mobileSidebarOpen: false });
+  else actions.closeDrawer();
+}
+
+function syncCover(state: State) {
+  const open = covers(state) > 0;
+  if (open === coverEntry) return;
+  if (open) {
+    coverEntry = true;
+    setNavMax(navIndex);
+    history.pushState({ verreNav: navIndex }, "");
+    return;
+  }
+  // Whatever closed the cover may go to another page next, which then takes the entry over.
+  queueMicrotask(() => {
+    if (!coverEntry || covers(get()) > 0) return;
+    coverEntry = false;
+    leavingCover = true;
+    history.back();
+  });
+}
+
 function applyNavigatedRoute(route: Route) {
   set(routePatch(route));
   if (route.view === "thread") clearUnread(route.threadId);
@@ -1853,12 +1939,16 @@ export const actions = {
   navigate(route: Route, replace = false) {
     const url = routeToUrl(route);
     const currentUrl = `${location.pathname}${location.search}`;
+    // Choosing a page in the sidebar drawer turns the drawer's own entry into the new page's.
+    const covered = coverEntry && !replace && url !== currentUrl;
+    if (covered) coverEntry = false;
     if (replace) {
       history.replaceState({ verreNav: navIndex }, "", url);
     } else if (url !== currentUrl) {
       navIndex += 1;
       setNavMax(navIndex);
-      history.pushState({ verreNav: navIndex }, "", url);
+      if (covered) history.replaceState({ verreNav: navIndex }, "", url);
+      else history.pushState({ verreNav: navIndex }, "", url);
     }
     applyNavigatedRoute(route);
   },

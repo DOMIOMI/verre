@@ -1,15 +1,18 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { CircleAlertIcon, CircleCheckIcon, InfoIcon, PanelLeftIcon, PanelLeftOpenIcon, WifiOffIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { hostId } from "~/api/hosts";
 import { useT } from "~/i18n";
 import { getDesktopChrome } from "~/lib/desktopChrome";
+import { digitOf } from "~/lib/digit";
 import { samePath } from "~/lib/format";
 import { binding, type CommandId, formatShortcut, isBareShortcut, matchesShortcut, useBinding } from "~/lib/keyboard";
 import { cn, isMac, overlayOpen } from "~/lib/utils";
 import { clampSidebarWidth, SIDEBAR_DEFAULT, SIDEBAR_MIN, setSidebarCollapsed, setSidebarWidth, setUiZoom, usePrefs } from "~/state/prefs";
 import { useHostName, useHosts } from "~/state/hosts";
-import { actions, switchHost, useStore } from "~/state/store";
+import { actions, isActiveRootThread, switchHost, useStore } from "~/state/store";
+import { hasUnseenFailure, threadAttention } from "~/state/threadState";
 import { dismiss, useToasts } from "~/state/toast";
 import { CommandPalette } from "./CommandPalette";
 import { EmptyState } from "./EmptyState";
@@ -32,26 +35,51 @@ export function useSidebarCollapsed() {
   return usePrefs((s) => s.sidebarCollapsed);
 }
 
+/** What a sidebar out of sight would show about other threads, worst first. */
+function useHiddenAttention() {
+  const filters = useStore((s) => s.filters);
+  return useStore(
+    useShallow((s) => {
+      const shown = s.route.view === "thread" ? s.route.threadId : null;
+      const listed = Object.values(s.threads).filter((thread) => thread.id !== shown && isActiveRootThread(thread, filters, s.unreadCompleted));
+      const waiting = listed.filter((thread) => threadAttention(thread) === "input").length;
+      const dot = waiting
+        ? "bg-warning"
+        : listed.some(hasUnseenFailure)
+          ? "bg-destructive"
+          : listed.some((thread) => s.unreadCompleted[thread.id])
+            ? "bg-info"
+            : null;
+      return { waiting, dot };
+    }),
+  );
+}
+
 /** Opens the drawer sidebar on small screens and, when the desktop sidebar is collapsed, expands it. */
 export function MobileSidebarButton({ className }: { className?: string }) {
   const t = useT();
   const collapsed = useSidebarCollapsed();
   const shortcut = formatShortcut(useBinding("sidebar"));
+  const { waiting, dot } = useHiddenAttention();
+  const named = (label: string) => (waiting ? `${label}, ${t(waiting === 1 ? "sidebar.waitingOne" : "sidebar.waiting", { n: waiting })}` : label);
+  const mark = dot ? <span aria-hidden className={cn("absolute top-1 right-1 size-2 rounded-full ring-2 ring-background", dot)} /> : null;
   return (
     <>
       <Button
         size="icon-sm"
         variant="ghost"
         className={cn("-ms-1.5 md:hidden", className)}
-        aria-label={t("sidebar.toggle")}
+        aria-label={named(t("sidebar.toggle"))}
         onClick={() => useStore.setState({ mobileSidebarOpen: true })}
       >
         <PanelLeftIcon />
+        {mark}
       </Button>
       {collapsed ? (
         <Tip label={shortcut ? `${t("sidebar.expand")} · ${shortcut}` : t("sidebar.expand")} side="bottom">
-          <Button size="icon-sm" variant="ghost" className={cn("-ms-1.5 max-md:hidden", className)} aria-label={t("sidebar.expand")} onClick={actions.toggleSidebar}>
+          <Button size="icon-sm" variant="ghost" className={cn("-ms-1.5 max-md:hidden", className)} aria-label={named(t("sidebar.expand"))} onClick={actions.toggleSidebar}>
             <PanelLeftOpenIcon />
+            {mark}
           </Button>
         </Tip>
       ) : null}
@@ -181,6 +209,19 @@ function Toasts() {
   );
 }
 
+/** What the browser tab and its history call this page, with a mark while an agent waits. */
+function usePageTitle() {
+  const t = useT();
+  const { waiting } = useHiddenAttention();
+  const route = useStore((s) => s.route);
+  const thread = useStore((s) => (route.view === "thread" ? (s.open[route.threadId]?.summary ?? s.threads[route.threadId]) : undefined));
+  const asks = thread && threadAttention(thread) === "input";
+  const page =
+    route.view === "thread" ? thread?.title : route.view === "new" ? t("sidebar.newThread") : route.view === "settings" ? t(`settings.${route.section}`) : null;
+  const name = asks ? [t("status.awaiting_input"), page].filter(Boolean).join(" · ") : page;
+  return asks || waiting ? `● ${name ?? t("status.awaiting_input")}` : name;
+}
+
 export function Shell() {
   const t = useT();
   const route = useStore((s) => s.route);
@@ -193,9 +234,10 @@ export function Shell() {
   const dragRef = useRef<{ x: number; width: number } | null>(null);
   const shellRef = useRef<HTMLDivElement>(null);
 
+  const title = usePageTitle();
   useEffect(() => {
-    if (host) document.title = `${host} · Verre`;
-  }, [host]);
+    document.title = [title, host, "Verre"].filter(Boolean).join(" · ");
+  }, [title, host]);
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -283,7 +325,7 @@ export function Shell() {
           setUiZoom(usePrefs.getState().uiZoom - 0.1);
           return;
         }
-        if (!event.shiftKey && event.key === "0") {
+        if (digitOf(event) === 0 && (!event.shiftKey || event.key === "0")) {
           event.preventDefault();
           setUiZoom(1);
           return;

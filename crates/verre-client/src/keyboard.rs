@@ -305,6 +305,46 @@ pub fn problem(
 
 /// The key behind a symbol a US layout types with Shift, for platforms that report the typed
 /// character and drop the Shift.
+/// The digit of a number-row key on a layout that types punctuation there, which GPUI reports
+/// instead of the key's position. `layout` is the system's name for the layout.
+pub fn number_row(key: &str, layout: &str) -> Option<&'static str> {
+    const DIGITS: [&str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
+    const FRENCH: [&str; 10] = ["&", "é", "\"", "'", "(", "-", "è", "_", "ç", "à"];
+    const BELGIAN: [&str; 10] = ["&", "é", "\"", "'", "(", "§", "è", "!", "ç", "à"];
+    let layout = layout.to_lowercase();
+    let row = if layout.contains("belgian") {
+        BELGIAN
+    } else if (layout.contains("french") || layout.contains("azerty"))
+        && ![
+            "canad",
+            "swiss",
+            "switzerland",
+            "bepo",
+            "bépo",
+            "dvorak",
+            "qwerty",
+        ]
+        .iter()
+        .any(|other| layout.contains(other))
+    {
+        FRENCH
+    } else {
+        return None;
+    };
+    // Linux names the letters instead of typing them.
+    let key = match key {
+        "eacute" => "é",
+        "egrave" => "è",
+        "ccedilla" => "ç",
+        "agrave" => "à",
+        "section" => "§",
+        key => key,
+    };
+    row.iter()
+        .position(|typed| *typed == key)
+        .map(|at| DIGITS[at])
+}
+
 pub fn unshifted(symbol: &str) -> Option<&'static str> {
     const SYMBOLS: &str = "!@#$%^&*()_+{}|:\"<>?~";
     const KEYS: [&str; 21] = [
@@ -397,6 +437,17 @@ pub fn rebind(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_number_row_counts_where_it_types_punctuation() {
+        for (key, digit) in [("&", "1"), ("eacute", "2"), ("è", "7"), ("à", "0")] {
+            assert_eq!(number_row(key, "French"), Some(digit), "{key}");
+        }
+        assert_eq!(number_row("§", "Belgian (Period)"), Some("6"));
+        assert_eq!(number_row("&", "English (US)"), None);
+        assert_eq!(number_row("(", "Canadian French"), None);
+        assert_eq!(number_row("a", "French"), None);
+    }
 
     fn press(shortcut: &str) -> Press {
         Press::parse(shortcut).unwrap()

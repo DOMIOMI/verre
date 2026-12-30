@@ -19,7 +19,7 @@ vi.hoisted(() => {
   });
 });
 
-const { binding, bindingProblem, COMMANDS, defaultBinding } = await import("./keyboard");
+const { binding, bindingProblem, COMMANDS, defaultBinding, shortcutFromEvent } = await import("./keyboard");
 
 it("lets a function key stand alone", () => {
   for (const key of ["f1", "f9", "f12", "f19"]) expect(bindingProblem("palette", key)).toBeNull();
@@ -37,4 +37,12 @@ it("keeps the text editing keys for the text fields", () => {
 
 it("keeps every default binding allowed", () => {
   for (const { id } of COMMANDS) expect(bindingProblem(id, defaultBinding(id)), id).toBeNull();
+});
+
+it("finds a shortcut on the key that carries its letter", () => {
+  const press = (key: string, code: string) =>
+    ({ key, code, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false }) as KeyboardEvent;
+  expect(shortcutFromEvent(press("a", "KeyQ"))).toBe("mod+a");
+  expect(shortcutFromEvent(press("л", "KeyK"))).toBe("mod+k");
+  expect(shortcutFromEvent(press("Process", "KeyK"))).toBe("mod+k");
 });

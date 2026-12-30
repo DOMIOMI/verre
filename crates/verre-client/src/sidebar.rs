@@ -218,6 +218,34 @@ pub struct ViewState {
     pub children_loading: HashSet<String>,
     /// The thread last opened from the Active group, and its place there.
     pub held: Option<(String, usize)>,
+    /// Rows stay where they are while the user aims at one, whatever the agents do meanwhile.
+    pub frozen: Option<Frozen>,
+}
+
+/// The Active group and the order of everything as they were when the pointer began to move.
+#[derive(Debug, Clone)]
+pub struct Frozen {
+    active: Vec<String>,
+    at: HashMap<String, i64>,
+}
+
+impl Frozen {
+    pub fn new(store: &Store, rows: &[Row]) -> Self {
+        Self {
+            active: rows
+                .iter()
+                .filter_map(|row| match row {
+                    Row::Thread { id, slot, .. } => slot.map(|_| id.clone()),
+                    _ => None,
+                })
+                .collect(),
+            at: store
+                .threads
+                .values()
+                .map(|thread| (thread.id.clone(), thread.updated_at))
+                .collect(),
+        }
+    }
 }
 
 impl ViewState {
@@ -235,13 +263,6 @@ struct Entry<'a> {
     manual: bool,
     sticky: bool,
     contains_active: bool,
-}
-
-fn by_pin_then_recent(a: &&ThreadSummary, b: &&ThreadSummary) -> std::cmp::Ordering {
-    b.pinned
-        .cmp(&a.pinned)
-        .then_with(|| b.updated_at.cmp(&a.updated_at))
-        .then_with(|| a.id.cmp(&b.id))
 }
 
 struct Builder<'a> {
@@ -383,16 +404,23 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
     let app = store.app.as_ref();
     let active = store.route.thread();
 
+    let at = |thread: &ThreadSummary| {
+        view.frozen
+            .as_ref()
+            .and_then(|frozen| frozen.at.get(&thread.id).copied())
+            .unwrap_or(thread.updated_at)
+    };
+    let recent =
+        |a: &&ThreadSummary, b: &&ThreadSummary| at(b).cmp(&at(a)).then_with(|| a.id.cmp(&b.id));
+    let by_pin_then_recent =
+        |a: &&ThreadSummary, b: &&ThreadSummary| b.pinned.cmp(&a.pinned).then_with(|| recent(a, b));
+
     let mut all: Vec<&ThreadSummary> = store
         .threads
         .values()
         .filter(|thread| thread.parent.is_none())
         .collect();
-    all.sort_by(|a, b| {
-        b.updated_at
-            .cmp(&a.updated_at)
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    all.sort_by(recent);
 
     // The open thread shows whatever the filters say, so a thread just started is never missing.
     let base_matches = |thread: &ThreadSummary| {
@@ -483,12 +511,23 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
     let quick_key = |key: &str| is_quick_chat_folder(key, projects, app);
     let visible_path = |key: &str| filters.show_hidden || !hidden_paths.contains(key);
 
-    let mut attention: Vec<&ThreadSummary> = all
-        .iter()
-        .copied()
-        .filter(|thread| is_active_root(thread, filters, &store.unread))
-        .collect();
-    attention.sort_by(|a, b| compare_active(a, b));
+    let mut attention: Vec<&ThreadSummary> = match &view.frozen {
+        Some(frozen) => frozen
+            .active
+            .iter()
+            .filter_map(|id| store.threads.get(id))
+            .filter(|thread| filters.show_archived || !thread.archived)
+            .collect(),
+        None => {
+            let mut active: Vec<_> = all
+                .iter()
+                .copied()
+                .filter(|thread| is_active_root(thread, filters, &store.unread))
+                .collect();
+            active.sort_by(|a, b| compare_active(a, b));
+            active
+        }
+    };
     // The row the reader just opened keeps its place although opening it cleared what put it
     // there, so the next row does not jump under the pointer.
     if let Some((id, slot)) = &view.held {
@@ -583,7 +622,7 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
     for project in shown {
         let key = path_key(&project.path);
         let list = by_project.get(&key).cloned().unwrap_or_default();
-        let newest = list.iter().map(|t| t.updated_at).max();
+        let newest = list.iter().map(|t| at(t)).max();
         let latest = newest.or(if project.thread_count == 0 {
             project.last_activity_at
         } else {
@@ -1089,6 +1128,20 @@ pub fn folder_choices<'a>(
                 tilde_path(&p.path, home)
             ))
         });
+        // The folder the words name goes above one that only has them in its path.
+        let phrase = terms.join(" ");
+        list.sort_by_key(|p| {
+            let name = p.name.to_lowercase();
+            if name == phrase {
+                0
+            } else if name.starts_with(&phrase) {
+                1
+            } else if terms.iter().all(|term| name.contains(term)) {
+                2
+            } else {
+                3
+            }
+        });
         return FolderChoices {
             quick: holds(format!("{quick_name} quick scratch")),
             recent: list,
@@ -1154,6 +1207,17 @@ mod folder_choice_tests {
         assert_eq!(
             (found.quick, names(&found.recent)),
             (false, vec!["old".to_owned()])
+        );
+        let list = [
+            project("/clients/webshop-api/services/api", false, 1, now),
+            project("/work/webshop/billing", false, 1, now),
+            project("/work/webshop", false, 1, 0),
+            project("/work/webshop-old", false, 1, 0),
+        ];
+        let found = folder_choices(&list, "webshop", "Quick chat", "/home/me", 7, None, now);
+        assert_eq!(
+            names(&found.recent),
+            ["webshop", "webshop-old", "api", "billing"]
         );
         let found = folder_choices(&list, "scratch", "Quick chat", "/home/me", 7, None, now);
         assert_eq!((found.quick, found.recent.len()), (true, 0));
@@ -1289,6 +1353,33 @@ mod tests {
         assert_eq!(keys.iter().collect::<HashSet<_>>().len(), rows.len());
         assert!(keys.contains(&"Pinned/thread pinned ".to_owned()));
         assert!(keys.contains(&"project /code/a/thread pinned ".to_owned()));
+    }
+
+    #[test]
+    fn rows_keep_their_places_while_the_pointer_moves() {
+        let mut store = listed_store();
+        store.projects = vec![project("/code/a")];
+        add(&mut store, "one", "/code/a", |t| t.updated_at += 2);
+        add(&mut store, "two", "/code/a", |t| t.updated_at += 1);
+        let ids = |store: &Store, view: &ViewState| -> Vec<String> {
+            rows(store, view, 100 * DAY)
+                .into_iter()
+                .filter_map(|row| match row {
+                    Row::Thread { id, .. } => Some(id),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut view = ViewState::default();
+        let before = rows(&store, &view, 100 * DAY);
+        view.frozen = Some(Frozen::new(&store, &before));
+        add(&mut store, "two", "/code/a", |t| {
+            t.updated_at += 9;
+            t.status = verre_proto::ThreadStatus::Running;
+        });
+        assert_eq!(ids(&store, &view), ["one", "two"]);
+        view.frozen = None;
+        assert_eq!(ids(&store, &view), ["two", "two", "one"]);
     }
 
     fn listed_store() -> Store {

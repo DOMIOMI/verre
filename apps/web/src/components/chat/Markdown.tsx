@@ -181,6 +181,13 @@ function isRelativeFile(path: string) {
   return looksLikeFile(segments.at(-1)!) && !DOMAIN_LIKE.test(segments[0]!);
 }
 
+/** `README.md:3` names a file at the root of the workspace; without the line it could be any word,
+ * and `localhost:3000` or `example.com:8080` is a server. */
+function rootFileLine(raw: string) {
+  const match = /^([^\\/:\s]+):\d+(?::\d+)?(?:-\d+)?$/.exec(raw);
+  return !!match && looksLikeFile(match[1]!) && (!DOMAIN_LIKE.test(match[1]!) || /\.sh$/i.test(match[1]!));
+}
+
 /** An inline code span that names a local file or folder, with an optional `:line[:col]`. */
 function codePath(text: string, hasCwd: boolean): FileTarget | null {
   const raw = text.trim();
@@ -195,7 +202,7 @@ function codePath(text: string, hasCwd: boolean): FileTarget | null {
     if (segments.length < 2) return null;
     return looksLikeFile(segments.at(-1)!) || UNIX_ROOTS.has(segments[0]!) ? target : null;
   }
-  return hasCwd && (isRelativeFile(path) || PLAIN_FILE.test(path)) ? target : null;
+  return hasCwd && (isRelativeFile(path) || PLAIN_FILE.test(path) || rootFileLine(raw)) ? target : null;
 }
 
 /** A Markdown link target that points at a local file: `file://` URLs or scheme-less paths. */
@@ -225,7 +232,8 @@ function linkPath(href: string, hasCwd: boolean): FileTarget | null {
     const target = splitLine(/^#L\d/.test(fragment) ? path + fragment : path);
     return target.path ? target : null;
   }
-  if (/^[a-z][a-z0-9+.-]*:/i.test(raw) && !WINDOWS_ABSOLUTE.test(raw)) return null;
+  // A name with an extension, then only numbers, is a file and a line rather than a scheme.
+  if (/^[a-z][a-z0-9+.-]*:/i.test(raw) && !WINDOWS_ABSOLUTE.test(raw) && !rootFileLine(raw)) return null;
   const target = splitLine(safeDecode(raw));
   if (isAbsolutePath(target.path)) return target.path.length > 1 ? target : null;
   if (!hasCwd) return null;

@@ -42,6 +42,8 @@ export function errorMessage(error: unknown) {
   if (error instanceof RpcFailure && error.code === "permissions_widened")
     return translate(resolvedLanguage(usePrefs.getState().language), "error.permissionsWidened");
   const message = error instanceof Error ? error.message : String(error);
+  if (error instanceof RpcFailure && error.code === "busy" && message === "Thread input queue is full")
+    return translate(resolvedLanguage(usePrefs.getState().language), "error.queueFull");
   // What an agent says about signing in is its own; without that, the card on screen says more.
   if (error instanceof RpcFailure && error.code === "auth_required" && !message.startsWith("JSON-RPC"))
     return translate(resolvedLanguage(usePrefs.getState().language), "composer.needsSignIn");

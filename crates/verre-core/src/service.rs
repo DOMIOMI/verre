@@ -632,6 +632,7 @@ impl Core {
             remote_client,
             index_error: self.index_error.clone(),
             self_update: self.updater().can_install(),
+            popups: self.notify_tx.receiver_count() > 0,
             host_time: crate::now(),
         }
     }
@@ -3280,7 +3281,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
         let core = Core::new(home, Registry::default());
+        assert!(!core.app_info(false).popups);
         let mut notifications = core.notify_subscribe();
+        assert!(core.app_info(false).popups);
         let mut badge = core.badge_watch();
         let mut language = core.language_watch();
         assert_eq!(*badge.borrow(), BadgeParams::default());

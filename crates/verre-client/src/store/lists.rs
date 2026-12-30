@@ -191,6 +191,11 @@ impl Store {
             let kind = before.and_then(|status| thread_state::transition_kind(status, thread));
             if let Some(kind) = kind {
                 let visible = self.thread_visible(&thread.id);
+                if kind == thread_state::NotificationKind::Input && visible {
+                    self.quiet_requests.insert(thread.id.clone());
+                } else {
+                    self.quiet_requests.remove(&thread.id);
+                }
                 self.alert(thread, kind, host.as_deref(), visible);
             }
         }
@@ -1358,6 +1363,30 @@ impl Store {
             .collect();
         list.sort_by(|a, b| compare_active(a, b).then_with(|| a.id.cmp(&b.id)));
         list
+    }
+
+    /// What a sidebar out of sight would show about other threads: how many wait for the user, and
+    /// the color of the worst news.
+    pub fn hidden_attention(&self) -> (usize, Option<&'static str>) {
+        let listed: Vec<_> = self
+            .active_threads()
+            .into_iter()
+            .filter(|thread| self.route.thread() != Some(thread.id.as_str()))
+            .collect();
+        let waiting = listed
+            .iter()
+            .filter(|thread| thread.status == verre_proto::ThreadStatus::AwaitingInput)
+            .count();
+        let dot = if waiting > 0 {
+            Some("warning")
+        } else if listed.iter().any(|t| thread_state::has_unseen_failure(t)) {
+            Some("destructive")
+        } else if listed.iter().any(|t| self.unread.contains_key(&t.id)) {
+            Some("info")
+        } else {
+            None
+        };
+        (waiting, dot)
     }
 
     pub fn agent_disabled(&self, agent_id: &str) -> bool {

@@ -24,6 +24,18 @@ pub const SIDEBAR_MIN: f64 = 200.0;
 pub const SIDEBAR_MAX: f64 = 420.0;
 pub const SIDEBAR_DEFAULT: f64 = 256.0;
 pub const DRAWER_MIN: f64 = 340.0;
+/// The drawer never takes more than this share of the window.
+const DRAWER_SHARE: f64 = 0.72;
+/// The conversation beside the drawer stays at least this wide.
+const CONVERSATION_MIN: f64 = 360.0;
+
+/// The widest the drawer may be beside the conversation, or `None` when it has to cover it.
+pub fn docked_drawer(viewport: f64, sidebar: f64) -> Option<f64> {
+    let room = (viewport * DRAWER_SHARE)
+        .floor()
+        .min(viewport - sidebar - CONVERSATION_MIN);
+    (room >= DRAWER_MIN).then_some(room)
+}
 pub const DRAWER_MAX: f64 = 960.0;
 pub const DRAWER_DEFAULT: f64 = 480.0;
 pub const ZOOM_MIN: f64 = 0.8;
@@ -656,6 +668,14 @@ mod tests {
             resolved_language("system", &["pt".into(), "ja-JP".into()]),
             "ja"
         );
+    }
+
+    #[test]
+    fn the_drawer_covers_the_page_when_the_conversation_would_be_squeezed() {
+        assert_eq!(docked_drawer(768., 256.), None);
+        assert_eq!(docked_drawer(1024., 256.), Some(408.));
+        assert_eq!(docked_drawer(1024., 0.), Some(664.));
+        assert_eq!(docked_drawer(2000., 256.), Some(1384.));
     }
 
     #[test]

@@ -521,15 +521,26 @@ pub fn command_query(before_caret: &str) -> Option<&str> {
         .filter(|query| !query.chars().any(char::is_whitespace))
 }
 
+/// Whether an `@` after this character starts a mention rather than continuing an address or a
+/// path. Scripts written without spaces between words need none before it.
+fn starts_mention(previous: char) -> bool {
+    let unspaced = matches!(previous,
+        '\u{0E00}'..='\u{0EFF}' | '\u{1000}'..='\u{109F}' | '\u{1100}'..='\u{11FF}'
+        | '\u{1780}'..='\u{17FF}' | '\u{2E80}'..='\u{A4CF}' | '\u{AC00}'..='\u{D7FF}'
+        | '\u{F900}'..='\u{FAFF}' | '\u{FF66}'..='\u{FFDC}' | '\u{20000}'..='\u{3FFFF}');
+    previous.is_whitespace()
+        || "([{\"'".contains(previous)
+        || unspaced
+        || !previous.is_ascii() && !previous.is_alphanumeric()
+}
+
 /// The `@` token the mention menu completes: its byte offset and query.
 pub fn mention_query(before_caret: &str) -> Option<(usize, &str)> {
     let at = before_caret.rfind('@')?;
     let query = &before_caret[at + 1..];
-    let starts = before_caret[..at]
-        .chars()
-        .next_back()
-        .is_none_or(char::is_whitespace);
-    (starts && !query.chars().any(char::is_whitespace)).then_some((at, query))
+    let starts = before_caret[..at].chars().next_back();
+    (starts.is_none_or(starts_mention) && !query.chars().any(char::is_whitespace))
+        .then_some((at, query))
 }
 
 /// Commands whose name contains the query, in the agent's order.
@@ -616,7 +627,12 @@ mod tests {
         assert_eq!(command_query("/re"), Some("re"));
         assert_eq!(command_query("a /re"), None);
         assert_eq!(mention_query("see @src/ma"), Some((4, "src/ma")));
-        assert_eq!(mention_query("a@b"), None);
+        assert_eq!(mention_query("看看@src"), Some((6, "src")));
+        assert_eq!(mention_query("파일을@"), Some((9, "")));
+        assert_eq!(mention_query("（@a"), Some((3, "a")));
+        for none in ["a@b", "é@b", "1@b", "foo/@types", "a_@b", "a.@b"] {
+            assert_eq!(mention_query(none), None, "{none}");
+        }
     }
 
     #[test]

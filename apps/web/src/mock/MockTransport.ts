@@ -725,6 +725,7 @@ export class MockTransport implements Transport {
       quickChatDirs: this.quickChatDirs(),
       remoteClient: this.remoteClient,
       selfUpdate: true,
+      popups: false,
       hostTime: Date.now(),
     }),
     "agents.list": () => ({ agents: this.agents }),

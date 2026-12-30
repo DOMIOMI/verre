@@ -38,11 +38,12 @@ import { ariaShortcut, formatShortcut, useBinding } from "~/lib/keyboard";
 import { cn, copyText } from "~/lib/utils";
 import { RpcFailure } from "~/api/protocol";
 import { type SidebarScope, setHideDisabledAgentHistory, setSidebarGroupOpen, setSidebarScope, THREAD_SOURCES, usePrefs } from "~/state/prefs";
-import { actions, compareActive, hasUnseenFailure, hiddenProjectKeys, isActiveRootThread, isCatalogStub, needsThreadAttention, threadAttention, useCanManageHost, useIsLocalDesktop, useRemoteDevice, useStore } from "~/state/store";
+import { actions, compareActive, hasUnseenFailure, hiddenProjectKeys, isActiveRootThread, isCatalogStub, needsThreadAttention, newDraftKey, threadAttention, useCanManageHost, useIsLocalDesktop, useRemoteDevice, useStore } from "~/state/store";
 import { HostSwitcher, useHasHosts } from "../HostSwitcher";
 import { errorMessage, toast } from "~/state/toast";
 import { offeredUpdate, useUpdates } from "~/state/updates";
 import { AgentIcon } from "../AgentIcon";
+import { focusComposer, hasKeyboard } from "../chat/Composer";
 import { UsageOverviewButton } from "../chat/RateLimits";
 import { DeleteThreadDialog } from "../DeleteThreadDialog";
 import { FolderBrowser } from "../FolderBrowser";
@@ -75,6 +76,13 @@ import { useHeaderChromeClass, useSidebarBrand, useWindowDragProps } from "../Wi
 import { VerreMark } from "../VerreMark";
 
 const PAGE = 5;
+
+/** Opens the new thread page ready to type in, also when it is already the page shown. */
+function startThread(projectPath: string | null) {
+  actions.navigate({ view: "new", projectPath, agentId: null });
+  if (hasKeyboard()) focusComposer(newDraftKey(projectPath));
+}
+
 const QUICK_KEY = "\u0000quick";
 
 const rowBase =
@@ -128,9 +136,12 @@ function basename(path: string | null) {
   return (path ?? "").split(/[\\/]/).filter(Boolean).at(-1) ?? "";
 }
 
-function byPinThenRecent(a: ThreadSummary, b: ThreadSummary) {
-  return Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt;
-}
+/** How long the pointer rests before the rows move again. */
+const AIM_MS = 1500;
+
+/** The Active group and the order of everything as they were when the pointer began to move over
+ * the list. Rows stay where they are while the user aims at one, whatever the agents do meanwhile. */
+type Frozen = { active: string[]; at: Map<string, number> };
 
 /** Keeps the row the reader just opened where it was in the Active group, although opening it
  * cleared what put it there: otherwise the next row jumps under the pointer. */
@@ -372,7 +383,7 @@ function ProjectMenuItems({ project, onArchive, onRemove }: { project: Pick<Proj
   return (
     <>
       {project.exists ? (
-        <MenuItem onClick={() => actions.navigate({ view: "new", projectPath: project.path, agentId: null })}>
+        <MenuItem onClick={() => startThread(project.path)}>
           <SquarePenIcon />
           {t("sidebar.newThread")}
         </MenuItem>
@@ -561,7 +572,7 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
                 variant="ghost-muted"
                 aria-label={t("sidebar.newThreadIn", { name: project.name })}
                 className="pointer-coarse:hidden"
-                onClick={() => actions.navigate({ view: "new", projectPath: project.path, agentId: null })}
+                onClick={() => startThread(project.path)}
               >
                 <SquarePenIcon />
               </Button>
@@ -642,7 +653,7 @@ function HeadingRow({ row }: { row: Extract<SidebarRow, { kind: "heading" }> }) 
               size="icon-xs"
               variant="ghost-muted"
               aria-label={t("sidebar.newThreadIn", { name: t("sidebar.quickChats") })}
-              onClick={() => actions.navigate({ view: "new", projectPath: null, agentId: null })}
+              onClick={() => startThread(null)}
             >
               <SquarePenIcon />
             </Button>
@@ -680,7 +691,7 @@ function AddProjectButton() {
             .addProject(path)
             .then((project) => {
               actions.toggleProject(project.path, true);
-              actions.navigate({ view: "new", projectPath: project.path, agentId: null });
+              startThread(project.path);
             })
             .catch((error: unknown) => toast.error(errorMessage(error)));
         }}
@@ -715,6 +726,8 @@ function VirtualRows({
   onToggleGroup,
   onToggleChildren,
   onHold,
+  onAim,
+  onLeave,
 }: {
   rows: SidebarRow[];
   activeId: string | null;
@@ -724,6 +737,8 @@ function VirtualRows({
   onToggleGroup: (group: string, open: boolean) => void;
   onToggleChildren: (threadId: string) => void;
   onHold: (held: { id: string; slot: number }) => void;
+  onAim: () => void;
+  onLeave: () => void;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ top: 0, height: 800 });
@@ -750,6 +765,8 @@ function VirtualRows({
     <div
       ref={scrollerRef}
       onScroll={(event) => setView({ top: event.currentTarget.scrollTop, height: event.currentTarget.clientHeight })}
+      onPointerMove={(event) => event.pointerType === "mouse" && onAim()}
+      onPointerLeave={onLeave}
       className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 [scrollbar-gutter:stable]"
     >
       <div style={{ height: offsets.at(-1), position: "relative" }}>
@@ -1048,6 +1065,13 @@ export function SidebarContent() {
 
   const filtering = filters.agentIds.length > 0 || filters.sources.length > 0;
   const scoped = scope === "verre";
+  const [frozen, setFrozen] = useState<Frozen | null>(null);
+  const aiming = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const thaw = useCallback(() => {
+    clearTimeout(aiming.current);
+    setFrozen(null);
+  }, []);
+  useEffect(() => () => clearTimeout(aiming.current), []);
   const [held, setHeld] = useState<{ id: string; slot: number } | null>(null);
   const sidebarOrder = usePrefs((s) => s.sidebarOrder);
 
@@ -1067,9 +1091,11 @@ export function SidebarContent() {
   }, [projects, app]);
 
   const groups = useMemo(() => {
+    const at = (thread: ThreadSummary) => frozen?.at.get(thread.id) ?? thread.updatedAt;
+    const byPinThenRecent = (a: ThreadSummary, b: ThreadSummary) => Number(b.pinned) - Number(a.pinned) || at(b) - at(a);
     const all = Object.values(threads)
       .filter((thread) => !thread.parent)
-      .sort((a, b) => b.updatedAt - a.updatedAt);
+      .sort((a, b) => at(b) - at(a));
     const disabled = (agentId: string) =>
       hideDisabled && settings?.agents[agentId]?.enabled === false && !filters.agentIds.includes(agentId);
     // The open thread shows whatever the filters say, so a thread just started is never missing.
@@ -1125,7 +1151,9 @@ export function SidebarContent() {
     const visiblePath = (key: string) => filters.showHidden || !hiddenPaths.has(key);
 
     const attention = holdSlot(
-      all.filter((thread) => isActiveRootThread(thread, filters, unreadCompleted)).sort(compareActive),
+      frozen
+        ? frozen.active.flatMap((id) => (threads[id] && (filters.showArchived || !threads[id].archived) ? [threads[id]] : []))
+        : all.filter((thread) => isActiveRootThread(thread, filters, unreadCompleted)).sort(compareActive),
       held && held.id === activeId && threads[held.id]?.archived === false ? { thread: threads[held.id]!, slot: held.slot } : null,
     );
     const attentionIds = new Set(attention.map((thread) => thread.id));
@@ -1183,7 +1211,7 @@ export function SidebarContent() {
     for (const project of shown) {
       const key = normalize(project.path);
       const list = byProject.get(key) ?? [];
-      const newest = list.reduce<number | null>((max, thread) => Math.max(max ?? 0, thread.updatedAt), null);
+      const newest = list.reduce<number | null>((max, thread) => Math.max(max ?? 0, at(thread)), null);
       const latest = newest ?? (project.threadCount === 0 ? project.lastActivityAt : project.lastRootActivityAt);
       const busy = list.some((thread) => needsThreadAttention(thread) || !!unreadCompleted[thread.id]);
       const containsActive = key === activeKey || list.some((thread) => thread.id === activeId);
@@ -1201,7 +1229,12 @@ export function SidebarContent() {
     missing.sort((a, b) => b.latest - a.latest);
     const disabledHidden = all.some((thread) => disabled(thread.agentId));
     return { workspaces, older, missing, other, quick, attention, attentionIds, pinnedThreads, archivedShelf, worktreeParent, suffixes, loaded, all, disabledHidden };
-  }, [threads, projects, worktrees, unreadCompleted, filters, settings, app, hideDisabled, activityDays, minute, activeId, openSummary, scope, scoped, held]);
+  }, [threads, projects, worktrees, unreadCompleted, filters, settings, app, hideDisabled, activityDays, minute, activeId, openSummary, scope, scoped, held, frozen]);
+  const freeze = () => {
+    clearTimeout(aiming.current);
+    aiming.current = setTimeout(thaw, AIM_MS);
+    setFrozen((current) => current ?? { active: groups.attention.map((thread) => thread.id), at: new Map(groups.all.map((thread) => [thread.id, thread.updatedAt])) });
+  };
 
   const projectExpanded = useStore((s) => s.projectExpanded);
   const projectCursors = useStore((s) => s.projectCursors);
@@ -1506,7 +1539,7 @@ export function SidebarContent() {
                 variant="ghost-muted"
                 aria-label={t("sidebar.newThread")}
                 aria-current={route.view === "new" && !route.projectPath ? "page" : undefined}
-                onClick={() => actions.navigate({ view: "new", projectPath: null, agentId: null })}
+                onClick={() => startThread(null)}
                 className="size-7 shrink-0 text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground active:bg-sidebar-row-active pointer-coarse:after:min-w-9"
               >
                 <SquarePenIcon />
@@ -1535,6 +1568,8 @@ export function SidebarContent() {
           onToggleGroup={toggleGroup}
           onToggleChildren={toggleChildren}
           onHold={setHeld}
+          onAim={freeze}
+          onLeave={thaw}
         />
         <footer className="flex shrink-0 items-center justify-between gap-2 px-2 pt-1 pb-[calc(0.5rem+env(safe-area-inset-bottom))]">
           <div className="flex shrink-0 items-center gap-1">

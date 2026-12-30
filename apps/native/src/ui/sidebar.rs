@@ -14,7 +14,7 @@ use verre_client::{
     format::{RelativeTime, relative_time},
     keyboard::Command,
     prefs::{SidebarScope, THREAD_SOURCES, source_name},
-    sidebar::{self, Group, Heading, Hint, Note, Row, ViewState},
+    sidebar::{self, Frozen, Group, Heading, Hint, Note, Row, ViewState},
     store::{Route, SettingsSection},
     thread_state::{self, Attention},
 };
@@ -26,6 +26,9 @@ use crate::{
     model::{Model, now_ms},
     theme,
 };
+
+/// How long the pointer rests before the rows move again.
+const AIM: Duration = Duration::from_millis(1500);
 
 pub struct SidebarView {
     model: Entity<Model>,
@@ -40,6 +43,8 @@ pub struct SidebarView {
     footer: Option<Footer>,
     /// The thread row under the pointer: its controls take room only while it is there.
     hovered: Option<SharedString>,
+    /// Lets the frozen rows go once the pointer rests.
+    aiming: Option<Task<()>>,
 }
 
 type Footer = (
@@ -111,6 +116,7 @@ impl SidebarView {
             _tick: tick,
             footer: None,
             hovered: None,
+            aiming: None,
         };
         this.refresh(cx);
         this
@@ -138,6 +144,25 @@ impl SidebarView {
         }
         self.revision = revision;
         self.rebuild(cx);
+    }
+
+    /// The pointer moves over the list: nothing under it changes places until it rests.
+    fn aim(&mut self, cx: &mut Context<Self>) {
+        if self.view.frozen.is_none() {
+            let store = &self.model.read(cx).store;
+            self.view.frozen = Some(Frozen::new(store, &self.rows));
+        }
+        self.aiming = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(AIM).await;
+            let _ = this.update(cx, |this, cx| this.thaw(cx));
+        }));
+    }
+
+    fn thaw(&mut self, cx: &mut Context<Self>) {
+        self.aiming = None;
+        if self.view.frozen.take().is_some() {
+            self.rebuild(cx);
+        }
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
@@ -1641,8 +1666,15 @@ impl Render for SidebarView {
             )
             .child(
                 div()
+                    .id("sidebar-list")
                     .flex_1()
                     .min_h_0()
+                    .on_mouse_move(cx.listener(|this, _, _, cx| this.aim(cx)))
+                    .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                        if !over {
+                            this.thaw(cx);
+                        }
+                    }))
                     .child(list(self.list.clone(), cx.processor(Self::row)).size_full()),
             )
             .child(footer)

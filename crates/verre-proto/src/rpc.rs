@@ -226,6 +226,10 @@ pub struct AppInfo {
     /// This copy of Verre can replace itself with a newer signed release, so `autoUpdate` works.
     #[serde(default)]
     pub self_update: bool,
+    /// The desktop app runs this core and shows `app.notify` as a system notification. Without it
+    /// a page shows its own.
+    #[serde(default)]
+    pub popups: bool,
     /// The machine's own clock, unix ms, so a device whose clock is off still counts down right.
     #[serde(default)]
     #[ts(type = "number")]

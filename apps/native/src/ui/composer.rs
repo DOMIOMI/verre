@@ -46,6 +46,8 @@ use crate::{
     theme,
 };
 
+/// More queued messages than this are counted above their list, which then scrolls.
+const QUEUE_SHOWN: usize = 4;
 const IMAGE_LIMIT: u64 = 20 * 1024 * 1024;
 const MESSAGE_LIMIT: u64 = 24 * 1024 * 1024;
 
@@ -1158,56 +1160,73 @@ impl Composer {
             .map(|message| (message.id.clone(), queued_line(&message.content)))
             .collect();
         let first = entries.first().map(|(id, _)| id.clone());
+        let count = (entries.len() > QUEUE_SHOWN).then(|| {
+            div()
+                .px(dp(8.))
+                .text_xs()
+                .text_color(muted)
+                .child(store.trv("composer.queuedCount", &[("n", &entries.len().to_string())]))
+        });
+        let list = div()
+            .id("queue")
+            .max_h(dp(128.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(dp(2.))
+            .children(entries.into_iter().map(|(id, line)| {
+                let entity = self.model.clone();
+                let thread = thread_id.clone();
+                let queue_id = id.clone();
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(dp(8.))
+                    .px(dp(8.))
+                    .py(dp(2.))
+                    .rounded(dp(8.))
+                    .bg(theme::color(cx, "muted"))
+                    .text_xs()
+                    .child(div().flex_none().text_color(muted).child(label))
+                    .child(div().flex_1().min_w_0().truncate().child(line))
+                    .when(send && first.as_ref() == Some(&id), |d| {
+                        let model = self.model.clone();
+                        let thread = thread_id.clone();
+                        d.child(
+                            Button::new("send-queued")
+                                .ghost()
+                                .xsmall()
+                                .label(send_label)
+                                .on_click(move |_, _, cx| {
+                                    model.update(cx, |m, cx| {
+                                        m.act(cx, |store| store.send_queued(&thread))
+                                    });
+                                }),
+                        )
+                    })
+                    .child(
+                        widgets::icon_button_xs(
+                            SharedString::from(format!("unqueue:{id}")),
+                            "x",
+                            cancel,
+                            cx,
+                        )
+                        .on_click(move |_, _, cx| {
+                            let (thread, queue_id) = (thread.clone(), queue_id.clone());
+                            entity.update(cx, |model, cx| {
+                                model.act(cx, |store| store.cancel_queued(&thread, &queue_id))
+                            });
+                        }),
+                    )
+            }));
         Some(
             div()
                 .flex()
                 .flex_col()
                 .gap(dp(2.))
-                .children(entries.into_iter().map(|(id, line)| {
-                    let entity = self.model.clone();
-                    let thread = thread_id.clone();
-                    let queue_id = id.clone();
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(dp(8.))
-                        .px(dp(8.))
-                        .py(dp(2.))
-                        .rounded(dp(8.))
-                        .bg(theme::color(cx, "muted"))
-                        .text_xs()
-                        .child(div().flex_none().text_color(muted).child(label))
-                        .child(div().flex_1().min_w_0().truncate().child(line))
-                        .when(send && first.as_ref() == Some(&id), |d| {
-                            let model = self.model.clone();
-                            let thread = thread_id.clone();
-                            d.child(
-                                Button::new("send-queued")
-                                    .ghost()
-                                    .xsmall()
-                                    .label(send_label)
-                                    .on_click(move |_, _, cx| {
-                                        model.update(cx, |m, cx| {
-                                            m.act(cx, |store| store.send_queued(&thread))
-                                        });
-                                    }),
-                            )
-                        })
-                        .child(
-                            widgets::icon_button_xs(
-                                SharedString::from(format!("unqueue:{id}")),
-                                "x",
-                                cancel,
-                                cx,
-                            )
-                            .on_click(move |_, _, cx| {
-                                let (thread, queue_id) = (thread.clone(), queue_id.clone());
-                                entity.update(cx, |model, cx| {
-                                    model.act(cx, |store| store.cancel_queued(&thread, &queue_id))
-                                });
-                            }),
-                        )
-                }))
+                .children(count)
+                .child(list)
                 .into_any_element(),
         )
     }
@@ -2118,6 +2137,8 @@ impl Render for Composer {
                     // Read-only, not disabled: a draft left in a finished conversation can
                     // still be copied out.
                     Textarea::new(&self.input)
+                        // A row would bring back the width probe that `rows::column` avoids.
+                        .flex_col()
                         .appearance(false)
                         .bordered(false)
                         .line_height(relative(1.625))

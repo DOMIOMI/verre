@@ -32,6 +32,7 @@ import { flushSync } from "react-dom";
 import type { ConfigOption, Item, ItemOf, ToolContent, ToolKind } from "~/api/types";
 import { htmlLangTag, type MessageKey, type Translate, useLang, useT } from "~/i18n";
 import { en } from "~/i18n/en";
+import { digitOf } from "~/lib/digit";
 import { clockTime, formatBytes, formatCountdown, formatDuration, formatTokens, linkMarkdown, startTime } from "~/lib/format";
 import { revealHidden } from "~/lib/hiddenText";
 import { cn, copyText } from "~/lib/utils";
@@ -678,8 +679,9 @@ export const RequestItem = memo(function RequestItem({ item, threadId }: { item:
         className="group/options flex shrink-0 flex-wrap gap-2 px-3.5 pt-3 pb-3 ps-10"
         onKeyDown={(event) => {
           if (event.defaultPrevented || event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) return;
-          if (event.metaKey || event.ctrlKey || event.altKey || !/^[1-9]$/.test(event.key)) return;
-          const option = body.options[Number(event.key) - 1];
+          if (event.metaKey || event.ctrlKey || event.altKey) return;
+          const digit = digitOf(event);
+          const option = digit ? body.options[digit - 1] : undefined;
           if (!option) return;
           event.preventDefault();
           event.stopPropagation();
