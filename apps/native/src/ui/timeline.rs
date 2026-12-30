@@ -1899,7 +1899,11 @@ impl TimelineView {
             }
             None => (String::new(), false),
         };
-        let outcome = if request.auto_allowed {
+        let outcome = if request.auto_allowed
+            && matches!(
+                request.resolution,
+                None | Some(RequestResolution::Selected { .. })
+            ) {
             store.tr("request.autoAllowed").to_owned()
         } else {
             outcome

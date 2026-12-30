@@ -247,7 +247,12 @@ impl SettingsView {
         };
         let no_agent = capable.is_empty();
         let title_row = hosts::row_label(title_label.clone(), store, cx);
-        let auto_deny = store.settings.as_ref().map(|s| s.auto_deny_seconds);
+        // A host from before this setting reads as its default; its agents say nothing of allowing.
+        let auto_deny = store
+            .settings
+            .as_ref()
+            .filter(|_| store.agents.iter().any(|a| a.capabilities.auto_allow))
+            .map(|s| s.auto_deny_seconds);
         let waits: Vec<(&'static str, SharedString)> =
             [("30", 30), ("60", 60), ("120", 120), ("300", 300)]
                 .map(|(value, seconds)| {
