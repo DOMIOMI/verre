@@ -116,6 +116,9 @@ pub struct AgentCapabilities {
     // Some tool approvals can be declined without cancelling the turn.
     #[serde(default)]
     pub auto_deny: bool,
+    /// Tool approvals can be allowed by the host while the user has turned that on for a thread.
+    #[serde(default)]
+    pub auto_allow: bool,
 }
 
 /// What the agent's own interface lets Verre do to a stored session.
@@ -377,6 +380,10 @@ pub struct ThreadSummary {
     pub open_question: bool,
     #[serde(default)]
     pub auto_deny: bool,
+    /// The host allows this thread's tool approvals by itself. Never stored: it ends when the
+    /// thread stays idle, its session is released or the host quits.
+    #[serde(default)]
+    pub auto_allow: bool,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -627,6 +634,15 @@ pub struct InteractionRequest {
     #[serde(skip)]
     #[ts(skip)]
     pub can_auto_deny: bool,
+    /// Adapter opt-in: a plain tool approval, not a question, a plan or a removal the agent
+    /// recognised as reaching a root, home or drive folder.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, type = "boolean")]
+    pub can_auto_allow: bool,
+    /// The host allowed this request by itself, so it never waits for the user.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, type = "boolean")]
+    pub auto_allowed: bool,
     /// Unix timestamp in milliseconds when the host will auto-deny this request if unanswered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number | null")]

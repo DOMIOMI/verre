@@ -834,7 +834,7 @@ fn settings_for(client: &Client, mut settings: Settings) -> Settings {
 fn management_patch(patch: &Value) -> bool {
     patch.as_object().is_some_and(|fields| {
         fields.iter().all(|(key, value)| match key.as_str() {
-            "idleReleaseMinutes" => value.is_u64(),
+            "idleReleaseMinutes" | "autoDenySeconds" => value.is_u64(),
             "autoTitle" | "autoUpdate" | "betaUpdates" => value.is_boolean(),
             "notifications" => value.is_object(),
             "agents" => value.as_object().is_some_and(|agents| {

@@ -191,12 +191,14 @@ impl Pending {
             }
             _ => return None,
         };
-        let can_auto_deny = matches!(
+        let tool_approval = matches!(
             method,
             "item/commandExecution/requestApproval"
                 | "item/fileChange/requestApproval"
                 | "item/permissions/requestApproval"
-        ) && matches!(&response, Response::Select { choices, .. } if choices.contains_key("decline"));
+        );
+        let can_auto_deny = tool_approval
+            && matches!(&response, Response::Select { choices, .. } if choices.contains_key("decline"));
         let request_id = key(&id);
         let turn_id = string(params, "turnId");
         Some(Self {
@@ -216,6 +218,8 @@ impl Pending {
                     body,
                     blocking: true,
                     can_auto_deny,
+                    can_auto_allow: tool_approval,
+                    auto_allowed: false,
                     expires_at: None,
                     resolution: None,
                 }),
@@ -329,6 +333,8 @@ pub(crate) fn async_questions(message: &Value, turn: Option<&str>) -> Option<Ite
             body: RequestBody::Questions { questions },
             blocking: false,
             can_auto_deny: false,
+            can_auto_allow: false,
+            auto_allowed: false,
             expires_at: None,
             resolution: None,
         }),

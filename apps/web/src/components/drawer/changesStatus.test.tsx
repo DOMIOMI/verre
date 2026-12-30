@@ -5,7 +5,7 @@ import { RpcFailure } from "~/api/protocol";
 const request = vi.fn();
 const api = { request };
 vi.mock("~/api/client", () => ({ client: () => api, connection: () => api, isMock: false }));
-vi.mock("./DrawerHeader", () => ({ DrawerHeader: () => null }));
+vi.mock("./DrawerHeader", () => ({ DrawerCloseButton: () => null, DrawerHeader: () => null }));
 
 vi.hoisted(() => {
   const storage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined };

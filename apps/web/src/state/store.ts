@@ -178,6 +178,8 @@ interface State {
   connection: ConnectionStatus;
   /** A release request the server refused because the thread still has background processes. */
   /** A release that asks first: "background" would end processes, "final" ends the conversation. */
+  /** The thread the user is about to let Verre allow tool requests in. */
+  autoAllowPrompt: string | null;
   detachPrompt: {
     threadId: string;
     kind: "background" | "final" | "reload";
@@ -435,6 +437,7 @@ function initialDrawer(panel: string | null): RightDrawer | null {
 
 export const useStore = create<State>(() => ({
   connection: "connecting",
+  autoAllowPrompt: null,
   detachPrompt: null,
   app: null,
   device: null,
@@ -2309,7 +2312,7 @@ export const actions = {
     }
   },
 
-  async updateThread(threadId: string, patch: { title?: string; archived?: boolean; pinned?: boolean; autoDeny?: boolean }): Promise<boolean> {
+  async updateThread(threadId: string, patch: { title?: string; archived?: boolean; pinned?: boolean; autoDeny?: boolean; autoAllow?: boolean }): Promise<boolean> {
     try {
       const { thread } = await client().request("threads.update", { threadId, ...patch });
       mergeSummaries([thread]);
@@ -2318,6 +2321,16 @@ export const actions = {
       toast.error(errorMessage(error));
       return false;
     }
+  },
+
+  askAutoAllow(threadId: string) {
+    set({ autoAllowPrompt: threadId });
+  },
+
+  answerAutoAllow(turnOn: boolean) {
+    const threadId = get().autoAllowPrompt;
+    set({ autoAllowPrompt: null });
+    if (threadId && turnOn) void actions.updateThread(threadId, { autoAllow: true });
   },
 
   /** Permanently deletes the session through its agent's own interface. */

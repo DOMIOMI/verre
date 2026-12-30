@@ -22,6 +22,7 @@ import { ThreadView } from "./chat/ThreadView";
 import { stepTurn } from "./chat/TurnRail";
 import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
 import { SidebarContent } from "./sidebar/Sidebar";
+import { AutoAllowConfirm } from "./AutoAllow";
 import { Button } from "./ui/button";
 import { Dialog, DialogDescription, DialogFooter, DialogPopup, DialogTitle, Tip } from "./ui/overlay";
 import { WindowControls } from "./WindowChrome";
@@ -404,6 +405,7 @@ export function Shell() {
       {refused ? null : <ConnectionBanner />}
       <Toasts />
       <DetachConfirm />
+      <AutoAllowConfirm />
     </div>
   );
 }

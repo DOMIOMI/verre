@@ -132,6 +132,7 @@ impl Agent for CodexAgent {
             },
             capabilities: AgentCapabilities {
                 auto_deny: true,
+                auto_allow: true,
                 image_input: true,
                 mid_turn_input: true,
                 resume: true,

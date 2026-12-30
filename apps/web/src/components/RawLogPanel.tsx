@@ -1,16 +1,16 @@
-import { CopyIcon, RefreshCwIcon, XIcon } from "lucide-react";
+import { CopyIcon, RefreshCwIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { client } from "~/api/client";
 import type { RawEntry } from "~/api/types";
 import { htmlLangTag, useLang, useT } from "~/i18n";
 import { clockTime } from "~/lib/format";
 import { cn, copyText } from "~/lib/utils";
-import { actions, useStore } from "~/state/store";
+import { useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { Button } from "./ui/button";
 import { Tip } from "./ui/overlay";
 import { Spinner } from "./ui/primitives";
-import { DrawerHeader } from "./drawer/DrawerHeader";
+import { DrawerCloseButton, DrawerHeader } from "./drawer/DrawerHeader";
 
 type Direction = RawEntry["direction"];
 const DIRECTIONS: Direction[] = ["spawn", "sent", "received", "stderr"];
@@ -106,11 +106,7 @@ export function RawLogPanel({ threadId }: { threadId: string }) {
           <CopyIcon />
           <span className="@max-[17rem]:hidden">{t("raw.copyAll")}</span>
         </Button>
-        <Tip label={t("common.close")}>
-          <Button size="icon-sm" variant="ghost" aria-label={t("common.close")} onClick={actions.closeDrawer}>
-            <XIcon />
-          </Button>
-        </Tip>
+        <DrawerCloseButton />
       </DrawerHeader>
       <div className="flex shrink-0 items-center gap-1 border-b px-3 pb-2">
         {[null, ...DIRECTIONS].map((direction) => (

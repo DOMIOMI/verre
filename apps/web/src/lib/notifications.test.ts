@@ -25,6 +25,7 @@ function thread(id: string, overrides: Partial<ThreadSummary> = {}): ThreadSumma
     internal: false,
     unseenFailureId: null,
     autoDeny: false,
+    autoAllow: false,
     openQuestion: false,
     ...overrides,
   };

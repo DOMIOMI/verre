@@ -14,6 +14,10 @@ agents: { [key in string]: AgentSettings }, customAcpAgents: Array<CustomAcpAgen
  */
 idleReleaseMinutes: number, 
 /**
+ * How long a tool approval waits before a thread's `autoDeny` declines it.
+ */
+autoDenySeconds: number, 
+/**
  * Keep running in the tray when the window is closed.
  */
 closeToTray: boolean, 

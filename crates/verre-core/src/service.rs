@@ -31,6 +31,9 @@ pub struct WindowTheme {
     pub background: Option<String>,
 }
 
+/// When allowing by itself ends for a quiet thread if idle sessions are never released.
+const AUTO_ALLOW_IDLE: Duration = Duration::from_secs(60 * 60);
+
 pub struct Core {
     registry: RwLock<Arc<Registry>>,
     pub(crate) registry_changed: watch::Sender<()>,
@@ -42,6 +45,8 @@ pub struct Core {
     /// Why the index on disk could not open, so the one in use lives in memory.
     index_error: Option<String>,
     pub(crate) sessions: Sessions,
+    /// Threads whose tool approvals the host allows by itself, and since when. Never stored.
+    auto_allow: std::sync::Mutex<HashMap<String, std::time::Instant>>,
     pub(crate) history_edits: tokio::sync::RwLock<()>,
     /// Bumped whenever a native rename, archive, or delete updates the store so an in-flight
     /// background scan does not write a stale snapshot over it.
@@ -122,6 +127,7 @@ impl Core {
             store: Arc::new(store),
             index_error,
             sessions: Sessions::default(),
+            auto_allow: std::sync::Mutex::default(),
             history_edits: tokio::sync::RwLock::default(),
             session_change_gen: AtomicU64::new(0),
             events: broadcast::channel(1024).0,
@@ -543,6 +549,7 @@ impl Core {
             let minutes = self.home.settings().idle_release_minutes;
             let idle = (minutes != 0).then(|| Duration::from_secs(u64::from(minutes) * 60));
             self.sessions.maintenance(idle).await;
+            self.expire_auto_allow(idle.unwrap_or(AUTO_ALLOW_IDLE));
             self.registry()
                 .release_idle(|id| self.sessions.has_live(id), idle)
                 .await;
@@ -1661,8 +1668,11 @@ impl Core {
     }
 
     pub(crate) fn overlay(&self, thread: ThreadSummary) -> ThreadSummary {
-        self.home
-            .read_state(|state| Self::apply_overlay(thread, &state.threads))
+        let mut thread = self
+            .home
+            .read_state(|state| Self::apply_overlay(thread, &state.threads));
+        thread.auto_allow = self.auto_allow(&thread.id);
+        thread
     }
 
     fn apply_overlay(
@@ -1708,6 +1718,48 @@ impl Core {
                 .get(id)
                 .is_some_and(|overlay| overlay.auto_deny)
         })
+    }
+
+    /// How long a tool approval waits before the host declines it.
+    pub(crate) fn auto_deny_after(&self) -> Duration {
+        Duration::from_secs(u64::from(
+            self.home.settings().auto_deny_seconds.clamp(10, 3600),
+        ))
+    }
+
+    pub(crate) fn auto_allow(&self, id: &str) -> bool {
+        self.auto_allow.lock().unwrap().contains_key(id)
+    }
+
+    pub(crate) fn end_auto_allow(&self, id: &str) {
+        self.auto_allow.lock().unwrap().remove(id);
+    }
+
+    /// Allowing by itself is for work the user has in hand, so it ends once a thread has been
+    /// quiet as long as an idle session is kept.
+    pub(crate) fn expire_auto_allow(&self, idle: Duration) {
+        let due: Vec<String> = self
+            .auto_allow
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, since)| since.elapsed() >= idle)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in due {
+            let actor = self.sessions.get(&id);
+            if actor.as_ref().is_some_and(|actor| !actor.quiet_for(idle)) {
+                continue;
+            }
+            self.end_auto_allow(&id);
+            if let Some(actor) = actor {
+                actor.overlay_changed();
+            } else if let Ok(Some(thread)) = self.store.get(&id) {
+                self.publish(ServerEvent::ThreadsUpserted {
+                    threads: vec![self.overlay(thread)],
+                });
+            }
+        }
     }
 
     pub(crate) fn created_here(&self, id: &str) -> bool {
@@ -1779,6 +1831,16 @@ impl Core {
                 overlay.pinned = params.pinned;
             }
         })?;
+        match params.auto_allow {
+            Some(true) => {
+                self.auto_allow
+                    .lock()
+                    .unwrap()
+                    .insert(params.thread_id.clone(), std::time::Instant::now());
+            }
+            Some(false) => self.end_auto_allow(&params.thread_id),
+            None => {}
+        }
         if archive_changed {
             self.project_refresh_requested
                 .store(true, Ordering::Release);
@@ -2050,6 +2112,7 @@ impl Core {
                 actor.live_overlay_into(&mut hit.thread);
             }
             hit.thread = Self::apply_overlay(hit.thread.clone(), &overlays);
+            hit.thread.auto_allow = self.auto_allow(&hit.thread.id);
         }
         Ok(SearchResult { hits })
     }
@@ -2588,6 +2651,7 @@ pub(crate) fn summary(agent_id: &str, record: SessionRecord) -> ThreadSummary {
         status: ThreadStatus::Idle,
         unseen_failure_id: None,
         auto_deny: false,
+        auto_allow: false,
         open_question: false,
         live: false,
         resumable: record.resumable,
@@ -2980,6 +3044,7 @@ mod tests {
             if pinned {
                 core.update_thread(ThreadUpdateParams {
                     auto_deny: None,
+                    auto_allow: None,
                     thread_id: thread.id,
                     pinned: Some(true),
                     archived: None,
@@ -3012,6 +3077,7 @@ mod tests {
         let restored = core
             .update_thread(ThreadUpdateParams {
                 auto_deny: None,
+                auto_allow: None,
                 thread_id: "deepseek:first".into(),
                 pinned: None,
                 archived: Some(false),
@@ -3089,6 +3155,7 @@ mod tests {
         let update = |core: &Core, pinned| {
             core.update_thread(ThreadUpdateParams {
                 auto_deny: None,
+                auto_allow: None,
                 thread_id: thread.id.clone(),
                 pinned,
                 title: None,
@@ -3392,6 +3459,7 @@ mod tests {
         );
         core.update_thread(ThreadUpdateParams {
             auto_deny: None,
+            auto_allow: None,
             thread_id: "codex:root".into(),
             title: None,
             archived: Some(true),

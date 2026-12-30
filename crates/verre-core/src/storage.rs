@@ -1671,6 +1671,7 @@ mod tests {
                 status: ThreadStatus::Error,
                 unseen_failure_id: None,
                 auto_deny: false,
+                auto_allow: false,
                 open_question: false,
                 live: false,
                 resumable: true,

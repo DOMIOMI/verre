@@ -24,4 +24,8 @@ sideQuestionHistory: boolean,
 /**
  * `agents.mentions` lists entries of the agent's own catalogue for the composer's `@` menu.
  */
-mentionTargets: boolean, sessionManagement: SessionManagement, autoDeny: boolean, };
+mentionTargets: boolean, sessionManagement: SessionManagement, autoDeny: boolean, 
+/**
+ * Tool approvals can be allowed by the host while the user has turned that on for a thread.
+ */
+autoAllow: boolean, };

@@ -595,6 +595,7 @@ export class MockTransport implements Transport {
         status: "running",
         unseenFailureId: null,
         autoDeny: false,
+        autoAllow: false,
         openQuestion: false,
         live: true,
         resumable: true,
@@ -925,6 +926,15 @@ export class MockTransport implements Transport {
       if (params.title !== undefined) thread.summary.title = params.title;
       if (params.archived !== undefined) thread.summary.archived = params.archived;
       if (params.autoDeny !== undefined) thread.summary.autoDeny = params.autoDeny;
+      if (params.autoAllow !== undefined) thread.summary.autoAllow = params.autoAllow;
+      if (params.autoAllow) {
+        for (const item of thread.items) {
+          if (item.type !== "request" || item.resolution || item.body.type !== "permission") continue;
+          this.updateItem(thread, { ...item, autoAllowed: true });
+          const option = item.body.options.find((entry) => entry.kind === "allow_once");
+          if (option) this.respond({ threadId: params.threadId, requestId: item.requestId, resolution: { type: "selected", optionId: option.id } });
+        }
+      }
       if (params.pinned !== undefined) thread.summary.pinned = params.pinned;
       this.threadEvent(params.threadId, { type: "summary", thread: thread.summary });
       this.emit({ event: "threads.upserted", data: { threads: [thread.summary] } });

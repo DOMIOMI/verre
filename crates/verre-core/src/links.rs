@@ -936,6 +936,7 @@ mod tests {
             status: verre_proto::ThreadStatus::Idle,
             unseen_failure_id: None,
             auto_deny: false,
+            auto_allow: false,
             open_question: false,
             live: false,
             resumable: true,
@@ -1588,6 +1589,7 @@ session_id={}",
             pinned: false,
             unseen_failure_id: None,
             auto_deny: false,
+            auto_allow: false,
             open_question: false,
         };
         let items = [
@@ -1713,6 +1715,7 @@ session_id={}",
             pinned: false,
             unseen_failure_id: None,
             auto_deny: false,
+            auto_allow: false,
             open_question: false,
         };
         let items = [

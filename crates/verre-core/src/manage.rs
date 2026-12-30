@@ -155,6 +155,7 @@ impl Core {
             && params.archived.is_none()
             && params.pinned.is_none()
             && params.auto_deny.is_none()
+            && params.auto_allow.is_none()
         {
             let id = native_id_changed.as_deref().unwrap_or(&params.thread_id);
             let updated = self.overlay(self.known_summary(id)?);
@@ -197,6 +198,7 @@ impl Core {
                 }
                 self.apply_thread_update(ThreadUpdateParams {
                     auto_deny: None,
+                    auto_allow: None,
                     thread_id: id.clone(),
                     archived: Some(true),
                     title: None,
@@ -600,6 +602,7 @@ mod tests {
     fn rename(title: &str) -> ThreadUpdateParams {
         ThreadUpdateParams {
             auto_deny: None,
+            auto_allow: None,
             thread_id: "codex:native".into(),
             title: Some(title.into()),
             archived: None,

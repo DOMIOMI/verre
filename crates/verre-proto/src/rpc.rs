@@ -706,6 +706,7 @@ pub struct ThreadUpdateParams {
     pub archived: Option<bool>,
     pub pinned: Option<bool>,
     pub auto_deny: Option<bool>,
+    pub auto_allow: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -1428,6 +1429,8 @@ pub struct Settings {
     pub custom_acp_agents: Vec<CustomAcpAgent>,
     /// Stop an idle agent process after this many minutes; the session is resumed on demand. 0 disables.
     pub idle_release_minutes: u32,
+    /// How long a tool approval waits before a thread's `autoDeny` declines it.
+    pub auto_deny_seconds: u32,
     /// Keep running in the tray when the window is closed.
     pub close_to_tray: bool,
     /// Fixed port for the local server. 0 picks a free port.
@@ -1475,6 +1478,7 @@ impl Default for Settings {
             agents: BTreeMap::new(),
             custom_acp_agents: Vec::new(),
             idle_release_minutes: 60,
+            auto_deny_seconds: 120,
             close_to_tray: false,
             port: 0,
             remote_resume: false,

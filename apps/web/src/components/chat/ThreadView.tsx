@@ -38,7 +38,8 @@ import { useEditedFiles } from "../drawer/ChangesPanel";
 import { RightDrawer } from "../RightDrawer";
 import { MobileSidebarButton } from "../Shell";
 import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
-import { ThreadAutoDenyMenuItem, ThreadConnectionMenuItem, ThreadCopyMarkdownMenuItem, ThreadDeleteMenuItem, ThreadResumeMenuItem, ThreadUnreadMenuItem, toggleThreadArchive } from "../ThreadMenuActions";
+import { AutoAllowBadge, ThreadToolRequestMenuItems } from "../AutoAllow";
+import { ThreadConnectionMenuItem, ThreadCopyMarkdownMenuItem, ThreadDeleteMenuItem, ThreadResumeMenuItem, ThreadUnreadMenuItem, toggleThreadArchive } from "../ThreadMenuActions";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, Tip } from "../ui/overlay";
 import { Badge, Spinner } from "../ui/primitives";
@@ -560,7 +561,7 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
                 {t("open.copyPath")}
               </MenuItem>
             ) : null}
-            <ThreadAutoDenyMenuItem thread={summary} />
+            <ThreadToolRequestMenuItems thread={summary} />
             <ThreadConnectionMenuItem thread={summary} />
             <ThreadDeleteMenuItem thread={summary} onDelete={() => setDeleting(true)} />
             {cwd || source ? (
@@ -637,6 +638,7 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
       usage={thread.usage}
       agent={agent}
       autoFocus
+      below={summary.autoAllow ? <AutoAllowBadge thread={summary} /> : undefined}
     />
     </>
   );

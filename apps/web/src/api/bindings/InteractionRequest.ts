@@ -16,6 +16,15 @@ callId: string | null, title: string, detail: string | null, body: RequestBody,
  */
 blocking: boolean, 
 /**
+ * Adapter opt-in: a plain tool approval, not a question, a plan or a removal the agent
+ * recognised as reaching a root, home or drive folder.
+ */
+canAutoAllow?: boolean, 
+/**
+ * The host allowed this request by itself, so it never waits for the user.
+ */
+autoAllowed?: boolean, 
+/**
  * Unix timestamp in milliseconds when the host will auto-deny this request if unanswered.
  */
 expiresAt?: number | null, resolution: RequestResolution | null, };
