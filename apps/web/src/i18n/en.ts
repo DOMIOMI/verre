@@ -572,7 +572,7 @@ export const en = {
   "custom.shadowed": "Now built in · safe to remove",
   "settings.remoteReadOnly": "Settings can only be changed on the computer running Verre.",
   "remote.signInLocal": "Sign-in runs on the computer running Verre.",
-  "remote.addFolderLocal": "Folders can only be added on the computer running Verre.",
+  "remote.addFolderLocal": "Folders can only be added on the computer running Verre, or from a device paired with host management.",
   "remote.knownProject": "From this device, choose one of the existing projects.",
   "settings.idleRelease": "Release idle agents after",
   "settings.idleReleaseHint": "Minutes. 0 keeps agent processes running.",

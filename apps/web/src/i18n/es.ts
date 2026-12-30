@@ -574,7 +574,7 @@ export const es: Record<MessageKey, string> = {
   "custom.shadowed": "Ya integrado · seguro quitar",
   "settings.remoteReadOnly": "Los ajustes solo pueden cambiarse en el equipo que ejecuta Verre.",
   "remote.signInLocal": "El inicio de sesión se realiza en el equipo que ejecuta Verre.",
-  "remote.addFolderLocal": "Solo pueden añadirse carpetas en el equipo que ejecuta Verre.",
+  "remote.addFolderLocal": "Solo pueden añadirse carpetas en el equipo que ejecuta Verre o desde un dispositivo emparejado con «Gestión del servidor».",
   "remote.knownProject": "Desde este dispositivo, elige uno de los proyectos existentes.",
   "settings.idleRelease": "Liberar agentes inactivos tras",
   "settings.idleReleaseHint": "Minutos. 0 mantiene en ejecución los procesos del agente.",

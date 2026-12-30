@@ -574,7 +574,7 @@ export const fr: Record<MessageKey, string> = {
   "custom.shadowed": "Désormais intégré · peut être retiré",
   "settings.remoteReadOnly": "Les paramètres ne peuvent être modifiés que sur la machine exécutant Verre.",
   "remote.signInLocal": "La connexion s’effectue sur la machine exécutant Verre.",
-  "remote.addFolderLocal": "Les dossiers ne peuvent être ajoutés que sur la machine exécutant Verre.",
+  "remote.addFolderLocal": "Les dossiers ne peuvent être ajoutés que sur la machine exécutant Verre ou depuis un appareil appairé avec la « Gestion de l’hôte ».",
   "remote.knownProject": "Depuis cet appareil, choisissez un projet existant.",
   "settings.idleRelease": "Libérer les agents inactifs après",
   "settings.idleReleaseHint": "Minutes. 0 garde les processus d’agents actifs.",

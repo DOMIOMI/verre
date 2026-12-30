@@ -574,7 +574,7 @@ export const zh: Record<MessageKey, string> = {
   "custom.shadowed": "已内置 · 可删除",
   "settings.remoteReadOnly": "只能在运行 Verre 的电脑上修改设置。",
   "remote.signInLocal": "登录需要在运行 Verre 的电脑上进行。",
-  "remote.addFolderLocal": "只能在运行 Verre 的电脑上添加文件夹。",
+  "remote.addFolderLocal": "只能在运行 Verre 的电脑上，或配对时开启了「主机管理」的设备上添加文件夹。",
   "remote.knownProject": "在这台设备上，请选择已有的项目。",
   "settings.idleRelease": "空闲代理释放时间",
   "settings.idleReleaseHint": "单位为分钟。0 表示保持代理进程运行。",
