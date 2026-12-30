@@ -17,6 +17,7 @@ import { Button } from "../ui/button";
 import { Tip } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
 import { DrawerHeader } from "./DrawerHeader";
+import { splitName } from "./splitName";
 
 const MAX_DIFF_CONCURRENCY = 4;
 
@@ -137,6 +138,7 @@ function FileRow({
 }) {
   const t = useT();
   const { dir, name } = splitPath(path);
+  const { stem, tail } = splitName(name);
   return (
     <div
       role="button"
@@ -161,9 +163,13 @@ function FileRow({
           {STATUS_LETTER[status] ?? "?"}
         </span>
       ) : null}
-      <span className="flex min-w-0 flex-1 items-baseline font-mono text-xs">
-        <span className="truncate text-muted-foreground">{dir}</span>
-        <span className="shrink-0 text-foreground">{name}</span>
+      <span className="flex min-w-0 flex-1 items-center font-mono text-xs">
+        {/* The folder gives way entirely before the name does. */}
+        <span className="shrink-[9999] truncate text-muted-foreground">{dir}</span>
+        <span className="flex min-w-0 whitespace-pre text-foreground">
+          <span className="min-w-0 overflow-hidden text-ellipsis">{stem}</span>
+          <span className="shrink-0">{tail}</span>
+        </span>
       </span>
       <Counts additions={additions} deletions={deletions} />
       <div
