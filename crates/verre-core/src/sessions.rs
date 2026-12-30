@@ -2802,6 +2802,7 @@ impl Thread {
                 return Ok(());
             };
             state.send_held_tools(&core);
+            let interrupted = matches!(reason, Release::Shutdown) && state.active();
             state.generation += 1;
             state.queue_held = true;
             state.cancel_pending(&core, |_| true);
@@ -2816,6 +2817,9 @@ impl Thread {
                 core.end_auto_allow(&state.summary.id);
             }
             state.changed_without_bump(&core);
+            if interrupted {
+                core.keep_interrupted(&state.summary.id);
+            }
             (session, state.summary.id.clone())
         };
         self.remember_options(&core);
@@ -6355,6 +6359,51 @@ mod tests {
         settle().await;
         assert_eq!(session.sent.lock().unwrap().len(), 1, "it must not loop");
         assert_eq!(queued(&thread), ["hello"]);
+    }
+
+    #[tokio::test]
+    async fn quitting_during_a_turn_is_told_at_the_next_start() {
+        let (_root, core) = test_core();
+        for (status, kept) in [
+            (ThreadStatus::Idle, None),
+            (ThreadStatus::Running, Some("interrupted:antigravity:c1")),
+        ] {
+            let (thread, _) = attached(&core);
+            let summary = {
+                let mut state = thread.state.lock().unwrap();
+                state.status = status;
+                state.update_status();
+                state.summary.clone()
+            };
+            core.store.mark(&summary, None, "m", "c1").unwrap();
+            thread.shutdown().await;
+            let stored = core.store.get(&summary.id).unwrap().unwrap();
+            assert_eq!(stored.unseen_failure_id.as_deref(), kept);
+        }
+    }
+
+    #[test]
+    fn a_permission_loosened_beside_the_one_being_chosen_is_noticed() {
+        let shown = |approval: &str, sandbox: &str| -> Vec<ConfigOption> {
+            [("approval", approval), ("sandbox", sandbox)]
+                .map(|(id, value)| {
+                    serde_json::from_value(serde_json::json!({
+                        "id": id, "name": id, "category": "mode", "currentValue": value,
+                        "choices": [
+                            {"name": "Safe", "value": "safe"},
+                            {"name": "Open", "value": "open", "danger": true}
+                        ]
+                    }))
+                    .unwrap()
+                })
+                .to_vec()
+        };
+        let (safe, open) = (shown("safe", "safe"), shown("open", "open"));
+        let widened = |now: &[ConfigOption]| {
+            widened_permission(&safe, now, Some("approval")).map(|widened| widened.option_id)
+        };
+        assert_eq!(widened(&open).as_deref(), Some("sandbox"));
+        assert_eq!(widened(&shown("open", "safe")), None);
     }
 
     #[test]

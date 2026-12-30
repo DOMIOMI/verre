@@ -533,6 +533,18 @@ impl Index {
         self.change(thread, None, None, title, None).map(drop)
     }
 
+    /// Leaves what the next start would make of a thread that was still working.
+    pub fn keep_interrupted(&self, id: &str) -> Result<()> {
+        lock(&self.0)
+            .execute(
+                "INSERT OR REPLACE INTO attached VALUES
+                    (?1, json_object('status','error','unseenFailureId',?2 || ?1))",
+                [id, INTERRUPTED],
+            )
+            .map(drop)
+            .map_err(internal)
+    }
+
     fn change(
         &self,
         thread: &ThreadSummary,

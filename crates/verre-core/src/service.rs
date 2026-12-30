@@ -1914,6 +1914,14 @@ impl Core {
         self.push_thread_changed(&thread);
     }
 
+    /// The next start tells that quitting cut this thread's turn off, as it does after a crash.
+    pub(crate) fn keep_interrupted(&self, id: &str) {
+        if let Err(error) = self.store.keep_interrupted(id) {
+            self.home
+                .log(&format!("Could not save interrupted thread: {error}"));
+        }
+    }
+
     pub(crate) fn update_thread(&self, params: ThreadUpdateParams) -> Result<ThreadSummary> {
         let existing = self.store.get(&params.thread_id)?;
         let actor = self.sessions.get(&params.thread_id);
