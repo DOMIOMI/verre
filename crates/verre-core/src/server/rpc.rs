@@ -1,5 +1,6 @@
 use std::{
     collections::{HashMap, VecDeque},
+    future::Future,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -261,6 +262,13 @@ impl Connection {
         }
         replay
     }
+}
+
+/// Lets a change to a session run to its end even when the client that asked for it disconnects.
+async fn finish<T: Send + 'static>(
+    change: impl Future<Output = Result<T>> + Send + 'static,
+) -> Result<T> {
+    tokio::spawn(change).await.map_err(internal)?
 }
 
 async fn start(
@@ -575,7 +583,8 @@ async fn call(
         }
         "threads.sendQueued" => {
             let params: ThreadIdParams = parse(params)?;
-            core.thread(&params.thread_id).await?.resume_queue().await?;
+            let thread = core.thread(&params.thread_id).await?;
+            finish(async move { thread.resume_queue().await }).await?;
             core.wake_archived_thread(&params.thread_id);
             empty()
         }
@@ -586,19 +595,13 @@ async fn call(
         }
         "threads.setOption" => {
             let params: ThreadSetOptionParams = parse(params)?;
-            output(
-                core.thread(&params.thread_id)
-                    .await?
-                    .set_option(params)
-                    .await?,
-            )
+            let thread = core.thread(&params.thread_id).await?;
+            output(finish(async move { thread.set_option(params).await }).await?)
         }
         "threads.respond" => {
             let params: ThreadRespondParams = parse(params)?;
-            core.thread(&params.thread_id)
-                .await?
-                .respond(params)
-                .await?;
+            let thread = core.thread(&params.thread_id).await?;
+            finish(async move { thread.respond(params).await }).await?;
             empty()
         }
         "projects.archiveThreads" => output(

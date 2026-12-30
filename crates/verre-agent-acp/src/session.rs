@@ -3,9 +3,9 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex, OnceLock,
+        Arc, LazyLock, Mutex, OnceLock,
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 mod subtasks;
@@ -33,7 +33,12 @@ use crate::{
 };
 use subtasks::Subtask;
 
-static NEXT_LIVE_INSTANCE: AtomicU64 = AtomicU64::new(1);
+/// Counts on from the time, so an answer meant for a request of an earlier run of Verre, sent again
+/// after a lost connection, never matches one of this run.
+static NEXT_LIVE_INSTANCE: LazyLock<AtomicU64> = LazyLock::new(|| {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    AtomicU64::new(now.map_or(1, |now| now.as_millis() as u64))
+});
 const AUTONOMOUS_REPLY_CLOSED_DELAY: Duration = Duration::from_millis(2500);
 const AUTONOMOUS_MESSAGE_QUIET_DELAY: Duration = Duration::from_secs(15);
 const AUTONOMOUS_TOOL_QUIET_DELAY: Duration = Duration::from_secs(60);

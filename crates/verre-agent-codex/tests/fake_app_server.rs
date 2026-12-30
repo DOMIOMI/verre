@@ -928,7 +928,7 @@ async fn test_adapter() {
     );
     // The thread keeps showing the items of an earlier attachment, so a later one must not reuse
     // their IDs even when Codex counts its requests from the start again.
-    let mut shown = Vec::new();
+    let (mut shown, mut asked) = (Vec::new(), BTreeSet::new());
     for _ in 0..2 {
         let (sink, mut empty_events) = mpsc::unbounded_channel();
         let empty_thread = agent.attach("empty-thread", None, sink).await.unwrap();
@@ -946,7 +946,8 @@ async fn test_adapter() {
                 SessionEvent::Item(item) => match &item.kind {
                     ItemKind::Notice { .. } => shown.push(item.id),
                     ItemKind::Request(request) if request.resolution.is_none() => {
-                        assert_eq!(request.request_id, "n:0");
+                        assert!(request.request_id.starts_with("n:0:"));
+                        assert!(asked.insert(request.request_id.clone()), "{asked:?}");
                         shown.push(item.id);
                     }
                     ItemKind::Request(request) => {

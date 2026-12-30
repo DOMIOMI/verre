@@ -302,12 +302,22 @@ impl Live {
         }
     }
 
+    /// Codex counts its requests from the start in every process, so an answer sent again after a
+    /// lost connection could otherwise reach a later request.
+    fn request_key(&self, id: &Id) -> String {
+        format!("{}:{}", interaction::key(id), self.instance)
+    }
+
     pub(crate) fn request(&self, id: Id, method: &str, params: &Value) -> bool {
         let Some(mut pending) = Pending::new(id, method, params) else {
             return false;
         };
         if pending.item.turn_id.is_none() {
             pending.item.id = format!("{}:{}", pending.item.id, self.instance);
+        }
+        let key = self.request_key(&pending.id);
+        if let ItemKind::Request(request) = &mut pending.item.kind {
+            request.request_id.clone_from(&key);
         }
         let mut state = self.state.lock().unwrap();
         if state.closed || self.sink.is_closed() {
@@ -338,7 +348,7 @@ impl Live {
             }
         }
         self.emit(SessionEvent::Item(pending.item.clone()));
-        state.pending.insert(interaction::key(&pending.id), pending);
+        state.pending.insert(key, pending);
         self.emit(SessionEvent::Status(ThreadStatus::AwaitingInput));
         true
     }
@@ -508,7 +518,7 @@ impl Live {
             }
             "serverRequest/resolved" => {
                 if let Ok(id) = serde_json::from_value::<Id>(params["requestId"].clone()) {
-                    let id = interaction::key(&id);
+                    let id = self.request_key(&id);
                     if state
                         .pending
                         .get(&id)
