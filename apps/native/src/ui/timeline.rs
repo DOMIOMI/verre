@@ -333,9 +333,13 @@ impl TimelineView {
         let Some(copied) = self.selected(cx).map(Rc::new) else {
             return;
         };
-        let label = self.model.read(cx).store.tr("common.copy");
+        let store = &self.model.read(cx).store;
+        let label = store.tr("common.copy");
+        let quote = self.can_quote(cx).then(|| store.tr("selection.quote"));
+        let view = cx.weak_entity();
         let build: MenuBuilder = Rc::new(move |menu, _, _| {
             let copied = copied.clone();
+            let view = view.clone();
             menu.item(
                 PopupMenuItem::new(label)
                     .icon(widgets::lucide("copy"))
@@ -343,6 +347,17 @@ impl TimelineView {
                         super::timeline_select::write(&copied, window, cx)
                     }),
             )
+            .when_some(quote, |menu, quote| {
+                menu.item(
+                    PopupMenuItem::new(quote)
+                        .icon(widgets::lucide("quote"))
+                        .on_click(move |_, window, cx| {
+                            let _ = view.update(cx, |timeline, cx| {
+                                timeline.quote_selection(window, cx);
+                            });
+                        }),
+                )
+            })
         });
         self.model
             .update(cx, |_, cx| cx.emit(ModelEvent::Menu(at, build)));
