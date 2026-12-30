@@ -42,7 +42,7 @@ beforeEach(() => {
     core = core.filter((entry) => entry !== cancelled);
     return { cancelled };
   });
-  useStore.setState({ open: { thread: { queue: core } }, drafts: {} } as never);
+  useStore.setState({ open: { thread: { queue: core } }, drafts: {}, stopping: {} } as never);
 });
 
 it("returns queued messages to the composer in order when the turn is stopped", async () => {

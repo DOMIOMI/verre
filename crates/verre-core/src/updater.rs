@@ -812,6 +812,7 @@ mod tests {
     async fn turn_on(core: &Arc<Core>) {
         core.update_settings(SettingsUpdateParams {
             patch: serde_json::json!({"autoUpdate": true}),
+            stop_active: None,
         })
         .await
         .unwrap();

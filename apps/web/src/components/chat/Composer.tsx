@@ -189,7 +189,8 @@ export interface ComposerProps {
   /** Takes `/btw` messages, which never become part of the conversation. */
   onSideQuestion?: (question: string) => boolean;
   onStop?: () => void;
-  stopping?: boolean;
+  /** Asked to stop; "stuck" once stopping again would end the agent's process. */
+  stopping?: "asked" | "stuck";
   queue?: QueuedMessage[];
   onCancelQueued?: (queueId: string) => void;
   onSendQueued?: () => void;
@@ -651,7 +652,10 @@ export function Composer(props: ComposerProps) {
   const stop = cancellable
     ? { label: t("composer.cancelSend"), run: () => void actions.cancelSend(props.draftKey) }
     : props.running && props.onStop
-      ? { label: t("composer.stop"), run: props.onStop }
+      ? {
+          label: t(props.stopping === "asked" ? "composer.stopping" : props.stopping ? "composer.forceStop" : "composer.stop"),
+          run: props.onStop,
+        }
       : null;
   const context = contextLevel(props.usage?.lastTurn);
   const showContext = usePrefs((s) => s.composerShowContext);
@@ -1042,11 +1046,11 @@ export function Composer(props: ComposerProps) {
                 <button
                   type="button"
                   aria-label={stop.label}
-                  disabled={props.stopping}
+                  disabled={props.stopping === "asked"}
                   onClick={stop.run}
                   className="flex size-9 shrink-0 cursor-pointer disabled:cursor-default disabled:opacity-64 items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-[0_1px_rgb(255_255_255/16%)] transition-colors hover:bg-destructive sm:size-8"
                 >
-                  {props.stopping ? <Spinner className="size-3.5" /> : stopIcon}
+                  {props.stopping === "asked" ? <Spinner className="size-3.5" /> : stopIcon}
                 </button>
               </Tip>
             ) : null}

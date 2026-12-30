@@ -134,6 +134,13 @@ fn stop_step(kind: &mut ItemKind) -> bool {
 /// Options a new session started with, and the key of its agent's cache they belong under.
 type StartingOptions = (String, AgentOptionsResult);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SignInWait {
+    No,
+    Waiting,
+    Resent,
+}
+
 struct Timeline {
     summary: ThreadSummary,
     awaiting_title_write: bool,
@@ -160,6 +167,10 @@ struct Timeline {
     /// The session ended or refused a queued message, so the queue waits for the user's next
     /// message instead of starting a turn by itself.
     queue_held: bool,
+    /// The message the agent has not begun to answer.
+    unanswered: Option<Vec<ContentBlock>>,
+    /// The first queued message was refused for want of a sign-in and goes out after it.
+    sign_in: SignInWait,
     queue_seq: u64,
     /// Verre quit during this thread's last turn, and no message has followed.
     interrupted: bool,
@@ -326,6 +337,17 @@ impl Sessions {
                 let state = thread.state.lock().unwrap();
                 state.queue.is_empty() && !state.summary.open_question
             })
+    }
+
+    /// The agent of every thread that is working or waits for the user.
+    pub(crate) fn active(&self) -> Vec<String> {
+        self.snapshot()
+            .into_iter()
+            .filter_map(|thread| {
+                let state = thread.state.lock().unwrap();
+                state.works().then(|| state.summary.agent_id.clone())
+            })
+            .collect()
     }
 
     pub(crate) fn has_active_work(&self) -> bool {
@@ -1301,6 +1323,7 @@ impl Thread {
                         state.summary.agent_id.clone()
                     };
                     if let Some(core) = thread.core.upgrade() {
+                        thread.state.lock().unwrap().hold_unanswered(&core);
                         core.set_agent_auth(&id, AuthState::Required).await;
                     }
                     continue;
@@ -1374,6 +1397,19 @@ impl Thread {
                     }
                 }
                 state.session_items = true;
+                if matches!(
+                    draft.kind,
+                    ItemKind::AgentMessage { .. }
+                        | ItemKind::AgentContent { .. }
+                        | ItemKind::Reasoning { .. }
+                        | ItemKind::ToolCall(_)
+                        | ItemKind::Request(_)
+                ) {
+                    state.unanswered = None;
+                    state.sign_in = SignInWait::No;
+                } else if matches!(draft.kind, ItemKind::TurnEnd { .. }) {
+                    state.unanswered = None;
+                }
                 if let ItemKind::UserMessage { content } = &draft.kind {
                     if !state.by_id.contains_key(&draft.id) {
                         state.settle_questions(&core, content);
@@ -1818,6 +1854,7 @@ impl Thread {
             let queue = state.session.as_ref().is_some_and(|session| {
                 !state.queue.is_empty()
                     || ((state.active() || awaiting_input)
+                        && !session.works_unasked()
                         && !(steer && session.can_send_during_turn(&content, awaiting_input)))
             });
             if queue {
@@ -1857,10 +1894,11 @@ impl Thread {
         let (generation, was_active) = {
             let mut state = self.state.lock().unwrap();
             state.last_activity = Instant::now();
-            let was_active = state.active();
+            let was_active = state.active() && !session.works_unasked();
             state.interrupted = false;
             if !was_active {
                 state.turn_run = Some(shown_run(&state.options));
+                state.unanswered = Some(content.clone());
             }
             state.status = ThreadStatus::Running;
             state.update_status();
@@ -1915,12 +1953,11 @@ impl Thread {
             state.queue_changed(&core);
             (session, queued)
         };
-        if self
-            .send_now(&core, session, queued.content.clone())
-            .await
-            .is_err()
-        {
+        if let Err(error) = self.send_now(&core, session, queued.content.clone()).await {
             let mut state = self.state.lock().unwrap();
+            if error.code == ErrorCode::AuthRequired {
+                state.await_sign_in();
+            }
             state.queue.push_front(queued);
             state.queue_held = true;
             state.queue_changed(&core);
@@ -1939,6 +1976,26 @@ impl Thread {
         }
         self.send_queued().await;
         Ok(())
+    }
+
+    /// The agent is signed in again: what it refused for that goes out, once.
+    pub(crate) fn signed_in(self: &Arc<Self>, agent_id: &str) {
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.summary.agent_id != agent_id || state.sign_in != SignInWait::Waiting {
+                return;
+            }
+            state.sign_in = SignInWait::Resent;
+        }
+        let thread = self.clone();
+        tokio::spawn(async move {
+            if let Err(error) = thread.resume_queue().await {
+                thread.core().home.log(&format!(
+                    "Could not send what waited for a sign-in: {}",
+                    error.message
+                ));
+            }
+        });
     }
 
     pub(crate) fn cancel_queued(&self, queue_id: &str) -> Option<QueuedMessage> {
@@ -2424,6 +2481,21 @@ impl Thread {
             threads: vec![thread.clone()],
         });
         thread
+    }
+
+    /// Says why the work of a thread is about to end with its agent's process.
+    pub(crate) fn note_settings_stop(&self, core: &Core, agents: &BTreeSet<String>) {
+        let mut state = self.state.lock().unwrap();
+        if !agents.contains(&state.summary.agent_id) || !state.works() {
+            return;
+        }
+        let notice = state.coded_notice(
+            NoticeLevel::Warning,
+            "Stopped because this agent's settings were changed.".into(),
+            "settingsStopped",
+            json!({}),
+        );
+        state.emit(core, notice);
     }
 
     pub(crate) fn acknowledge_failure(&self, failure_id: &str) -> ThreadSummary {
@@ -2912,6 +2984,8 @@ impl Timeline {
             sent_answers: Vec::new(),
             queue: VecDeque::new(),
             queue_held: false,
+            unanswered: None,
+            sign_in: SignInWait::No,
             queue_seq: 0,
             interrupted: false,
             accepted_sends: VecDeque::new(),
@@ -3554,6 +3628,32 @@ impl Timeline {
 
     fn notice_with_level(&mut self, level: NoticeLevel, text: String) -> ThreadEvent {
         self.notice_item(level, text, None)
+    }
+
+    /// Keeps a message the agent refused before it began to answer, to go out after a sign-in.
+    fn hold_unanswered(&mut self, core: &Core) {
+        let Some(content) = self.unanswered.take() else {
+            return;
+        };
+        self.queue_seq += 1;
+        let id = format!("q:{}", self.queue_seq);
+        self.queue.push_front(QueuedMessage { id, content });
+        self.queue_held = true;
+        self.await_sign_in();
+        self.queue_changed(core);
+    }
+
+    /// Sent again once at most: an agent that says it is signed in and still refuses would go on.
+    fn await_sign_in(&mut self) {
+        self.sign_in = match self.sign_in {
+            SignInWait::Resent => SignInWait::No,
+            _ => SignInWait::Waiting,
+        };
+    }
+
+    /// Whether a session is at work or waits for the user's answer.
+    fn works(&self) -> bool {
+        self.session.is_some() && (self.active() || !self.pending.is_empty())
     }
 
     /// A notice clients word in the user's language as `notice.<code>`.
@@ -5551,6 +5651,8 @@ mod tests {
                     multi_select: false,
                     allow_free_text: true,
                     required: true,
+                    format: None,
+                    suggested: Vec::new(),
                 })
                 .collect();
             thread.handle(

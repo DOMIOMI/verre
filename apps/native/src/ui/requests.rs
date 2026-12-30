@@ -260,15 +260,20 @@ impl RequestDock {
                 .unwrap_or(0) as usize;
             let answers: HashMap<String, Answer> = saved
                 .and_then(|v| serde_json::from_value(v.get("answers")?.clone()).ok())
-                .unwrap_or_default();
+                .unwrap_or_else(|| {
+                    questions
+                        .iter()
+                        .filter_map(|q| Some((q.id.clone(), questions::suggested(q)?)))
+                        .collect()
+                });
             let mut inputs = HashMap::new();
             let mut subscriptions = Vec::new();
             for question in questions.iter().filter(|q| q.allow_free_text) {
                 let store = &self.model.read(cx).store;
                 let placeholder = store.tr(if question.choices.is_empty() {
-                    "request.customAnswerPlaceholder"
-                } else {
                     "request.otherPlaceholder"
+                } else {
+                    "request.customAnswerPlaceholder"
                 });
                 let value = answers
                     .get(&question.id)
@@ -902,7 +907,17 @@ impl RequestDock {
             );
         }
         if let Some(input) = input {
-            body = body.child(Input::new(&input).disabled(submitting));
+            body = body
+                .child(Input::new(&input).disabled(submitting))
+                .when_some(questions::problem(&question, &answer), |d, problem| {
+                    let store = &self.model.read(cx).store;
+                    d.child(
+                        div()
+                            .text_xs()
+                            .text_color(theme::color(cx, "errorForeground"))
+                            .child(store.tr(problem)),
+                    )
+                });
         }
         let satisfied = questions::satisfied(&question, &answer);
         let last = page + 1 == questions.len();

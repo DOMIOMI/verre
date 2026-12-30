@@ -26,7 +26,7 @@ use verre_client::{
     },
     format::{basename, relative_to_cwd},
     prefs::SendKey,
-    store::{AttachmentSource, DraftNotice, SendKind, Stage},
+    store::{AttachmentSource, DraftNotice, SendKind, Stage, Stop},
 };
 use verre_proto::{
     ConfigCategory, ConfigOption, ContentBlock, MentionKind, MentionTarget, SlashCommand,
@@ -1980,8 +1980,12 @@ impl Render for Composer {
                 .to_owned()
         });
         let after_voice = store.tr("voice.sendsAfter").to_owned();
-        let stop_label = store.tr("composer.stop");
-        let stopping = store.stopping.contains(&self.spec.key);
+        let stop_label = store.tr(match store.stopping.get(&self.spec.key) {
+            Some(Stop::Asked) => "composer.stopping",
+            Some(Stop::Stuck) => "composer.forceStop",
+            None => "composer.stop",
+        });
+        let stopping = store.stopping.get(&self.spec.key) == Some(&Stop::Asked);
         let take_back = store.tr("composer.cancelSend");
         let sending = store.is_sending(&self.spec.key);
         let cancellable = store.outgoing.get(&self.spec.key).is_some_and(|o| {

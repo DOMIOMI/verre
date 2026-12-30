@@ -62,19 +62,27 @@ export function SignInMethods({ agent, size = "sm", onDone }: { agent: AgentInfo
     return () => window.removeEventListener("focus", checkOnReturn);
   }, [result, signedIn, remoteClient, refresh]);
 
+  /** The sign-in being waited for; one that was cancelled or replaced no longer counts. */
+  const attempt = useRef(0);
   const start = (methodId: string) => {
+    const current = ++attempt.current;
     setPending(methodId);
     setResult(null);
     client()
       .request("agents.authenticate", { agentId: agent.id, methodId })
       .then(async (response) => {
+        if (attempt.current !== current) return void refresh();
         const hasFollowUp = response.url || response.code || response.message;
         if (hasFollowUp) setResult(response);
         const ok = await refresh();
         if (ok && !hasFollowUp) onDone?.();
       })
-      .catch((error) => toast.error(errorMessage(error)))
-      .finally(() => setPending(null));
+      .catch((error) => {
+        if (attempt.current === current) toast.error(errorMessage(error));
+      })
+      .finally(() => {
+        if (attempt.current === current) setPending(null);
+      });
   };
 
   if (remoteClient) {
@@ -148,7 +156,7 @@ export function SignInMethods({ agent, size = "sm", onDone }: { agent: AgentInfo
             key={method.id}
             size={size}
             variant={index === 0 ? "default" : "outline"}
-            disabled={pending !== null}
+            disabled={pending === method.id}
             title={method.description ?? undefined}
             onClick={() => start(method.id)}
           >
@@ -157,6 +165,25 @@ export function SignInMethods({ agent, size = "sm", onDone }: { agent: AgentInfo
           </Button>
         ))}
       </div>
+      {pending ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span className="min-w-0 flex-1 basis-48">{t("signin.inBrowser", { agent: agent.name })}</span>
+          <Button size="xs" variant="ghost-muted" onClick={() => start(pending)}>
+            <RefreshCwIcon />
+            {t("signin.restart")}
+          </Button>
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            onClick={() => {
+              attempt.current += 1;
+              setPending(null);
+            }}
+          >
+            {t("common.cancel")}
+          </Button>
+        </div>
+      ) : null}
       {result ? (
         <div className="flex flex-col gap-2 rounded-lg border bg-background/70 px-3 py-2.5 text-sm">
           {result.message ? <p className="text-muted-foreground">{result.message}</p> : null}

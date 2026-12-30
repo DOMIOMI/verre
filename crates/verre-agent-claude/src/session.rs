@@ -1267,11 +1267,12 @@ impl State {
                 }
             }
         }
-        self.timeline
-            .message(row, string(row, "parent_tool_use_id"), events);
+        // Said first, since the row also carries text that is not an answer.
         if row["error"] == "authentication_failed" {
             events.push(SessionEvent::AuthRequired);
         }
+        self.timeline
+            .message(row, string(row, "parent_tool_use_id"), events);
     }
 
     fn match_prompt(&mut self, row: &Value) {
@@ -1519,6 +1520,8 @@ impl State {
                         multi_select: question["multiSelect"] == true,
                         allow_free_text: true,
                         required: true,
+                        format: None,
+                        suggested: Vec::new(),
                     })
                 })
                 .collect();

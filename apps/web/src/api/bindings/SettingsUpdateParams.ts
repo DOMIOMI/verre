@@ -5,4 +5,9 @@ export type SettingsUpdateParams = {
 /**
  * JSON merge patch (RFC 7386) applied to [`Settings`].
  */
-patch: JsonValue, };
+patch: JsonValue, 
+/**
+ * Stop conversations that are working with an agent the change restarts, which is otherwise
+ * refused with `background_work`.
+ */
+stopActive?: boolean, };

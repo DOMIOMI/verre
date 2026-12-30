@@ -40,7 +40,23 @@ fn usable(agent: &AgentInfo) -> bool {
     agent.installed && agent.error.is_none()
 }
 
+/// Why a thread cannot go on, although it can still be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentGone {
+    TurnedOff,
+    Removed,
+}
+
 impl Store {
+    pub fn agent_gone(&self, id: &str) -> Option<AgentGone> {
+        if !self.agent_enabled(id) {
+            return Some(AgentGone::TurnedOff);
+        }
+        let settled = self.settings.is_some() && !self.agents_loading && !self.agents.is_empty();
+        let known = self.agents.iter().any(|agent| agent.id == id);
+        (settled && !known).then_some(AgentGone::Removed)
+    }
+
     fn agent_enabled(&self, id: &str) -> bool {
         self.settings
             .as_ref()

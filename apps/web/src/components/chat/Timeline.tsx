@@ -176,6 +176,7 @@ function ItemView({
   isLastTurn,
   onFork,
   forkLabel,
+  forking,
   onEdit,
   editLabel,
   onRewindFiles,
@@ -189,6 +190,8 @@ function ItemView({
   isLastTurn?: boolean;
   onFork?: () => void;
   forkLabel?: string;
+  /** A branch of the thread is being made, from this turn or another. */
+  forking?: "this" | "other";
   onEdit?: () => void;
   editLabel?: string;
   onRewindFiles?: () => void;
@@ -211,7 +214,7 @@ function ItemView({
     case "notice":
       return <NoticeRow item={item} />;
     case "turn_end":
-      return <TurnEnd item={item} turn={turn} options={options} answerText={answerText} isLast={isLastTurn} onFork={onFork} forkLabel={forkLabel} />;
+      return <TurnEnd item={item} turn={turn} options={options} answerText={answerText} isLast={isLastTurn} onFork={onFork} forkLabel={forkLabel} forking={forking} />;
   }
 }
 
@@ -381,11 +384,13 @@ const TimelineRows = memo(function TimelineRows({
   const options = useStore((s) => s.open[threadId]?.options);
   const segments = rows;
 
-  const forkFor = (item: Item, isLastTurn: boolean): { onFork?: () => void; forkLabel?: string } => {
+  const forking = useStore((s) => s.forking[threadId]);
+  const forkFor = (item: Item, isLastTurn: boolean): { onFork?: () => void; forkLabel?: string; forking?: "this" | "other" } => {
     if (item.type !== "turn_end") return {};
     const turnId = item.turnId;
-    if (canForkAtTurn && isNativeForkTurnId(turnId)) return { onFork: () => void actions.forkThread(threadId, turnId), forkLabel: t("item.forkFromHere") };
-    if (canForkWhole && isLastTurn) return { onFork: () => void actions.forkThread(threadId), forkLabel: t("thread.fork") };
+    const state = (from: string) => (forking === undefined ? undefined : forking === from ? "this" : "other");
+    if (canForkAtTurn && isNativeForkTurnId(turnId)) return { onFork: () => void actions.forkThread(threadId, turnId), forkLabel: t("item.forkFromHere"), forking: state(turnId) };
+    if (canForkWhole && isLastTurn) return { onFork: () => void actions.forkThread(threadId), forkLabel: t("thread.fork"), forking: state("") };
     return {};
   };
 
@@ -488,6 +493,7 @@ const TimelineRows = memo(function TimelineRows({
                 isLastTurn={isLastTurn}
                 onFork={fork.onFork}
                 forkLabel={fork.forkLabel}
+                forking={fork.forking}
                 onEdit={onEdit}
                 editLabel={editLabel}
                 onRewindFiles={isUser && canRewind ? () => setHistoryEdit({ kind: "rewind", userMessageId: item.id }) : undefined}

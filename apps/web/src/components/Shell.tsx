@@ -110,22 +110,28 @@ function DetachConfirm() {
   if (!prompt) return null;
   const final = prompt.kind === "final";
   const reload = prompt.kind === "reload";
+  const stuck = prompt.kind === "stuck";
+  const settings = prompt.kind === "settings";
   const release = () => {
     actions.dismissDetachPrompt(true);
-    if (!reload) void actions.releaseThread(prompt.threadId, !final);
+    if (!prompt.answer) void actions.releaseThread(prompt.threadId, !final);
   };
   return (
     <Dialog open onOpenChange={(open) => !open && actions.dismissDetachPrompt()}>
       <DialogPopup className="max-w-md">
         <div className="flex flex-col gap-4 p-5">
           <div className="flex flex-col gap-1.5 pe-8">
-            <DialogTitle>{t(final ? "thread.releaseFinalTitle" : "thread.detachBackgroundTitle")}</DialogTitle>
+            <DialogTitle>{stuck ? t("thread.stuckTitle", { agent: agentName }) : t(final ? "thread.releaseFinalTitle" : settings ? "settings.stopActiveTitle" : "thread.detachBackgroundTitle")}</DialogTitle>
             <DialogDescription>
               {final
                 ? t("thread.releaseFinalBody", { agent: agentName })
                 : reload
                   ? t("thread.reloadBackgroundBody")
-                  : `${prompt.message} ${t("thread.detachBackgroundBody")}`}
+                  : stuck
+                    ? t("thread.stuckBody")
+                    : settings
+                      ? prompt.message
+                      : `${prompt.message} ${t("thread.detachBackgroundBody")}`}
             </DialogDescription>
           </div>
           <DialogFooter>
@@ -133,7 +139,7 @@ function DetachConfirm() {
               {t("common.cancel")}
             </Button>
             <Button variant="destructive" onClick={release}>
-              {t(final ? "thread.releaseFinalConfirm" : reload ? "thread.reloadBackgroundConfirm" : "thread.detachBackgroundConfirm")}
+              {t(final ? "thread.releaseFinalConfirm" : reload ? "thread.reloadBackgroundConfirm" : stuck ? "thread.stuckConfirm" : settings ? "settings.stopActiveConfirm" : "thread.detachBackgroundConfirm")}
             </Button>
           </DialogFooter>
         </div>

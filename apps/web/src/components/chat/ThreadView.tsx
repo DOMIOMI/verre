@@ -29,7 +29,7 @@ import { basename, tildePath } from "~/lib/format";
 import { exportThreadAsMarkdown } from "~/lib/exportThread";
 import { formatShortcut, useBinding } from "~/lib/keyboard";
 import { cn, copyText } from "~/lib/utils";
-import { type OpenThread, actions, canAskSide, useIsLocalDesktop, useStore } from "~/state/store";
+import { type OpenThread, actions, canAskSide, useAgentGone, useCanManageHost, useIsLocalDesktop, useStore } from "~/state/store";
 import { rememberAgentOption, usePrefs } from "~/state/prefs";
 import { errorMessage, toast } from "~/state/toast";
 import { AgentIcon } from "../AgentIcon";
@@ -429,6 +429,7 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
   const worktrees = useStore((s) => (cwd && !quickChat ? s.worktrees[cwd] : undefined));
   const currentWorktree = worktrees?.isRepo ? worktrees.worktrees.find((w) => w.isCurrent && !w.isMain) : undefined;
   const idle = summary.status === "idle" || summary.status === "error";
+  const forking = useStore((s) => threadId in s.forking);
   const modelOption = thread?.options.find((option) => option.category === "model");
   const model =
     (modelOption && prepare(modelOption, t).find((choice) => choice.value === modelOption.currentValue)?.label) ??
@@ -541,7 +542,7 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
             </MenuItem>
             <ThreadResumeMenuItem thread={summary} cwd={cwd} />
             {agent?.capabilities.fork.whole && summary.resumable ? (
-              <MenuItem disabled={!idle} onClick={() => void actions.forkThread(threadId)}>
+              <MenuItem disabled={!idle || forking} onClick={() => void actions.forkThread(threadId)}>
                 <GitForkIcon />
                 {t("thread.fork")}
               </MenuItem>
@@ -611,19 +612,31 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
   const bypassMemoryScope = usePrefs((s) => s.bypassMemoryScope);
   const agentName = agent?.name ?? summary.agentId;
   const running = summary.status === "running" || summary.status === "awaiting_input";
-  const stopping = useStore((s) => !!s.stopping[thread.summary.id]);
+  const stopping = useStore((s) => s.stopping[thread.summary.id]);
   const [signIn, setSignIn] = useState(false);
   const sideQuestion = useStore((s) => canAskSide(s, thread.summary.id)) && !thread.commands.some((command) => command.name === "btw");
   const commands = useMemo(
     () => (sideQuestion ? [...thread.commands, { name: "btw", description: t("side.command"), inputHint: null }] : thread.commands),
     [sideQuestion, thread.commands, t],
   );
+  const gone = useAgentGone(summary.agentId);
+  const canManageHost = useCanManageHost();
+  const goneText = !gone || !summary.resumable ? null : gone === "off" ? t("thread.agentOff", { agent: agentName }) : t("thread.agentGone");
   const needsSignIn = agent && (signIn || agent.auth.state === "required");
   const realProjectCwd =
     summary.cwd && !isScratchOrTempPath(summary.cwd) && !isQuickChatFolder(summary.cwd, projects, app) ? summary.cwd : null;
   return (
     <>
-    {needsSignIn ? <SignInCard agent={agent} onDone={() => setSignIn(false)} /> : null}
+    {goneText ? (
+      <div className="mx-auto mb-3 flex w-full max-w-(--chat-content-max-width) items-center gap-3 rounded-xl border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+        <span className="min-w-0 flex-1">{goneText}</span>
+        {gone === "off" && canManageHost ? (
+          <Button size="sm" variant="outline" onClick={() => void actions.updateSettings({ agents: { [summary.agentId]: { enabled: true } } })}>
+            {t("thread.agentTurnOn")}
+          </Button>
+        ) : null}
+      </div>
+    ) : needsSignIn ? <SignInCard agent={agent} onDone={() => setSignIn(false)} /> : null}
     <Composer
       draftKey={summary.id}
       agentName={agentName}
@@ -653,6 +666,7 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
         })
       }
       onStop={() => void actions.interrupt(summary.id)}
+      sendBlocked={goneText}
       stopping={stopping}
       running={running}
       midTurnInput={agent?.capabilities.midTurnInput}

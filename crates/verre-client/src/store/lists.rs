@@ -16,7 +16,7 @@ use verre_proto::{
     Project, ThreadSource, ThreadSummary,
 };
 
-use super::{Effect, Store, Timer, ToastKind, Undo};
+use super::{DetachPrompt, DetachReason, Effect, OptionThen, Store, Timer, ToastKind, Undo};
 use crate::{
     format::path_key,
     notify,
@@ -165,6 +165,9 @@ impl Store {
             if let Some(open) = self.open.get_mut(&thread.id) {
                 open.summary = thread.clone();
                 open.revision += 1;
+            }
+            if !crate::thread_state::is_busy(thread.status) {
+                self.stopping.remove(&thread.id);
             }
             self.threads.insert(thread.id.clone(), thread);
         }
@@ -442,23 +445,41 @@ impl Store {
 
     /// Applies a settings patch, each part on the core that owns it.
     pub fn update_settings(&mut self, patch: Value, then: impl FnOnce(&mut Store, bool) + 'static) {
-        let params = |patch: Value| SettingsUpdateParams { patch };
+        self.apply_settings(patch, false, Box::new(then));
+    }
+
+    /// A change that stops conversations asks first, and then goes out again with `stop_active`.
+    pub(super) fn apply_settings(&mut self, patch: Value, stop_active: bool, then: OptionThen) {
+        let whole = patch.clone();
+        let refused = move |store: &mut Store, error: RequestError, then: OptionThen| {
+            if stop_active || !error.is(ErrorCode::BackgroundWork) {
+                store.toast_error(error.message);
+                return then(store, false);
+            }
+            store.detach_prompt = Some(DetachPrompt {
+                thread_id: String::new(),
+                reason: DetachReason::Settings {
+                    patch: whole,
+                    message: error.message,
+                },
+            });
+            store.detach_then = Some(then);
+            store.touch();
+        };
+        let params = move |patch: Value| SettingsUpdateParams {
+            patch,
+            stop_active: stop_active.then_some(true),
+        };
         if self.host.is_none() {
             self.call::<verre_proto::rpc::Settings>(
                 "settings.update",
                 params(patch),
-                |store, result| {
-                    let ok = match result {
-                        Ok(settings) => {
-                            store.set_settings(settings);
-                            true
-                        }
-                        Err(error) => {
-                            store.toast_error(error.message);
-                            false
-                        }
-                    };
-                    then(store, ok);
+                move |store, result| match result {
+                    Ok(settings) => {
+                        store.set_settings(settings);
+                        then(store, true);
+                    }
+                    Err(error) => refused(store, error, then),
                 },
             );
             return;
@@ -475,16 +496,13 @@ impl Store {
             store.call_on::<Value>(
                 Conn::Host,
                 "settings.update",
-                SettingsUpdateParams {
-                    patch: Value::Object(host),
-                },
-                |store, result| {
-                    let ok = result.is_ok();
-                    if let Err(error) = result {
-                        store.toast_error(error.message);
-                    }
+                params(Value::Object(host)),
+                move |store, result| {
                     store.fetch_settings();
-                    then(store, ok);
+                    match result {
+                        Ok(_) => then(store, true),
+                        Err(error) => refused(store, error, then),
+                    }
                 },
             );
         };

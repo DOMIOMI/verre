@@ -283,16 +283,7 @@ function useSettings() {
       .then(actions.setSettings)
       .catch((error) => toast.error(errorMessage(error)));
   }, []);
-  const update = async (patch: unknown) => {
-    try {
-      const next = await client().request("settings.update", { patch: patch as never });
-      actions.setSettings(next);
-      return next;
-    } catch (error) {
-      toast.error(errorMessage(error));
-      return null;
-    }
-  };
+  const update = (patch: unknown) => actions.updateSettings(patch as Record<string, unknown>);
   return { settings, update };
 }
 

@@ -1136,13 +1136,9 @@ fn words_background_work_and_drops_protocol_framing() {
         "2 background process(es) in this agent runtime are still running",
     );
     let prompt = h.store.detach_prompt.clone().unwrap();
-    assert_eq!(
-        (prompt.thread_id.as_str(), prompt.ends_conversation),
-        ("claude:a", false)
-    );
-    assert!(prompt
-        .message
-        .starts_with("2 background processes are still running"));
+    assert_eq!(prompt.thread_id, "claude:a");
+    assert!(matches!(prompt.reason, DetachReason::Background(message)
+        if message.starts_with("2 background processes are still running")));
     h.store.dismiss_detach_prompt();
     h.store.attach("claude:a");
     let request = h.next("threads.attach");
@@ -1168,13 +1164,16 @@ fn reloading_over_background_work_asks_first() {
     };
     change(&mut h);
     let prompt = h.store.detach_prompt.clone().unwrap();
-    assert_eq!(prompt.reload, Some(("preset".into(), "all".into())));
+    assert_eq!(
+        prompt.reason,
+        DetachReason::Reload("preset".into(), "all".into())
+    );
     assert!(applied.borrow().is_empty());
     h.store.dismiss_detach_prompt();
     assert_eq!(*applied.borrow(), [false]);
 
     change(&mut h);
-    h.store.confirm_reload();
+    h.store.confirm_detach_prompt();
     h.store.dismiss_detach_prompt();
     h.answer(
         "threads.setOption",
@@ -1184,6 +1183,59 @@ fn reloading_over_background_work_asks_first() {
     assert_eq!(*applied.borrow(), [false, true]);
     assert!(h.store.toasts.is_empty());
 }
+#[test]
+fn a_settings_change_that_stops_conversations_asks_first() {
+    let mut h = Harness::new();
+    let applied = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let result = applied.clone();
+    h.store
+        .update_settings(json!({"agents": {}}), move |_, done| {
+            result.borrow_mut().push(done)
+        });
+    let request = h.next("settings.update");
+    h.fail_saying(
+        &request,
+        "background_work",
+        "2 active conversation(s) would be stopped",
+    );
+    let prompt = h.store.detach_prompt.clone().unwrap();
+    assert!(
+        matches!(prompt.reason, DetachReason::Settings { message, .. }
+        if message.starts_with("2 conversations"))
+    );
+    assert!(applied.borrow().is_empty());
+    h.store.confirm_detach_prompt();
+    h.store.dismiss_detach_prompt();
+    let request = h.next("settings.update");
+    assert_eq!(request.params["stopActive"], true);
+    h.fail(&request, "internal");
+    assert_eq!(*applied.borrow(), [false]);
+}
+
+#[test]
+fn an_agent_that_ignores_stop_can_be_ended() {
+    let mut h = Harness::new();
+    let mut running = summary("t");
+    running["status"] = json!("running");
+    h.answer_lists(vec![running.clone()]);
+    h.store.interrupt("t");
+    h.answer("threads.interrupt", json!({}));
+    assert_eq!(h.store.stopping.get("t"), Some(&Stop::Asked));
+    h.store.set_now(h.store.now + 9_000);
+    assert_eq!(h.store.stopping.get("t"), Some(&Stop::Stuck));
+    h.store.interrupt("t");
+    assert_eq!(
+        h.store.detach_prompt.as_ref().unwrap().reason,
+        DetachReason::Stuck
+    );
+    h.store.confirm_detach_prompt();
+    let request = h.next("threads.detach");
+    assert_eq!(request.params["force"], true);
+    running["status"] = json!("idle");
+    h.event(json!({"event": "threads.upserted", "data": {"threads": [running]}}));
+    assert!(h.store.stopping.is_empty());
+}
+
 #[test]
 fn releasing_an_unresumable_session_asks_first() {
     let mut h = Harness::new();
@@ -1200,7 +1252,10 @@ fn releasing_an_unresumable_session_asks_first() {
     h.store.request_release("claude:a");
     h.drain();
     assert_eq!(h.pending("threads.detach"), 0);
-    assert!(h.store.detach_prompt.as_ref().unwrap().ends_conversation);
+    assert_eq!(
+        h.store.detach_prompt.as_ref().unwrap().reason,
+        DetachReason::Final
+    );
     h.store.release_thread("claude:a", false);
     h.answer("threads.detach", json!(null));
     assert!(h.store.toasts.last().unwrap().text.contains("read-only"));
@@ -1300,4 +1355,27 @@ fn drafts_not_on_disk_are_reported_until_they_are() {
     assert!(h.store.would_lose_drafts());
     h.store.drafts_written(None);
     assert!(!h.store.would_lose_drafts());
+}
+
+#[test]
+fn a_thread_says_when_its_agent_is_off_or_removed() {
+    let mut h = Harness::new();
+    h.answer_lists(vec![summary("t")]);
+    h.store.agents_loading = false;
+    let agent = |id: &str| {
+        serde_json::from_value(json!({
+            "id": id, "name": id, "kind": "acp", "installed": true,
+            "path": null, "version": null, "error": null,
+            "auth": {"state": "unknown", "methods": [], "account": null},
+            "capabilities": {"imageInput": false, "midTurnInput": false, "resume": true,
+                "listSessions": false},
+        }))
+        .unwrap()
+    };
+    h.store.agents = vec![agent("claude")];
+    h.store.settings =
+        Some(serde_json::from_value(json!({"agents": {"codex": {"enabled": false}}})).unwrap());
+    assert_eq!(h.store.agent_gone("claude"), None);
+    assert_eq!(h.store.agent_gone("codex"), Some(AgentGone::TurnedOff));
+    assert_eq!(h.store.agent_gone("mine"), Some(AgentGone::Removed));
 }

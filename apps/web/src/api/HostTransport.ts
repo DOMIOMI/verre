@@ -90,19 +90,19 @@ export class HostTransport implements Transport {
   request<M extends Method>(method: M, params: Params<M>, options?: Options): Promise<Result<M>> {
     if (method === "settings.get") return this.settings({}, options) as Promise<Result<M>>;
     if (method === "settings.update") {
-      const { patch } = params as Params<"settings.update">;
-      return this.settings(patch as Record<string, unknown>, options) as Promise<Result<M>>;
+      const { patch, stopActive } = params as Params<"settings.update">;
+      return this.settings(patch as Record<string, unknown>, options, stopActive) as Promise<Result<M>>;
     }
     return (DEVICE_METHODS.test(method) ? this.device : this.host).request(method, params, options);
   }
 
   /** One settings object of which each side keeps its own part. */
-  private async settings(patch: Record<string, unknown>, options?: Options): Promise<Settings> {
+  private async settings(patch: Record<string, unknown>, options?: Options, stopActive?: boolean): Promise<Settings> {
     const own = new Set<string>(DEVICE_SETTINGS);
     const part = (side: Transport, belongs: (key: string) => boolean) => {
       const entries = Object.entries(patch).filter(([key]) => belongs(key));
       return entries.length
-        ? side.request("settings.update", { patch: Object.fromEntries(entries) as never }, options)
+        ? side.request("settings.update", { patch: Object.fromEntries(entries) as never, ...(stopActive ? { stopActive } : {}) }, options)
         : side.request("settings.get", {}, options);
     };
     // Changing something of this device must not wait for a host that is offline.

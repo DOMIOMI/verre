@@ -1510,6 +1510,11 @@ impl Default for Settings {
 pub struct SettingsUpdateParams {
     /// JSON merge patch (RFC 7386) applied to [`Settings`].
     pub patch: Value,
+    /// Stop conversations that are working with an agent the change restarts, which is otherwise
+    /// refused with `background_work`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stop_active: Option<bool>,
 }
 
 // --- remote access -----------------------------------------------------------------------------

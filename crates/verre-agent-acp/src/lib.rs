@@ -2,7 +2,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     env,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, Weak},
+    sync::{atomic::Ordering, Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
 
@@ -362,6 +362,19 @@ impl AcpAgent {
         } else {
             None
         };
+        let methods: Vec<_> = array(&initial["authMethods"])
+            .filter_map(|method| {
+                Some(AuthMethod {
+                    id: string(method, "id")?,
+                    name: string(method, "name")?,
+                    description: string(method, "description"),
+                })
+            })
+            .collect();
+        connection.has_sign_in.store(
+            !methods.is_empty() || matches!(self.id.as_str(), "kiro" | "devin"),
+            Ordering::Release,
+        );
         let runtime = Arc::new(Runtime {
             connection,
             prepared: Mutex::new(None),
@@ -391,15 +404,7 @@ impl AcpAgent {
                 fork_point,
                 quota: self.quota.clone().zip(self.resolved_spec().ok()),
             },
-            methods: array(&initial["authMethods"])
-                .filter_map(|method| {
-                    Some(AuthMethod {
-                        id: string(method, "id")?,
-                        name: string(method, "name")?,
-                        description: string(method, "description"),
-                    })
-                })
-                .collect(),
+            methods,
         });
         *self.resumes.lock().unwrap() = Some(runtime.capabilities.attachable());
         *self.deletes.lock().unwrap() = Some(runtime.capabilities.delete);
@@ -945,20 +950,33 @@ impl Agent for AcpAgent {
                 };
                 info.auth.methods.clone_from(&runtime.methods);
                 let mut process_auth = aggregate_auth(&live);
-                if self.id != "devin" && caps.list && process_auth == AuthState::Unknown {
-                    runtime
-                        .auth_probe
-                        .get_or_init(|| async {
-                            let result = tokio::time::timeout(
-                                Duration::from_secs(5),
-                                runtime.connection.call("session/list", json!({})),
-                            )
-                            .await;
-                            if let Ok(reply) = result {
-                                runtime.connection.observe_auth("session/list", &reply);
-                            }
-                        })
-                        .await;
+                let probe = async || {
+                    let result = tokio::time::timeout(
+                        Duration::from_secs(5),
+                        runtime.connection.call("session/list", json!({})),
+                    )
+                    .await;
+                    if let Ok(reply) = result {
+                        runtime.connection.observe_auth("session/list", &reply);
+                    }
+                };
+                // Nothing in Verre can sign in here, so only asking again tells whether the user
+                // has, and an agent without a list to ask for has to be given another try.
+                if self.id != "devin"
+                    && runtime.methods.is_empty()
+                    && process_auth == AuthState::Required
+                {
+                    for (_, runtime) in &live {
+                        *runtime.connection.auth.lock().unwrap() = AuthState::Unknown;
+                    }
+                    process_auth = AuthState::Unknown;
+                    info.auth.state = AuthState::Unknown;
+                    if caps.list {
+                        probe().await;
+                        process_auth = *runtime.connection.auth.lock().unwrap();
+                    }
+                } else if self.id != "devin" && caps.list && process_auth == AuthState::Unknown {
+                    runtime.auth_probe.get_or_init(probe).await;
                     process_auth = *runtime.connection.auth.lock().unwrap();
                 }
                 if process_auth != AuthState::Unknown {

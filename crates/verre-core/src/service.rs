@@ -775,6 +775,12 @@ impl Core {
             agents: agents.clone(),
         });
         drop(detection);
+        for info in agents
+            .iter()
+            .filter(|info| info.auth.state == AuthState::Ok)
+        {
+            self.resend_after_sign_in(&info.id);
+        }
         self.refresh_agent_rate_limits(&agents, &disabled_ids);
         agents
     }
@@ -1035,6 +1041,16 @@ impl Core {
             self.publish(ServerEvent::AgentsUpdated {
                 agents: agents.clone(),
             });
+        }
+        drop(cache);
+        if state == AuthState::Ok {
+            self.resend_after_sign_in(id);
+        }
+    }
+
+    fn resend_after_sign_in(&self, id: &str) {
+        for thread in self.sessions.snapshot() {
+            thread.signed_in(id);
         }
     }
 
@@ -1609,7 +1625,9 @@ impl Core {
     ) -> Result<Settings> {
         let agents_changed =
             params.patch.get("agents").is_some() || params.patch.get("customAcpAgents").is_some();
+        let stop_active = params.stop_active == Some(true);
         let refresh = self.detection_refresh.lock().await;
+        let active = self.sessions.active();
         let (updated, (voice_changed, replacement, reconfigured)) =
             self.home
                 .update_settings(params.patch, |previous, current| {
@@ -1619,11 +1637,18 @@ impl Core {
                     let replacement = agents_changed
                         .then(|| self.registry().reconfigure(previous, current))
                         .transpose()?;
-                    Ok((
-                        voice_changed,
-                        replacement,
-                        reconfigured_agents(previous, current),
-                    ))
+                    let reconfigured = reconfigured_agents(previous, current);
+                    let interrupted = active
+                        .iter()
+                        .filter(|agent_id| reconfigured.contains(*agent_id))
+                        .count();
+                    if interrupted > 0 && !stop_active {
+                        return Err(AgentError::new(
+                            ErrorCode::BackgroundWork,
+                            format!("{interrupted} active conversation(s) would be stopped"),
+                        ));
+                    }
+                    Ok((voice_changed, replacement, reconfigured))
                 })?;
         if voice_changed {
             self.voice.unload().await;
@@ -1651,6 +1676,7 @@ impl Core {
             *self.registry.write().unwrap() = Arc::new(next);
             for thread in self.sessions.snapshot() {
                 thread.invalidate_idle_options(self, &reconfigured);
+                thread.note_settings_stop(self, &reconfigured);
             }
             {
                 let mut detection = self.detection.write().unwrap();
@@ -3301,6 +3327,7 @@ mod tests {
         );
         core.update_settings(SettingsUpdateParams {
             patch: json!({"notifications": {"mode": "sound"}}),
+            stop_active: None,
         })
         .await
         .unwrap();
@@ -3316,6 +3343,7 @@ mod tests {
         ));
         core.update_settings(SettingsUpdateParams {
             patch: json!({"notifications": {"mode": "notifications_and_sound", "sound": "marimba"}}),
+            stop_active: None,
         })
         .await
         .unwrap();
@@ -3327,6 +3355,7 @@ mod tests {
         assert!(notifications.try_recv().is_ok());
         core.update_settings(SettingsUpdateParams {
             patch: json!({"notificationsEnabled": false}),
+            stop_active: None,
         })
         .await
         .unwrap();
@@ -3498,15 +3527,19 @@ mod tests {
             },
             "customAcpAgents": [{"id": "custom", "name": "Custom", "command": command}]
         });
-        core.update_settings(SettingsUpdateParams { patch })
-            .await
-            .unwrap();
+        core.update_settings(SettingsUpdateParams {
+            patch,
+            stop_active: None,
+        })
+        .await
+        .unwrap();
         assert!(core.registry().get("custom").is_ok());
         let event = events.recv().await.unwrap();
         assert!(matches!(&*event, ServerEvent::AgentsUpdated { agents }
             if agents.iter().any(|agent| agent.id == "custom")));
         core.update_settings(SettingsUpdateParams {
             patch: json!({"customAcpAgents": []}),
+            stop_active: None,
         })
         .await
         .unwrap();

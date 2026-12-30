@@ -779,6 +779,7 @@ export const TurnEnd = memo(function TurnEnd({
   isLast,
   onFork,
   forkLabel,
+  forking,
 }: {
   item: ItemOf<"turn_end">;
   turn?: TurnMeta;
@@ -787,6 +788,7 @@ export const TurnEnd = memo(function TurnEnd({
   isLast?: boolean;
   onFork?: () => void;
   forkLabel?: string;
+  forking?: "this" | "other";
 }) {
   const t = useT();
   const lang = useLang();
@@ -829,8 +831,8 @@ export const TurnEnd = memo(function TurnEnd({
           {hasCopy ? <CopyAnswerButton answerText={answerText!} /> : null}
           {onFork ? (
             <Tip label={forkText}>
-              <Button size="icon-xs" variant="ghost-muted" aria-label={forkText} onClick={onFork}>
-                <GitForkIcon className="size-3.5" />
+              <Button size="icon-xs" variant="ghost-muted" aria-label={forkText} disabled={!!forking} onClick={onFork}>
+                {forking === "this" ? <Spinner className="size-3.5" /> : <GitForkIcon className="size-3.5" />}
               </Button>
             </Tip>
           ) : null}

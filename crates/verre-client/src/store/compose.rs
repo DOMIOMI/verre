@@ -12,7 +12,9 @@ use verre_proto::{
     ContentBlock, RequestResolution, ThreadStatus,
 };
 
-use super::{Bytes, Effect, FilePath, Route, Store, Timer};
+use super::{
+    Bytes, DetachPrompt, DetachReason, Effect, FilePath, Route, Stop, Store, Timer, STOP_PATIENCE,
+};
 use crate::{
     drafts::{self, Attachment, Draft, SendAttempt},
     format::{basename, path_key},
@@ -1362,11 +1364,37 @@ impl Store {
         });
     }
 
+    pub(super) fn stop_ignored(&mut self, thread_id: &str) {
+        let Some(stop) = self.stopping.get_mut(thread_id) else {
+            return;
+        };
+        *stop = Stop::Stuck;
+        let summary = self.threads.get(thread_id);
+        let agent_id = summary.map(|summary| summary.agent_id.as_str());
+        let agent = self
+            .agents
+            .iter()
+            .find(|agent| Some(agent.id.as_str()) == agent_id)
+            .map(|agent| agent.name.as_str())
+            .or(agent_id)
+            .unwrap_or_default();
+        self.toast_info(self.trv("thread.stuck", &[("agent", agent)]));
+        self.touch();
+    }
+
     /// Stopping drops the queue, so its messages go back to the composer first.
     pub fn interrupt(&mut self, thread_id: &str) {
-        if !self.stopping.insert(thread_id.to_owned()) {
-            return;
-        }
+        match self.stopping.get(thread_id) {
+            Some(Stop::Asked) => return,
+            Some(Stop::Stuck) => {
+                self.detach_prompt = Some(DetachPrompt {
+                    thread_id: thread_id.to_owned(),
+                    reason: DetachReason::Stuck,
+                });
+                return self.touch();
+            }
+            None => self.stopping.insert(thread_id.to_owned(), Stop::Asked),
+        };
         let queue: Vec<String> = self
             .open
             .get(thread_id)
@@ -1380,9 +1408,11 @@ impl Store {
             }
             let params = json!({ "threadId": thread_id });
             store.call::<Value>("threads.interrupt", params, move |store, result| {
-                store.stopping.remove(&thread_id);
                 if let Err(error) = result {
+                    store.stopping.remove(&thread_id);
                     store.toast_error(error.message);
+                } else if store.stopping.contains_key(&thread_id) {
+                    store.schedule(STOP_PATIENCE, Timer::Stuck(thread_id));
                 }
             });
         };

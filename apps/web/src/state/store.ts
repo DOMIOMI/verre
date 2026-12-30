@@ -183,7 +183,7 @@ interface State {
   autoAllowPrompt: string | null;
   detachPrompt: {
     threadId: string;
-    kind: "background" | "final" | "reload";
+    kind: "background" | "final" | "reload" | "stuck" | "settings";
     message: string;
     /** Set when something else than a release is waiting for the answer. */
     answer?: (proceed: boolean) => void;
@@ -220,7 +220,10 @@ interface State {
   /** Answers on their way to the agent, by request. */
   answering: Record<string, RequestResolution>;
   /** Threads whose stop is on its way. */
-  stopping: Record<string, true>;
+  /** Threads being branched, by the turn the branch starts after or "" for all of it. */
+  forking: Record<string, string>;
+  /** Threads asked to stop, until they do; "stuck" once an agent takes long to answer. */
+  stopping: Record<string, "asked" | "stuck">;
   unconfirmedDrafts: Record<string, boolean>;
   draftNotices: Record<string, DraftNotice>;
   sideQuestions: Record<string, SideQuestion[]>;
@@ -470,6 +473,7 @@ export const useStore = create<State>(() => ({
   outgoing: {},
   answering: {},
   stopping: {},
+  forking: {},
   unconfirmedDrafts: {},
   draftNotices: {},
   sideQuestions: {},
@@ -1139,12 +1143,29 @@ function syncBadge() {
   }
 }
 
+/** How long an agent may take to stop before the user is offered to end its process. */
+const STOP_PATIENCE = 8000;
+
+function dropStopped(state: State) {
+  const waiting = Object.entries(state.stopping).filter(([id]) => {
+    const status = (state.threads[id] ?? state.open[id]?.summary)?.status;
+    return status === "running" || status === "awaiting_input";
+  });
+  if (waiting.length < Object.keys(state.stopping).length) set({ stopping: Object.fromEntries(waiting) });
+}
+
+const agentNameOf = (state: State, threadId: string) => {
+  const agentId = (state.threads[threadId] ?? state.open[threadId]?.summary)?.agentId;
+  return state.agents.find((agent) => agent.id === agentId)?.name ?? agentId ?? "";
+};
+
 export function startSync() {
   if (started) return;
   started = true;
   useStore.subscribe(syncBadge);
   useStore.subscribe((state, previous) => {
     if (state.route !== previous.route) rememberRoute(state.route);
+    if (state.stopping !== previous.stopping || state.threads !== previous.threads || state.open !== previous.open) dropStopped(state);
     if (state.drafts !== previous.drafts || state.outgoing !== previous.outgoing) releaseAttachments(previous, state);
   });
   if (get().route.view === "thread") rememberRoute(get().route);
@@ -2307,15 +2328,28 @@ export const actions = {
     turnId?: string,
     draft?: ContentBlock[],
   ): Promise<{ thread: ThreadSummary; restoredImages: boolean } | null> {
+    if (threadId in get().forking) return null;
+    set({ forking: { ...get().forking, [threadId]: turnId ?? "" } });
+    const { route } = get();
+    const typed = get().drafts[threadId]?.text;
     try {
       const result = await client().request("threads.fork", { threadId, ...(turnId ? { turnId } : {}) });
       set({ threads: { ...get().threads, [result.thread.id]: result.thread } });
       const restoredImages = draft ? actions.restoreDraft(result.thread.id, draft) : true;
-      actions.navigate({ view: "thread", threadId: result.thread.id });
+      const open = () => actions.navigate({ view: "thread", threadId: result.thread.id });
+      // A user who has gone elsewhere or is typing here is not taken away from it.
+      if (get().route === route && get().drafts[threadId]?.text === typed) open();
+      else {
+        const lang = resolvedLanguage(usePrefs.getState().language);
+        toast.info(translate(lang, "thread.forkReady"), { label: translate(lang, "thread.forkOpen"), onClick: open });
+      }
       return { thread: result.thread, restoredImages };
     } catch (error) {
       toast.error(errorMessage(error));
       return null;
+    } finally {
+      const { [threadId]: _, ...forking } = get().forking;
+      set({ forking });
     }
   },
 
@@ -2374,8 +2408,12 @@ export const actions = {
 
   /** Stopping drops the queue, so its messages go back to the composer first. */
   async interrupt(threadId: string) {
+    if (get().stopping[threadId] === "stuck") {
+      set({ detachPrompt: { threadId, kind: "stuck", message: "" } });
+      return;
+    }
     if (get().stopping[threadId]) return;
-    set({ stopping: { ...get().stopping, [threadId]: true } });
+    set({ stopping: { ...get().stopping, [threadId]: "asked" } });
     try {
       const queue = get().open[threadId]?.queue ?? [];
       const taken = await Promise.allSettled(queue.map(({ id }) => takeQueued(threadId, id)));
@@ -2383,11 +2421,16 @@ export const actions = {
         if (result.status === "fulfilled" && result.value.length > 0) actions.restoreDraft(threadId, result.value);
       }
       await client().request("threads.interrupt", { threadId });
+      setTimeout(() => {
+        if (get().stopping[threadId] !== "asked") return;
+        set({ stopping: { ...get().stopping, [threadId]: "stuck" } });
+        const agent = agentNameOf(get(), threadId);
+        toast.info(translate(resolvedLanguage(usePrefs.getState().language), "thread.stuck", { agent }));
+      }, STOP_PATIENCE);
     } catch (error) {
-      toast.error(errorMessage(error));
-    } finally {
       const { [threadId]: _, ...stopping } = get().stopping;
       set({ stopping });
+      toast.error(errorMessage(error));
     }
   },
 
@@ -2667,6 +2710,26 @@ export const actions = {
     const final = releaseEndsConversation(get(), threadId);
     if (!(await actions.detach(threadId, force))) return;
     toast.info(translate(resolvedLanguage(usePrefs.getState().language), final ? "thread.detachedFinal" : "thread.detached"));
+  },
+
+  /** Applies a settings patch, asking first when it stops conversations. Null when it was not applied. */
+  async updateSettings(patch: Record<string, unknown>): Promise<Settings | null> {
+    const apply = (stopActive?: boolean) =>
+      client().request("settings.update", { patch: patch as never, ...(stopActive ? { stopActive } : {}) });
+    try {
+      const next = await apply().catch(async (error: unknown) => {
+        if (!(error instanceof RpcFailure) || error.code !== "background_work") throw error;
+        const agreed = await new Promise<boolean>((answer) =>
+          set({ detachPrompt: { threadId: "", kind: "settings", message: errorMessage(error), answer } }),
+        );
+        return agreed ? apply(true) : null;
+      });
+      if (next) actions.setSettings(next);
+      return next;
+    } catch (error) {
+      toast.error(errorMessage(error));
+      return null;
+    }
   },
 
   dismissDetachPrompt(proceed = false) {
@@ -2989,6 +3052,15 @@ export function useHiddenFilter() {
   const showHidden = useStore((s) => s.filters.showHidden);
   const hidden = hiddenProjectKeys(projects);
   return (thread: ThreadSummary) => showHidden || !hidden.has(normalizePathKey(thread.cwd));
+}
+
+/** Why a thread of this agent cannot go on, although it can still be read. */
+export function useAgentGone(agentId: string): "off" | "removed" | null {
+  return useStore((s) => {
+    if (s.settings?.agents[agentId]?.enabled === false) return "off";
+    if (!s.settings || s.agentsLoading || !s.agents.length) return null;
+    return s.agents.some((agent) => agent.id === agentId) ? null : "removed";
+  });
 }
 
 export function useCanManageHost() {

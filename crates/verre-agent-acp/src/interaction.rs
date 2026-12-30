@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use serde_json::{json, Map, Number, Value};
 use verre_agent_api::{jsonrpc::RemoteError, AgentError, Result};
 use verre_proto::{
-    rpc::ErrorCode, InteractionRequest, PermissionOption, PermissionOptionKind, Question,
-    QuestionChoice, RequestBody, RequestResolution, ToolCall, ToolContent,
+    rpc::ErrorCode, AnswerFormat, InteractionRequest, PermissionOption, PermissionOptionKind,
+    Question, QuestionChoice, RequestBody, RequestResolution, ToolCall, ToolContent,
 };
 
 use crate::mapping::{array, string};
@@ -424,6 +424,25 @@ fn parse_field(
         (None, Some(desc)) => (None, desc),
         (None, None) => (None, id.to_owned()),
     };
+    let suggested = |value: &Value| {
+        let text = match value {
+            Value::String(text) => text.clone(),
+            Value::Number(_) | Value::Bool(_) => value.to_string(),
+            _ => return None,
+        };
+        if values.is_empty() {
+            return Some(text);
+        }
+        choices
+            .iter()
+            .map(|choice| &choice.label)
+            .find(|label| values.get(*label) == Some(&text))
+            .cloned()
+    };
+    let suggested = match &property["default"] {
+        Value::Array(chosen) if multiple => chosen.iter().filter_map(suggested).collect(),
+        value => suggested(value).into_iter().collect(),
+    };
     Ok((
         Field {
             choices: values,
@@ -440,6 +459,12 @@ fn parse_field(
             choices,
             multi_select: multiple,
             required,
+            format: match kind {
+                "integer" => Some(AnswerFormat::Integer),
+                "number" => Some(AnswerFormat::Number),
+                _ => None,
+            },
+            suggested,
         },
     ))
 }
@@ -615,6 +640,42 @@ mod tests {
         assert!(protocol
             .reply(&request.body, &selection("always-accept"))
             .is_err());
+    }
+
+    #[test]
+    fn a_form_keeps_its_order_and_names_what_it_suggests() {
+        let params: Value = serde_json::from_str(
+            r#"{"mode": "form", "requestedSchema": {"properties": {
+                "target": {"type": "integer", "default": 3},
+                "speed": {"type": "number"},
+                "notes": {"type": "string", "default": "none"},
+                "level": {"type": "string", "default": "b", "oneOf": [
+                    {"const": "a", "title": "Low"}, {"const": "b", "title": "High"}]},
+                "also": {"type": "array", "default": ["y"], "items": {"enum": ["x", "y"]}},
+                "force": {"type": "boolean", "default": false}
+            }}}"#,
+        )
+        .unwrap();
+        let (_, request) =
+            Interaction::parse("elicitation/create", &params, "r".into(), false).unwrap();
+        let RequestBody::Questions { questions } = request.body else {
+            panic!("a form asks questions");
+        };
+        let asked: Vec<_> = questions
+            .iter()
+            .map(|q| (q.id.as_str(), q.format, q.suggested.join(",")))
+            .collect();
+        assert_eq!(
+            asked,
+            [
+                ("target", Some(AnswerFormat::Integer), "3".into()),
+                ("speed", Some(AnswerFormat::Number), String::new()),
+                ("notes", None, "none".into()),
+                ("level", None, "High".into()),
+                ("also", None, "y".into()),
+                ("force", None, "false".to_owned()),
+            ]
+        );
     }
 
     #[test]

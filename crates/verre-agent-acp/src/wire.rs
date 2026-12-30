@@ -8,7 +8,7 @@ use std::{
 };
 
 use serde_json::{json, Value};
-use tokio::sync::{oneshot, Mutex as AsyncMutex};
+use tokio::sync::{oneshot, Mutex as AsyncMutex, Notify};
 use verre_agent_api::{
     jsonrpc::{Error, Id, RemoteError},
     process::{Process, SpawnSpec, Stdout},
@@ -39,6 +39,10 @@ pub(crate) struct Connection {
     previous_method: Option<Arc<Mutex<Option<String>>>>,
     attempted_auth: AsyncMutex<bool>,
     signed_in: AtomicBool,
+    new_sign_in: Notify,
+    /// Whether the agent has a sign-in at all. Without one, the code ACP uses for "sign in first"
+    /// is what JSON-RPC made it, any error of the agent's own.
+    pub has_sign_in: AtomicBool,
 }
 
 impl Connection {
@@ -60,6 +64,8 @@ impl Connection {
             previous_method,
             attempted_auth: AsyncMutex::new(false),
             signed_in: AtomicBool::new(false),
+            new_sign_in: Notify::new(),
+            has_sign_in: AtomicBool::new(true),
         });
         tokio::spawn(drain(Arc::downgrade(&connection), stdout));
         Ok(connection)
@@ -276,9 +282,20 @@ impl Connection {
         *state = observed_auth(*state, self.previous_method.is_some(), method, reply);
     }
 
-    pub async fn authenticate(&self, method: &str) -> Result<()> {
-        let _attempt = self.attempted_auth.lock().await;
-        self.sign_in(method).await
+    /// The user's own sign-in. Starting another gives up waiting for the one before, which may
+    /// never finish, but still notices when it does.
+    pub async fn authenticate(self: &Arc<Self>, method: &str) -> Result<()> {
+        self.new_sign_in.notify_waiters();
+        let superseded = self.new_sign_in.notified();
+        let (connection, method) = (self.clone(), method.to_owned());
+        let attempt = tokio::spawn(async move { connection.sign_in(&method).await });
+        tokio::select! {
+            result = attempt => result.unwrap_or_else(|_| Err(agent_error(Error::Closed))),
+            () = superseded => Err(AgentError::new(
+                ErrorCode::Cancelled,
+                "Another sign-in was started",
+            )),
+        }
     }
 
     pub async fn recover_auth(&self, fallback: Option<&str>) -> Result<bool> {
@@ -384,8 +401,18 @@ async fn drain(connection: Weak<Connection>, mut stdout: Stdout) {
             if let Some(complete) = complete {
                 complete(match (message.get("result"), message.get("error")) {
                     (Some(result), None) => Ok(result.clone()),
-                    (None, Some(error)) => Err(serde_json::from_value(error.clone())
-                        .map_or(Error::InvalidResponse, Error::Remote)),
+                    (None, Some(error)) => Err(serde_json::from_value(error.clone()).map_or(
+                        Error::InvalidResponse,
+                        |error: RemoteError| {
+                            if error.code == -32000
+                                && !connection.has_sign_in.load(Ordering::Acquire)
+                            {
+                                Error::Io(std::io::Error::other(error.to_string()))
+                            } else {
+                                Error::Remote(error)
+                            }
+                        },
+                    )),
                     _ => Err(Error::InvalidResponse),
                 });
             }

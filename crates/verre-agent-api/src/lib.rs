@@ -1049,6 +1049,11 @@ pub trait Session: Send + Sync + 'static {
     fn can_send_during_turn(&self, _content: &[ContentBlock], awaiting_input: bool) -> bool {
         !awaiting_input
     }
+    /// Whether the agent has answered everything it was asked and goes on by itself, so that a new
+    /// message starts a turn rather than waiting for one.
+    fn works_unasked(&self) -> bool {
+        false
+    }
     /// Whether the agent can attach this session again once it is released. A session that cannot
     /// is only ever released by the user.
     fn resumable(&self) -> bool {

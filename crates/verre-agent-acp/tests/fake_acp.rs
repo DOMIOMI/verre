@@ -675,7 +675,7 @@ fn fake(scenario: &str) {
                     "after stop" if scenario == "cancel-timeout" => {
                         let (session, id) = (session.clone(), id.clone());
                         std::thread::spawn(move || {
-                            std::thread::sleep(Duration::from_secs(32));
+                            std::thread::sleep(Duration::from_millis(500));
                             chunk(&session, "agent_message_chunk", "Follow-up done.");
                             output(json!({"id":id,"result":{"stopReason":"end_turn"}}));
                         });
@@ -1064,7 +1064,7 @@ fn fake(scenario: &str) {
     }
 }
 
-async fn an_unanswered_stop_ends_the_turn() {
+async fn an_unanswered_stop_ends_with_the_process() {
     let silent = agent("cancel-timeout");
     let (sink, mut events) = mpsc::unbounded_channel();
     let session = silent
@@ -1072,10 +1072,13 @@ async fn an_unanswered_stop_ends_the_turn() {
         .await
         .unwrap();
     session.interrupt().await.unwrap();
-    let (reason, _) = tokio::time::timeout(Duration::from_secs(35), until_end(&mut events))
+    let early = tokio::time::timeout(Duration::from_secs(2), until_end(&mut events)).await;
+    assert!(early.is_err(), "nothing says that it stopped");
+    assert!(silent.wire_log().await.is_some());
+    tokio::time::timeout(Duration::from_secs(10), session.detach())
         .await
         .unwrap();
-    assert_eq!(reason, StopReason::Cancelled);
+    assert!(silent.wire_log().await.is_none());
     silent.shutdown().await;
 }
 
@@ -1088,7 +1091,7 @@ async fn a_message_sent_after_a_stop_outlives_it() {
         .unwrap();
     session.interrupt().await.unwrap();
     session.send(vec![text("after stop")]).await.unwrap();
-    let (reason, seen) = tokio::time::timeout(Duration::from_secs(40), until_end(&mut events))
+    let (reason, seen) = tokio::time::timeout(Duration::from_secs(10), until_end(&mut events))
         .await
         .unwrap();
     assert_eq!(reason, StopReason::EndTurn);
@@ -2060,7 +2063,7 @@ async fn suites() {
     native_quota_command().await;
     a_session_the_agent_cannot_find_becomes_read_only().await;
     tokio::join!(
-        an_unanswered_stop_ends_the_turn(),
+        an_unanswered_stop_ends_with_the_process(),
         a_message_sent_after_a_stop_outlives_it()
     );
 

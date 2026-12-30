@@ -16,7 +16,9 @@ use verre_client::{
         clamp_sidebar_width, clamp_zoom,
     },
     sidebar::{is_quick_chat_folder, is_scratch_or_temp},
-    store::{DetachPrompt, RightDrawer, Route, SettingsSection, Status, ToastKind, Undo},
+    store::{
+        DetachPrompt, DetachReason, RightDrawer, Route, SettingsSection, Status, ToastKind, Undo,
+    },
     thread_state,
 };
 
@@ -593,44 +595,45 @@ impl Shell {
     }
 
     fn ask_release(&mut self, prompt: DetachPrompt, window: &mut Window, cx: &mut Context<Self>) {
-        let DetachPrompt {
-            thread_id: thread,
-            ends_conversation: ends,
-            message,
-            reload,
-        } = prompt;
-        let reload = reload.is_some();
         let store = &self.model.read(cx).store;
-        let (title, body, release) = if ends {
-            let agent_id = store
-                .threads
-                .get(&thread)
-                .map(|summary| summary.agent_id.as_str())
-                .unwrap_or_default();
-            let agent = store
-                .agents
-                .iter()
-                .find(|agent| agent.id == agent_id)
-                .map_or(agent_id, |agent| agent.name.as_str());
-            (
+        let agent_id = store
+            .threads
+            .get(&prompt.thread_id)
+            .map(|summary| summary.agent_id.as_str())
+            .unwrap_or_default();
+        let agent = store
+            .agents
+            .iter()
+            .find(|agent| agent.id == agent_id)
+            .map_or(agent_id, |agent| agent.name.as_str());
+        let (title, body, release) = match prompt.reason {
+            DetachReason::Stuck => (
+                "thread.stuckTitle",
+                store.tr("thread.stuckBody").to_owned(),
+                "thread.stuckConfirm",
+            ),
+            DetachReason::Final => (
                 "thread.releaseFinalTitle",
                 store.trv("thread.releaseFinalBody", &[("agent", agent)]),
                 "thread.releaseFinalConfirm",
-            )
-        } else if reload {
-            (
+            ),
+            DetachReason::Reload(..) => (
                 "thread.detachBackgroundTitle",
                 store.tr("thread.reloadBackgroundBody").to_owned(),
                 "thread.reloadBackgroundConfirm",
-            )
-        } else {
-            (
+            ),
+            DetachReason::Background(message) => (
                 "thread.detachBackgroundTitle",
                 format!("{message} {}", store.tr("thread.detachBackgroundBody")),
                 "thread.detachBackgroundConfirm",
-            )
+            ),
+            DetachReason::Settings { message, .. } => (
+                "settings.stopActiveTitle",
+                message,
+                "settings.stopActiveConfirm",
+            ),
         };
-        let title = store.tr(title).to_owned();
+        let title = store.trv(title, &[("agent", agent)]);
         let cancel = store.tr("common.cancel");
         let release = store.tr(release);
         let model = self.model.clone();
@@ -644,15 +647,8 @@ impl Shell {
             window,
             cx,
             move |_, cx| {
-                let thread = thread.clone();
                 model.update(cx, |model, cx| {
-                    model.act(cx, |store| {
-                        if reload {
-                            store.confirm_reload();
-                        } else {
-                            store.release_thread(&thread, !ends);
-                        }
-                    })
+                    model.act(cx, |store| store.confirm_detach_prompt())
                 });
             },
             move |cx| {
@@ -1261,6 +1257,7 @@ impl Shell {
         }
         let undo_label = store.tr("common.undo");
         let retry_label = store.tr("common.retry");
+        let open_label = store.tr("thread.forkOpen");
         let toasts: Vec<_> = store
             .toasts
             .iter()
@@ -1271,6 +1268,7 @@ impl Shell {
                     toast.text.clone(),
                     toast.undo.as_ref().map(|undo| match undo {
                         Undo::RetryArchive { .. } => retry_label,
+                        Undo::OpenBranch(_) => open_label,
                         _ => undo_label,
                     }),
                 )

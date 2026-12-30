@@ -83,6 +83,8 @@ pub struct SignIn {
     agent_id: String,
     size: Size,
     pending: Option<String>,
+    /// Counts sign-ins, so that one cancelled or replaced no longer has a say.
+    attempt: usize,
     result: Option<AuthenticateResult>,
     checking: bool,
     copied: bool,
@@ -119,6 +121,7 @@ impl SignIn {
             agent_id,
             size,
             pending: None,
+            attempt: 0,
             result: None,
             checking: false,
             copied: false,
@@ -174,6 +177,8 @@ impl SignIn {
     }
 
     fn start(&mut self, method_id: String, cx: &mut Context<Self>) {
+        self.attempt += 1;
+        let attempt = self.attempt;
         self.pending = Some(method_id.clone());
         self.result = None;
         cx.notify();
@@ -184,6 +189,12 @@ impl SignIn {
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
+                if this.attempt != attempt {
+                    if matches!(answer, Ok(Ok(_))) {
+                        this.check(false, cx);
+                    }
+                    return;
+                }
                 this.pending = None;
                 match answer {
                     Ok(Ok(result)) => {
@@ -277,6 +288,43 @@ impl SignIn {
                     .gap(dp(8.))
                     .children(chip)
                     .child(self.check_button("check-signed-in", true, cx).outline()),
+            )
+    }
+
+    /// What to do while the agent waits for a sign-in elsewhere, which may never come.
+    fn waiting(&self, method: String, cx: &mut Context<Self>) -> Div {
+        let store = &self.model.read(cx).store;
+        let agent = self
+            .agent(cx)
+            .map_or_else(|| self.agent_id.clone(), |agent| agent.name.clone());
+        let hint = store.trv("signin.inBrowser", &[("agent", &agent)]);
+        let (again, cancel) = (store.tr("signin.restart"), store.tr("common.cancel"));
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(dp(8.))
+            .text_xs()
+            .text_color(theme::color(cx, "mutedForeground"))
+            .child(div().flex_1().min_w(dp(192.)).child(hint))
+            .child(
+                Button::new("sign-in-again")
+                    .ghost()
+                    .xsmall()
+                    .icon(widgets::lucide("refresh-cw"))
+                    .label(again)
+                    .on_click(cx.listener(move |this, _, _, cx| this.start(method.clone(), cx))),
+            )
+            .child(
+                Button::new("sign-in-cancel")
+                    .ghost()
+                    .xsmall()
+                    .label(cancel)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.attempt += 1;
+                        this.pending = None;
+                        cx.notify();
+                    })),
             )
     }
 
@@ -402,7 +450,7 @@ impl Render for SignIn {
                     .icon(widgets::lucide("log-in"))
                     .label(label)
                     .loading(running)
-                    .disabled(pending.is_some())
+                    .disabled(running)
                     .when_some(method.description, |button, text| button.tooltip(text))
                     .on_click(cx.listener(move |this, _, _, cx| this.start(id.clone(), cx)));
                 if index == 0 {
@@ -413,11 +461,13 @@ impl Render for SignIn {
             })
             .collect();
         let follow_up = self.result.clone().map(|r| self.follow_up(&r, cx));
+        let waiting = pending.map(|method| self.waiting(method, cx));
         div()
             .flex()
             .flex_col()
             .gap(dp(10.))
             .child(div().flex().flex_wrap().gap(dp(8.)).children(buttons))
+            .children(waiting)
             .children(follow_up)
     }
 }

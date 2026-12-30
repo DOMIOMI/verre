@@ -9,6 +9,7 @@ mod compose;
 mod hosts;
 mod lists;
 mod new_thread;
+pub use new_thread::AgentGone;
 mod open;
 #[cfg(test)]
 mod tests;
@@ -278,6 +279,8 @@ pub enum Undo {
     Archived(Vec<String>),
     /// Archives again the threads of a project that could not be.
     RetryArchive { path: String, ids: Vec<String> },
+    /// Opens a branch that was made while the user was busy elsewhere.
+    OpenBranch(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -301,6 +304,7 @@ enum Timer {
     Updates(Machine),
     /// A start has taken long enough for its hint.
     SlowStart,
+    Stuck(String),
 }
 
 /// What the app knows when it starts.
@@ -321,16 +325,35 @@ pub struct Init {
 /// What an option change does once the core has answered.
 pub(crate) type OptionThen = Box<dyn FnOnce(&mut Store, bool)>;
 
-/// A release, or a reload that releases, that asks first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stop {
+    Asked,
+    /// The agent takes long to answer; stopping again offers to end its process.
+    Stuck,
+}
+
+/// How long an agent may take to stop before the user is offered to end its process.
+const STOP_PATIENCE: i64 = 8_000;
+
+/// Something that ends an agent's work, and so asks first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DetachPrompt {
     pub thread_id: String,
-    /// Ends the conversation, because the agent cannot resume it; otherwise ends the background
-    /// processes that made the core refuse.
-    pub ends_conversation: bool,
-    pub message: String,
-    /// The option and value waiting to be applied by reloading the session.
-    pub reload: Option<(String, String)>,
+    pub reason: DetachReason,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DetachReason {
+    /// Background processes made the core refuse; it says how many.
+    Background(String),
+    /// The agent cannot resume the conversation, so it ends.
+    Final,
+    /// The agent did not answer when asked to stop.
+    Stuck,
+    /// An option and value wait to be applied by reloading the session.
+    Reload(String, String),
+    /// A settings change stops conversations; the message says how many.
+    Settings { patch: Value, message: String },
 }
 
 #[derive(Default)]
@@ -375,7 +398,10 @@ pub struct Store {
     /// Answers on their way to the agent, by request.
     pub answering: HashMap<String, RequestResolution>,
     /// Threads whose stop is on its way.
-    pub stopping: HashSet<String>,
+    /// Threads being branched, by the turn the branch starts after or `None` for all of it.
+    pub forking: HashMap<String, Option<String>>,
+    /// Threads asked to stop, until they do.
+    pub stopping: HashMap<String, Stop>,
     host_clock: i64,
     pub unconfirmed_drafts: HashSet<String>,
     pub draft_notices: HashMap<String, DraftNotice>,
@@ -401,7 +427,7 @@ pub struct Store {
     pub voice: Option<VoiceStatus>,
     pub voice_progress: Option<VoiceProgress>,
     pub detach_prompt: Option<DetachPrompt>,
-    reload_then: Option<OptionThen>,
+    detach_then: Option<OptionThen>,
     pub toasts: Vec<Toast>,
     pub prefs: Prefs,
     pub ui: prefs::Ui,
@@ -582,10 +608,17 @@ impl Store {
             match count {
                 Some("1") => self.tr("error.backgroundWorkOne").to_owned(),
                 Some(count) => self.trv("error.backgroundWork", &[("count", count)]),
-                None => self.tr("error.backgroundRestart").to_owned(),
+                None => match error.message.split_once(" active conversation") {
+                    Some(("1", _)) => self.tr("error.activeConversationsOne").to_owned(),
+                    Some((count, _)) => self.trv("error.activeConversations", &[("count", count)]),
+                    None => self.tr("error.backgroundRestart").to_owned(),
+                },
             }
         } else if error.is(ErrorCode::PermissionsWidened) {
             self.tr("error.permissionsWidened").to_owned()
+        } else if error.is(ErrorCode::AuthRequired) && !error.message.starts_with("JSON-RPC") {
+            // What an agent says about signing in is its own; without that, the card says more.
+            self.tr("composer.needsSignIn").to_owned()
         } else {
             unframed(&error.message)
         };
@@ -674,6 +707,7 @@ impl Store {
             Timer::Recovery => self.write_recovery_now(),
             Timer::Updates(machine) => self.scheduled_update_check(machine),
             Timer::SlowStart => self.touch(),
+            Timer::Stuck(thread_id) => self.stop_ignored(&thread_id),
         }
     }
 
@@ -1282,6 +1316,7 @@ impl Store {
                 }
             }),
             Undo::RetryArchive { path, ids } => self.archive_project(&path, Some(ids)),
+            Undo::OpenBranch(id) => self.navigate(Route::Thread(id), false),
         }
     }
 

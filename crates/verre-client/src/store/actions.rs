@@ -12,7 +12,10 @@ use verre_proto::{
     AgentCapabilities, ContentBlock, SideAnswer,
 };
 
-use super::{DetachPrompt, OptionThen, RightDrawer, Route, Store, VoiceProgress};
+use super::{
+    DetachPrompt, DetachReason, OptionThen, RightDrawer, Route, Store, ToastKind, Undo,
+    VoiceProgress,
+};
 use crate::{
     notify::{self, Badge},
     transport::RequestError,
@@ -197,11 +200,9 @@ impl Store {
                     if !allow_background_release && error.is(ErrorCode::BackgroundWork) {
                         store.detach_prompt = Some(DetachPrompt {
                             thread_id,
-                            ends_conversation: false,
-                            message: String::new(),
-                            reload: Some((option_id, value)),
+                            reason: DetachReason::Reload(option_id, value),
                         });
-                        store.reload_then = Some(then);
+                        store.detach_then = Some(then);
                     } else {
                         store.toast_error(error.message);
                         then(store, false);
@@ -327,9 +328,7 @@ impl Store {
                     if !force && error.is(ErrorCode::BackgroundWork) {
                         store.detach_prompt = Some(DetachPrompt {
                             thread_id,
-                            ends_conversation: false,
-                            message: error.message,
-                            reload: None,
+                            reason: DetachReason::Background(error.message),
                         });
                     } else {
                         store.toast_error(error.message);
@@ -358,9 +357,7 @@ impl Store {
         if self.release_ends_conversation(thread_id) {
             self.detach_prompt = Some(DetachPrompt {
                 thread_id: thread_id.to_owned(),
-                ends_conversation: true,
-                message: String::new(),
-                reload: None,
+                reason: DetachReason::Final,
             });
             self.touch();
         } else {
@@ -385,23 +382,29 @@ impl Store {
     pub fn dismiss_detach_prompt(&mut self) {
         self.detach_prompt = None;
         self.touch();
-        if let Some(then) = self.reload_then.take() {
+        if let Some(then) = self.detach_then.take() {
             then(self, false);
         }
     }
 
-    /// Applies the option the user agreed to reload the session for.
-    pub fn confirm_reload(&mut self) {
-        let Some(DetachPrompt {
-            thread_id,
-            reload: Some((option_id, value)),
-            ..
-        }) = self.detach_prompt.take()
-        else {
+    /// Does what the user was asked about.
+    pub fn confirm_detach_prompt(&mut self) {
+        let Some(DetachPrompt { thread_id, reason }) = self.detach_prompt.take() else {
             return;
         };
-        if let Some(then) = self.reload_then.take() {
-            self.change_option(&thread_id, &option_id, &value, true, then);
+        let then = self.detach_then.take();
+        match (reason, then) {
+            (DetachReason::Background(_) | DetachReason::Stuck, _) => {
+                self.release_thread(&thread_id, true);
+            }
+            (DetachReason::Final, _) => self.release_thread(&thread_id, false),
+            (DetachReason::Reload(option_id, value), Some(then)) => {
+                self.change_option(&thread_id, &option_id, &value, true, then);
+            }
+            (DetachReason::Settings { patch, .. }, Some(then)) => {
+                self.apply_settings(patch, true, then);
+            }
+            (DetachReason::Reload(..) | DetachReason::Settings { .. }, None) => {}
         }
     }
 
@@ -412,21 +415,40 @@ impl Store {
         draft: Option<Vec<ContentBlock>>,
         then: impl FnOnce(&mut Store, Option<bool>) + 'static,
     ) {
+        if self.forking.contains_key(thread_id) {
+            return then(self, None);
+        }
+        self.forking
+            .insert(thread_id.to_owned(), turn_id.map(str::to_owned));
+        self.touch();
         let mut params = json!({ "threadId": thread_id });
         if let Some(turn) = turn_id {
             params["turnId"] = turn.into();
         }
-        self.call::<ThreadResult>("threads.fork", params, move |store, result| match result {
-            Ok(result) => {
-                let id = result.thread.id.clone();
-                store.threads.insert(id.clone(), result.thread);
-                let restored = draft.is_none_or(|draft| store.restore_draft(&id, &draft));
-                store.navigate(Route::Thread(id), false);
-                then(store, Some(restored));
-            }
-            Err(error) => {
-                store.toast_error(error.message);
-                then(store, None);
+        let from = thread_id.to_owned();
+        let route = self.route.clone();
+        let typed = self.drafts.get(thread_id).map(|draft| draft.text.clone());
+        self.call::<ThreadResult>("threads.fork", params, move |store, result| {
+            store.forking.remove(&from);
+            match result {
+                Ok(result) => {
+                    let id = result.thread.id.clone();
+                    store.threads.insert(id.clone(), result.thread);
+                    let restored = draft.is_none_or(|draft| store.restore_draft(&id, &draft));
+                    let now = store.drafts.get(&from).map(|draft| &draft.text);
+                    // A user who has gone elsewhere or is typing here is not taken away from it.
+                    if store.route == route && now == typed.as_ref() {
+                        store.navigate(Route::Thread(id), false);
+                    } else {
+                        let text = store.tr("thread.forkReady").to_owned();
+                        store.toast_action(ToastKind::Info, text, Undo::OpenBranch(id));
+                    }
+                    then(store, Some(restored));
+                }
+                Err(error) => {
+                    store.toast_error(error.message);
+                    then(store, None);
+                }
             }
         });
     }

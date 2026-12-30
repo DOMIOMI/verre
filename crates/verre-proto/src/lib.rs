@@ -584,6 +584,15 @@ fn default_true() -> bool {
     true
 }
 
+/// What typed text has to be for the agent to take it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum AnswerFormat {
+    Integer,
+    Number,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -596,6 +605,14 @@ pub struct Question {
     pub allow_free_text: bool,
     #[serde(default = "default_true")]
     pub required: bool,
+    /// Any text when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub format: Option<AnswerFormat>,
+    /// The answer the agent suggests: labels of choices, or text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub suggested: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

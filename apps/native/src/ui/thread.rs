@@ -15,7 +15,8 @@ use verre_client::{
     format::{basename, path_key, source_label, tilde_path},
     keyboard::Command,
     sidebar::is_quick_chat_folder,
-    store::{RightDrawer, Route, SendKind, Status},
+    store::{AgentGone, RightDrawer, Route, SendKind, Status, Store},
+    updates,
 };
 use verre_proto::{ConfigCategory, ThreadSource, ThreadStatus, ThreadSummary, rpc::OpenTarget};
 
@@ -131,19 +132,32 @@ fn spec(model: &Model, thread_id: &str) -> Spec {
         });
     }
     let read_only = summary.is_some_and(|s| !s.resumable);
+    let gone = store.agent_gone(&agent_id).filter(|_| !read_only);
     Spec {
         key: thread_id.to_owned(),
         kind: SendKind::Thread,
         thread: Some(thread_id.to_owned()),
         cwd: summary.and_then(|s| s.cwd.clone()),
         agent_name: agent.map_or_else(|| agent_id.clone(), |a| a.name.clone()),
-        agent_id,
         options: open.map(|o| o.options.clone()).unwrap_or_default(),
         commands,
         // A send that needs a sign-in fails and brings up the card instead.
         defaults: Default::default(),
-        blocked: None,
+        blocked: gone.map(|gone| gone_text(store, gone, agent_name(store, &agent_id))),
         read_only,
+        agent_id,
+    }
+}
+
+fn agent_name<'a>(store: &'a Store, id: &'a str) -> &'a str {
+    let agent = store.agents.iter().find(|agent| agent.id == id);
+    agent.map_or(id, |agent| agent.name.as_str())
+}
+
+fn gone_text(store: &Store, gone: AgentGone, agent: &str) -> String {
+    match gone {
+        AgentGone::TurnedOff => store.trv("thread.agentOff", &[("agent", agent)]),
+        AgentGone::Removed => store.tr("thread.agentGone").to_owned(),
     }
 }
 
@@ -267,6 +281,45 @@ impl ThreadView {
         let (view, _) = self.sign_in.as_ref()?;
         let agent_id = self.agent_id(cx);
         Some(sign_in::card(&self.model, &agent_id, view.clone(), cx))
+    }
+
+    /// Why the thread cannot go on, with the switch that lets it where there is one.
+    fn agent_gone(&self, cx: &App) -> Option<AnyElement> {
+        let store = &self.model.read(cx).store;
+        let summary = self.summary(cx).filter(|summary| summary.resumable)?;
+        let gone = store.agent_gone(&summary.agent_id)?;
+        let text = gone_text(store, gone, agent_name(store, &summary.agent_id));
+        let turn_on = (gone == AgentGone::TurnedOff && updates::manages(store.app.as_ref()))
+            .then(|| store.tr("thread.agentTurnOn"));
+        let model = self.model.clone();
+        let patch = serde_json::json!({ "agents": { summary.agent_id: { "enabled": true } } });
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(dp(12.))
+                .px(dp(12.))
+                .py(dp(8.))
+                .rounded(dp(12.))
+                .border_1()
+                .border_color(theme::color(cx, "border"))
+                .bg(theme::color(cx, "muted").opacity(0.4))
+                .text_sm()
+                .text_color(theme::color(cx, "mutedForeground"))
+                .child(div().flex_1().min_w_0().child(text))
+                .children(turn_on.map(|label| {
+                    Button::new("turn-agent-on")
+                        .small()
+                        .label(label)
+                        .on_click(move |_, _, cx| {
+                            let patch = patch.clone();
+                            model.update(cx, |model, cx| {
+                                model.act(cx, |store| store.update_settings(patch, |_, _| {}))
+                            });
+                        })
+                }))
+                .into_any_element(),
+        )
     }
 
     /// Why the thread is not here, with the way out.
@@ -999,7 +1052,8 @@ impl Render for ThreadView {
                 .child(header)
                 .child(body);
         }
-        let card = self.sign_in_card(cx);
+        let gone = self.agent_gone(cx);
+        let card = self.sign_in_card(cx).filter(|_| gone.is_none());
         let model = self.model.read(cx);
         let dock = rows::column(
             model,
@@ -1010,6 +1064,7 @@ impl Render for ThreadView {
                 .pb(dp(12.))
                 .child(self.requests.clone())
                 .children(card)
+                .children(gone)
                 .child(self.composer.clone())
                 .children(self.auto_allow_badge(cx))
                 .into_any_element(),

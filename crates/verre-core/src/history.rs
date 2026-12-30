@@ -1358,10 +1358,16 @@ pub(crate) const HISTORY_UNAVAILABLE: &str = "history-unavailable";
 
 /// What a thread shows when its agent cannot replay past messages to Verre.
 fn history_unavailable(agent: &str, resumable: bool) -> Transcript {
-    let text = if resumable {
-        format!("{agent} does not share past messages with other apps. You can still continue this chat.")
+    let (code, text) = if resumable {
+        (
+            "historyUnavailable",
+            format!("{agent} does not share past messages with other apps. You can still continue this chat."),
+        )
     } else {
-        format!("{agent} does not share past messages with other apps.")
+        (
+            "historyGone",
+            format!("{agent} does not share past messages with other apps, and cannot continue this chat."),
+        )
     };
     let mut transcript = Transcript::default();
     transcript.items.push(ItemDraft {
@@ -1371,7 +1377,7 @@ fn history_unavailable(agent: &str, resumable: bool) -> Transcript {
         kind: ItemKind::Notice {
             level: NoticeLevel::Warning,
             text,
-            detail: None,
+            detail: Some(serde_json::json!({ "verreNotice": code, "params": { "agent": agent } })),
         },
     });
     transcript

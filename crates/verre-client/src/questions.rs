@@ -3,12 +3,68 @@
 use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
-use verre_proto::Question;
+use verre_proto::{AnswerFormat, Question};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Answer {
     pub selected: Vec<String>,
     pub free_text: String,
+}
+
+/// The answer a question starts with, which is what the agent suggests.
+pub fn suggested(question: &Question) -> Option<Answer> {
+    let (selected, typed): (Vec<_>, Vec<_>) = question
+        .suggested
+        .iter()
+        .cloned()
+        .partition(|answer| question.choices.iter().any(|c| c.label == *answer));
+    let free_text = typed
+        .into_iter()
+        .next()
+        .filter(|_| question.allow_free_text)
+        .unwrap_or_default();
+    (!selected.is_empty() || !free_text.is_empty()).then_some(Answer {
+        selected,
+        free_text,
+    })
+}
+
+/// The number as the agent reads it. A decimal comma is taken, but not where it could just as
+/// well separate thousands.
+fn number(text: &str, format: AnswerFormat) -> Option<String> {
+    let text = text.strip_prefix('+').unwrap_or(text);
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let unsigned = text.strip_prefix('-').unwrap_or(text);
+    if format == AnswerFormat::Integer {
+        return (digits(unsigned) && unsigned.len() <= 18).then(|| text.to_owned());
+    }
+    let text = match unsigned.split_once(',') {
+        Some((whole, part)) => {
+            if !digits(whole) || !digits(part) || (part.len() == 3 && whole != "0") {
+                return None;
+            }
+            text.replace(',', ".")
+        }
+        None => text.to_owned(),
+    };
+    let plain = text
+        .bytes()
+        .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'+' | b'e' | b'E'));
+    let value = text.parse::<f64>().ok().filter(|_| plain)?;
+    value.is_finite().then_some(text)
+}
+
+/// What is wrong with the text typed, as a translation key.
+pub fn problem(question: &Question, answer: &Answer) -> Option<&'static str> {
+    let format = question.format.filter(|_| question.allow_free_text)?;
+    let text = answer.free_text.trim();
+    if text.is_empty() || number(text, format).is_some() {
+        return None;
+    }
+    Some(match format {
+        AnswerFormat::Integer => "request.needsInteger",
+        AnswerFormat::Number => "request.needsNumber",
+    })
 }
 
 /// A choice clicked: toggled for multiple choice, replacing otherwise.
@@ -72,13 +128,17 @@ pub fn resolve(question: &Question, answer: &Answer) -> Option<Vec<String>> {
         };
     }
     if !text.is_empty() {
-        return Some(vec![text.to_owned()]);
+        return match question.format {
+            Some(format) => number(text, format).map(|text| vec![text]),
+            None => Some(vec![text.to_owned()]),
+        };
     }
     answer.selected.first().map(|s| vec![s.clone()])
 }
 
 pub fn satisfied(question: &Question, answer: &Answer) -> bool {
-    !question.required || resolve(question, answer).is_some()
+    problem(question, answer).is_none()
+        && (!question.required || resolve(question, answer).is_some())
 }
 
 /// Every answer, or `None` while a required one is missing. Empty optional ones are left out.
@@ -89,7 +149,11 @@ pub fn answers(
     let empty = Answer::default();
     let mut result = BTreeMap::new();
     for question in questions {
-        match resolve(question, drafts.get(&question.id).unwrap_or(&empty)) {
+        let answer = drafts.get(&question.id).unwrap_or(&empty);
+        if problem(question, answer).is_some() {
+            return None;
+        }
+        match resolve(question, answer) {
             Some(answer) if !answer.is_empty() => {
                 result.insert(question.id.clone(), answer);
             }
@@ -114,7 +178,45 @@ mod tests {
             multi_select: multi,
             allow_free_text: free,
             required,
+            format: None,
+            suggested: Vec::new(),
         }
+    }
+
+    #[test]
+    fn numbers_are_checked_as_they_are_typed() {
+        let read = |text, format| number(text, format);
+        for (text, expected) in [
+            ("3", Some("3")),
+            ("+3", Some("3")),
+            ("-12", Some("-12")),
+            ("zwei", None),
+            ("1.5", None),
+            ("1,000", None),
+        ] {
+            assert_eq!(read(text, AnswerFormat::Integer).as_deref(), expected);
+        }
+        for (text, expected) in [
+            ("0,5", Some("0.5")),
+            ("-1.25", Some("-1.25")),
+            ("0,125", Some("0.125")),
+            ("1,000", None),
+            ("1,2,3", None),
+            ("1e3", Some("1e3")),
+            ("inf", None),
+            ("", None),
+        ] {
+            assert_eq!(read(text, AnswerFormat::Number).as_deref(), expected);
+        }
+        let mut asked = question(false, true, false);
+        asked.format = Some(AnswerFormat::Integer);
+        asked.suggested = vec!["3".into()];
+        let answer = suggested(&asked).unwrap();
+        assert_eq!(resolve(&asked, &answer), Some(vec!["3".into()]));
+        let typed = type_text(&asked, &answer, "zwei");
+        assert_eq!(problem(&asked, &typed), Some("request.needsInteger"));
+        assert!(!satisfied(&asked, &typed));
+        assert!(answers(&[asked], &HashMap::from([("q".into(), typed)])).is_none());
     }
 
     #[test]

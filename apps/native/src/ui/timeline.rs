@@ -9,7 +9,7 @@ use std::{
 
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{
-    Sizable as _,
+    Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     menu::PopupMenuItem,
     scroll::Scrollbar,
@@ -2024,6 +2024,7 @@ impl TimelineView {
         let thread_id = self.thread_id.clone();
         let entity = self.model.clone();
         let turn = turn.filter(|_| at_turn);
+        let forking = model.store.forking.get(&self.thread_id).cloned();
         Some(
             widgets::icon_button_xs(
                 SharedString::from(format!("fork:{}", item.id)),
@@ -2031,6 +2032,8 @@ impl TimelineView {
                 label,
                 cx,
             )
+            .disabled(forking.is_some())
+            .loading(forking.is_some_and(|from| from == turn))
             .on_click(move |_, _, cx| {
                 let thread_id = thread_id.clone();
                 let turn = turn.clone();

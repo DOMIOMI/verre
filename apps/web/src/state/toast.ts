@@ -42,6 +42,9 @@ export function errorMessage(error: unknown) {
   if (error instanceof RpcFailure && error.code === "permissions_widened")
     return translate(resolvedLanguage(usePrefs.getState().language), "error.permissionsWidened");
   const message = error instanceof Error ? error.message : String(error);
+  // What an agent says about signing in is its own; without that, the card on screen says more.
+  if (error instanceof RpcFailure && error.code === "auth_required" && !message.startsWith("JSON-RPC"))
+    return translate(resolvedLanguage(usePrefs.getState().language), "composer.needsSignIn");
   // The agent's own words, without the protocol's framing.
   return message.replace(/JSON-RPC error -?\d+: /g, "");
 }
@@ -50,6 +53,8 @@ export function errorMessage(error: unknown) {
 function backgroundMessage(message: string) {
   const lang = resolvedLanguage(usePrefs.getState().language);
   const count = /^(\d+) background process/.exec(message)?.[1];
+  const active = /^(\d+) active conversation/.exec(message)?.[1];
+  if (active) return translate(lang, active === "1" ? "error.activeConversationsOne" : "error.activeConversations", { count: active });
   if (!count) return translate(lang, "error.backgroundRestart");
   return translate(lang, count === "1" ? "error.backgroundWorkOne" : "error.backgroundWork", { count });
 }

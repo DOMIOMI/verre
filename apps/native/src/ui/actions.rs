@@ -147,7 +147,7 @@ pub fn thread_menu(
         .find(|a| a.id == thread.agent_id)
         .cloned();
     let unread = store.unread.contains_key(id);
-    let busy = verre_client::thread_state::is_busy(thread.status);
+    let busy = verre_client::thread_state::is_busy(thread.status) || store.forking.contains_key(id);
     let parent = thread.parent.as_ref().map(|p| p.thread_id.clone());
     let has_items = store.open.get(id).is_some_and(|o| !o.items.is_empty());
     let manages = updates::manages(store.app.as_ref());

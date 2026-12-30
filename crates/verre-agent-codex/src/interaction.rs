@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use serde_json::{json, Map, Value};
 use verre_agent_api::{jsonrpc::Id, ItemDraft, Result};
 use verre_proto::{
-    InteractionRequest, ItemKind, PermissionOption, PermissionOptionKind, Question, QuestionChoice,
-    RequestBody, RequestResolution,
+    AnswerFormat, InteractionRequest, ItemKind, PermissionOption, PermissionOptionKind, Question,
+    QuestionChoice, RequestBody, RequestResolution,
 };
 
 use crate::{
@@ -133,6 +133,8 @@ impl Pending {
                             allow_free_text: raw["isOther"] == true
                                 || array(&raw["options"]).is_empty(),
                             required: true,
+                            format: None,
+                            suggested: Vec::new(),
                         })
                     })
                     .collect::<Option<_>>()?;
@@ -315,6 +317,8 @@ pub(crate) fn async_questions(message: &Value, turn: Option<&str>) -> Option<Ite
                 multi_select: false,
                 allow_free_text: true,
                 required: true,
+                format: None,
+                suggested: Vec::new(),
             })
         })
         .collect();
@@ -415,6 +419,21 @@ fn form_questions(schema: &Value) -> Option<Vec<Question>> {
             let required = array(&schema["required"])
                 .iter()
                 .any(|entry| entry.as_str() == Some(id));
+            let suggested = |value: &Value| {
+                if choices.is_empty() {
+                    return match value {
+                        Value::String(text) => Some(text.clone()),
+                        Value::Number(number) => Some(number.to_string()),
+                        _ => None,
+                    };
+                }
+                let chosen = choices.iter().find(|(_, choice)| choice == value);
+                chosen.map(|(choice, _)| choice.label.clone())
+            };
+            let suggested = match &field["default"] {
+                Value::Array(chosen) => chosen.iter().filter_map(suggested).collect(),
+                value => suggested(value).into_iter().collect(),
+            };
             let title = string(field, "title");
             let description = string(field, "description");
             let (header, text) = match (title, description) {
@@ -431,6 +450,12 @@ fn form_questions(schema: &Value) -> Option<Vec<Question>> {
                 allow_free_text: choices.is_empty(),
                 choices: choices.into_iter().map(|(choice, _)| choice).collect(),
                 required,
+                format: match field["type"].as_str() {
+                    Some("integer") => Some(AnswerFormat::Integer),
+                    Some("number") => Some(AnswerFormat::Number),
+                    _ => None,
+                },
+                suggested,
             })
         })
         .collect()

@@ -1,5 +1,5 @@
 import { CheckIcon, ChevronDownIcon, XIcon } from "lucide-react";
-import { type KeyboardEvent as ReactKeyboardEvent, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ItemOf, Question } from "~/api/types";
 import { useT } from "~/i18n";
 import { cn } from "~/lib/utils";
@@ -13,8 +13,10 @@ import {
   buildQuestionAnswers,
   isQuestionRequired,
   isQuestionSatisfied,
+  questionProblem,
   selectQuestionChoice,
   setQuestionFreeText,
+  suggestedAnswers,
 } from "./questionForm";
 import { keepQuestionProgress, questionProgress } from "./questionProgress";
 import { questionShortcutIndex } from "./questionShortcuts";
@@ -50,12 +52,13 @@ export const QuestionCard = memo(function QuestionCard({
   const t = useT();
   const title = useQuestionTitle(item, threadId);
   const [restored] = useState(() => questionProgress(threadId, item.requestId, questions));
-  const [drafts, setDrafts] = useState<Record<string, QuestionDraft>>(restored?.answers ?? {});
+  const [drafts, setDrafts] = useState<Record<string, QuestionDraft>>(restored?.answers ?? (() => suggestedAnswers(questions)));
   const [questionIndex, setQuestionIndex] = useState(restored?.index ?? 0);
   const [collapsed, setCollapsed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const autoAdvanceTimerRef = useRef<number | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const problemId = useId();
   const restoreFocusRef = useRef(false);
 
   const safeIndex = questions.length === 0 ? 0 : Math.max(0, Math.min(questionIndex, questions.length - 1));
@@ -66,6 +69,7 @@ export const QuestionCard = memo(function QuestionCard({
   const resolvedAnswers = buildQuestionAnswers(questions, drafts);
   const canAdvance = activeQuestion !== null && isQuestionSatisfied(activeQuestion, activeDraft);
   const isComplete = resolvedAnswers !== null;
+  const problem = activeQuestion && questionProblem(activeQuestion, activeDraft);
 
   useEffect(() => {
     if (questionIndex === 0 && Object.keys(drafts).length === 0) return;
@@ -309,6 +313,9 @@ export const QuestionCard = memo(function QuestionCard({
                       type="text"
                       value={activeDraft.freeText}
                       disabled={submitting}
+                      inputMode={activeQuestion.format ? "decimal" : undefined}
+                      aria-invalid={problem ? true : undefined}
+                      aria-describedby={problem ? problemId : undefined}
                       onChange={(event) => handleFreeTextChange(activeQuestion, event.target.value)}
                       onKeyDown={(event) => {
                         if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -322,6 +329,11 @@ export const QuestionCard = memo(function QuestionCard({
                       }
                       className="h-9 w-full rounded-lg border border-input/80 bg-background/70 px-3 text-sm text-foreground outline-none transition-colors placeholder:text-placeholder focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 disabled:opacity-50 dark:bg-input/24 sm:h-8"
                     />
+                    {problem ? (
+                      <p id={problemId} role="status" className="mt-1.5 text-xs text-destructive-foreground">
+                        {t(problem)}
+                      </p>
+                    ) : null}
                   </div>
                 ) : null}
               </>

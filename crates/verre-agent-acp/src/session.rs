@@ -107,10 +107,13 @@ struct State {
 struct Turn {
     id: String,
     since: Instant,
+    last_update: Instant,
     pending: HashSet<String>,
     autonomous: bool,
     reply_closed: bool,
     settle_gen: u64,
+    /// Prompts the user asked to stop, which an agent may ignore.
+    stopped: HashSet<String>,
     active_tools: HashSet<String>,
     user: Option<Vec<ContentBlock>>,
     user_item_id: Option<String>,
@@ -578,12 +581,17 @@ impl AcpSession {
     fn complete_prompt(&self, prompt_id: &str, reply: Reply) {
         self.connection.observe_auth("session/prompt", &reply);
         let mut state = self.state.lock().unwrap();
-        if !state
+        let Some(turn) = state
             .turn
             .as_mut()
-            .is_some_and(|turn| turn.pending.remove(prompt_id))
-        {
+            .filter(|turn| turn.pending.contains(prompt_id))
+        else {
             return;
+        };
+        turn.pending.remove(prompt_id);
+        // An agent that answers a later prompt is done with the ones it was told to stop.
+        if !turn.stopped.contains(prompt_id) {
+            turn.pending.retain(|prompt| !turn.stopped.contains(prompt));
         }
         if matches!(&reply, Err(Error::Remote(error)) if error.code == -32000) {
             state.emit(SessionEvent::AuthRequired);
@@ -601,13 +609,20 @@ impl AcpSession {
         };
         if let Err(error) = &reply {
             if reason == StopReason::Error {
+                let detail = match error {
+                    Error::Remote(error) if error.code == -32000 => Some(json!({
+                        "verreNotice": "signedOut",
+                        "params": { "error": error.message },
+                    })),
+                    _ => None,
+                };
                 let id = state.id("notice");
                 let draft = state.draft(
                     id,
                     ItemKind::Notice {
                         level: NoticeLevel::Error,
                         text: error.to_string(),
-                        detail: None,
+                        detail,
                     },
                 );
                 state.upsert(draft);
@@ -679,7 +694,13 @@ impl AcpSession {
         state.finish_subtasks();
         state.clear_steering();
         let turn = state.turn.as_ref().unwrap();
-        let duration_ms = u64::try_from(turn.since.elapsed().as_millis()).ok();
+        // Nothing says when work of the agent's own is over, only that no more of it came.
+        let elapsed = if turn.autonomous && turn.pending.is_empty() {
+            turn.last_update.duration_since(turn.since)
+        } else {
+            turn.since.elapsed()
+        };
+        let duration_ms = u64::try_from(elapsed.as_millis()).ok();
         let usage = turn.usage.clone();
         let native_fork = (!matches!(reason, StopReason::Cancelled | StopReason::Error))
             .then_some(turn.fork_point.as_deref())
@@ -875,6 +896,10 @@ impl Session for AcpSession {
         }
     }
 
+    fn works_unasked(&self) -> bool {
+        self.state.lock().unwrap().works_unasked()
+    }
+
     async fn send(&self, content: Vec<ContentBlock>) -> Result<()> {
         let prompt = mapping::prompt(&content, &self.cwd, self.image)?;
         let _outbound = self.outbound.lock().await;
@@ -894,11 +919,7 @@ impl Session for AcpSession {
             let mut state = self.state.lock().unwrap();
             state.ensure_open()?;
             state.awaiting_first_prompt = false;
-            if state.interactions.is_empty()
-                && state.turn.as_ref().is_some_and(|turn| {
-                    turn.autonomous && turn.pending.is_empty() && turn.active_tools.is_empty()
-                })
-            {
+            if state.works_unasked() {
                 Self::finish_prompt(&mut state, StopReason::EndTurn);
             }
             let session_running = state.turn.is_some();
@@ -936,10 +957,12 @@ impl Session for AcpSession {
                     state.turn = Some(Turn {
                         id: state.id("turn"),
                         since: Instant::now(),
+                        last_update: Instant::now(),
                         pending: HashSet::from([prompt_id.clone()]),
                         autonomous: false,
                         reply_closed: false,
                         settle_gen: 0,
+                        stopped: HashSet::new(),
                         active_tools: HashSet::new(),
                         user: Some(content),
                         user_item_id: None,
@@ -963,15 +986,17 @@ impl Session for AcpSession {
 
     async fn interrupt(&self) -> Result<()> {
         let _outbound = self.outbound.lock().await;
-        let (autonomous, stopped) = {
-            let state = self.state.lock().unwrap();
+        let autonomous = {
+            let mut state = self.state.lock().unwrap();
             state.ensure_open()?;
-            let turn = state.turn.as_ref();
-            (
-                turn.filter(|turn| turn.autonomous && turn.pending.is_empty())
-                    .map(|turn| turn.id.clone()),
-                turn.map(|turn| turn.pending.clone()).unwrap_or_default(),
-            )
+            if let Some(turn) = &mut state.turn {
+                turn.stopped.extend(turn.pending.iter().cloned());
+            }
+            state
+                .turn
+                .as_ref()
+                .filter(|turn| turn.autonomous && turn.pending.is_empty())
+                .map(|turn| turn.id.clone())
         };
         self.connection
             .notify("session/cancel", json!({ "sessionId": self.id }))
@@ -983,29 +1008,6 @@ impl Session for AcpSession {
             }) {
                 Self::finish_prompt(&mut state, StopReason::Cancelled);
             }
-        } else if let Some(session) = self
-            .connection
-            .session(&self.id)
-            .filter(|_| !stopped.is_empty())
-        {
-            let session = Arc::downgrade(&session);
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_secs(30)).await;
-                if let Some(session) = session.upgrade() {
-                    let mut state = session.state.lock().unwrap();
-                    let Some(turn) = state
-                        .turn
-                        .as_mut()
-                        .filter(|turn| !turn.pending.is_disjoint(&stopped))
-                    else {
-                        return;
-                    };
-                    turn.pending.retain(|prompt| !stopped.contains(prompt));
-                    if turn.pending.is_empty() {
-                        Self::finish_prompt(&mut state, StopReason::Cancelled);
-                    }
-                }
-            });
         }
         self.cancel_interactions().await;
         Ok(())
@@ -1150,6 +1152,21 @@ impl Session for AcpSession {
             state.detaching = true;
         }
         self.cancel_interactions().await;
+        let ignored_stop = self
+            .state
+            .lock()
+            .unwrap()
+            .turn
+            .as_ref()
+            .is_some_and(|turn| !turn.pending.is_disjoint(&turn.stopped));
+        if ignored_stop {
+            self.connection.unregister(&self.id);
+            if !self.connection.has_sessions() {
+                self.connection.stop().await;
+            }
+            self.closed(None);
+            return;
+        }
         if self.can_close {
             let _ = self
                 .connection
@@ -1225,6 +1242,14 @@ impl State {
         }
     }
 
+    fn works_unasked(&self) -> bool {
+        self.interactions.is_empty()
+            && self
+                .turn
+                .as_ref()
+                .is_some_and(|turn| turn.autonomous && turn.pending.is_empty())
+    }
+
     fn start_autonomous_turn(&mut self) {
         // Without a sink the session is still loading, and its updates are replayed history.
         if self.turn.is_some() || self.replay.is_some() || self.closed || self.sink.is_none() {
@@ -1233,10 +1258,12 @@ impl State {
         self.turn = Some(Turn {
             id: self.id("turn"),
             since: Instant::now(),
+            last_update: Instant::now(),
             pending: HashSet::new(),
             autonomous: true,
             reply_closed: false,
             settle_gen: 0,
+            stopped: HashSet::new(),
             active_tools: HashSet::new(),
             user: None,
             user_item_id: None,
@@ -1268,6 +1295,7 @@ impl State {
                     | "plan",
                 ) => {
                     turn.reply_closed = false;
+                    turn.last_update = Instant::now();
                     turn.settle_gen = turn.settle_gen.wrapping_add(1);
                 }
                 Some("usage_update") => {
