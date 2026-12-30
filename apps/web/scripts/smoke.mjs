@@ -1217,13 +1217,12 @@ try {
     await textOnScreen("Browser regression prompt");
     await sendPrompt("Request approval before stop");
     await textOnScreen("Confirm?");
-    const toggleTimeout = async (checked) => {
+    const chooseReply = async (label) => {
       await click('main header button[aria-label="More actions"]');
-      const option = '[role="menuitemcheckbox"][aria-checked="' + checked + '"]';
-      await click(option, "Auto-deny tool requests after 2 min");
+      await click('[role="menuitemradio"][aria-checked="false"]', label);
       await waitFor(() => evaluate(`!document.querySelector('[role="menu"]')`), "closed approval menu");
     };
-    await toggleTimeout(false);
+    await chooseReply("Auto-deny after 2m");
     await textOnScreen("Auto-denies in");
     const beforeDisconnect = remoteHandshakes;
     remoteProxy.disconnect();
@@ -1244,7 +1243,7 @@ try {
     await waitFor(() => remoteHandshakes > beforeStall, "new WebSocket after a silent transport stall");
     assert.equal(await lostToastCount(), 1, "one disconnect reports a batch of failed requests once");
     await textOnScreen("Auto-denies in");
-    await toggleTimeout(true);
+    await chooseReply("Wait for me");
     await waitFor(() => evaluate(`!document.body.innerText.includes("Auto-denies in")`), "cancelled timer");
     await click("button", "Allow once");
     await textOnScreen("Fake stream");
