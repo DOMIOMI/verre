@@ -184,7 +184,12 @@ pub fn decode_image(mime: &str, data: &str) -> Option<Arc<Image>> {
 }
 
 /// A picture that opens over the window when clicked.
-fn expandable(id: String, image: Arc<Image>, thumbnail: Img, model: &Entity<Model>) -> AnyElement {
+fn expandable(
+    id: String,
+    image: Arc<Image>,
+    thumbnail: impl IntoElement,
+    model: &Entity<Model>,
+) -> AnyElement {
     let model = model.clone();
     div()
         .id(ElementId::Name(id.into()))
@@ -235,6 +240,24 @@ fn linked_image(id: String, url: String, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// A picture of a message, no larger than its box: a tall one is laid out by its own height, so
+/// what reaches past the box is cut off instead of covering the text below.
+fn thumbnail(image: Arc<Image>) -> Div {
+    div()
+        .max_w(dp(160.))
+        .max_h(dp(224.))
+        .flex()
+        .items_center()
+        .overflow_hidden()
+        .rounded(dp(10.))
+        .child(
+            img(image)
+                .max_w(dp(160.))
+                .rounded(dp(10.))
+                .object_fit(ObjectFit::Cover),
+        )
+}
+
 /// The images of a user message, decoded from inline data or linked by URL.
 pub fn images(content: &[ContentBlock], key: &str, model: &Entity<Model>, cx: &App) -> Option<Div> {
     let images: Vec<AnyElement> = content
@@ -263,12 +286,7 @@ pub fn images(content: &[ContentBlock], key: &str, model: &Entity<Model>, cx: &A
                     }
                 }
             };
-            let thumbnail = img(image.clone())
-                .max_w(dp(160.))
-                .max_h(dp(224.))
-                .rounded(dp(10.))
-                .object_fit(ObjectFit::Cover);
-            Some(expandable(id, image, thumbnail, model))
+            Some(expandable(id, image.clone(), thumbnail(image), model))
         })
         .collect();
     (!images.is_empty()).then(|| div().flex().flex_wrap().gap(dp(8.)).children(images))
@@ -366,15 +384,14 @@ pub fn outgoing(
         .items_end()
         .gap(dp(4.))
         .when(!pictures.is_empty(), |d| {
-            d.child(div().flex().flex_wrap().justify_end().gap(dp(8.)).children(
-                pictures.into_iter().map(|picture| {
-                    img(picture)
-                        .max_w(dp(160.))
-                        .max_h(dp(224.))
-                        .rounded(dp(10.))
-                        .object_fit(ObjectFit::Cover)
-                }),
-            ))
+            d.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap(dp(8.))
+                    .children(pictures.into_iter().map(thumbnail)),
+            )
         })
         .when(!outgoing.draft.text.is_empty(), |d| {
             d.child(

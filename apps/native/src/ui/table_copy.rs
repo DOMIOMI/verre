@@ -7,12 +7,13 @@ use gpui_kit::component::{
     Sizable as _,
     button::{Button, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenuItem},
+    scroll::{Scrollbar, ScrollbarMode},
     text::TableData,
 };
 use gpui_kit::*;
 use verre_client::markdown::{Align, Table};
 
-use super::widgets;
+use super::widgets::{self, dp};
 use crate::{desktop, model::Model};
 
 /// The kit hands over plain cell text and the table's source, whose second line aligns.
@@ -63,8 +64,18 @@ fn copy(table: &Table, format: Format, window: &mut Window, cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(text));
 }
 
-/// The button under one table.
+/// The scroll position the kit keeps for a table that scrolls sideways. This runs where the kit
+/// draws the table, so the same key finds the same state.
+fn table_scroll(data: &TableData, window: &mut Window, cx: &mut App) -> Option<ScrollHandle> {
+    let start = data.span.as_ref()?.start;
+    let state = window.use_keyed_state(("table-scroll", start), cx, |_, _| ScrollHandle::default());
+    Some(state.read(cx).clone())
+}
+
+/// The row under one table: the scrollbar of a table wider than the chat, which a plain mouse
+/// wheel cannot move, and the copy button.
 pub fn menu(data: &TableData, model: &Entity<Model>, window: &mut Window, cx: &mut App) -> Div {
+    let scroll = table_scroll(data, window, cx);
     let copied = window.use_keyed_state("table-copied", cx, |_, _| false);
     let done = *copied.read(cx);
     let store = &model.read(cx).store;
@@ -107,8 +118,19 @@ pub fn menu(data: &TableData, model: &Entity<Model>, window: &mut Window, cx: &m
         });
     div()
         .flex()
-        .justify_end()
-        .opacity(0.6)
-        .hover(|s| s.opacity(1.))
-        .child(button)
+        .items_start()
+        .gap(dp(8.))
+        .child(
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .h(dp(16.))
+                .children(scroll.map(|scroll| {
+                    Scrollbar::horizontal(&scroll)
+                        .id("table-scrollbar")
+                        .mode(ScrollbarMode::Always)
+                })),
+        )
+        .child(div().opacity(0.6).hover(|s| s.opacity(1.)).child(button))
 }

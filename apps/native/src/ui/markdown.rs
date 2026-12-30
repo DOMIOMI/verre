@@ -43,6 +43,10 @@ const WRAP_SETTING: u8 = 0;
 const WRAP_ON: u8 = 1;
 const WRAP_OFF: u8 = 2;
 
+/// Up to this many columns a table wraps its cells into the chat's width; past it the cells would
+/// get too narrow to read, so the table scrolls sideways.
+const WRAPPED_COLUMNS: usize = 6;
+
 #[derive(Clone)]
 pub struct Parsed {
     pub state: Entity<TextViewState>,
@@ -51,6 +55,8 @@ pub struct Parsed {
     pub end: usize,
     /// Holds task checkboxes, whose border the list markers' colour draws.
     tasks: bool,
+    /// Holds a table with too many columns to wrap.
+    wide_table: bool,
     /// Still arriving: diagrams and charts wait for the rest.
     pub streaming: bool,
 }
@@ -95,6 +101,7 @@ impl MarkdownCache {
                 });
                 kept.parsed.end = after.trim_end().len();
                 kept.parsed.tasks = has_tasks(&after);
+                kept.parsed.wide_table = table_columns(&after) > WRAPPED_COLUMNS;
                 kept.text = text.to_owned();
                 kept.files = source.files;
             }
@@ -103,12 +110,14 @@ impl MarkdownCache {
         let shown = display(text, source.agent, source.files);
         let end = shown.trim_end().len();
         let tasks = has_tasks(&shown);
+        let wide_table = table_columns(&shown) > WRAPPED_COLUMNS;
         let state = cx.new(|cx| TextViewState::markdown(&shown, cx).hit_testable(true));
         let parsed = Parsed {
             state,
             wrap: Arc::new(AtomicU8::new(WRAP_SETTING)),
             end,
             tasks,
+            wide_table,
             streaming: false,
         };
         self.states.insert(
@@ -140,6 +149,23 @@ fn has_tasks(source: &str) -> bool {
             .iter()
             .any(|mark| line.starts_with(mark))
     })
+}
+
+/// The most columns a table in `source` has, read off the line of dashes under its header.
+fn table_columns(source: &str) -> usize {
+    source
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim_start_matches(['>', ' ', '\t']).trim_end();
+            let dashes = line.contains('|')
+                && line.contains('-')
+                && line
+                    .chars()
+                    .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'));
+            dashes.then(|| line.trim_matches('|').split('|').count())
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 /// Opens web and mail links in the system browser.
@@ -369,8 +395,7 @@ pub fn view(parsed: &Parsed, links: &Links, cx: &App) -> TextView {
         code_block.overflow.x = Some(Overflow::Scroll);
         code_block.text.white_space = Some(WhiteSpace::Nowrap);
     }
-    // Lines under the rows only, the first column at the text's edge, as on the web. A column
-    // keeps a readable width and a table too wide for the chat scrolls.
+    // Lines under the rows only, the first column at the text's edge, as on the web.
     let mut table = StyleRefinement::default()
         .border_0()
         .border_b_1()
@@ -379,7 +404,11 @@ pub fn view(parsed: &Parsed, links: &Links, cx: &App) -> TextView {
         .mx(dp(-12.))
         .w_auto()
         .text_size(px(chat * 0.9));
-    table.overflow.x = Some(Overflow::Scroll);
+    if parsed.wide_table {
+        table.overflow.x = Some(Overflow::Scroll);
+        // Room for the scrollbar under the last row.
+        table = table.pb(dp(12.));
+    }
     let table_owner = links.model.clone();
     // The kit's own style, on its public base view: the component wrapper cannot set the muted
     // colour, which the kit also gives checked task items, and the web keeps those in text colour.
@@ -515,4 +544,18 @@ pub fn view(parsed: &Parsed, links: &Links, cx: &App) -> TextView {
                 )
                 .child(Clipboard::new("copy-code").value(code))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_the_columns_of_the_widest_table() {
+        assert_eq!(table_columns("a | b\n--- a rule ---\n---\n"), 0);
+        assert_eq!(table_columns("| a | b |\n|---|:-:|\n| 1 | 2 |"), 2);
+        assert_eq!(table_columns("> a | b | c\n> --- | --- | ---"), 3);
+        let wide = format!("{}\n{}|", "| h ".repeat(8), "| --- ".repeat(8));
+        assert_eq!(table_columns(&format!("|a|b|\n|-|-|\n\n{wide}")), 8);
+    }
 }

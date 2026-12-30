@@ -140,6 +140,10 @@ pub fn switcher(model: &Entity<Model>, cx: &App) -> Option<AnyElement> {
         .on_click(|_, _, _| {})
         .ghost()
         .small()
+        // The kit's buttons keep their full width, which a long name would push over the rest.
+        .min_w_0()
+        .max_w_full()
+        .flex_shrink(1.)
         .accessibility_label(label)
         .child(
             div()
