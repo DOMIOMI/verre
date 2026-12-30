@@ -16,7 +16,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
-    format::{basename, bytes, relative_to_cwd},
+    format::{basename, bytes, relative_to_cwd, split_name},
     markdown::Files,
     store::{RightDrawer, Route},
     thread_state,
@@ -649,7 +649,7 @@ impl Drawer {
         controls: f32,
         cx: &mut Context<Self>,
     ) -> Div {
-        let close = self.model.read(cx).store.tr("common.close");
+        let close = self.model.read(cx).store.tr("drawer.collapse");
         let model = self.model.clone();
         // As on the web: changes and preview pack their buttons close, a linked session starts
         // nearer the edge for its back button, and the raw log's filter row carries the
@@ -669,9 +669,11 @@ impl Drawer {
             .occlude()
             .children(actions)
             .child(
-                widgets::icon_button("close-drawer", "x", close, cx).on_click(move |_, _, cx| {
-                    model.update(cx, |model, cx| model.act(cx, |store| store.close_drawer()));
-                }),
+                widgets::icon_button("close-drawer", "panel-right-close", close, cx).on_click(
+                    move |_, _, cx| {
+                        model.update(cx, |model, cx| model.act(cx, |store| store.close_drawer()));
+                    },
+                ),
             );
         div().size_full().flex().flex_col().child(
             chrome::drag_region(
@@ -907,8 +909,9 @@ impl Drawer {
         );
         let muted = theme::color(cx, "mutedForeground");
         let open = self.changes.expanded.contains(path);
-        let name = basename(path).to_owned();
+        let name = basename(path);
         let directory = path[..path.len().saturating_sub(name.len())].to_owned();
+        let (stem, tail) = split_name(name);
         let group = SharedString::from(format!("change:{path}"));
         let toggle = path.to_owned();
         let cwd = self.changes.cwd.clone();
@@ -967,14 +970,22 @@ impl Drawer {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .font_family(rows::mono(cx))
+                    // The folder gives way entirely before the name does.
                     .child(
                         div()
                             .min_w_0()
+                            .flex_shrink(9999.)
                             .truncate()
                             .text_color(muted)
                             .child(directory),
                     )
-                    .child(div().flex_none().child(name)),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .child(div().min_w_0().truncate().child(stem.to_owned()))
+                            .child(div().flex_none().child(tail.to_owned())),
+                    ),
             )
             .when(added.is_some() || removed.is_some(), |d| {
                 d.child(rows::diff_counts(

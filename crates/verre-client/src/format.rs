@@ -65,6 +65,34 @@ pub fn duration(ms: u64, trv: impl Fn(&str, &[(&str, &str)]) -> String) -> Strin
     )
 }
 
+/// How long a tool approval waits before it is declined.
+pub fn wait(seconds: u32, trv: impl Fn(&str, &[(&str, &str)]) -> String) -> String {
+    if seconds >= 60 && seconds % 60 == 0 {
+        trv("time.minutes", &[("n", &(seconds / 60).to_string())])
+    } else {
+        duration(u64::from(seconds) * 1000, trv)
+    }
+}
+
+/// The end of a name that stays readable when its middle gives way: the extension and a few
+/// characters before it.
+pub fn split_name(name: &str) -> (&str, &str) {
+    let count = name.chars().count();
+    let extension = name
+        .rfind('.')
+        .filter(|&dot| dot > 0)
+        .map_or(0, |dot| name[dot..].chars().count());
+    let tail = 4 + if extension <= 10 { extension } else { 0 };
+    if count <= tail * 2 {
+        return ("", name);
+    }
+    let at = name
+        .char_indices()
+        .nth(count - tail)
+        .map_or(name.len(), |(at, _)| at);
+    name.split_at(at)
+}
+
 pub fn countdown(ms: i64) -> String {
     let seconds = (ms.max(0) as u64).div_ceil(1000);
     format!("{}:{:02}", seconds / 60, seconds % 60)
@@ -342,6 +370,37 @@ mod tests {
             one_line("  git commit -m '\n  a\tb'\n"),
             "git commit -m ' a b'"
         );
+    }
+
+    #[test]
+    fn long_names_split_before_their_extension() {
+        for (name, stem, tail) in [
+            (
+                "OfflineFlashLicenseArchitecture.md",
+                "OfflineFlashLicenseArchitec",
+                "ture.md",
+            ),
+            (
+                "离线授权架构设计说明文档草稿.md",
+                "离线授权架构设计说明",
+                "文档草稿.md",
+            ),
+            ("main.rs", "", "main.rs"),
+            (".gitignore", ".gitig", "nore"),
+        ] {
+            assert_eq!(split_name(name), (stem, tail));
+        }
+    }
+
+    #[test]
+    fn waits_read_as_whole_minutes_or_seconds() {
+        let say = |key: &str, vars: &[(&str, &str)]| {
+            let values: Vec<_> = vars.iter().map(|(_, value)| *value).collect();
+            format!("{key} {}", values.join(" "))
+        };
+        assert_eq!(wait(30, say), "duration.seconds 30");
+        assert_eq!(wait(120, say), "time.minutes 2");
+        assert_eq!(wait(90, say), "duration.minutes 1 30");
     }
 
     #[test]
