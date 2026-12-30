@@ -136,17 +136,22 @@ function lastReply(turn: Item[]) {
   return turn.findLastIndex((item) => item.type === "agent_message" && (item.streaming || item.text.trim() !== ""));
 }
 
-/** What a finished turn tucks away: its steps and narration, never its last reply. */
-function foldedItems(turn: Item[]) {
+/** What a finished turn tucks away, one group for each stretch between steers: its steps and narration, never its last reply. */
+function foldedGroups(turn: Item[]) {
   const reply = lastReply(turn);
   const lastWork = turn.findLastIndex((item) => item.type === "reasoning" || item.type === "tool_call");
-  const folded = turn.filter((item, index) => {
+  const folds = (item: Item, index: number) => {
     if (item.type !== "agent_message") return isStep(item);
     if (item.streaming || index >= reply || isAnswerPhase(item)) return false;
     return item.phase === "commentary" || (index < lastWork && isNarration(item.text));
+  };
+  const groups: Item[][] = [[]];
+  turn.forEach((item, index) => {
+    if (item.type === "user_message") groups.push([]);
+    else if (folds(item, index)) groups.at(-1)!.push(item);
   });
   // A lone step is no shorter folded.
-  return folded.length === 1 && folded[0]!.type !== "agent_message" ? [] : folded;
+  return groups.filter((group) => group.length > 1 || group[0]?.type === "agent_message");
 }
 
 /** Intermediate replies that later tool calls have moved past. A turn that ended normally keeps its last reply as the answer. */
@@ -175,26 +180,26 @@ export function buildSegments(items: Item[], tail: TurnTail, expanded: ReadonlyS
     const live = open[turnIndex]!;
     const failedTail = tail === "error" && turnIndex === turns.length - 1;
     const normal = canFold(turn, live, failedTail);
-    const folded = normal ? foldedItems(turn) : [];
-    const foldedIds = new Set(folded.map((item) => item.id));
+    const groups = normal ? foldedGroups(turn) : [];
+    const groupOf = new Map(groups.flatMap((group) => group.map((item) => [item.id, group] as const)));
     const muted = mutedReplies(turn, normal);
     const end = turnEnd(turn);
-    const foldId = `fold:${(end ?? turn.at(-1)!).id}`;
-    const isOpen = expanded.has(foldId);
-    let placed = false;
     for (const item of turn) {
-      const isFolded = foldedIds.has(item.id);
-      if (isFolded) {
+      const folded = groupOf.get(item.id);
+      if (folded) {
         hidden.add(item.id);
-        if (!placed) {
-          placed = true;
+        // Named after its last item, which stays when older history loads above.
+        const id = `fold:${folded.at(-1)!.id}`;
+        const isOpen = expanded.has(id);
+        if (item === folded[0]) {
           segments.push({
             kind: "fold",
-            id: foldId,
+            id,
             items: folded,
             open: isOpen,
             summary: {
-              durationMs: end?.durationMs ?? null,
+              // The top line keeps the whole turn's time, steers included.
+              durationMs: folded === groups[0] ? (end?.durationMs ?? null) : null,
               steps: folded.filter((entry) => entry.type !== "agent_message").length,
               notes: folded.filter((entry) => entry.type === "agent_message").length,
               failed: folded.filter((entry) => entry.type === "tool_call" && entry.status === "failed").length,
@@ -204,7 +209,7 @@ export function buildSegments(items: Item[], tail: TurnTail, expanded: ReadonlyS
         if (!isOpen) continue;
       }
       const previous = segments.at(-1);
-      if (!isStep(item)) segments.push({ kind: "item", item, muted: isFolded || muted.has(item.id) });
+      if (!isStep(item)) segments.push({ kind: "item", item, muted: !!folded || muted.has(item.id) });
       else if (previous?.kind === "steps") previous.items.push(item);
       else segments.push({ kind: "steps", id: item.id, items: [item], limit: live ? LIVE_STEP_LIMIT : null });
     }

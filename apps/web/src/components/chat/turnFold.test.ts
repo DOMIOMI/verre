@@ -153,8 +153,8 @@ describe("finished turns", () => {
   it("shows an opened fold in its original order with muted notes", () => {
     const items = [prompt("u"), call("c1"), reply("A", SUBSTANTIAL), reply("n", "Then the tests."), call("c2"), reply("B", "Done."), end("end")];
     expect(shape(build(items).segments)).toEqual(["u", "fold(c1 n c2)", "~A", "B", "end"]);
-    expect(shape(build(items, "settled", ["fold:end"]).segments)).toEqual(["u", "fold(c1 n c2)", "[c1]", "~A", "~n", "[c2]", "B", "end"]);
-    expect([...build(items, "settled", ["fold:end"]).hidden]).toEqual(["c1", "n", "c2"]);
+    expect(shape(build(items, "settled", ["fold:c2"]).segments)).toEqual(["u", "fold(c1 n c2)", "[c1]", "~A", "~n", "[c2]", "B", "end"]);
+    expect([...build(items, "settled", ["fold:c2"]).hidden]).toEqual(["c1", "n", "c2"]);
   });
 
   it("leaves a lone step, child threads and warnings in place", () => {
@@ -202,6 +202,44 @@ describe("turns that stay open", () => {
   it("keeps the turn open around a steer whose turn is not yet known", () => {
     const items = [prompt("u"), call("c1"), call("c2"), prompt("steer", null), call("c3", {}, "t1")];
     expect(shape(build(items, "running").segments)).toEqual(["u", "[c1 c2]/5", "steer", "[c3]/5"]);
+  });
+
+  it("folds the work after each steer below that steer", () => {
+    const items = [
+      prompt("u"),
+      call("c1"),
+      call("c2", { status: "failed" }),
+      prompt("s1"),
+      prompt("s2"),
+      reply("n", "Checking that too."),
+      call("c3"),
+      call("c4"),
+      prompt("s3"),
+      call("c5"),
+      reply("B", "Done."),
+      end("end"),
+    ];
+    const { segments, hidden } = build(items);
+    expect(shape(segments)).toEqual(["u", "fold(c1 c2)", "s1", "s2", "fold(n c3 c4)", "s3", "[c5]", "B", "end"]);
+    expect([...hidden]).toEqual(["c1", "c2", "n", "c3", "c4"]);
+    const summaries = segments.flatMap((entry) => (entry.kind === "fold" ? [entry.summary] : []));
+    expect(summaries).toEqual([
+      { durationMs: 123_000, steps: 2, notes: 0, failed: 1 },
+      { durationMs: null, steps: 2, notes: 1, failed: 0 },
+    ]);
+    expect(shape(build(items, "settled", ["fold:c4"]).segments)).toEqual([
+      "u",
+      "fold(c1 c2)",
+      "s1",
+      "s2",
+      "fold(n c3 c4)",
+      "~n",
+      "[c3 c4]",
+      "s3",
+      "[c5]",
+      "B",
+      "end",
+    ]);
   });
 
   it("waits for a history turn without an end to settle", () => {
