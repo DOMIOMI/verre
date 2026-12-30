@@ -103,9 +103,14 @@ pub fn run() -> Result<()> {
         }));
     }
     let app = builder
+        .manage(browser::BrowserState::default())
         .manage(terminal::TerminalState::default())
         .invoke_handler(tauri::generate_handler![
-            browser::browser_open,
+            browser::browser_open_docked,
+            browser::browser_dock_bounds,
+            browser::browser_open_floating,
+            browser::browser_navigate,
+            browser::browser_action,
             browser::browser_close,
             terminal::terminal_start,
             terminal::terminal_write,
@@ -192,6 +197,9 @@ pub fn run() -> Result<()> {
             ..
         } => show_main_window(app),
         RunEvent::ExitRequested { api, code, .. } => {
+            if let Some(browser) = app.try_state::<browser::BrowserState>() {
+                browser.close_all(app);
+            }
             if let Some(term) = app.try_state::<terminal::TerminalState>() {
                 term.kill_all();
             }
@@ -607,13 +615,29 @@ fn verre_home(app: &AppHandle) -> Option<PathBuf> {
 
 fn watch_window_close(window: &WebviewWindow, core: Weak<Core>) {
     let w = window.clone();
-    window.clone().on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
+    window.clone().on_window_event(move |event| match event {
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+            if let Some(browser) = w.try_state::<browser::BrowserState>() {
+                browser.sync_with_main(&w);
+            }
+        }
+        WindowEvent::Focused(focused) => {
+            if let Some(browser) = w.try_state::<browser::BrowserState>() {
+                browser.on_main_focus(&w, *focused);
+            }
+        }
+        WindowEvent::CloseRequested { api, .. } => {
             if core.upgrade().is_some_and(|core| core.home.close_to_tray()) {
                 api.prevent_close();
                 let _ = w.hide();
                 report_hidden(&w, true);
+                if let Some(browser) = w.try_state::<browser::BrowserState>() {
+                    browser.sync_with_main(&w);
+                }
             } else {
+                if let Some(browser) = w.try_state::<browser::BrowserState>() {
+                    browser.close_all(w.app_handle());
+                }
                 for (label, remote) in w.app_handle().webview_windows() {
                     if label.starts_with("host-") {
                         let _ = remote.close();
@@ -621,6 +645,7 @@ fn watch_window_close(window: &WebviewWindow, core: Weak<Core>) {
                 }
             }
         }
+        _ => {}
     });
 }
 

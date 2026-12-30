@@ -27,7 +27,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ThreadSummary } from "~/api/types";
 import { useT } from "~/i18n";
 import { basename, tildePath } from "~/lib/format";
-import { openEmbeddedBrowser } from "~/lib/desktopChrome";
 import { exportThreadAsMarkdown } from "~/lib/exportThread";
 import { formatShortcut, useBinding } from "~/lib/keyboard";
 import { cn, copyText } from "~/lib/utils";
@@ -316,13 +315,16 @@ function TerminalToggleButton({ cwd }: { cwd: string }) {
 }
 
 function BrowserToggleButton() {
+  const active = useStore((s) => s.rightDrawer?.kind === "browser");
   return (
     <Tip label="Browser">
       <Button
         size="icon-sm"
         variant="ghost"
         aria-label="Browser"
-        onClick={() => void openEmbeddedBrowser("https://google.com").catch((error: unknown) => toast.error(errorMessage(error)))}
+        aria-pressed={active}
+        className={cn(active && "bg-accent text-foreground")}
+        onClick={() => (active ? actions.closeDrawer() : actions.openBrowserDrawer())}
       >
         <GlobeIcon />
       </Button>

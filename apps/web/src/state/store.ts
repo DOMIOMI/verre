@@ -148,6 +148,7 @@ export type RightDrawer =
   | { kind: "children"; parentId: string }
   | { kind: "child"; threadId: string; fromParentId?: string }
   | { kind: "preview"; cwd: string; path: string; line?: number }
+  | { kind: "browser"; url: string }
   | { kind: "terminal"; cwd: string }
   | { kind: "side" };
 
@@ -2492,6 +2493,10 @@ export const actions = {
 
   openPreviewDrawer(cwd: string, path: string, line?: number) {
     set({ rightDrawer: { kind: "preview", cwd, path, ...(line ? { line } : {}) } });
+  },
+
+  openBrowserDrawer(url = "https://google.com") {
+    set({ rightDrawer: { kind: "browser", url } });
   },
 
   openTerminalDrawer(cwd = "") {

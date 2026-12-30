@@ -4,7 +4,7 @@ import { createContext, Fragment, memo, type MouseEvent, type ReactNode, use, us
 import { client } from "~/api/client";
 import { useT } from "~/i18n";
 import { basename } from "~/lib/format";
-import { canEmbedBrowser, openEmbeddedBrowser } from "~/lib/desktopChrome";
+import { canEmbedBrowser } from "~/lib/desktopChrome";
 import { type TableCopyFormat, copyTable } from "~/lib/markdownClipboard";
 import { cn, copyText } from "~/lib/utils";
 import { usePrefs } from "~/state/prefs";
@@ -367,7 +367,7 @@ function WebLink({ href, children }: { href: string; children: ReactNode }) {
             {href}
           </div>
           {embed ? (
-            <MenuItem onClick={() => void openEmbeddedBrowser(href)}>
+            <MenuItem onClick={() => actions.openBrowserDrawer(href)}>
               <EyeIcon />
               {t("open.preview")}
             </MenuItem>
@@ -393,7 +393,7 @@ function WebLink({ href, children }: { href: string; children: ReactNode }) {
             ? (event) => {
                 if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
                 event.preventDefault();
-                void openEmbeddedBrowser(href);
+                actions.openBrowserDrawer(href);
               }
             : undefined
         }

@@ -161,14 +161,47 @@ export function canEmbedBrowser() {
   return state.chrome !== "web" && !!window.__TAURI_INTERNALS__?.invoke;
 }
 
-export async function openEmbeddedBrowser(url: string): Promise<string> {
+export interface BrowserRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export async function openDockedBrowser(url: string, rect: BrowserRect): Promise<string> {
+  const invoke = window.__TAURI_INTERNALS__?.invoke;
+  if (!invoke) throw new Error("Only available in the desktop app");
+  const result = await invoke("browser_open_docked", { url, ...rect });
+  return typeof result === "string" ? result : url;
+}
+
+export async function setDockedBrowserBounds(rect: BrowserRect, visible: boolean): Promise<void> {
+  const invoke = window.__TAURI_INTERNALS__?.invoke;
+  if (!invoke) return;
+  await invoke("browser_dock_bounds", { ...rect, visible });
+}
+
+export async function openFloatingBrowser(url: string): Promise<string> {
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (!invoke) {
     window.open(url, "_blank", "noopener,noreferrer");
     return url;
   }
-  const result = await invoke("browser_open", { url });
+  const result = await invoke("browser_open_floating", { url });
   return typeof result === "string" ? result : url;
+}
+
+export async function navigateEmbeddedBrowser(url: string): Promise<string> {
+  const invoke = window.__TAURI_INTERNALS__?.invoke;
+  if (!invoke) throw new Error("Only available in the desktop app");
+  const result = await invoke("browser_navigate", { url });
+  return typeof result === "string" ? result : url;
+}
+
+export async function embeddedBrowserAction(action: "back" | "forward" | "reload"): Promise<void> {
+  const invoke = window.__TAURI_INTERNALS__?.invoke;
+  if (!invoke) return;
+  await invoke("browser_action", { action });
 }
 
 export async function closeEmbeddedBrowser(): Promise<void> {

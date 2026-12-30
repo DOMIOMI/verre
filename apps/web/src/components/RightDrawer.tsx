@@ -8,6 +8,7 @@ import { actions, useStore } from "~/state/store";
 import { AgentIcon } from "./AgentIcon";
 import { ChildOutcome, callOfChild } from "./chat/ChildOutcome";
 import { Timeline } from "./chat/Timeline";
+import { BrowserPanel } from "./drawer/BrowserPanel";
 import { ChangesPanel } from "./drawer/ChangesPanel";
 import { PreviewPanel } from "./drawer/PreviewPanel";
 import { SidePanel } from "./drawer/SidePanel";
@@ -56,6 +57,8 @@ export function RightDrawer({ threadId }: { threadId: string }) {
     setDragWidth(null);
   };
 
+  const nativeBrowser = drawer.kind === "browser";
+
   return (
     <>
       <div className="fixed inset-0 z-40 bg-black/40 md:hidden" aria-hidden data-no-drag onClick={actions.closeDrawer} />
@@ -63,8 +66,9 @@ export function RightDrawer({ threadId }: { threadId: string }) {
         data-right-drawer={drawer.kind}
         style={desktop ? { width } : undefined}
         className={cn(
-          "fixed inset-y-0 right-0 z-40 flex min-h-0 w-[min(100vw,32rem)] animate-drawer-in flex-col border-l bg-background pt-[env(safe-area-inset-top)] shadow-xl md:relative md:inset-auto md:z-auto md:shrink-0 md:pt-0 md:shadow-none",
-          dragWidth === null && "md:transition-[width] md:duration-200 md:ease-(--ease-drawer)",
+          "fixed inset-y-0 right-0 z-40 flex min-h-0 w-[min(100vw,32rem)] flex-col border-l bg-background pt-[env(safe-area-inset-top)] shadow-xl md:relative md:inset-auto md:z-auto md:shrink-0 md:pt-0 md:shadow-none",
+          !nativeBrowser && "animate-drawer-in",
+          !nativeBrowser && dragWidth === null && "md:transition-[width] md:duration-200 md:ease-(--ease-drawer)",
           dragWidth !== null && "select-none",
         )}
       >
@@ -76,6 +80,8 @@ export function RightDrawer({ threadId }: { threadId: string }) {
           <ChildSessionsList key={drawer.parentId} parentId={drawer.parentId} />
         ) : drawer.kind === "preview" ? (
           <PreviewPanel key={`${drawer.cwd}\n${drawer.path}`} cwd={drawer.cwd} path={drawer.path} line={drawer.line} />
+        ) : drawer.kind === "browser" ? (
+          <BrowserPanel url={drawer.url} />
         ) : drawer.kind === "terminal" ? (
           <TerminalPanel cwd={drawer.cwd} />
         ) : drawer.kind === "side" ? (
@@ -93,7 +99,8 @@ export function RightDrawer({ threadId }: { threadId: string }) {
           onPointerCancel={onPointerUp}
           onDoubleClick={() => setDrawerWidth(480)}
           className={cn(
-            "absolute inset-y-0 -left-0.5 z-10 hidden w-1 cursor-col-resize transition-colors hover:bg-ring/40 md:block",
+            "absolute inset-y-0 z-20 hidden cursor-col-resize transition-colors hover:bg-ring/40 md:block",
+            nativeBrowser ? "-left-1.5 w-2.5" : "-left-0.5 w-1",
             dragWidth !== null && "bg-ring/50",
           )}
         />
