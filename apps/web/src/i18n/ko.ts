@@ -574,7 +574,7 @@ export const ko: Record<MessageKey, string> = {
   "custom.shadowed": "기본 내장됨 · 제거 가능",
   "settings.remoteReadOnly": "설정은 Verre가 실행 중인 컴퓨터에서만 변경할 수 있습니다.",
   "remote.signInLocal": "로그인은 Verre가 실행 중인 컴퓨터에서 진행됩니다.",
-  "remote.addFolderLocal": "폴더는 Verre가 실행 중인 컴퓨터에서만 추가할 수 있습니다.",
+  "remote.addFolderLocal": "폴더는 Verre가 실행 중인 컴퓨터나 '호스트 관리'를 켜고 페어링한 기기에서만 추가할 수 있습니다.",
   "remote.knownProject": "이 기기에서는 기존 프로젝트 중 하나를 선택하세요.",
   "settings.idleRelease": "유휴 에이전트 해제 시간",
   "settings.idleReleaseHint": "분 단위. 0으로 설정하면 에이전트 프로세스를 계속 실행합니다.",

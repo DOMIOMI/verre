@@ -574,7 +574,7 @@ export const zhHant: Record<MessageKey, string> = {
   "custom.shadowed": "現已內建 · 可安全移除",
   "settings.remoteReadOnly": "只能在執行 Verre 的電腦上變更設定。",
   "remote.signInLocal": "登入需在執行 Verre 的電腦上進行。",
-  "remote.addFolderLocal": "只能在執行 Verre 的電腦上新增資料夾。",
+  "remote.addFolderLocal": "只能在執行 Verre 的電腦上，或配對時開啟了「主機管理」的裝置上新增資料夾。",
   "remote.knownProject": "在此裝置上，請選擇現有專案之一。",
   "settings.idleRelease": "閒置代理釋放時間",
   "settings.idleReleaseHint": "單位為分鐘。設為 0 則持續保持代理處理程序執行。",

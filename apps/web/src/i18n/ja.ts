@@ -574,7 +574,7 @@ export const ja: Record<MessageKey, string> = {
   "custom.shadowed": "組み込み済み · 削除可能",
   "settings.remoteReadOnly": "設定は Verre を実行しているコンピューター上でのみ変更できます。",
   "remote.signInLocal": "サインインは Verre を実行しているコンピューター上で行います。",
-  "remote.addFolderLocal": "フォルダーは Verre を実行しているコンピューター上でのみ追加できます。",
+  "remote.addFolderLocal": "フォルダーは、Verre を実行しているコンピューターか、「ホスト管理」を有効にしてペアリングしたデバイスでのみ追加できます。",
   "remote.knownProject": "このデバイスからは既存のプロジェクトから選択してください。",
   "settings.idleRelease": "アイドル時のエージェント解放",
   "settings.idleReleaseHint": "分単位。0 にするとエージェントプロセスを実行したまま維持します。",

@@ -574,7 +574,7 @@ export const de: Record<MessageKey, string> = {
   "custom.shadowed": "Jetzt integriert · sicher entfernbar",
   "settings.remoteReadOnly": "Einstellungen können nur auf dem Rechner geändert werden, auf dem Verre läuft.",
   "remote.signInLocal": "Die Anmeldung erfolgt auf dem Rechner, auf dem Verre läuft.",
-  "remote.addFolderLocal": "Ordner können nur auf dem Rechner hinzugefügt werden, auf dem Verre läuft.",
+  "remote.addFolderLocal": "Ordner können nur auf dem Rechner hinzugefügt werden, auf dem Verre läuft, oder von einem Gerät, das mit „Hostverwaltung“ gekoppelt ist.",
   "remote.knownProject": "Wähle auf diesem Gerät eines der vorhandenen Projekte.",
   "settings.idleRelease": "Inaktive Agenten freigeben nach",
   "settings.idleReleaseHint": "Minuten. 0 lässt Agentenprozesse weiterlaufen.",
