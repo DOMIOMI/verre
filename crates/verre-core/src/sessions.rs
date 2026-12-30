@@ -1490,7 +1490,7 @@ impl Thread {
                 // A session settles its saved choices while it attaches, so only what it still
                 // shows now counts.
                 let widened = (state.options_live && !state.choosing)
-                    .then(|| widened_permission(&state.options, &options))
+                    .then(|| widened_permission(&state.options, &options, None))
                     .flatten()
                     .filter(|widened| {
                         state
@@ -1766,9 +1766,8 @@ impl Thread {
             state.vouched_options = vouched.map(|options| (generation, options));
             let current = session.current_options();
             state.widened = current.is_some_and(|current| {
-                let Some(widened) = widened_permission(&state.options, &current)
-                    .filter(|widened| change.is_none_or(|(id, _)| id != widened.option_id))
-                else {
+                let choosing = change.map(|(id, _)| id);
+                let Some(widened) = widened_permission(&state.options, &current, choosing) else {
                     return false;
                 };
                 let notice = state.widened_notice(&widened);
@@ -4119,8 +4118,13 @@ struct Widened {
     to: String,
 }
 
-/// The first setting whose current choice drops a safeguard that the choice shown before kept.
-fn widened_permission(shown: &[ConfigOption], current: &[ConfigOption]) -> Option<Widened> {
+/// The first setting whose current choice drops a safeguard that the choice shown before kept,
+/// other than the one the user is `choosing`.
+fn widened_permission(
+    shown: &[ConfigOption],
+    current: &[ConfigOption],
+    choosing: Option<&str>,
+) -> Option<Widened> {
     fn choice(option: &ConfigOption) -> (bool, String) {
         let mut option = option.clone();
         verre_agent_api::normalize_option_danger(std::slice::from_mut(&mut option));
@@ -4133,7 +4137,8 @@ fn widened_permission(shown: &[ConfigOption], current: &[ConfigOption]) -> Optio
                 |choice| (choice.danger, choice.name.clone()),
             )
     }
-    current.iter().find_map(|option| {
+    let others = |option: &&ConfigOption| choosing != Some(option.id.as_str());
+    current.iter().filter(others).find_map(|option| {
         let before = shown.iter().find(|before| before.id == option.id)?;
         if before.current_value == option.current_value {
             return None;

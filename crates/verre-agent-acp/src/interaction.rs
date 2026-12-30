@@ -259,30 +259,36 @@ pub fn describe(request: &mut InteractionRequest, tool: &ToolCall, titled: bool)
         ["command", "cmd"]
             .into_iter()
             .find_map(|key| match &input[key] {
-                Value::String(command) => Some(command.clone()),
+                Value::String(command) => Some((key, command.clone())),
                 Value::Array(words) => words
                     .iter()
                     .map(Value::as_str)
                     .collect::<Option<Vec<_>>>()
-                    .map(|words| words.join(" ")),
+                    .map(|words| (key, words.join(" "))),
                 _ => None,
             })
-            .filter(|command| !command.trim().is_empty())
+            .filter(|(_, command)| !command.trim().is_empty())
     });
     let diffs = tool
         .content
         .iter()
         .any(|content| matches!(content, ToolContent::Diff { .. }));
     let mut detail: Vec<String> = Vec::new();
-    if let Some(command) = command {
+    let mut rest = input.cloned();
+    if let Some((key, command)) = command {
         detail.push(command);
-    } else if !diffs {
-        detail.extend(match input {
-            Some(Value::String(text)) => Some(text.clone()),
-            Some(input @ (Value::Object(_) | Value::Array(_)))
-                if input.as_object().is_none_or(|input| !input.is_empty()) =>
+        if let Some(Value::Object(rest)) = &mut rest {
+            rest.remove(key);
+            rest.retain(|_, value| !value.is_null());
+        }
+    }
+    if !diffs {
+        detail.extend(match rest {
+            Some(Value::String(text)) => Some(text),
+            Some(rest @ (Value::Object(_) | Value::Array(_)))
+                if rest.as_object().is_none_or(|rest| !rest.is_empty()) =>
             {
-                serde_json::to_string_pretty(input).ok()
+                serde_json::to_string_pretty(&rest).ok()
             }
             _ => None,
         });
@@ -576,6 +582,14 @@ mod tests {
         assert_eq!(
             described(json!({"title": "Run", "rawInput": {"command": ["rm", "-rf", "~"]}})).1,
             Some("rm -rf ~".into())
+        );
+        assert_eq!(
+            described(json!({
+                "title": "Edit", "locations": [{"path": "/etc/x"}],
+                "rawInput": {"command": "create", "path": "/etc/x", "timeout": null}
+            }))
+            .1,
+            Some("create\n{\n  \"path\": \"/etc/x\"\n}".into())
         );
         assert_eq!(
             described(json!({
