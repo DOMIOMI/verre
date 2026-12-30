@@ -28,13 +28,13 @@ function normalizeUrl(raw: string): string {
 
 function measureViewport(el: HTMLElement): BrowserRect {
   const rect = el.getBoundingClientRect();
-  const zoomRaw = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--desktop-zoom"));
-  const zoom = Number.isFinite(zoomRaw) && zoomRaw > 0 ? zoomRaw : 1;
+  const vw = window.innerWidth || 1;
+  const vh = window.innerHeight || 1;
   return {
-    x: Math.max(0, Math.round(rect.left * zoom)),
-    y: Math.max(0, Math.round(rect.top * zoom)),
-    width: Math.max(0, Math.round(rect.width * zoom)),
-    height: Math.max(0, Math.round(rect.height * zoom)),
+    x: Math.max(0, Math.min(1, rect.left / vw)),
+    y: Math.max(0, Math.min(1, rect.top / vh)),
+    width: Math.max(0, Math.min(1, rect.width / vw)),
+    height: Math.max(0, Math.min(1, rect.height / vh)),
   };
 }
 
@@ -52,8 +52,8 @@ export function BrowserPanel({ url }: { url: string }) {
   const syncBounds = useCallback(() => {
     if (!native || !viewportRef.current) return;
     const rect = measureViewport(viewportRef.current);
-    const visible = !document.hidden && rect.width > 1 && rect.height > 1;
-    const key = `${rect.x},${rect.y},${rect.width},${rect.height},${visible ? 1 : 0}`;
+    const visible = !document.hidden && rect.width > 0.001 && rect.height > 0.001;
+    const key = `${rect.x.toFixed(4)},${rect.y.toFixed(4)},${rect.width.toFixed(4)},${rect.height.toFixed(4)},${visible ? 1 : 0}`;
     if (key === lastKeyRef.current) return;
     if (inFlightRef.current) {
       pendingRef.current = true;
@@ -81,7 +81,7 @@ export function BrowserPanel({ url }: { url: string }) {
     const frame = requestAnimationFrame(() => {
       if (cancelled || !viewportRef.current) return;
       const rect = measureViewport(viewportRef.current);
-      lastKeyRef.current = `${rect.x},${rect.y},${rect.width},${rect.height},${!document.hidden && rect.width > 1 && rect.height > 1 ? 1 : 0}`;
+      lastKeyRef.current = `${rect.x.toFixed(4)},${rect.y.toFixed(4)},${rect.width.toFixed(4)},${rect.height.toFixed(4)},${!document.hidden && rect.width > 0.001 && rect.height > 0.001 ? 1 : 0}`;
       void openEmbeddedBrowser(normalized, rect)
         .then((resolved) => {
           if (cancelled) return;
