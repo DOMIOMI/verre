@@ -93,7 +93,7 @@ function isLogRow(item: Item) {
     item.type === "reasoning" ||
     item.type === "tool_call" ||
     item.type === "notice" ||
-    (item.type === "request" && item.resolution !== null)
+    (item.type === "request" && !isPendingRequest(item))
   );
 }
 

@@ -54,7 +54,7 @@ import type { RemoteSetParams } from "~/api/bindings/RemoteSetParams";
 import type { TailscaleStatus } from "~/api/bindings/TailscaleStatus";
 import { htmlLangTag, LOCALE_LABELS, LOCALES, useLang, useT } from "~/i18n";
 import { canPickSystemFolder, getLaunchAtLogin, pickSystemFolder, setLaunchAtLogin, useDesktopChrome } from "~/lib/desktopChrome";
-import { formatBytes, relativeTime, shortVersion } from "~/lib/format";
+import { formatBytes, formatWait, relativeTime, shortVersion } from "~/lib/format";
 import { disablePush, enablePush, pushBlocker } from "~/lib/push";
 import {
   COMMANDS,
@@ -1142,6 +1142,26 @@ function AutoTitleSetting() {
   );
 }
 
+const AUTO_DENY_WAITS = [30, 60, 120, 300];
+
+function AutoDenyWaitSetting() {
+  const t = useT();
+  const { settings, update } = useSettings();
+  const canManage = useCanManageHost();
+  const label = t("settings.autoDenyWait");
+  return (
+    <Row label={<HostRowLabel>{label}</HostRowLabel>} hint={t("settings.autoDenyWaitHint")}>
+      <Segmented<string>
+        label={label}
+        disabled={!canManage || settings?.autoDenySeconds === undefined}
+        value={String(settings?.autoDenySeconds ?? 120)}
+        onChange={(value) => void update({ autoDenySeconds: Number(value) })}
+        options={AUTO_DENY_WAITS.map((seconds) => ({ value: String(seconds), label: formatWait(seconds, t) }))}
+      />
+    </Row>
+  );
+}
+
 function CloseToTraySetting() {
   const t = useT();
   const { settings, update } = useSettings();
@@ -2057,6 +2077,7 @@ function ThreadsSection() {
       </Group>
       <SubTitle>{t("settings.permissions")}</SubTitle>
       <Group>
+        <AutoDenyWaitSetting />
         <Row label={t("settings.bypassMemory")} hint={t("settings.bypassMemoryHint")}>
           <Segmented<BypassMemoryScope>
             value={bypassMemoryScope}

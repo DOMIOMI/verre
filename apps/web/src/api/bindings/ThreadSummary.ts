@@ -37,4 +37,9 @@ internal: boolean, unseenFailureId: string | null,
  * A question the agent asked without waiting is still unanswered. It outlives its turn, so
  * an idle thread can have one.
  */
-openQuestion: boolean, autoDeny: boolean, };
+openQuestion: boolean, autoDeny: boolean, 
+/**
+ * The host allows this thread's tool approvals by itself. Never stored: it ends when the
+ * thread stays idle, its session is released or the host quits.
+ */
+autoAllow: boolean, };

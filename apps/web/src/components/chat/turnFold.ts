@@ -42,7 +42,7 @@ export function isNarration(text: string) {
 }
 
 export function isPendingRequest(item: Item): item is ItemOf<"request"> {
-  return item.type === "request" && item.resolution === null;
+  return item.type === "request" && item.resolution === null && !item.autoAllowed;
 }
 
 export function isUnsettled(item: Item) {
@@ -71,7 +71,7 @@ export function isStep(item: Item) {
     case "notice":
       return item.level === "info" || (item.level === "warning" && isStartupConfigNotice(item.text));
     case "request":
-      return item.resolution !== null;
+      return !isPendingRequest(item);
     default:
       return false;
   }

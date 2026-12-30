@@ -131,12 +131,13 @@ impl Interaction {
                 RequestBody::Questions { questions },
             )
         };
-        let can_auto_deny = matches!(
+        let tool_approval = matches!(
             params["toolCall"]["kind"].as_str(),
             Some("read" | "edit" | "delete" | "move" | "search" | "execute" | "fetch")
         ) && call_id
             .as_deref()
-            .is_some_and(|id| !id.starts_with("interaction_"))
+            .is_some_and(|id| !id.starts_with("interaction_"));
+        let can_auto_deny = tool_approval
             && matches!(&body, RequestBody::Permission { options } if reject_once(options).is_some());
         Ok((
             kind,
@@ -148,6 +149,8 @@ impl Interaction {
                 body,
                 blocking: true,
                 can_auto_deny,
+                can_auto_allow: tool_approval,
+                auto_allowed: false,
                 expires_at: None,
                 resolution: None,
             },
@@ -448,7 +451,7 @@ mod tests {
         let parse =
             |params: &Value| Interaction::parse(PERMISSION, params, "r".into(), false).unwrap();
         let (protocol, request) = parse(&params);
-        assert!(request.can_auto_deny);
+        assert!(request.can_auto_deny && request.can_auto_allow);
         let reply = protocol
             .reply(&request.body, &RequestResolution::TimedOut)
             .unwrap();
@@ -457,9 +460,9 @@ mod tests {
             json!({"outcome":{"outcome":"selected","optionId":"no"}})
         );
         params["toolCall"]["toolCallId"] = json!("interaction_1");
-        assert!(!parse(&params).1.can_auto_deny);
+        assert!(!parse(&params).1.can_auto_deny && !parse(&params).1.can_auto_allow);
         params["toolCall"] = json!({"kind":"other","toolCallId":"x"});
-        assert!(!parse(&params).1.can_auto_deny);
+        assert!(!parse(&params).1.can_auto_deny && !parse(&params).1.can_auto_allow);
         params["toolCall"]["kind"] = json!("edit");
         params["options"][0]["kind"] = json!("reject_once");
         assert!(!parse(&params).1.can_auto_deny);

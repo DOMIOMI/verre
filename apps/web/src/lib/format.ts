@@ -53,6 +53,12 @@ export function formatDuration(ms: number | null | undefined, t: Translate) {
   return t("duration.hours", { h: Math.floor(minutes / 60), m: minutes % 60 });
 }
 
+/** A chosen wait, such as "30s" or "2m". */
+export function formatWait(seconds: number, t: Translate) {
+  if (seconds < 60) return t("duration.seconds", { s: seconds });
+  return seconds % 60 === 0 ? t("time.minutes", { n: seconds / 60 }) : t("duration.minutes", { m: Math.floor(seconds / 60), s: seconds % 60 });
+}
+
 export function formatCountdown(ms: number) {
   const seconds = Math.max(0, Math.ceil(ms / 1000));
   const minutes = Math.floor(seconds / 60);

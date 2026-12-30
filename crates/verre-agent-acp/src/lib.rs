@@ -830,6 +830,7 @@ impl Agent for AcpAgent {
             },
             capabilities: AgentCapabilities {
                 auto_deny: true,
+                auto_allow: true,
                 mid_turn_input: self.steering,
                 history_edit: self.history_edit_capabilities(),
                 session_management: self.session_management(None),
@@ -927,6 +928,7 @@ impl Agent for AcpAgent {
                 let caps = &runtime.capabilities;
                 info.capabilities = AgentCapabilities {
                     auto_deny: true,
+                    auto_allow: true,
                     image_input: caps.image,
                     mid_turn_input: caps.steering || caps.kiro_steering,
                     resume: caps.attachable(),

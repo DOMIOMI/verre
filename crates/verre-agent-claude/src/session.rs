@@ -929,7 +929,7 @@ impl ClaudeSession {
             let answer = auto_deny_response(
                 permission.request.call_id.as_deref(),
                 permission.decision_reason.as_deref(),
-                false,
+                UNANSWERED_REMOVAL,
             );
             (permission, answer)
         };
@@ -1469,6 +1469,7 @@ impl State {
             .unwrap_or_default();
         let is_question = tool == "AskUserQuestion";
         let is_plan = matches!(tool, "ExitPlanMode" | "EnterPlanMode");
+        let tool_approval = !is_question && !is_plan && tool != "Tool";
         let title = match tool {
             "AskUserQuestion" => "Claude needs an answer".to_owned(),
             "ExitPlanMode" => "Approve Claude's plan".to_owned(),
@@ -1554,6 +1555,8 @@ impl State {
                 body,
                 blocking: true,
                 can_auto_deny: false,
+                can_auto_allow: false,
+                auto_allowed: false,
                 expires_at: None,
                 resolution: Some(RequestResolution::TimedOut),
             };
@@ -1563,7 +1566,11 @@ impl State {
             events.push(SessionEvent::Item(draft));
             return PermissionAction::AutoDenyNow {
                 id: id.into(),
-                response: auto_deny_response(call_id.as_deref(), decision_reason.as_deref(), true),
+                response: auto_deny_response(
+                    call_id.as_deref(),
+                    decision_reason.as_deref(),
+                    UNATTENDED_REMOVAL,
+                ),
             };
         }
         let expires_at = timed_removal.map(|timeout| {
@@ -1576,7 +1583,9 @@ impl State {
             detail,
             body,
             blocking: true,
-            can_auto_deny: !is_question && !is_plan && !removal && tool != "Tool",
+            can_auto_deny: tool_approval && !removal,
+            can_auto_allow: tool_approval && !is_known_wide_removal(source),
+            auto_allowed: false,
             expires_at,
             resolution: None,
         };
@@ -1832,7 +1841,7 @@ impl Permission {
                 Ok(auto_deny_response(
                     tool_id.as_deref(),
                     self.decision_reason.as_deref(),
-                    false,
+                    UNANSWERED,
                 ))
             }
             (RequestBody::Permission { options }, RequestResolution::Selected { option_id }) => {
@@ -1925,30 +1934,48 @@ fn is_bypass_dangerous_removal(mode: &str, source: &Value) -> bool {
     if string(source, "decision_reason_code").is_some() {
         return false;
     }
+    string(source, "decision_reason")
+        .is_some_and(|reason| warns_of_removal(&reason.to_ascii_lowercase()))
+}
+
+fn warns_of_removal(reason: &str) -> bool {
+    reason.contains("dangerous rm")
+        || reason.contains("dangerous removal")
+        || reason.contains("catastrophic removal")
+        || reason.contains("would remove")
+        || reason.contains("could remove")
+        || reason.contains("may remove files")
+        || reason.contains("removal target")
+        || reason.contains("runs rm")
+        || reason.contains("relative glob target")
+}
+
+/// Whether Claude Code says it recognised what a removal reaches, such as a root, home or drive
+/// folder. Only a warning that says the target could not be worked out is anything less, so new
+/// wording counts as recognised.
+fn is_known_wide_removal(source: &Value) -> bool {
+    if string(source, "decision_reason_code") == Some("wide_removal") {
+        return true;
+    }
     string(source, "decision_reason").is_some_and(|reason| {
-        let lower = reason.to_ascii_lowercase();
-        lower.contains("dangerous rm")
-            || lower.contains("dangerous removal")
-            || lower.contains("catastrophic removal")
-            || lower.contains("would remove")
-            || lower.contains("could remove")
-            || lower.contains("may remove files")
-            || lower.contains("removal target")
-            || lower.contains("runs rm")
-            || lower.contains("relative glob target")
+        let lower = reason.to_ascii_lowercase().replace('\u{2019}', "'");
+        let unknown = [
+            "can't tell",
+            "can't follow",
+            "not ruled out",
+            "could not be checked",
+        ]
+        .iter()
+        .any(|words| lower.contains(words));
+        warns_of_removal(&lower) && (!unknown || lower.contains("critical path"))
     })
 }
 
-fn auto_deny_response(
-    tool_use_id: Option<&str>,
-    reason: Option<&str>,
-    unattended_streak: bool,
-) -> Value {
-    let prefix = if unattended_streak {
-        "Auto-denied because earlier dangerous-removal prompts went unanswered in this unattended session."
-    } else {
-        "Auto-denied after waiting 2 minutes with no user response."
-    };
+const UNATTENDED_REMOVAL: &str = "Auto-denied because earlier dangerous-removal prompts went unanswered in this unattended session.";
+const UNANSWERED_REMOVAL: &str = "Auto-denied after waiting 2 minutes with no user response.";
+const UNANSWERED: &str = "Auto-denied because the user did not respond in time.";
+
+fn auto_deny_response(tool_use_id: Option<&str>, reason: Option<&str>, prefix: &str) -> Value {
     let message = match reason.map(str::trim).filter(|text| !text.is_empty()) {
         Some(reason) => format!("{prefix} {reason}"),
         None => prefix.to_owned(),
@@ -2621,6 +2648,57 @@ mod tests {
                 !is_bypass_dangerous_removal("bypassPermissions", &non_removal),
                 "unexpectedly matched {non_removal}"
             );
+        }
+    }
+
+    #[test]
+    fn auto_allow_covers_tool_approvals_but_not_recognised_wide_removals_questions_or_plans() {
+        let can_allow = |mode: &str, tool: &str, reason: &str, code: Option<&str>| {
+            let mut state = State {
+                mode: mode.into(),
+                ..State::default()
+            };
+            let request = json!({
+                "tool_name": tool,
+                "input": {},
+                "decision_reason": reason,
+                "decision_reason_type": "safetyCheck",
+                "decision_reason_code": code,
+            });
+            state.permission("r", &request, &mut Vec::new());
+            state.permissions["r"].request.can_auto_allow
+        };
+        let follow = "Dangerous rm operation on 'shots/*': Claude Code can't follow the directory changes in this command, so it can't tell what that would remove";
+        for mode in ["bypassPermissions", "default"] {
+            assert!(can_allow(
+                mode,
+                "Bash",
+                "A variable in this command can't be checked before it runs",
+                None
+            ));
+            assert!(can_allow(mode, "Edit", "", None));
+            assert!(can_allow(mode, "Bash", follow, None));
+            assert!(can_allow(
+                mode,
+                "Bash",
+                "Dangerous rm operation not ruled out",
+                None
+            ));
+            assert!(!can_allow(mode, "Bash", follow, Some("wide_removal")));
+            assert!(!can_allow(
+                mode,
+                "Bash",
+                "Dangerous rm operation on critical path: /",
+                None
+            ));
+            assert!(!can_allow(
+                mode,
+                "Bash",
+                "Dangerous rm operation on mounted drive path: /mnt/c",
+                None
+            ));
+            assert!(!can_allow(mode, "AskUserQuestion", "", None));
+            assert!(!can_allow(mode, "ExitPlanMode", "", None));
         }
     }
 

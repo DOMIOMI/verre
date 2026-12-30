@@ -19,7 +19,6 @@ use crate::{
     service::CachedOptions, Core,
 };
 
-const AUTO_DENY_AFTER: Duration = Duration::from_secs(120);
 const DORMANT_THREADS: usize = 64;
 const RETAINED_EVENTS: usize = 256;
 const RETAINED_SENDS: usize = 256;
@@ -75,6 +74,36 @@ pub(crate) struct Thread {
     side_answers_write: Mutex<()>,
 }
 
+/// An answer the host gives by itself, because the user turned that on for the thread.
+enum AutoReply {
+    Allow { option_id: String },
+    Deny,
+}
+
+impl AutoReply {
+    /// While a thread allows by itself, what may not be allowed is still declined in time, so
+    /// nothing holds the agent up.
+    fn to(request: &InteractionRequest, allow: bool, deny: bool) -> Option<Self> {
+        if allow && request.can_auto_allow {
+            if let RequestBody::Permission { options } = &request.body {
+                let mut once = options
+                    .iter()
+                    .filter(|option| option.kind == PermissionOptionKind::AllowOnce);
+                if let (Some(option), None) = (once.next(), once.next()) {
+                    return Some(Self::Allow {
+                        option_id: option.id.clone(),
+                    });
+                }
+            }
+        }
+        ((allow || deny) && request.can_auto_deny).then_some(Self::Deny)
+    }
+
+    fn allows(&self) -> bool {
+        matches!(self, Self::Allow { .. })
+    }
+}
+
 /// Options a new session started with, and the key of its agent's cache they belong under.
 type StartingOptions = (String, AgentOptionsResult);
 
@@ -89,7 +118,9 @@ struct Timeline {
     status: ThreadStatus,
     /// Requests the agent waits on.
     pending: HashMap<String, usize>,
-    auto_denials: HashMap<String, (i64, tokio::task::AbortHandle)>,
+    /// Answers the host is about to give by itself, with the deadline of a refusal. Allowing has
+    /// none, as it happens at once.
+    auto_replies: HashMap<String, (Option<i64>, tokio::task::AbortHandle)>,
     /// Open questions the agent does not wait on. They outlive their turn and session.
     questions: HashMap<String, usize>,
     /// Answers to `questions` on their way to the agent, whose user messages settle nothing else.
@@ -1237,13 +1268,20 @@ impl Thread {
             SessionEvent::Item(mut draft) => {
                 if let ItemKind::Request(request) = &mut draft.kind {
                     if request.resolution.is_some() {
-                        state.cancel_auto_deny(&request.request_id);
-                    } else if request.can_auto_deny
-                        && request.expires_at.is_none()
-                        && core.auto_deny(&state.summary.id)
-                    {
-                        request.expires_at =
-                            Some(state.schedule_auto_deny(self, &request.request_id));
+                        state.cancel_auto_reply(&request.request_id);
+                        request.auto_allowed = state
+                            .by_id
+                            .get(&draft.id)
+                            .is_some_and(|&index| state.auto_allowed(index));
+                    } else if let Some(reply) = AutoReply::to(
+                        request,
+                        core.auto_allow(&state.summary.id),
+                        core.auto_deny(&state.summary.id),
+                    ) {
+                        request.auto_allowed = reply.allows();
+                        let deadline =
+                            state.schedule_auto_reply(self, &core, &request.request_id, reply);
+                        request.expires_at = request.expires_at.or(deadline);
                     }
                 }
                 if let ItemKind::TurnEnd { run, .. } = &mut draft.kind {
@@ -1291,7 +1329,14 @@ impl Thread {
                 if status == ThreadStatus::Running && state.turn_run.is_none() {
                     state.turn_run = Some(shown_run(&state.options));
                 }
-                state.status = status;
+                state.status = if status == ThreadStatus::AwaitingInput
+                    && !state.awaits_user()
+                    && core.auto_allow(&state.summary.id)
+                {
+                    ThreadStatus::Running
+                } else {
+                    status
+                };
                 None
             }
             SessionEvent::ToolOutcome {
@@ -1983,24 +2028,34 @@ impl Thread {
                 .await
                 .map_err(internal)?;
         }
-        self.respond_pending(params).await
+        self.respond_pending(params, false).await
     }
 
-    async fn respond_pending(self: &Arc<Self>, params: ThreadRespondParams) -> Result<()> {
+    async fn respond_pending(
+        self: &Arc<Self>,
+        params: ThreadRespondParams,
+        by_host: bool,
+    ) -> Result<()> {
         let _operation = self.operations.lock().await;
         let (session, generation) = {
             let mut state = self.state.lock().unwrap();
-            if params.resolution == RequestResolution::TimedOut {
-                let Some((_, timer)) = state.auto_denials.get(&params.request_id) else {
+            if by_host {
+                let Some((deadline, timer)) = state.auto_replies.get(&params.request_id) else {
                     return Ok(());
                 };
-                if timer.id() != tokio::task::id() || !self.core().auto_deny(&state.summary.id) {
+                let core = self.core();
+                let wanted = core.auto_allow(&state.summary.id)
+                    || (deadline.is_some() && core.auto_deny(&state.summary.id));
+                if timer.id() != tokio::task::id() || !wanted {
                     return Ok(());
                 }
-                state.auto_denials.remove(&params.request_id);
+                state.auto_replies.remove(&params.request_id);
             }
-            if !state.pending.contains_key(&params.request_id) {
+            let Some(&index) = state.pending.get(&params.request_id) else {
                 return Err(not_found("Request is no longer pending"));
+            };
+            if !by_host {
+                state.set_auto_allowed(index, false);
             }
             (
                 state
@@ -2015,16 +2070,24 @@ impl Thread {
             .await;
         let core = self.core();
         if let Err(error) = result {
-            if params.resolution == RequestResolution::TimedOut {
+            if by_host {
                 let mut state = self.state.lock().unwrap();
                 if state.generation == generation
-                    && !state.auto_denials.contains_key(&params.request_id)
+                    && !state.auto_replies.contains_key(&params.request_id)
                 {
                     if let Some(&index) = state.pending.get(&params.request_id) {
+                        let verb = if state.auto_allowed(index) {
+                            "allow"
+                        } else {
+                            "decline"
+                        };
+                        state.set_auto_allowed(index, false);
                         state.set_deadline(&core, index, None);
                         let notice =
-                            state.notice(format!("Could not decline the tool request: {error}"));
+                            state.notice(format!("Could not {verb} the tool request: {error}"));
                         state.emit(&core, notice);
+                        state.update_status();
+                        state.changed(&core);
                     }
                 }
             }
@@ -2166,17 +2229,27 @@ impl Thread {
             let ItemKind::Request(request) = &state.items[index].kind else {
                 continue;
             };
-            if !request.can_auto_deny || state.auto_denials.contains_key(&id) == thread.auto_deny {
+            let reply = AutoReply::to(request, thread.auto_allow, thread.auto_deny);
+            let wanted = reply.as_ref().map(AutoReply::allows);
+            let allowing = request.auto_allowed;
+            let current = if allowing {
+                Some(true)
+            } else {
+                state.auto_replies.contains_key(&id).then_some(false)
+            };
+            if wanted == current {
                 continue;
             }
-            let deadline = if thread.auto_deny {
-                Some(state.schedule_auto_deny(self, &id))
-            } else {
-                state.cancel_auto_deny(&id);
-                None
-            };
-            state.set_deadline(&core, index, deadline);
+            let native = !request.can_auto_deny;
+            let expires_at = request.expires_at;
+            state.cancel_auto_reply(&id);
+            let deadline =
+                reply.and_then(|reply| state.schedule_auto_reply(self, &core, &id, reply));
+            state.set_auto_allowed(index, wanted == Some(true));
+            state.set_deadline(&core, index, if native { expires_at } else { deadline });
         }
+        state.update_status();
+        let thread = core.overlay(state.summary.clone());
         state.emit(
             &core,
             ThreadEvent::Summary {
@@ -2497,6 +2570,9 @@ impl Thread {
             state.summary.resumable &= session.resumable();
             state.status = ThreadStatus::Idle;
             state.update_status();
+            if matches!(reason, Release::Detach { .. }) {
+                core.end_auto_allow(&state.summary.id);
+            }
             state.changed_without_bump(&core);
             (session, state.summary.id.clone())
         };
@@ -2539,6 +2615,10 @@ impl Thread {
     pub(crate) async fn shutdown(&self) {
         let _operation = self.operations.lock().await;
         let _ = self.release(Release::Shutdown).await;
+    }
+
+    pub(crate) fn quiet_for(&self, idle: Duration) -> bool {
+        self.background_processes() == 0 && self.state.lock().unwrap().can_release_idle(idle)
     }
 
     pub(crate) fn raw(&self, params: ThreadRawParams) -> Result<ThreadRawResult> {
@@ -2658,7 +2738,7 @@ impl Timeline {
             last_access: Instant::now(),
             raw_saved_at: None,
             pending: HashMap::new(),
-            auto_denials: HashMap::new(),
+            auto_replies: HashMap::new(),
             questions: HashMap::new(),
             sent_answers: Vec::new(),
             queue: VecDeque::new(),
@@ -2796,7 +2876,7 @@ impl Timeline {
         self.items.clear();
         self.by_id.clear();
         self.tool_updates.clear();
-        for (_, (_, timer)) in self.auto_denials.drain() {
+        for (_, (_, timer)) in self.auto_replies.drain() {
             timer.abort();
         }
         self.pending.clear();
@@ -3305,23 +3385,35 @@ impl Timeline {
         }
     }
 
-    fn schedule_auto_deny(&mut self, thread: &Arc<Thread>, id: &str) -> i64 {
-        self.auto_denials
+    fn schedule_auto_reply(
+        &mut self,
+        thread: &Arc<Thread>,
+        core: &Core,
+        id: &str,
+        reply: AutoReply,
+    ) -> Option<i64> {
+        self.auto_replies
             .entry(id.to_owned())
             .or_insert_with(|| {
                 let thread = Arc::downgrade(thread);
+                let (wait, resolution) = match reply {
+                    AutoReply::Allow { option_id } => {
+                        (None, RequestResolution::Selected { option_id })
+                    }
+                    AutoReply::Deny => (Some(core.auto_deny_after()), RequestResolution::TimedOut),
+                };
                 let params = ThreadRespondParams {
                     thread_id: self.summary.id.clone(),
                     request_id: id.to_owned(),
-                    resolution: RequestResolution::TimedOut,
+                    resolution,
                 };
-                let due = tokio::time::Instant::now() + AUTO_DENY_AFTER;
-                let deadline = now() + AUTO_DENY_AFTER.as_millis() as i64;
+                let due = tokio::time::Instant::now() + wait.unwrap_or_default();
+                let deadline = wait.map(|wait| now() + wait.as_millis() as i64);
                 let timer = tokio::spawn(async move {
                     tokio::time::sleep_until(due).await;
                     if let Some(thread) = thread.upgrade() {
                         if let Some(_core) = thread.core.upgrade() {
-                            let _ = thread.respond_pending(params).await;
+                            let _ = thread.respond_pending(params, true).await;
                         }
                     }
                 });
@@ -3330,8 +3422,25 @@ impl Timeline {
             .0
     }
 
-    fn cancel_auto_deny(&mut self, id: &str) {
-        if let Some((_, timer)) = self.auto_denials.remove(id) {
+    fn auto_allowed(&self, index: usize) -> bool {
+        matches!(&self.items[index].kind, ItemKind::Request(request) if request.auto_allowed)
+    }
+
+    fn set_auto_allowed(&mut self, index: usize, allowed: bool) {
+        if let ItemKind::Request(request) = &mut self.items[index].kind {
+            request.auto_allowed = allowed;
+        }
+    }
+
+    /// Whether a request is left for the user, not one the host is answering.
+    fn awaits_user(&self) -> bool {
+        self.pending
+            .values()
+            .any(|&index| !self.auto_allowed(index))
+    }
+
+    fn cancel_auto_reply(&mut self, id: &str) {
+        if let Some((_, timer)) = self.auto_replies.remove(id) {
             timer.abort();
         }
     }
@@ -3346,7 +3455,7 @@ impl Timeline {
     }
 
     fn resolve(&mut self, id: &str, resolution: RequestResolution) -> Option<ThreadEvent> {
-        self.cancel_auto_deny(id);
+        self.cancel_auto_reply(id);
         let index = self
             .pending
             .remove(id)
@@ -3440,7 +3549,7 @@ impl Timeline {
         }
         self.summary.open_question = !self.questions.is_empty();
         let asking = self.status == ThreadStatus::Running && !self.questions.is_empty();
-        self.summary.status = if self.pending.is_empty() && !asking {
+        self.summary.status = if !self.awaits_user() && !asking {
             self.status
         } else {
             ThreadStatus::AwaitingInput
@@ -3770,6 +3879,7 @@ fn new_summary(
         status: ThreadStatus::Idle,
         unseen_failure_id: None,
         auto_deny: false,
+        auto_allow: false,
         open_question: false,
         live: false,
         resumable: true,
@@ -4923,6 +5033,8 @@ mod tests {
                         body: RequestBody::Questions { questions },
                         blocking: false,
                         can_auto_deny: false,
+                        can_auto_allow: false,
+                        auto_allowed: false,
                         expires_at: None,
                         resolution: None,
                     }),
@@ -4940,7 +5052,26 @@ mod tests {
         assert_eq!(thread.overlay_changed().auto_deny, enabled);
     }
 
+    fn set_auto_allow(core: &Core, thread: &Arc<Thread>, enabled: bool) {
+        core.sessions.insert(thread.clone());
+        let updated = core
+            .update_thread(ThreadUpdateParams {
+                thread_id: thread.summary().id,
+                title: None,
+                archived: None,
+                pinned: None,
+                auto_deny: None,
+                auto_allow: Some(enabled),
+            })
+            .unwrap();
+        assert_eq!(updated.auto_allow, enabled);
+    }
+
     fn tool_request(thread: &Arc<Thread>, id: &str, native: Option<i64>) {
+        approval(thread, id, native, false);
+    }
+
+    fn approval(thread: &Arc<Thread>, id: &str, native: Option<i64>, can_auto_allow: bool) {
         thread.handle(
             0,
             SessionEvent::Item(ItemDraft {
@@ -4952,9 +5083,17 @@ mod tests {
                     call_id: None,
                     title: "Run tool?".into(),
                     detail: None,
-                    body: RequestBody::Permission { options: vec![] },
+                    body: RequestBody::Permission {
+                        options: vec![PermissionOption {
+                            id: "once".into(),
+                            label: "Allow once".into(),
+                            kind: PermissionOptionKind::AllowOnce,
+                        }],
+                    },
                     blocking: true,
                     can_auto_deny: native.is_none(),
+                    can_auto_allow,
+                    auto_allowed: false,
                     expires_at: native,
                     resolution: None,
                 }),
@@ -5040,6 +5179,109 @@ mod tests {
         reply(&thread, "r", RequestResolution::Cancelled)
             .await
             .unwrap();
+    }
+
+    fn once() -> RequestResolution {
+        RequestResolution::Selected {
+            option_id: "once".into(),
+        }
+    }
+
+    fn auto_allowed(thread: &Thread, id: &str) -> bool {
+        let state = thread.state.lock().unwrap();
+        state.auto_allowed(state.by_id[id])
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn auto_allow_answers_tool_approvals_at_once_without_asking_for_the_user() {
+        let (_root, core, thread, session) = asking(&[]);
+        approval(&thread, "waiting", None, true);
+        approval(&thread, "native", Some(42), true);
+        elapse(1).await;
+        assert!(session.replies.lock().unwrap().is_empty());
+        assert_eq!(status(&thread), ThreadStatus::AwaitingInput);
+
+        set_auto_allow(&core, &thread, true);
+        assert_eq!(status(&thread), ThreadStatus::Running);
+        assert_eq!(deadline(&thread, "native"), Some(42));
+        approval(&thread, "new", None, true);
+        thread.handle(0, SessionEvent::Status(ThreadStatus::AwaitingInput));
+        assert_eq!(status(&thread), ThreadStatus::Running);
+        elapse(0).await;
+        elapse(0).await;
+        for id in ["waiting", "native", "new"] {
+            assert_eq!(resolution(&thread, id), Some(once()));
+            assert!(auto_allowed(&thread, id));
+        }
+        assert_eq!(status(&thread), ThreadStatus::Running);
+
+        set_auto_allow(&core, &thread, false);
+        approval(&thread, "later", None, true);
+        elapse(3600).await;
+        assert_eq!(resolution(&thread, "later"), None);
+        assert_eq!(status(&thread), ThreadStatus::AwaitingInput);
+        reply(&thread, "later", once()).await.unwrap();
+        assert!(!auto_allowed(&thread, "later"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn auto_allow_leaves_questions_and_declines_what_it_may_not_allow() {
+        let (_root, core, thread, session) = asking(&["q"]);
+        set_auto_allow(&core, &thread, true);
+        approval(&thread, "wide", None, false);
+        approval(&thread, "native", Some(42), false);
+        assert!(deadline(&thread, "wide").is_some());
+        assert_eq!(status(&thread), ThreadStatus::AwaitingInput);
+        elapse(120).await;
+        assert_eq!(
+            resolution(&thread, "wide"),
+            Some(RequestResolution::TimedOut)
+        );
+        assert_eq!(resolution(&thread, "native"), None);
+        assert_eq!(resolution(&thread, "q"), None);
+        assert_eq!(session.replies.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn failed_auto_allow_hands_the_request_to_the_user() {
+        let (_root, core, thread, session) = asking(&[]);
+        set_auto_allow(&core, &thread, true);
+        session.refuse.store(true, Ordering::Relaxed);
+        approval(&thread, "r", None, true);
+        elapse(0).await;
+        elapse(0).await;
+        assert_eq!(resolution(&thread, "r"), None);
+        assert!(!auto_allowed(&thread, "r"));
+        assert_eq!(status(&thread), ThreadStatus::AwaitingInput);
+        session.refuse.store(false, Ordering::Relaxed);
+        reply(&thread, "r", once()).await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn auto_allow_ends_when_quiet_or_released_and_the_wait_follows_settings() {
+        let (_root, core, thread, _session) = asking(&[]);
+        set_auto_allow(&core, &thread, true);
+        thread.handle(0, SessionEvent::Status(ThreadStatus::Running));
+        core.expire_auto_allow(Duration::ZERO);
+        assert!(core.overlay(thread.summary()).auto_allow);
+        thread.handle(0, SessionEvent::Status(ThreadStatus::Idle));
+        core.expire_auto_allow(Duration::from_secs(60));
+        assert!(core.overlay(thread.summary()).auto_allow);
+        core.expire_auto_allow(Duration::ZERO);
+        assert!(!core.overlay(thread.summary()).auto_allow);
+
+        set_auto_allow(&core, &thread, true);
+        thread.detach(false).await.unwrap();
+        assert!(!core.overlay(thread.summary()).auto_allow);
+
+        core.home
+            .update_settings(serde_json::json!({"autoDenySeconds": 30}), |_, _| Ok(()))
+            .unwrap();
+        assert_eq!(core.auto_deny_after(), Duration::from_secs(30));
+        core.home
+            .update_settings(serde_json::json!({"autoDenySeconds": 0}), |_, _| Ok(()))
+            .unwrap();
+        assert_eq!(core.auto_deny_after(), Duration::from_secs(10));
     }
 
     fn answered(answers: &[(&str, &str)]) -> RequestResolution {

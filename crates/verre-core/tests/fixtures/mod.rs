@@ -70,6 +70,7 @@ impl Agent for Fake {
             },
             capabilities: AgentCapabilities {
                 auto_deny: true,
+                auto_allow: true,
                 resume: true,
                 list_sessions: true,
                 image_input: true,
@@ -457,6 +458,8 @@ impl FakeSession {
                 },
                 blocking: true,
                 can_auto_deny: true,
+                can_auto_allow: true,
+                auto_allowed: false,
                 expires_at: None,
                 resolution: None,
             }),

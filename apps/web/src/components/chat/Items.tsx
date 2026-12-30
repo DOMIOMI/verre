@@ -19,6 +19,7 @@ import {
   PencilIcon,
   PlugIcon,
   SearchIcon,
+  ShieldOffIcon,
   ShieldQuestionIcon,
   SquareTerminalIcon,
   Trash2Icon,
@@ -33,6 +34,7 @@ import { htmlLangTag, type Translate, useLang, useT } from "~/i18n";
 import { clockTime, formatCountdown, formatDuration, formatTokens, startTime } from "~/lib/format";
 import { cn, copyText } from "~/lib/utils";
 import { actions, useStore } from "~/state/store";
+import { useCanAutoAllow } from "../AutoAllow";
 import { AgentIcon } from "../AgentIcon";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
@@ -531,6 +533,7 @@ export const PlanCard = memo(function PlanCard({ item }: { item: ItemOf<"plan"> 
 
 function resolutionLabel(item: ItemOf<"request">, t: Translate) {
   const resolution = item.resolution;
+  if (item.autoAllowed && (!resolution || resolution.type === "selected")) return t("request.autoAllowed");
   if (!resolution) return null;
   if (resolution.type === "cancelled") return t("request.cancelled");
   if (resolution.type === "timed_out") return t("request.timedOut");
@@ -567,13 +570,15 @@ export const RequestItem = memo(function RequestItem({ item, threadId }: { item:
   const t = useT();
   const questionTitle = useQuestionTitle(item, threadId);
   const remainingMs = useCountdown(item.resolution ? null : item.expiresAt);
-  if (item.resolution) {
+  const canAutoAllow = useCanAutoAllow(useStore((s) => s.threads[threadId] ?? s.open[threadId]?.summary));
+  const { resolution } = item;
+  if (resolution || item.autoAllowed) {
     const rejected =
-      item.resolution.type === "cancelled" ||
-      item.resolution.type === "timed_out" ||
-      (item.resolution.type === "selected" &&
+      resolution?.type === "cancelled" ||
+      resolution?.type === "timed_out" ||
+      (resolution?.type === "selected" &&
         item.body.type === "permission" &&
-        item.body.options.find((o) => o.id === (item.resolution as { optionId: string }).optionId)?.kind.startsWith("reject"));
+        item.body.options.find((o) => o.id === resolution.optionId)?.kind.startsWith("reject"));
     return (
       <WorkLogRow
         icon={<ShieldQuestionIcon className="size-4" />}
@@ -640,6 +645,12 @@ export const RequestItem = memo(function RequestItem({ item, threadId }: { item:
             ) : null}
           </Button>
         ))}
+        {canAutoAllow && item.canAutoAllow ? (
+          <Button size="sm" variant="ghost-muted" className="ms-auto h-auto min-h-7 max-w-full whitespace-normal text-start" onClick={() => actions.askAutoAllow(threadId)}>
+            <ShieldOffIcon />
+            {t("request.autoAllow")}
+          </Button>
+        ) : null}
       </div>
     </div>
   );
