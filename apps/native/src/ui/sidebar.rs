@@ -211,6 +211,13 @@ impl SidebarView {
         else {
             return div().into_any_element();
         };
+        let in_project = is_in_project(&row);
+        let first = in_project && (at == 0 || !is_in_project(&self.rows[at - 1]));
+        let last = in_project
+            && self
+                .rows
+                .get(at + 1)
+                .is_none_or(|next| !is_in_project(next));
         let element = match row {
             Row::Heading { heading, count } => self.heading(heading, count, cx),
             Row::Project { .. } => self.project(row, window, cx),
@@ -251,6 +258,11 @@ impl SidebarView {
                 nested,
             } => self.note(note, in_project, nested, cx),
             Row::LoadAll => self.load_all(cx),
+        };
+        let element = if in_project {
+            in_project_row(element, first, last, cx)
+        } else {
+            element
         };
         div()
             .id(ElementId::Name(key))
@@ -692,11 +704,14 @@ impl SidebarView {
             .group(group.clone())
             .relative()
             .h(dp(34.))
-            .when(in_project, |d| d.flex_1().min_w_0())
-            .when(!in_project, |d| d.w_full())
+            .w_full()
             .flex()
             .items_center()
-            .gap(dp(8.))
+            .gap(dp(if in_project || parent.is_some() {
+                8.
+            } else {
+                10.
+            }))
             .pl(dp(padding))
             .pr(dp(right_pad))
             .rounded(dp(7.))
@@ -916,11 +931,7 @@ impl SidebarView {
         let item = row.context_menu(move |menu, _, cx| {
             app_actions::thread_menu(menu, model.clone(), &menu_id, cx)
         });
-        if in_project {
-            in_project_row(item, dp(1.), cx)
-        } else {
-            div().py(dp(1.)).child(item).into_any_element()
-        }
+        div().w_full().py(dp(1.)).child(item).into_any_element()
     }
 
     fn toggle_children(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -960,8 +971,7 @@ impl SidebarView {
             .tab_index(0)
             .focus_visible(|s| s.bg(theme::color(cx, "sidebarRowHover")))
             .h(dp(28.))
-            .when(!flat, |d| d.flex_1().min_w_0())
-            .when(flat, |d| d.w_full())
+            .w_full()
             .flex()
             .items_center()
             .gap(dp(6.))
@@ -994,11 +1004,7 @@ impl SidebarView {
                 }
                 this.rebuild(cx);
             }));
-        if flat {
-            button.into_any_element()
-        } else {
-            in_project_row(button, dp(0.5), cx)
-        }
+        div().w_full().py(dp(0.5)).child(button).into_any_element()
     }
 
     fn group_row(
@@ -1033,14 +1039,14 @@ impl SidebarView {
                 .aria_label(spoken)
                 .tab_index(0)
                 .focus_visible(|s| s.bg(theme::color(cx, "sidebarRowHover")))
-                .h(dp(29.))
+                .h(dp(32.))
                 .w_full()
                 .flex()
                 .items_center()
                 .gap(dp(10.))
                 .pl(dp(10.))
                 .pr(dp(8.))
-                .rounded(dp(6.))
+                .rounded(dp(8.))
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(muted)
@@ -1121,8 +1127,7 @@ impl SidebarView {
         .tab_index(0)
         .focus_visible(|s| s.bg(theme::color(cx, "sidebarRowHover")))
         .h(dp(28.))
-        .flex_1()
-        .min_w_0()
+        .w_full()
         .flex()
         .items_center()
         .gap(dp(8.))
@@ -1156,7 +1161,7 @@ impl SidebarView {
                 model.act(cx, |store| store.set_sidebar_group_open(&key, !open))
             });
         }));
-        in_project_row(row, dp(1.), cx)
+        div().w_full().py(dp(1.)).child(row).into_any_element()
     }
 
     fn note(
@@ -1177,7 +1182,7 @@ impl SidebarView {
         });
         let content = div()
             .min_h(dp(28.))
-            .when(in_project, |d| d.flex_1().min_w_0())
+            .w_full()
             .py(dp(4.))
             .pr(dp(8.))
             .flex()
@@ -1192,7 +1197,7 @@ impl SidebarView {
             .text_color(theme::color(cx, "sidebarMutedForeground"))
             .child(div().flex_1().min_w_0().whitespace_normal().child(text));
         if in_project {
-            in_project_row(content, dp(0.5), cx)
+            div().w_full().py(dp(0.5)).child(content).into_any_element()
         } else {
             content.into_any_element()
         }
@@ -1224,21 +1229,45 @@ impl SidebarView {
     }
 }
 
-/// Where rows inside an expanded project begin: aligned with the 16px project monogram's center
-/// (10px row padding + 8px half-icon), so the symmetric 8px inner padding places each thread icon
-/// at 26px — cleanly clearing the project monogram with a +16px tree step and no extra lines.
-const PROJECT_INSET: f32 = 18.;
+/// Center of the 16px project monogram (10px row padding + 8px half-icon - 0.5px half-stroke).
+const PROJECT_RAIL: f32 = 17.5;
 
-/// Wraps a row belonging to an expanded project with a cleanly indented container so active/hover
-/// pills keep symmetric horizontal padding without adding tree chrome.
-fn in_project_row(child: impl IntoElement, pad_y: Rems, _cx: &App) -> AnyElement {
+/// Where rows inside an expanded project begin: 5.5px clear of the 1px vertical rail so active
+/// pills keep symmetric 8px horizontal padding and sit cleanly aligned on a 4px grid.
+const PROJECT_INSET: f32 = 24.;
+
+/// Rows that belong visually inside an expanded project and share its vertical guide rail.
+fn is_in_project(row: &Row) -> bool {
+    match row {
+        Row::Thread { in_project, .. } | Row::Note { in_project, .. } => *in_project,
+        Row::More { flat, .. } => !*flat,
+        Row::Automated { .. } => true,
+        _ => false,
+    }
+}
+
+/// Wraps a row belonging to an expanded project with a whisper-thin vertical guide rail aligned
+/// under the project monogram's center and clean end caps on the first and last child rows.
+fn in_project_row(child: AnyElement, first: bool, last: bool, cx: &App) -> AnyElement {
+    let rail =
+        theme::color(cx, "sidebarForeground").opacity(if theme::is_dark(cx) { 0.10 } else { 0.09 });
     div()
         .relative()
         .w_full()
         .flex()
-        .py(pad_y)
         .pl(dp(PROJECT_INSET))
-        .child(child)
+        .child(
+            div()
+                .absolute()
+                .left(dp(PROJECT_RAIL))
+                .top(if first { dp(3.) } else { dp(0.) })
+                .bottom(if last { dp(4.) } else { dp(0.) })
+                .w(px(1.))
+                .when(first, |d| d.rounded_t_full())
+                .when(last, |d| d.rounded_b_full())
+                .bg(rail),
+        )
+        .child(div().flex_1().min_w_0().child(child))
         .into_any_element()
 }
 

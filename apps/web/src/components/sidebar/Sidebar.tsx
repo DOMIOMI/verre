@@ -307,7 +307,8 @@ const ThreadRow = memo(function ThreadRow({
         title={[label, forked, branch, (!inProject || branch) && thread.cwd, thread.updatedAt && startTime(thread.updatedAt)].filter(Boolean).join(" · ")}
         className={cn(
           rowBase,
-          "@container h-[34px] gap-2 rounded-[7px]",
+          "@container h-[34px] rounded-[7px]",
+          inProject || parentId ? "gap-2" : "gap-2.5",
           inProject ? (parentId ? "ps-4 pe-2" : "px-2") : parentId ? "ps-4 pe-2" : "ps-2.5 pe-2",
           active
             ? "bg-sidebar-row-active text-sidebar-foreground not-focus-visible:ring-1 not-focus-visible:ring-inset dark:not-focus-visible:ring-sidebar-foreground/6 light:not-focus-visible:ring-sidebar-border/85 light:shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
@@ -406,8 +407,8 @@ const ThreadRow = memo(function ThreadRow({
       </button>
     </ContextMenu>
   );
-  if (!inProject) return <div className="py-px">{button}</div>;
-  return <div className="flex h-full items-center ps-[18px]">{button}</div>;
+  if (inProject) return button;
+  return <div className="flex h-full items-center">{button}</div>;
 });
 
 function ProjectMenuItems({ project, onArchive, onRemove }: { project: Pick<Project, "path" | "name" | "exists" | "pinned" | "hidden">; onArchive: () => void; onRemove: () => void }) {
@@ -736,20 +737,28 @@ function AddProjectButton() {
 function SubgroupRow({ row, onToggle }: { row: Extract<SidebarRow, { kind: "subgroup" }>; onToggle: (group: string, open: boolean) => void }) {
   const t = useT();
   return (
-    <div className="flex h-full items-center ps-[18px]">
-      <button
-        type="button"
-        aria-expanded={row.open}
-        onClick={() => onToggle(row.group, !row.open)}
-        className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-sidebar-muted-foreground/85 outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      >
-        <span className="flex size-4 shrink-0 items-center justify-center">
-          <ChevronDownIcon className={cn("size-3 shrink-0 text-sidebar-muted-foreground/75 transition-transform", !row.open && "-rotate-90")} />
-        </span>
-        <span className="min-w-0 flex-1 truncate">{t("sidebar.automated", { n: row.count })}</span>
-      </button>
-    </div>
+    <button
+      type="button"
+      aria-expanded={row.open}
+      onClick={() => onToggle(row.group, !row.open)}
+      className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-sidebar-muted-foreground/85 outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+    >
+      <span className="flex size-4 shrink-0 items-center justify-center">
+        <ChevronDownIcon className={cn("size-3 shrink-0 text-sidebar-muted-foreground/75 transition-transform", !row.open && "-rotate-90")} />
+      </span>
+      <span className="min-w-0 flex-1 truncate">{t("sidebar.automated", { n: row.count })}</span>
+    </button>
   );
+}
+
+/** Rows that belong visually inside an expanded project and share its vertical guide rail. */
+function isProjectRow(row: SidebarRow | undefined): boolean {
+  if (!row) return false;
+  if (row.kind === "thread") return row.inProject;
+  if (row.kind === "more") return !row.flat;
+  if (row.kind === "subgroup") return true;
+  if (row.kind === "empty") return !!row.inProject;
+  return false;
 }
 
 /** The sidebar can hold hundreds of projects and threads; only the rows near the viewport are
@@ -808,9 +817,13 @@ function VirtualRows({
     >
       <div style={{ height: offsets.at(-1), position: "relative" }}>
         <div style={{ transform: `translateY(${offsets[start]}px)` }}>
-          {rows.slice(start, end).map((row) => (
-            <div key={row.key} style={{ height: rowHeight(row) }}>
-              {row.kind === "project" ? (
+          {rows.slice(start, end).map((row, offset) => {
+            const index = start + offset;
+            const inProject = isProjectRow(row);
+            const first = inProject && !isProjectRow(rows[index - 1]);
+            const last = inProject && !isProjectRow(rows[index + 1]);
+            const content =
+              row.kind === "project" ? (
                 <ProjectHeader row={row} />
               ) : row.kind === "thread" ? (
                 <ThreadRow
@@ -840,14 +853,30 @@ function VirtualRows({
               ) : row.kind === "loadall" ? (
                 <LoadAllRow />
               ) : row.inProject ? (
-                <div className="flex h-full items-center ps-[18px]">
-                  <div className={cn("flex h-full items-center text-xs text-sidebar-muted-foreground", row.nested ? "ps-6" : "ps-2")}>{row.text}</div>
-                </div>
+                <div className={cn("flex h-full items-center text-xs text-sidebar-muted-foreground", row.nested ? "ps-6" : "ps-2")}>{row.text}</div>
               ) : (
                 <div className={cn("flex h-full items-center text-xs text-sidebar-muted-foreground", row.nested ? "ps-10" : "ps-2.5")}>{row.text}</div>
-              )}
-            </div>
-          ))}
+              );
+            return (
+              <div key={row.key} style={{ height: rowHeight(row) }}>
+                {inProject ? (
+                  <div className="relative flex h-full items-center ps-6">
+                    <span
+                      aria-hidden
+                      className={cn(
+                        "pointer-events-none absolute start-[17.5px] w-px bg-sidebar-foreground/9 dark:bg-sidebar-foreground/10",
+                        first ? "top-[3px] rounded-t-full" : "top-0",
+                        last ? "bottom-1 rounded-b-full" : "bottom-0",
+                      )}
+                    />
+                    <div className="min-w-0 flex-1">{content}</div>
+                  </div>
+                ) : (
+                  content
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>
@@ -904,8 +933,8 @@ function MoreRow({ row, onToggle }: { row: Extract<SidebarRow, { kind: "more" }>
           : t("sidebar.showLess")}
     </button>
   );
-  if (row.flat) return button;
-  return <div className="flex h-full items-center ps-[18px]">{button}</div>;
+  if (!row.flat) return button;
+  return <div className="flex h-full items-center">{button}</div>;
 }
 
 function SectionRow({ row, onToggle }: { row: Extract<SidebarRow, { kind: "section" }>; onToggle: (group: SectionGroup, open: boolean) => void }) {
