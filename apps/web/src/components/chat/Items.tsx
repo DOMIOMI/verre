@@ -33,7 +33,7 @@ import type { ConfigOption, Item, ItemOf, ToolContent, ToolKind } from "~/api/ty
 import { htmlLangTag, type MessageKey, type Translate, useLang, useT } from "~/i18n";
 import { en } from "~/i18n/en";
 import { digitOf } from "~/lib/digit";
-import { clockTime, formatBytes, formatCountdown, formatDuration, formatTokens, linkMarkdown, startTime } from "~/lib/format";
+import { clockTime, formatBytes, formatCountdown, formatDuration, formatTokens, linkMarkdown, requestHeading, startTime, threadLabel } from "~/lib/format";
 import { revealHidden } from "~/lib/hiddenText";
 import { completeMarkdown } from "~/lib/unfinishedMarkdown";
 import { cn, copyText } from "~/lib/utils";
@@ -527,7 +527,7 @@ function ChildSessionCapsule({ threadId, call, callRunning }: { threadId: string
     >
       <AgentIcon agentId={agentId} className="size-4 shrink-0" />
       <span className="shrink-0 font-medium">{t("item.delegatedTo", { agent: agent?.name ?? agentId })}</span>
-      <span className="min-w-0 flex-1 truncate text-muted-foreground">{summary?.title}</span>
+      <span className="min-w-0 flex-1 truncate text-muted-foreground">{summary ? threadLabel(summary) : null}</span>
       <ChildOutcome child={summary} call={call} callRunning={callRunning} />
       <span className="shrink-0 text-xs text-muted-foreground group-hover/capsule:text-foreground">{t("item.inspect")}</span>
     </button>
@@ -638,6 +638,7 @@ export const RequestItem = memo(function RequestItem({ item, threadId }: { item:
   const chosen = answering?.type === "selected" ? answering.optionId : null;
   const title = revealHidden(item.title);
   const detail = item.detail && revealHidden(item.detail);
+  const heading = requestHeading(title, detail);
   const content = item.content ?? [];
   const hidden =
     title !== item.title ||
@@ -658,9 +659,7 @@ export const RequestItem = memo(function RequestItem({ item, threadId }: { item:
               <span className="font-normal text-warning-foreground/80">{t("request.noAutoDeny")}</span>
             ) : null}
           </div>
-          {detail?.trim() === title.trim() ? null : (
-            <div className="mt-0.5 text-sm font-medium whitespace-pre-wrap wrap-anywhere text-foreground">{title}</div>
-          )}
+          {heading ? <div className="mt-0.5 text-sm font-medium whitespace-pre-wrap wrap-anywhere text-foreground">{heading}</div> : null}
           {detail ? (
             <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-lg border bg-background/70 px-2.5 py-1.5 font-mono text-xs text-foreground/90">
               {detail}
@@ -797,7 +796,15 @@ export const TurnEnd = memo(function TurnEnd({
   const t = useT();
   const lang = useLang();
   const forkText = forkLabel ?? t("item.forkFromHere");
-  const stopLabel = item.stopReason !== "end_turn" ? t(`item.stop.${item.stopReason}`) : null;
+  const { stopReason } = item;
+  const stopLabel = stopReason === "cancelled" || stopReason === "error" ? t(`item.stop.${stopReason}`) : null;
+  // A turn without the answer one would expect says so in a sentence, with what can be done.
+  const stopNote =
+    stopReason === "max_tokens" || stopReason === "refusal"
+      ? t(`item.stopNote.${stopReason}`)
+      : stopReason === "end_turn" && turn?.silent
+        ? t("item.stopNote.empty")
+        : null;
   const duration = item.durationMs != null ? t("item.turnEnd", { duration: formatDuration(item.durationMs, t) }) : null;
   const tokens =
     item.usage && (item.usage.input != null || item.usage.output != null)
@@ -815,13 +822,13 @@ export const TurnEnd = memo(function TurnEnd({
     tokens ?? "",
   ].filter(Boolean);
   const hasCopy = !!answerText?.trim();
-  if (!stopLabel && !setup && !duration && !tokens && !hasCopy && !onFork) return null;
+  if (!stopLabel && !stopNote && !setup && !duration && !tokens && !hasCopy && !onFork) return null;
 
   const meta = [turn?.changed ? setup : "", duration ?? tokens ?? ""].filter(Boolean).join(" · ") || setup;
-  return (
+  const footer = (
     <div className="group/turn-footer flex items-center gap-2 px-0.5 pt-0.5 text-[11px] tabular-nums text-muted-foreground/75">
       {stopLabel ? (
-        <span className={cn("font-medium", item.stopReason === "error" ? "text-error-foreground" : "text-warning-foreground")}>
+        <span className={cn("font-medium", stopReason === "error" ? "text-error-foreground" : "text-warning-foreground")}>
           {stopLabel}
         </span>
       ) : null}
@@ -858,6 +865,13 @@ export const TurnEnd = memo(function TurnEnd({
           </PopoverPopup>
         </Popover>
       ) : null}
+    </div>
+  );
+  if (!stopNote) return footer;
+  return (
+    <div className="flex flex-col gap-1">
+      <p className={cn("px-0.5 text-sm leading-relaxed", stopReason === "end_turn" ? "text-muted-foreground" : "text-warning-foreground")}>{stopNote}</p>
+      {footer}
     </div>
   );
 });

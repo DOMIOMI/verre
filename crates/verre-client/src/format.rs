@@ -7,6 +7,26 @@ use verre_proto::{Project, ThreadSource};
 
 use crate::i18n;
 
+/// The heading over a request's `detail`: what its title says besides that detail, which is shown
+/// whole below. `None` when the title says nothing else.
+pub fn request_heading<'a>(title: &'a str, detail: Option<&str>) -> Option<&'a str> {
+    let title = title.trim();
+    let Some(detail) = detail.map(str::trim).filter(|detail| !detail.is_empty()) else {
+        return Some(title);
+    };
+    let quotes = ['`', '"', '\'', '”', '」'];
+    let before = title
+        .strip_suffix(detail)
+        .or_else(|| title.trim_end_matches(quotes).strip_suffix(detail));
+    let Some(before) = before.filter(|before| !before.ends_with(char::is_alphanumeric)) else {
+        return Some(title);
+    };
+    let heading = before.trim_end_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '`' | '"' | '\'' | '“' | '「' | ':' | '：')
+    });
+    (!heading.is_empty()).then_some(heading)
+}
+
 /// Port of `lib/hiddenText.ts`: characters that change how text looks without showing
 /// themselves, spelled out as `⟨U+202E⟩`. A joiner after a non-ASCII character is ordinary
 /// writing (emoji, Persian, Hindi) and stays.
@@ -497,6 +517,27 @@ mod resume_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_heading_does_not_repeat_the_detail_under_it() {
+        let heading = |title, detail| request_heading(title, Some(detail));
+        assert_eq!(heading("npm test", " npm test\n"), None);
+        assert_eq!(heading("`npm test`", "npm test"), None);
+        assert_eq!(
+            heading("Run command: npm test", "npm test"),
+            Some("Run command")
+        );
+        assert_eq!(heading("Run `npm test`", "npm test"), Some("Run"));
+        assert_eq!(heading("运行命令：npm test", "npm test"), Some("运行命令"));
+        assert_eq!(heading("Run tests", "npm test"), Some("Run tests"));
+        assert_eq!(heading("Update docs", "s"), Some("Update docs"));
+        assert_eq!(
+            heading("npm test in ~/app", "npm test"),
+            Some("npm test in ~/app")
+        );
+        assert_eq!(request_heading("Bash", None), Some("Bash"));
+        assert_eq!(heading("Bash", ""), Some("Bash"));
+    }
 
     #[test]
     fn one_line_labels_collapse_newlines_and_spaces() {

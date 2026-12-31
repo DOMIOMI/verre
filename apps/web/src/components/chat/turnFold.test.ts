@@ -110,7 +110,7 @@ describe("narration", () => {
 describe("finished turns", () => {
   it("keeps a substantial reply before eight tool calls and folds only the steps", () => {
     const { segments, hidden } = build(userCase());
-    expect(shape(segments)).toEqual(["u", "~A", "fold(c1 c2 c3 c4 r1 r2 e1 w1)", "B", "end"]);
+    expect(shape(segments)).toEqual(["u", "A", "fold(c1 c2 c3 c4 r1 r2 e1 w1)", "B", "end"]);
     expect([...hidden]).not.toContain("A");
     const fold = segments.find((entry) => entry.kind === "fold");
     expect(fold?.kind === "fold" && fold.summary).toEqual({ durationMs: 123_000, steps: 8, notes: 0, failed: 1 });
@@ -152,8 +152,8 @@ describe("finished turns", () => {
 
   it("shows an opened fold in its original order with muted notes", () => {
     const items = [prompt("u"), call("c1"), reply("A", SUBSTANTIAL), reply("n", "Then the tests."), call("c2"), reply("B", "Done."), end("end")];
-    expect(shape(build(items).segments)).toEqual(["u", "fold(c1 n c2)", "~A", "B", "end"]);
-    expect(shape(build(items, "settled", ["fold:c2"]).segments)).toEqual(["u", "fold(c1 n c2)", "[c1]", "~A", "~n", "[c2]", "B", "end"]);
+    expect(shape(build(items).segments)).toEqual(["u", "fold(c1 n c2)", "A", "B", "end"]);
+    expect(shape(build(items, "settled", ["fold:c2"]).segments)).toEqual(["u", "fold(c1 n c2)", "[c1]", "A", "~n", "[c2]", "B", "end"]);
     expect([...build(items, "settled", ["fold:c2"]).hidden]).toEqual(["c1", "n", "c2"]);
   });
 

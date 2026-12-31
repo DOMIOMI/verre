@@ -136,7 +136,7 @@ import { useHeaderChromeClass, useWindowDragProps } from "../WindowChrome";
 import { ThemeGallery } from "./ThemeStudio";
 import { resolveTheme } from "~/styles/themes";
 import { FontPicker } from "./FontPicker";
-import { useNow } from "../hooks";
+import { useMediaQuery, useNow } from "../hooks";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -2325,6 +2325,9 @@ function KeyboardSection() {
   const sendKey = usePrefs((s) => s.sendKey);
   const changed = usePrefs((s) => Object.keys(s.keybindings).length > 0);
   const desktop = useDesktopChrome().chrome !== "web";
+  // Without a keyboard at hand the list is only in the way.
+  const touch = useMediaQuery("(pointer: coarse)");
+  const [open, setOpen] = useState(false);
   const mod = isMac ? "⌘" : "Ctrl";
   const sendLabel = (key: SendKey) => t(`settings.sendKey.${key}`, { mod });
   return (
@@ -2359,27 +2362,43 @@ function KeyboardSection() {
           </Menu>
         </Row>
       </Group>
-      <SubTitle>{t("settings.shortcuts")}</SubTitle>
-      <p className="-mt-1 mb-2 px-4 text-xs text-muted-foreground">{t("settings.shortcutsHint")}</p>
-      <Group>
-        {COMMANDS.map((command) => (
-          <ShortcutRow key={command.id} id={command.id} label={t(command.label)} />
-        ))}
-      </Group>
-      <SubTitle>{t("settings.shortcutsFixed")}</SubTitle>
-      <Group>
-        <Row label={t("keys.answer")}>
-          <Kbd>1–9</Kbd>
-        </Row>
-        <Row label={t("keys.jumpActive")}>
-          <Kbd>{isMac ? "⌥1–9" : "Alt+1–9"}</Kbd>
-        </Row>
-        {desktop ? (
-          <Row label={t("keys.zoom")}>
-            <Kbd>{isMac ? "⌘=  ⌘−  ⌘0" : "Ctrl+=  Ctrl+−  Ctrl+0"}</Kbd>
-          </Row>
-        ) : null}
-      </Group>
+      {touch ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className="mt-4 flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-4 text-sm font-medium text-muted-foreground hover:text-foreground"
+        >
+          <ChevronDownIcon className={cn("size-3.5 transition-transform", !open && "-rotate-90")} />
+          {t("settings.shortcuts")}
+        </button>
+      ) : (
+        <SubTitle>{t("settings.shortcuts")}</SubTitle>
+      )}
+      {open || !touch ? (
+        <>
+          <p className="-mt-1 mb-2 px-4 text-xs text-muted-foreground">{t("settings.shortcutsHint")}</p>
+          <Group>
+            {COMMANDS.map((command) => (
+              <ShortcutRow key={command.id} id={command.id} label={t(command.label)} />
+            ))}
+          </Group>
+          <SubTitle>{t("settings.shortcutsFixed")}</SubTitle>
+          <Group>
+            <Row label={t("keys.answer")}>
+              <Kbd>1–9</Kbd>
+            </Row>
+            <Row label={t("keys.jumpActive")}>
+              <Kbd>{isMac ? "⌥1–9" : "Alt+1–9"}</Kbd>
+            </Row>
+            {desktop ? (
+              <Row label={t("keys.zoom")}>
+                <Kbd>{isMac ? "⌘=  ⌘−  ⌘0" : "Ctrl+=  Ctrl+−  Ctrl+0"}</Kbd>
+              </Row>
+            ) : null}
+          </Group>
+        </>
+      ) : null}
     </section>
   );
 }

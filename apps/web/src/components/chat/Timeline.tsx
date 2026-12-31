@@ -1,5 +1,5 @@
-import { ArrowDownIcon, ChevronDownIcon, ChevronRightIcon, CircleXIcon, LayersIcon } from "lucide-react";
-import { Fragment, memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowDownIcon, ChevronDownIcon, ChevronRightIcon, LayersIcon } from "lucide-react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { ThreadTurn } from "~/api/bindings/ThreadTurn";
 import type { ConfigOption, ContentBlock, Item, RewindFilesResult } from "~/api/types";
@@ -269,11 +269,12 @@ function FoldRow({
     () => onReveal(id),
   );
   const { durationMs, steps, notes, failed } = summary;
-  const parts: ReactNode[] = [
+  const parts = [
     durationMs === null ? t("fold.workedUnknown") : t("fold.worked", { duration: formatDuration(durationMs, t) }),
   ];
   if (steps) parts.push(t("fold.steps", { n: steps }));
-  if (failed) parts.push(<span className="text-destructive-foreground">{t("group.failed", { n: failed })}</span>);
+  // Only turns that ended well fold, so a step that failed on the way is no alarm.
+  if (failed) parts.push(t("group.failed", { n: failed }));
   if (notes) parts.push(t("fold.notes", { n: notes }));
   return (
     <div className="border-b border-border/60 pb-1.5">
@@ -283,15 +284,8 @@ function FoldRow({
         onClick={() => onToggle(id)}
         className="flex min-h-6 max-w-full cursor-pointer select-none items-center gap-1 rounded-md px-0.5 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
       >
-        {/* The icon keeps a failure visible even where a narrow row truncates the count. */}
-        {failed ? <CircleXIcon aria-hidden className="size-3.5 shrink-0 text-error" /> : null}
         <span className="min-w-0 truncate">
-          {parts.map((part, index) => (
-            <Fragment key={index}>
-              {index > 0 ? " · " : null}
-              {part}
-            </Fragment>
-          ))}
+          {parts.join(" · ")}
         </span>
         {open ? <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" /> : <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />}
       </button>

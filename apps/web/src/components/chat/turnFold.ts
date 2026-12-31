@@ -154,7 +154,8 @@ function foldedGroups(turn: Item[]) {
   return groups.filter((group) => group.length > 1 || group[0]?.type === "agent_message");
 }
 
-/** Intermediate replies that later tool calls have moved past. A turn that ended normally keeps its last reply as the answer. */
+/** Narration that later tool calls have moved past. What answers something keeps the colour of an
+ * answer wherever it stands, and a turn that ended normally keeps its last reply as one. */
 function mutedReplies(turn: Item[], answered: boolean) {
   const muted = new Set<string>();
   const reply = lastReply(turn);
@@ -162,7 +163,9 @@ function mutedReplies(turn: Item[], answered: boolean) {
   for (let index = turn.length - 1; index >= 0; index -= 1) {
     const item = turn[index]!;
     if (item.type === "tool_call") followedByTool = true;
-    else if (item.type === "agent_message" && followedByTool && !isAnswerPhase(item) && !(answered && index === reply)) muted.add(item.id);
+    else if (item.type === "agent_message" && followedByTool && !isAnswerPhase(item) && !(answered && index === reply)) {
+      if (item.phase === "commentary" || isNarration(item.text)) muted.add(item.id);
+    }
   }
   return muted;
 }

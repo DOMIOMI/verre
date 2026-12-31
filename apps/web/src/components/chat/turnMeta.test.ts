@@ -37,6 +37,13 @@ describe("turnMeta", () => {
   });
 });
 
+describe("silent turns", () => {
+  it("are those that answer a message with nothing", () => {
+    const step = { ...base(null), type: "notice", level: "info", text: "x", detail: null } as unknown as Item;
+    expect(metaOf([user(1), end(null, null), user(2), step, end(null, null), end(null, null)]).map((turn) => turn.silent)).toEqual([true, false, false]);
+  });
+});
+
 describe("recordedLabel", () => {
   const option = (category: ConfigOption["category"], name: string, value: string): ConfigOption => ({
     id: category, name: category, description: null, category, currentValue: value,

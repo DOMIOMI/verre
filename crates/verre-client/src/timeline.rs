@@ -881,8 +881,8 @@ fn folded_groups(turn: &[&Item]) -> Vec<Vec<usize>> {
     groups
 }
 
-/// Intermediate replies that later tool calls have moved past. A turn that ended normally keeps
-/// its last reply as the answer.
+/// Narration that later tool calls have moved past. What answers something keeps the colour of an
+/// answer wherever it stands, and a turn that ended normally keeps its last reply as one.
 fn muted_replies<'a>(turn: &[&'a Item], answered: bool) -> HashSet<&'a str> {
     let mut muted = HashSet::new();
     let reply = last_reply(turn);
@@ -890,10 +890,11 @@ fn muted_replies<'a>(turn: &[&'a Item], answered: bool) -> HashSet<&'a str> {
     for (at, item) in turn.iter().enumerate().rev() {
         match &item.kind {
             ItemKind::ToolCall(_) => followed_by_tool = true,
-            ItemKind::AgentMessage { phase, .. }
+            ItemKind::AgentMessage { text, phase, .. }
                 if followed_by_tool
                     && !is_answer_phase(*phase)
-                    && !(answered && reply == Some(at)) =>
+                    && !(answered && reply == Some(at))
+                    && (*phase == Some(MessagePhase::Commentary) || is_narration(text)) =>
             {
                 muted.insert(item.id.as_str());
             }
@@ -1107,6 +1108,8 @@ pub struct TurnMeta {
     pub started_at: Option<i64>,
     /// Ran with another model or effort than the turn before.
     pub changed: bool,
+    /// The agent answered a message with nothing at all.
+    pub silent: bool,
 }
 
 /// Everything the timeline derives from the loaded items.
@@ -1177,9 +1180,15 @@ fn turn_meta(items: &[Item]) -> HashMap<String, TurnMeta> {
     let mut meta = HashMap::new();
     let mut started_at = None;
     let (mut model, mut effort): (Option<&str>, Option<&str>) = (None, None);
+    let (mut asked, mut responded) = (false, false);
     for item in items {
-        if matches!(item.kind, ItemKind::UserMessage { .. }) {
-            started_at = started_at.or(item.ts);
+        match item.kind {
+            ItemKind::UserMessage { .. } => {
+                started_at = started_at.or(item.ts);
+                asked = true;
+            }
+            ItemKind::TurnEnd { .. } => {}
+            _ => responded = true,
         }
         let ItemKind::TurnEnd {
             run, duration_ms, ..
@@ -1201,6 +1210,7 @@ fn turn_meta(items: &[Item]) -> HashMap<String, TurnMeta> {
                 started_at: started,
                 changed: differs(run.model.as_deref(), model)
                     || differs(run.effort.as_deref(), effort),
+                silent: std::mem::take(&mut asked) & !std::mem::take(&mut responded),
             },
         );
         model = run.model.as_deref().or(model);
@@ -1284,13 +1294,23 @@ pub fn unobserved_before(items: &[Item], observed: bool) -> Option<u64> {
         .map(|item| item.ordinal)
 }
 
+/// The mark a turn that was cut short carries under it.
 pub fn stop_label(reason: StopReason) -> Option<&'static str> {
     match reason {
-        StopReason::EndTurn => None,
         StopReason::Cancelled => Some("item.stop.cancelled"),
-        StopReason::MaxTokens => Some("item.stop.max_tokens"),
-        StopReason::Refusal => Some("item.stop.refusal"),
         StopReason::Error => Some("item.stop.error"),
+        StopReason::EndTurn | StopReason::MaxTokens | StopReason::Refusal => None,
+    }
+}
+
+/// The sentence for a turn that ended without the answer one would expect, saying what can be
+/// done about it.
+pub fn stop_note(reason: StopReason, silent: bool) -> Option<&'static str> {
+    match reason {
+        StopReason::MaxTokens => Some("item.stopNote.max_tokens"),
+        StopReason::Refusal => Some("item.stopNote.refusal"),
+        StopReason::EndTurn if silent => Some("item.stopNote.empty"),
+        _ => None,
     }
 }
 
@@ -1716,7 +1736,7 @@ mod tests {
         let timeline = settled(&items);
         assert_eq!(
             shape(&items, &timeline),
-            ["u", "~A", "fold(c1 c2 c3 c4 r1 r2 e1 w1)", "B", "end"]
+            ["u", "A", "fold(c1 c2 c3 c4 r1 r2 e1 w1)", "B", "end"]
         );
         assert!(!hidden(&items, TurnTail::Settled, &[]).contains(&"A".to_owned()));
         assert_eq!(
@@ -1814,11 +1834,11 @@ mod tests {
         ];
         assert_eq!(
             shape(&items, &settled(&items)),
-            ["u", "fold(c1 n c2)", "~A", "B", "end"]
+            ["u", "fold(c1 n c2)", "A", "B", "end"]
         );
         assert_eq!(
             shape(&items, &folds(&items, TurnTail::Settled, &["fold:c2"])),
-            ["u", "fold(c1 n c2)", "[c1]", "~A", "~n", "[c2]", "B", "end"]
+            ["u", "fold(c1 n c2)", "[c1]", "A", "~n", "[c2]", "B", "end"]
         );
         assert_eq!(
             hidden(&items, TurnTail::Settled, &["fold:c2"]),
@@ -2049,7 +2069,7 @@ mod tests {
                 gap(&items, previous, &timeline.segments[row])
             })
             .collect();
-        // u, ~A, fold, B, end
+        // u, A, fold, B, end
         assert_eq!(
             gaps,
             [Gap::None, Gap::Normal, Gap::Log, Gap::Log, Gap::Tight]

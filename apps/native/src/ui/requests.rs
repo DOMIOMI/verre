@@ -15,7 +15,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
-    format::{countdown, reveal_hidden},
+    format::{countdown, request_heading, reveal_hidden},
     markdown::Files,
     questions::{self, Answer},
     timeline::is_pending_request,
@@ -437,7 +437,7 @@ impl RequestDock {
                 }
                 _ => false,
             });
-        let titled = detail.as_deref().map(str::trim) != Some(title.trim());
+        let heading = request_heading(&title, detail.as_deref()).map(str::to_owned);
         let unknown = detail.is_none() && request.content.is_empty();
         let attached: Vec<AnyElement> = request
             .content
@@ -550,12 +550,12 @@ impl RequestDock {
                                 )
                             }),
                     )
-                    .when(titled, |d| {
+                    .when_some(heading, |d, heading| {
                         d.child(
                             div()
                                 .mt(dp(2.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(title),
+                                .child(heading),
                         )
                     })
                     .when_some(detail, |d, detail| {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { basename, contextLevel, formatBytes, formatCountdown, normalizePathKey, relativeTime, relativeToCwd, samePath, shortVersion, tildePath, formatWait } from "./format";
+import { basename, contextLevel, formatBytes, formatCountdown, normalizePathKey, relativeTime, relativeToCwd, requestHeading, samePath, shortVersion, tildePath, formatWait } from "./format";
 
 describe("contextLevel", () => {
   const usage = { input: 9, cachedInput: null, output: null, reasoning: null, contextUsed: null, contextWindow: null };
@@ -102,5 +102,19 @@ describe("small formatters", () => {
     expect(shortVersion("devin 3000.16.11 (75828d707425)")).toBe("3000.16.11");
     expect(shortVersion("2.1.346 (Claude Code)")).toBe("2.1.346");
     expect(shortVersion("0.174.0-alpha.17")).toBe("0.174.0-alpha.17");
+  });
+});
+
+describe("requestHeading", () => {
+  it("does not repeat the detail under it", () => {
+    expect(requestHeading("npm test", " npm test\n")).toBeNull();
+    expect(requestHeading("`npm test`", "npm test")).toBeNull();
+    expect(requestHeading("Run command: npm test", "npm test")).toBe("Run command");
+    expect(requestHeading("Run `npm test`", "npm test")).toBe("Run");
+    expect(requestHeading("运行命令：npm test", "npm test")).toBe("运行命令");
+    expect(requestHeading("Run tests", "npm test")).toBe("Run tests");
+    expect(requestHeading("Update docs", "s")).toBe("Update docs");
+    expect(requestHeading("npm test in ~/app", "npm test")).toBe("npm test in ~/app");
+    expect(requestHeading("Bash", null)).toBe("Bash");
   });
 });

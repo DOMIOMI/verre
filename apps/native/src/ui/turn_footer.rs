@@ -89,7 +89,10 @@ impl TimelineView {
         })
         .collect::<Vec<_>>()
         .join(" · ");
+        let turn = self.timeline.turns.get(&item.id);
         let label = timeline::stop_label(reason).map(|key| store.tr(key));
+        let note = timeline::stop_note(reason, turn.is_some_and(|turn| turn.silent))
+            .map(|key| store.tr(key));
         let spent = duration_ms.map(|ms| duration(ms, |key, vars| store.trv(key, vars)));
         let took = spent
             .as_ref()
@@ -113,6 +116,7 @@ impl TimelineView {
             .filter(|answer| !answer.trim().is_empty())
             .cloned();
         if label.is_none()
+            && note.is_none()
             && setup.is_empty()
             && took.is_none()
             && used.is_none()
@@ -121,7 +125,6 @@ impl TimelineView {
         {
             return div().into_any_element();
         }
-        let turn = self.timeline.turns.get(&item.id);
         let changed = turn.is_some_and(|turn| turn.changed);
         let mut meta = [
             changed.then_some(setup.as_str()),
@@ -166,7 +169,7 @@ impl TimelineView {
         let muted = theme::color(cx, "mutedForeground");
         let foreground = theme::color(cx, "foreground");
         let last = self.timeline.last_turn_end.as_deref() == Some(item.id.as_str());
-        div()
+        let footer = div()
             .flex()
             .items_center()
             .gap(dp(8.))
@@ -241,7 +244,27 @@ impl TimelineView {
                                 .children(details.iter().cloned())
                         }),
                 )
-            })
+            });
+        let Some(note) = note else {
+            return footer.into_any_element();
+        };
+        let color = if reason == StopReason::EndTurn {
+            muted
+        } else {
+            theme::color(cx, "warningForeground")
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(dp(4.))
+            .child(
+                div()
+                    .text_size(rems(14. / 16.))
+                    .line_height(relative(1.625))
+                    .text_color(color)
+                    .child(note),
+            )
+            .child(footer)
             .into_any_element()
     }
 

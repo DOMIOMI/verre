@@ -901,7 +901,7 @@ impl TimelineView {
             }
             None => store.tr("fold.workedUnknown").to_owned(),
         };
-        let mut failed = None;
+        // Only turns that ended well fold, so a step that failed on the way is no alarm.
         for (count, key) in [
             (summary.steps, "fold.steps"),
             (summary.failed, "group.failed"),
@@ -911,21 +911,11 @@ impl TimelineView {
                 continue;
             }
             text.push_str(" · ");
-            let start = text.len();
             text.push_str(&store.trv(key, &[("n", &count.to_string())]));
-            if key == "group.failed" {
-                failed = Some(start..text.len());
-            }
         }
         let muted = theme::color(cx, "mutedForeground");
         let foreground = theme::color(cx, "foreground");
         let ring = theme::color(cx, "ring");
-        let warned = HighlightStyle {
-            color: Some(theme::color(cx, "errorForeground")),
-            ..Default::default()
-        };
-        let label = StyledText::new(text.clone())
-            .with_highlights(failed.clone().map(|range| (range, warned)));
         let fold = id.to_owned();
         let toggle = {
             let (view, fold) = (cx.weak_entity(), id.to_owned());
@@ -950,11 +940,7 @@ impl TimelineView {
             .text_sm()
             .text_color(muted)
             .hover(|s| s.text_color(foreground))
-            // The icon keeps a failure visible even where a narrow row truncates the count.
-            .when(failed.is_some(), |d| {
-                d.child(widgets::icon("circle-x", 14., theme::color(cx, "error")))
-            })
-            .child(div().min_w_0().truncate().child(label))
+            .child(div().min_w_0().truncate().child(text.clone()))
             .child(widgets::icon(
                 if open {
                     "chevron-down"
