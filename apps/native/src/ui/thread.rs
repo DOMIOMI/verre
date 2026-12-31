@@ -441,6 +441,8 @@ impl ThreadView {
         let model = self.model.read(cx);
         let pane = model.store.pane_of(&self.thread_id);
         let (start, end) = chrome::insets(model, pane, window);
+        let pl = if pane.is_some() { 14. } else { 20. } + start;
+        let pr = if end > 0. { end } else { 20. };
         chrome::drag_region(
             div()
                 .h(dp(48.))
@@ -448,8 +450,8 @@ impl ThreadView {
                 .flex()
                 .items_center()
                 .gap(dp(8.))
-                .pl(dp(20. + start))
-                .pr(dp(20. + end)),
+                .pl(dp(pl))
+                .pr(dp(pr)),
         )
         .children(chrome::pane_start(&self.model, pane, cx))
         .when(loading, |d| {
@@ -601,10 +603,12 @@ impl ThreadView {
         let read_only = store.tr("thread.readOnly");
         let archived = store.tr("sidebar.archived");
         let parent_label = store.tr("thread.parent");
-        let chevron = || widgets::icon("chevron-right", 14., muted.opacity(0.45));
+        let chevron = || widgets::icon("chevron-right", 14., muted.opacity(0.45)).flex_none();
+        let split = pane.is_some();
         let mut left = div()
             .flex_1()
             .min_w_0()
+            .overflow_hidden()
             .flex()
             .items_center()
             .gap(dp(6.))
@@ -616,28 +620,38 @@ impl ThreadView {
                     let place = place.clone();
                     Tooltip::element(move |_, cx| place.lines(cx)).build(window, cx)
                 })
+                .min_w_0()
                 .flex()
-                .flex_none()
+                .flex_shrink(2.)
                 .items_center()
                 .gap(dp(6.))
                 .text_color(muted)
                 .child(widgets::agent_icon(&summary.agent_id, 14., cx))
-                .when(attaching, |d| d.child(widgets::spinner().xsmall()))
+                .when(attaching, |d| {
+                    d.child(div().flex_none().child(widgets::spinner().xsmall()))
+                })
                 .when(!attaching && summary.live, |d| {
                     d.child(
                         div()
+                            .flex_none()
                             .size(dp(6.))
                             .rounded_full()
                             .bg(theme::color(cx, "success")),
                     )
                 })
                 .when_some(project_label.clone(), |d, label| {
-                    d.child(div().max_w(dp(144.)).truncate().child(label))
+                    d.child(
+                        div()
+                            .min_w_0()
+                            .max_w(dp(if split { 84. } else { 144. }))
+                            .truncate()
+                            .child(label),
+                    )
                 })
                 // A worktree is a branch of its project; its folder is in the tooltip.
-                .when_some(tree_branch, |d, branch| {
-                    d.child("·")
-                        .child(div().max_w(dp(144.)).truncate().child(branch))
+                .when_some(if split { None } else { tree_branch }, |d, branch| {
+                    d.child(div().flex_none().child("·"))
+                        .child(div().min_w_0().max_w(dp(120.)).truncate().child(branch))
                 }),
         );
         if project_label.is_some() {
@@ -652,7 +666,9 @@ impl ThreadView {
                 .child(
                     div()
                         .id("parent-link")
+                        .min_w_0()
                         .flex()
+                        .flex_shrink(2.)
                         .items_center()
                         .gap(dp(4.))
                         .max_w(dp(176.))
@@ -730,7 +746,7 @@ impl ThreadView {
         }
         right = right.children(self.side_pill(cx));
         right = right.children(self.children_pill(&summary, cx));
-        right = right.children(self.changes_pill(cwd.as_deref(), cx));
+        right = right.children(self.changes_pill(cwd.as_deref(), split, cx));
         if let Some(cwd) = cwd.clone().filter(|_| store_is_local(self.model.read(cx))) {
             right = right.child(self.open_menu(cwd, cx));
         }
@@ -772,6 +788,8 @@ impl ThreadView {
         right = right.children(pane.map(|pane| chrome::close_pane(&self.model, pane, cx)));
         let model = self.model.read(cx);
         let (start, end) = chrome::insets(model, pane, window);
+        let pl = if split { 14. } else { 20. } + start;
+        let pr = if end > 0. { end } else { 20. };
         chrome::drag_region(
             div()
                 .h(dp(48.))
@@ -779,8 +797,8 @@ impl ThreadView {
                 .flex()
                 .items_center()
                 .gap(dp(8.))
-                .pl(dp(20. + start))
-                .pr(dp(20. + end)),
+                .pl(dp(pl))
+                .pr(dp(pr)),
         )
         .children(chrome::pane_start(&self.model, pane, cx))
         .child(left)
@@ -904,7 +922,12 @@ impl ThreadView {
         Some(self.pill("children", "workflow", count.to_string(), busy, drawer, cx))
     }
 
-    fn changes_pill(&mut self, cwd: Option<&str>, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn changes_pill(
+        &mut self,
+        cwd: Option<&str>,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let store = &self.model.read(cx).store;
         let status = cwd.and_then(|c| store.git_status.get(c));
         let in_use = store.route.thread() == Some(self.thread_id.as_str());
@@ -967,7 +990,7 @@ impl ThreadView {
                     .text_color(tone)
                     .child(widgets::icon("file-diff", 14., tone))
                     .child(count.to_string())
-                    .when(added + removed > 0, |d| {
+                    .when(!compact && added + removed > 0, |d| {
                         d.child(rows::diff_counts(added, removed, cx))
                     }),
             )
