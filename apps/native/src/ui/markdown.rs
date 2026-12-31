@@ -98,6 +98,12 @@ impl MarkdownCache {
         self.states.get(key).map(|kept| kept.parsed.state.clone())
     }
 
+    /// The text whose parse has not come out yet.
+    pub fn parsing(&self, key: &str, cx: &App) -> Option<&str> {
+        let parsed = &self.states.get(key)?.parsed;
+        parsed.state.read(cx).is_parsing().then_some(&*parsed.text)
+    }
+
     /// The state showing `text` under `key`, parsing only what changed.
     pub fn parsed(&mut self, key: &str, text: &str, source: Source, cx: &mut App) -> Parsed {
         let scale = theme::scale(cx);

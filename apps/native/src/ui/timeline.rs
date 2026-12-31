@@ -22,6 +22,7 @@ use verre_client::{
     store::{OpenThread, Paged, Stage},
     thread_state::is_catalog_stub,
     timeline::{self, EditAction, FoldSummary, Segment, Timeline, TurnTail},
+    unfinished,
 };
 use verre_proto::{
     ContentBlock, Item, ItemKind, NoticeLevel, PlanStatus, RequestBody, RequestResolution,
@@ -44,6 +45,10 @@ use crate::{
     model::{MenuBuilder, Model, ModelEvent, now_ms},
     theme,
 };
+
+/// Past this a reply shows as it is written: closing its marks replaces the text instead of adding
+/// to it, and parsing a long one again with every piece would fall behind.
+const LONGEST_COMPLETED: usize = 24 * 1024;
 
 /// How a row is drawn where it is.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1105,7 +1110,19 @@ impl TimelineView {
         if text.is_empty() && streaming {
             return rows::cursor(cx).into_any_element();
         }
-        let (mut parsed, links) = self.parsed(&item.id, text, true, cx);
+        let shown = if streaming && text.len() <= LONGEST_COMPLETED {
+            unfinished::complete(text)
+        } else {
+            text.into()
+        };
+        // A long reply is parsed aside, and a replacement discards the parse before it: with pieces
+        // coming faster than that takes, nothing would show. Its row is drawn again when it is done.
+        let pending = self.markdown.parsing(&item.id, cx).filter(|_| streaming);
+        let shown = match pending {
+            Some(pending) if !shown.starts_with(pending) => pending.to_owned().into(),
+            _ => shown,
+        };
+        let (mut parsed, links) = self.parsed(&item.id, &shown, true, cx);
         parsed.streaming = streaming;
         let muted = theme::color(cx, "mutedForeground");
         self.mark_message(&item.id, &item.id, "", &parsed.state, cx);

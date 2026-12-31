@@ -30,6 +30,7 @@ pub mod thread_state;
 pub mod timeline;
 pub mod transport;
 pub mod turns;
+pub mod unfinished;
 pub mod updates;
 pub mod voice;
 

@@ -35,6 +35,7 @@ import { en } from "~/i18n/en";
 import { digitOf } from "~/lib/digit";
 import { clockTime, formatBytes, formatCountdown, formatDuration, formatTokens, linkMarkdown, startTime } from "~/lib/format";
 import { revealHidden } from "~/lib/hiddenText";
+import { completeMarkdown } from "~/lib/unfinishedMarkdown";
 import { cn, copyText } from "~/lib/utils";
 import { hostNow } from "~/state/hostClock";
 import { actions, useStore } from "~/state/store";
@@ -232,9 +233,10 @@ export const UserMessage = memo(function UserMessage({
 export const AgentMessage = memo(function AgentMessage({ item, muted }: { item: ItemOf<"agent_message">; muted?: boolean }) {
   // A streaming reply is parsed again on each delta; deferring lets React skip stale text when busy.
   const text = useDeferredValue(item.text);
+  const streaming = item.streaming || text !== item.text;
   return (
     <div data-find-text data-quote-source className={cn("min-w-0 px-0.5 text-sm leading-relaxed", muted ? "text-muted-foreground" : "text-foreground")}>
-      {text ? <Markdown text={text} agentMessage streaming={item.streaming || text !== item.text} className={item.streaming ? "streaming" : undefined} /> : null}
+      {text ? <Markdown text={streaming ? completeMarkdown(text) : text} agentMessage streaming={streaming} className={item.streaming ? "streaming" : undefined} /> : null}
       {item.streaming && !item.text ? <span className="inline-block h-3.5 w-1.5 animate-pulse rounded-[1px] bg-foreground/55" /> : null}
     </div>
   );
