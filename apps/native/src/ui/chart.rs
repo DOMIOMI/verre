@@ -86,6 +86,7 @@ pub fn block(
     _window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let block = id;
     let id = format!("visual:{}:{}", id.0.as_u64(), id.1);
     let relative = links
         .cwd
@@ -102,6 +103,9 @@ pub fn block(
             }
         },
     };
+    // One still streaming is read once the message is whole.
+    let reading = !streaming && matches!(preview, Preview::Loading);
+    super::rich::set_waiting(block, reading, cx);
     let muted = theme::color(cx, "mutedForeground");
     let store = &links.model.read(cx).store;
     let expand = store.tr("image.expand");

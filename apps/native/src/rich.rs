@@ -70,9 +70,16 @@ fn set_formula(tex: &str, display: bool, size: f32, color: [f32; 4]) -> Result<F
     })
 }
 
-/// The theme colours a diagram is drawn in, as `#rrggbb`.
+/// The font of a measured line: the family list, size, weight and style.
+pub type Line<'a> = (&'a str, f64, &'a str, &'a str);
+
+/// How a diagram looks: its fonts as CSS lists, and the theme's colours as `#rrggbb`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Palette {
+    pub sans: String,
+    /// The list for a label with CJK in it. A renderer sets a whole label in one font, and left
+    /// to itself takes any that has the letters, bold ones too.
+    pub cjk: String,
     pub dark: bool,
     pub background: String,
     pub card: String,
@@ -101,7 +108,7 @@ fn config(palette: &Palette) -> MermaidConfig {
     let series = |at: usize| format!("#{:06x}", SERIES[at % 8][usize::from(p.dark)]);
     let mut variables = json!({
         "darkMode": p.dark,
-        "fontFamily": "\"Segoe UI\", \"PingFang SC\", \"Noto Sans\", sans-serif",
+        "fontFamily": p.sans,
         "fontSize": "14px",
         "pieOpacity": "1",
         "quadrantPointFill": p.primary,
@@ -205,21 +212,59 @@ pub struct Diagram {
     pub height: f32,
 }
 
-/// Lays out Mermaid `source`; the error is shown above the source.
-pub fn diagram(source: &str, palette: &Palette) -> Result<Diagram, String> {
-    guarded(|| lay_out(source, palette))
+/// `names` as a CSS list ending in the generic family.
+pub fn font_list<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
+    let mut list = String::new();
+    for name in names {
+        if !name.is_empty() && !name.contains(['\'', '"', '\\', '<', '&', ';']) {
+            list.push_str(&format!("'{name}',"));
+        }
+    }
+    list + "sans-serif"
 }
 
-fn lay_out(source: &str, palette: &Palette) -> Result<Diagram, String> {
+fn has_cjk(text: &str) -> bool {
+    text.chars().any(|c| {
+        matches!(c, '\u{2e80}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}'
+            | '\u{ff00}'..='\u{ffef}' | '\u{20000}'..='\u{3ffff}')
+    })
+}
+
+/// Lays out Mermaid `source` with the line widths `measure` gives; the error is shown above the
+/// source.
+pub fn diagram(
+    source: &str,
+    palette: &Palette,
+    measure: impl Fn(&str, Line) -> Option<f32> + Send + Sync + 'static,
+) -> Result<Diagram, String> {
+    guarded(|| lay_out(source, palette, measure))
+}
+
+fn lay_out(
+    source: &str,
+    palette: &Palette,
+    measure: impl Fn(&str, Line) -> Option<f32> + Send + Sync + 'static,
+) -> Result<Diagram, String> {
     let parser = SemanticParser::new().with_site_config(config(palette));
     let renderer = Renderer::new().with_semantic_parser(parser);
-    let request = renderer
+    let mut request = renderer
         .default_svg_request()
         .with_pipeline(SvgPipeline::resvg_safe())
         .with_options(SvgRenderOptions {
             diagram_id: Some("verre".into()),
             ..Default::default()
         });
+    let (sans, cjk) = (palette.sans.clone(), palette.cjk.clone());
+    let environment = std::mem::take(&mut request.environment);
+    request.environment = environment.with_line_width_measurer(move |text, style| {
+        let family = if has_cjk(text) { &cjk } else { &sans };
+        let or_normal = |value: &Option<String>| match value.as_deref() {
+            None | Some("") => "normal".to_owned(),
+            Some(value) => value.to_owned(),
+        };
+        let (weight, slant) = (or_normal(&style.font_weight), or_normal(&style.font_style));
+        measure(text, (family, style.font_size, &weight, &slant)).map(f64::from)
+    });
     let output = renderer
         .render_svg_with(source, request, OperationControl::new())
         .map_err(|error| error.to_string())?;
@@ -229,7 +274,34 @@ fn lay_out(source: &str, palette: &Palette) -> Result<Diagram, String> {
         .svg()
         .replace(HALF_LABEL, ".edgeLabel rect{opacity:1;")
         .replace("</style>", THIN_LINES);
-    sanitize(&svg, None)
+    sanitize(&set_cjk(&svg, &palette.cjk)?, None)
+}
+
+/// `svg` with every label that has CJK in it set in the fonts of `family`.
+fn set_cjk(svg: &str, family: &str) -> Result<String, String> {
+    let document = roxmltree::Document::parse(svg).map_err(|error| error.to_string())?;
+    let mut out = String::with_capacity(svg.len());
+    let mut from = 0;
+    for label in document.descendants().filter(|n| n.has_tag_name("text")) {
+        let text = label.descendants().filter_map(|n| n.text());
+        if !text.into_iter().any(has_cjk) {
+            continue;
+        }
+        let style = label.attributes().find(|a| a.name() == "style");
+        let (at, with) = match style {
+            // Before the closing quote.
+            Some(style) => (style.range().end - 1, format!(";font-family:{family}")),
+            None => (
+                label.range().start + "<text".len(),
+                format!(" style=\"font-family:{family}\""),
+            ),
+        };
+        out.push_str(&svg[from..at]);
+        out.push_str(&with);
+        from = at;
+    }
+    out.push_str(&svg[from..]);
+    Ok(out)
 }
 
 /// Mermaid draws sequence lifelines twice as heavy as the other borders.
@@ -418,6 +490,8 @@ mod tests {
     fn palette() -> Palette {
         let grey = |v: u8| format!("#{v:02x}{v:02x}{v:02x}");
         Palette {
+            sans: font_list(["Inter"]),
+            cjk: font_list(["Han"]),
             dark: true,
             background: grey(10),
             card: grey(20),
@@ -430,14 +504,41 @@ mod tests {
         }
     }
 
+    fn narrow(text: &str, font: Line) -> Option<f32> {
+        Some(text.chars().count() as f32 * font.1 as f32 * 0.5)
+    }
+
     #[test]
     fn edge_labels_hide_the_line_behind_them() {
-        let svg = diagram("flowchart LR\n  A -->|no| B", &palette())
+        let svg = diagram("flowchart LR\n  A -->|no| B", &palette(), narrow)
             .unwrap()
             .svg;
         assert!(svg.contains(".edgeLabel rect{opacity:1;"), "{svg}");
         assert!(!svg.contains(HALF_LABEL));
     }
+
+    #[test]
+    fn a_label_with_cjk_is_set_in_one_named_font() {
+        let source = "flowchart LR\n A[开始 Start] --> B[Exit]";
+        let svg = diagram(source, &palette(), narrow).unwrap().svg;
+        let document = roxmltree::Document::parse(&svg).unwrap();
+        let mut named = 0;
+        for label in document.descendants().filter(|n| n.has_tag_name("text")) {
+            let text: String = label.descendants().filter_map(|n| n.text()).collect();
+            let style = label.attribute("style").unwrap_or_default();
+            assert_eq!(style.contains("'Han'"), text.contains("开始"), "{svg}");
+            named += usize::from(style.contains("'Han'"));
+        }
+        assert_eq!(named, 1);
+        let message = "sequenceDiagram\n A->>B: 你好 Hi";
+        let svg = diagram(message, &palette(), narrow).unwrap().svg;
+        assert!(
+            svg.contains(";font-family:'Han',sans-serif\">你好 Hi"),
+            "{svg}"
+        );
+        assert_eq!(font_list(["A b", "x'y", ""]), "'A b',sans-serif");
+    }
+
     #[test]
     fn a_panicking_renderer_becomes_an_error() {
         let drawn: Result<(), String> = guarded(|| panic!("bad input"));
@@ -488,7 +589,8 @@ mod tests {
             "gitGraph\n commit",
             "%%{init: {\"themeCSS\": \"@import url(https://evil.example/a.css);\"}}%%\nflowchart TD\n A-->B",
         ] {
-            let drawn = diagram(source, &palette()).unwrap_or_else(|e| panic!("{source}: {e}"));
+            let drawn =
+                diagram(source, &palette(), narrow).unwrap_or_else(|e| panic!("{source}: {e}"));
             assert!(
                 !drawn.svg.contains("evil.example"),
                 "{source}: {}",
@@ -496,8 +598,8 @@ mod tests {
             );
             assert!(!drawn.svg.contains("<image") && !drawn.svg.contains("<foreignObject"));
         }
-        assert!(diagram("flowchart TD\n A -->", &palette()).is_err());
-        assert!(diagram("not a diagram", &palette()).is_err());
+        assert!(diagram("flowchart TD\n A -->", &palette(), narrow).is_err());
+        assert!(diagram("not a diagram", &palette(), narrow).is_err());
     }
 
     #[test]

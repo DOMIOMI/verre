@@ -132,13 +132,16 @@ gpui_kit::assets::icon_assets!(
 
 pub struct Assets;
 
+const INTER: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+const INTER_BOLD: &[u8] = include_bytes!("../assets/fonts/Inter-Bold.ttf");
+
 /// The web bundles Inter too, so text looks the same on every system.
 pub fn fonts() -> Vec<Cow<'static, [u8]>> {
     vec![
-        Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Regular.ttf")),
+        Cow::Borrowed(INTER),
         Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Medium.ttf")),
         Cow::Borrowed(include_bytes!("../assets/fonts/Inter-SemiBold.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Bold.ttf")),
+        Cow::Borrowed(INTER_BOLD),
     ]
 }
 
@@ -184,6 +187,14 @@ impl AssetSource for Assets {
         }
         if path == "stop.svg" {
             return Ok(Some(Cow::Borrowed(include_bytes!("../assets/stop.svg"))));
+        }
+        // SVG text is set by a renderer that knows the installed fonts and two files it asks for
+        // by these names. It takes a font's name from the file, so diagrams get Inter as well.
+        if path == "fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf" {
+            return Ok(Some(Cow::Borrowed(INTER)));
+        }
+        if path == "fonts/lilex/Lilex-Regular.ttf" {
+            return Ok(Some(Cow::Borrowed(INTER_BOLD)));
         }
         if path == "agents/antigravity.png" {
             return Ok(Some(Cow::Borrowed(&ANTIGRAVITY)));

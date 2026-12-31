@@ -105,6 +105,7 @@ fn cjk(language: &str, cx: &App) -> Vec<String> {
 /// draws the default glyphs and so does this.
 pub fn style_root(language: &str, window: &mut Window, cx: &mut App) {
     let cjk = cjk(language, cx);
+    cx.set_global(Cjk(cjk.clone()));
     Root::update(window, cx, |root, _, cx| {
         let text = &mut root.style().text;
         text.line_height = Some(relative(10. / 7.));
@@ -112,6 +113,15 @@ pub fn style_root(language: &str, window: &mut Window, cx: &mut App) {
         cx.notify();
     });
 }
+/// Where the interface's text goes for CJK, for what is drawn outside of it.
+struct Cjk(Vec<String>);
+
+impl Global for Cjk {}
+
+pub fn cjk_fonts(cx: &App) -> &[String] {
+    cx.try_global::<Cjk>().map_or(&[], |fonts| &fonts.0)
+}
+
 pub struct Colors(pub Palette);
 
 impl Global for Colors {}

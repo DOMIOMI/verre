@@ -37,6 +37,8 @@ use crate::{
 /// Formulas and diagrams kept drawn, as many formulas as the web app keeps.
 const KEPT_FORMULAS: usize = 512;
 const KEPT_DIAGRAMS: usize = 48;
+/// Widths a diagram is kept rasterized at: two panes may each show it.
+const KEPT_PICTURES: usize = 2;
 /// KaTeX sets its letters a little larger than the text around them.
 const MATH_SCALE: f32 = 1.21;
 /// Deeply nested diagrams need more stack than a worker thread has.
@@ -94,19 +96,32 @@ struct FormulaKey {
 enum Diagram {
     Drawing,
     Drawn {
-        image: Arc<RenderImage>,
-        svg: Arc<str>,
-        width: f32,
-        height: f32,
+        layout: Arc<Layout>,
+        pictures: Vec<Picture>,
     },
     Failed(SharedString),
+}
+
+/// A diagram laid out, to be rasterized at the size it is shown.
+struct Layout {
+    tree: ParsedSvg,
+    svg: String,
+    width: f32,
+    height: f32,
+}
+
+/// A diagram's pixels at one width; none while they are made.
+#[derive(Clone)]
+struct Picture {
+    width: u32,
+    drawing: bool,
+    image: Option<Arc<RenderImage>>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct DiagramKey {
     source: Arc<str>,
     palette: Palette,
-    zoom: u32,
 }
 
 /// One block of one text view.
@@ -120,9 +135,26 @@ struct Drawings {
     sources: HashSet<BlockKey>,
     /// The selected part of each text view's source.
     selected: HashMap<EntityId, Range<usize>>,
+    /// Blocks still being drawn or read, whose height will change.
+    waiting: HashSet<BlockKey>,
 }
 
 impl Global for Drawings {}
+
+/// Notes whether a block of a view stands in for something that is not ready.
+pub(super) fn set_waiting(key: BlockKey, waiting: bool, cx: &mut App) {
+    if waiting {
+        cx.default_global::<Drawings>().waiting.insert(key);
+    } else if cx.has_global::<Drawings>() {
+        cx.global_mut::<Drawings>().waiting.remove(&key);
+    }
+}
+
+/// Whether nothing in `view` is still being drawn or read.
+pub(super) fn is_settled(view: EntityId, cx: &App) -> bool {
+    cx.try_global::<Drawings>()
+        .is_none_or(|drawings| drawings.waiting.iter().all(|(of, _)| *of != view))
+}
 
 /// Notes what part of a view's source is selected, so what is drawn there can be tinted: the
 /// view's own highlights pass over drawn objects.
@@ -326,67 +358,93 @@ fn hex(color: Hsla, under: Rgba) -> String {
 /// The theme as a diagram takes it: opaque colours, the variables of the web's diagram styles.
 fn palette(cx: &App) -> Palette {
     let background = Rgba::from(theme::color(cx, "background"));
-    // Diagrams sit on the code block's surface.
-    let surface = background.blend(Rgba::from(theme::color(cx, "muted")));
-    let on = |role: &str| hex(theme::color(cx, role), surface);
+    let on = |role: &str| hex(theme::color(cx, role), background);
+    let sans = cx.theme().font_family.clone();
+    let cjk = theme::cjk_fonts(cx).iter().map(String::as_str);
     Palette {
+        sans: rich::font_list([sans.as_ref(), "Inter"]),
+        cjk: rich::font_list(cjk.chain(["Hiragino Sans GB", sans.as_ref()])),
         dark: theme::is_dark(cx),
-        background: hex(surface.into(), background),
+        background: on("background"),
         card: on("card"),
         foreground: on("foreground"),
         muted: on("muted"),
         muted_foreground: on("mutedForeground"),
         border: on("border"),
         primary: on("primary"),
-        destructive: hex(cx.theme().danger, surface),
+        destructive: hex(cx.theme().danger, background),
     }
 }
 
+/// Runs `draw` off the UI thread with room for deep nesting.
+fn draw_aside<T: Send + 'static>(
+    draw: impl FnOnce() -> Result<T, String> + Send + 'static,
+    cx: &App,
+) -> Task<Result<T, String>> {
+    cx.background_executor().spawn(async move {
+        std::thread::Builder::new()
+            .stack_size(DIAGRAM_STACK)
+            .spawn(draw)
+            .map_err(|error| error.to_string())?
+            .join()
+            .map_err(|_| String::new())?
+    })
+}
+
 /// The diagram for `source`, starting it off the UI thread when it is new.
-fn diagram(source: &Arc<str>, window: &mut Window, cx: &mut App) -> Diagram {
-    let zoom = f32::from(window.rem_size()) / 16.;
+fn diagram(source: &Arc<str>, cx: &mut App) -> (DiagramKey, Diagram) {
     let key = DiagramKey {
         source: source.clone(),
         palette: palette(cx),
-        zoom: (zoom * 100.).round() as u32,
     };
     if let Some(kept) = cx.default_global::<Drawings>().diagrams.entries.get(&key) {
-        return kept.clone();
+        return (key, kept.clone());
     }
     keep_diagram(key.clone(), Diagram::Drawing, cx);
     let renderer = cx.svg_renderer();
     let (source, colors) = (source.clone(), key.palette.clone());
-    let work = cx.background_executor().spawn(async move {
-        std::thread::Builder::new()
-            .stack_size(DIAGRAM_STACK)
-            .spawn(move || {
-                let drawn = rich::diagram(&source, &colors)?;
-                let image = renderer
-                    .render_single_frame(drawn.svg.as_bytes(), zoom)
-                    .map_err(|error| error.to_string())?;
-                Ok::<_, String>((drawn, image))
-            })
-            .map_err(|error| error.to_string())?
-            .join()
-            .map_err(|_| String::new())?
-    });
-    cx.spawn(async move |cx| {
-        let made = match work.await {
-            Ok((drawn, image)) => Diagram::Drawn {
-                image,
-                svg: drawn.svg.into(),
+    let measurer = renderer.clone();
+    let measure = move |text: &str, (family, size, weight, style): rich::Line| {
+        let size = size as f32;
+        let font = SvgTextFont {
+            family,
+            size,
+            weight,
+            style,
+        };
+        measurer.measure_text_width(text, &font).ok()
+    };
+    let work = draw_aside(
+        move || {
+            let drawn = rich::diagram(&source, &colors, measure)?;
+            let tree = renderer
+                .parse_svg(drawn.svg.as_bytes())
+                .map_err(|error| error.to_string())?;
+            Ok(Layout {
+                tree,
+                svg: drawn.svg,
                 width: drawn.width,
                 height: drawn.height,
+            })
+        },
+        cx,
+    );
+    let made = key.clone();
+    cx.spawn(async move |cx| {
+        let diagram = match work.await {
+            Ok(layout) => Diagram::Drawn {
+                layout: Arc::new(layout),
+                pictures: Vec::new(),
             },
             Err(error) => Diagram::Failed(error.into()),
         };
         cx.update(|cx| {
-            keep_diagram(key, made, cx);
+            keep_diagram(made, diagram, cx);
             cx.refresh_windows();
         });
     })
     .detach();
-    Diagram::Drawing
+    (key, Diagram::Drawing)
 }
 
 fn keep_diagram(key: DiagramKey, diagram: Diagram, cx: &mut App) {
@@ -395,13 +453,98 @@ fn keep_diagram(key: DiagramKey, diagram: Diagram, cx: &mut App) {
         .diagrams
         .insert(key, diagram, KEPT_DIAGRAMS);
     for diagram in dropped {
-        if let Diagram::Drawn { image, .. } = diagram {
-            cx.drop_image(image, None);
+        if let Diagram::Drawn { pictures, .. } = diagram {
+            for image in pictures.into_iter().filter_map(|picture| picture.image) {
+                cx.drop_image(image, None);
+            }
         }
     }
 }
 
-/// Source that stands where a drawing would.
+/// The pictures of a diagram that is still kept.
+fn pictures<'a>(key: &DiagramKey, cx: &'a mut App) -> Option<&'a mut Vec<Picture>> {
+    let drawings = cx.default_global::<Drawings>();
+    match drawings.diagrams.entries.get_mut(key)? {
+        Diagram::Drawn { pictures, .. } => Some(pictures),
+        _ => None,
+    }
+}
+
+/// Rasterizes a diagram for `size` device pixels, one size at a time. Scaling a picture made at
+/// another size breaks up its thin lines.
+fn rasterize(key: &DiagramKey, layout: &Arc<Layout>, size: Size<DevicePixels>, cx: &mut App) {
+    let width = size.width.0.max(0) as u32;
+    let Some(kept) = pictures(key, cx) else {
+        return;
+    };
+    let busy = kept
+        .iter()
+        .any(|picture| picture.width == width || picture.drawing);
+    if busy || width == 0 {
+        return;
+    }
+    kept.push(Picture {
+        width,
+        drawing: true,
+        image: None,
+    });
+    let renderer = cx.svg_renderer();
+    let layout = layout.clone();
+    let draw = move || {
+        renderer
+            .render_parsed(&layout.tree, SvgSize::ExactSize(size))
+            .map_err(|error| error.to_string())
+    };
+    let work = draw_aside(draw, cx);
+    let key = key.clone();
+    cx.spawn(async move |cx| {
+        let image = work.await.ok();
+        cx.update(|cx| {
+            let Some(kept) = pictures(&key, cx) else {
+                return;
+            };
+            // A size that cannot be drawn stays empty, so it is not tried again.
+            let Some(picture) = kept.iter_mut().find(|picture| picture.width == width) else {
+                return;
+            };
+            picture.drawing = false;
+            picture.image = image;
+            let old = (kept.len() > KEPT_PICTURES).then(|| kept.remove(0));
+            if let Some(image) = old.and_then(|picture| picture.image) {
+                cx.drop_image(image, None);
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}
+
+/// Draws a diagram over the element's bounds, from the picture made for them or, until there is
+/// one, the last.
+fn diagram_picture(key: DiagramKey, layout: Arc<Layout>) -> impl IntoElement {
+    let wanted = |bounds: Bounds<Pixels>, window: &Window| {
+        bounds
+            .size
+            .map(|side| DevicePixels((f32::from(side) * window.scale_factor()).round() as i32))
+    };
+    let shown = key.clone();
+    canvas(
+        move |bounds, window, cx| rasterize(&key, &layout, wanted(bounds, window), cx),
+        move |bounds, (), window, cx| {
+            let width = wanted(bounds, window).width.0 as u32;
+            let kept = pictures(&shown, cx)
+                .map(|kept| &*kept)
+                .into_iter()
+                .flatten();
+            let ready = kept.filter_map(|p| Some((p.width == width, p.image.clone()?)));
+            if let Some((_, image)) = ready.max_by_key(|(exact, _)| *exact) {
+                let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, false);
+            }
+        },
+    )
+    .size_full()
+}
+
 fn source_box(source: &str, wrap: bool, cx: &App) -> Stateful<Div> {
     div()
         .id("source")
@@ -559,13 +702,7 @@ impl Blocks {
             .into_any_element()
     }
 
-    fn diagram_block(
-        &self,
-        node: &MarkdownNode,
-        code: &Arc<str>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> AnyElement {
+    fn diagram_block(&self, node: &MarkdownNode, code: &Arc<str>, cx: &mut App) -> AnyElement {
         let key = (
             self.view,
             node.source_range().map_or(0, |range| range.start),
@@ -622,9 +759,12 @@ impl Blocks {
                     .child(Clipboard::new(element_id("copy")).value(code.to_string())),
             );
         let body = if shows_source {
+            set_waiting(key, false, cx);
             source_box(code, wrap, cx).p(dp(12.)).into_any_element()
         } else {
-            match diagram(code, window, cx) {
+            let (diagram_key, diagram) = diagram(code, cx);
+            set_waiting(key, matches!(diagram, Diagram::Drawing), cx);
+            match diagram {
                 // Nothing is shown of the source until the drawing is ready or has failed.
                 Diagram::Drawing => div().h(dp(24.)).m(dp(12.)).into_any_element(),
                 Diagram::Failed(error) => {
@@ -645,12 +785,8 @@ impl Blocks {
                         .child(source_box(code, wrap, cx))
                         .into_any_element()
                 }
-                Diagram::Drawn {
-                    image,
-                    svg,
-                    width,
-                    height,
-                } => {
+                Diagram::Drawn { layout, .. } => {
+                    let (width, height) = (layout.width, layout.height);
                     // As wide as drawn at most, scaled down to fit.
                     let mut frame = div().w_full().max_w(dp(width));
                     frame.style().aspect_ratio = Some(width / height);
@@ -663,11 +799,13 @@ impl Blocks {
                             frame
                                 .id(element_id("open"))
                                 .cursor_pointer()
-                                .child(img(ImageSource::Render(image)).size_full())
+                                .child(diagram_picture(diagram_key, layout.clone()))
                                 .map(|d| widgets::with_tooltip(d, expand))
                                 .on_click(move |_, _, cx| {
                                     let background = palette(cx).background;
-                                    if let Ok(alone) = rich::sanitize(&svg, Some(&background)) {
+                                    if let Ok(alone) =
+                                        rich::sanitize(&layout.svg, Some(&background))
+                                    {
                                         let picture = Image::from_bytes(
                                             ImageFormat::Svg,
                                             alone.svg.into_bytes(),
@@ -749,7 +887,7 @@ impl MarkdownPlugin for Blocks {
     fn render(&self, node: &MarkdownNode, window: &mut Window, cx: &mut App) -> impl IntoElement {
         match node.data::<Block>() {
             Some(Block::Formula { raw, tex }) => self.formula_block(node, raw, tex, window, cx),
-            Some(Block::Diagram(code)) => self.diagram_block(node, code, window, cx),
+            Some(Block::Diagram(code)) => self.diagram_block(node, code, cx),
             Some(Block::Chart { path, title, wide }) => {
                 let key = (
                     self.view,
