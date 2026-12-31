@@ -102,7 +102,12 @@ pub fn copy_markdown(model: Entity<Model>, id: &str, cx: &mut App) {
     cx.spawn(async move |cx| match all_items(&model, source, cx).await {
         Ok(source) => {
             if !export::has_conversation(&source.items) {
-                report(&model, Err("Nothing to copy".into()), cx);
+                model.update(cx, |model, cx| {
+                    model.act(cx, |store| {
+                        let text = store.tr("thread.empty").to_owned();
+                        store.toast_info(text);
+                    })
+                });
                 return;
             }
             let text = export::markdown(&source.summary, &source.items, &source.agent);

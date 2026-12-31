@@ -11,7 +11,7 @@ use verre_client::{
 };
 use verre_proto::rpc::OpenTarget;
 
-use super::{dialogs, export, widgets};
+use super::{dialogs, export, widgets, widgets::dp};
 use crate::{model::Model, theme};
 
 // Dispatched by buttons; keys are matched against the saved shortcuts by the shell.
@@ -131,6 +131,7 @@ pub fn thread_menu(
     menu: PopupMenu,
     model: Entity<Model>,
     id: &str,
+    window: &Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let store = &model.read(cx).store;
@@ -150,7 +151,6 @@ pub fn thread_menu(
     let unread = store.unread.contains_key(id);
     let busy = verre_client::thread_state::is_busy(thread.status) || store.forking.contains_key(id);
     let parent = thread.parent.as_ref().map(|p| p.thread_id.clone());
-    let has_items = store.open.get(id).is_some_and(|o| !o.items.is_empty());
     let manages = updates::manages(store.app.as_ref());
     let tr = |key: &str| store.tr(key);
     let local = store.host.is_none();
@@ -208,7 +208,9 @@ pub fn thread_menu(
     let item =
         |label: &str, icon: &str| PopupMenuItem::new(label.to_owned()).icon(widgets::lucide(icon));
     let id = id.to_owned();
-    let mut menu = menu.min_w(px(224.));
+    // Past twenty rows a menu scrolls, by itself at half the window's height.
+    let tallest = window.viewport_size().height - dp(64.).to_pixels(window.rem_size());
+    let mut menu = menu.min_w(px(224.)).max_h(tallest);
     if let Some(failure) = thread
         .unseen_failure_id
         .clone()
@@ -327,7 +329,8 @@ pub fn thread_menu(
         );
     }
     menu = menu.separator();
-    if has_items {
+    {
+        // Offered for a conversation that is not loaded too: the export reads it when chosen.
         let (model_a, id_a) = (model.clone(), id.clone());
         let (model_b, id_b) = (model.clone(), id.clone());
         menu = menu

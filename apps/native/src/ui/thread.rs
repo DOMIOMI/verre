@@ -758,7 +758,8 @@ impl ThreadView {
         right = right.child(
             widgets::invocable(widgets::icon_button("thread-more", "ellipsis", more, cx))
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
-                    let mut menu = app_actions::thread_menu(menu, menu_model.clone(), &menu_id, cx);
+                    let mut menu =
+                        app_actions::thread_menu(menu, menu_model.clone(), &menu_id, window, cx);
                     // Where the session comes from and lives, under the actions.
                     if source.is_some() || path.is_some() {
                         menu = menu.separator();
@@ -781,8 +782,7 @@ impl ThreadView {
                             .disabled(true),
                         );
                     }
-                    // Past twenty rows a menu scrolls, by itself at half the window's height.
-                    menu.max_h(window.viewport_size().height - dp(64.).to_pixels(window.rem_size()))
+                    menu
                 }),
         );
 

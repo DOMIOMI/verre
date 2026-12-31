@@ -928,8 +928,8 @@ impl SidebarView {
         let row = widgets::with_tooltip(row, tooltip);
         let model = self.model.clone();
         let menu_id = id_owned;
-        let item = row.context_menu(move |menu, _, cx| {
-            app_actions::thread_menu(menu, model.clone(), &menu_id, cx)
+        let item = row.context_menu(move |menu, window, cx| {
+            app_actions::thread_menu(menu, model.clone(), &menu_id, window, cx)
         });
         div().w_full().py(dp(1.)).child(item).into_any_element()
     }
