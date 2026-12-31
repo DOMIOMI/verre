@@ -391,7 +391,7 @@ impl RequestDock {
             .entry(request.request_id.clone())
             .or_insert_with(|| cx.focus_handle())
             .clone();
-        let numbered = focus.contains_focused(window, cx);
+        let numbered = numbered(&focus, window, cx);
         let store = &self.model.read(cx).store;
         let waiting = store.tr("request.waiting");
         let remaining = request
@@ -688,7 +688,7 @@ impl RequestDock {
         let typing = input
             .as_ref()
             .is_some_and(|input| input.focus_handle(cx).is_focused(window));
-        let numbered = focus.contains_focused(window, cx) && !typing;
+        let numbered = numbered(&focus, window, cx) && !typing;
         let complete = questions::answers(questions, &card.answers).is_some();
         let parsed = self.markdown.parsed(
             &format!("question:{request_id}:{}", question.id),
@@ -1039,6 +1039,12 @@ fn card_frame(border: Hsla, surface: Hsla, cx: &App) -> Div {
         .shadow(widgets::composer_shadow(cx))
         .text_sm()
 }
+/// Whether the answers show the digits that choose them. A mouse press also moves the focus here;
+/// numbers appearing then would move the buttons from under it, and the click would be lost.
+fn numbered(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
+    window.last_input_was_keyboard() && focus.contains_focused(window, cx)
+}
+
 
 impl Render for RequestDock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

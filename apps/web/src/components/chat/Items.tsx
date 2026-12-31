@@ -702,7 +702,7 @@ export const RequestItem = memo(function RequestItem({ item, threadId }: { item:
             {option.id === chosen ? <Spinner className="size-3.5" /> : null}
             {option.label}
             {index < 9 ? (
-              <Kbd className="-me-1 hidden h-4 min-w-4 bg-current/12 px-1 text-[10px] text-current group-focus-within/options:sm:inline-flex">{index + 1}</Kbd>
+              <Kbd className="-me-1 hidden h-4 min-w-4 bg-current/12 px-1 text-[10px] text-current group-has-focus-visible/options:sm:inline-flex">{index + 1}</Kbd>
             ) : null}
           </Button>
         ))}
