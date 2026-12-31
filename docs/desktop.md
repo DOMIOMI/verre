@@ -1,10 +1,11 @@
-# Desktop shell (`apps/desktop`)
+# Desktop app (`apps/native`)
 
-A Tauri 2 application named Verre (`io.github.eveningstudy.verre`). The shell owns the
-window, the tray icon and single-instance behaviour; the Verre core serves the
-UI over `http://127.0.0.1:<port>` and the window loads that URL. There is no
-JavaScript frontend of its own — `frontend/` is only a placeholder page shown
-before the core URL is known or when the core fails to start.
+A native Rust application named Verre (`io.github.eveningstudy.verre`), drawn
+with GPUI. It owns the window, the tray icon and single-instance behaviour, and
+runs the Verre core in the same process. It has no WebView: browsers and remote
+devices use the web UI that the core serves, and the native window follows the
+same design. Releases up to 0.8.x shipped a Tauri shell (`apps/desktop`), whose
+icons and Windows uninstaller hooks the packaging scripts still use.
 
 ## Data folder
 
@@ -76,64 +77,57 @@ Linux, delete the data folder yourself after removing the app.
 
 ## Run in development
 
-Run `cargo run -p verre-desktop` from the workspace root to start the
-embedded core and the desktop window. To point the shell at an existing
-development server, set `VERRE_DESKTOP_URL`:
+Build the web UI once (`pnpm --dir apps/web build`), then run
+`cargo run -p verre-native` from the workspace root. Give a development build its
+own `VERRE_HOME` while the installed app is running.
 
-```sh
-VERRE_DESKTOP_URL=http://127.0.0.1:8080 cargo run -p verre-desktop
-```
-
-With the embedded core, turn on **Keep running when the window closes** under
-**Settings → General → Running in the background**. The setting takes effect immediately and is saved
-as `closeToTray` in the Verre data directory's `config.json`. **Start at sign-in**
+Turn on **Keep running when the window closes** under **Settings → General →
+Running in the background**. The setting takes effect immediately and is saved as
+`closeToTray` in the Verre data directory's `config.json`. **Start at sign-in**
 next to it registers a login entry for the current user that launches the binary
 with `--autostart` (Windows `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`,
 macOS `~/Library/LaunchAgents/Verre.plist`, Linux `~/.config/autostart/Verre.desktop`;
-the entry is named `Verre`, which the Windows uninstaller also removes). Such a launch
-creates the window hidden, so Verre waits in the tray. The switch reads the system's
-entry each time, so removing it in Task Manager or System Settings shows up as off.
-The tray's **Open Verre** action restores the window, and **Quit** stops the core
-and exits the application. On macOS, opening Verre again from the Dock also
-restores its window while the core continues running. The window closes
-normally in development URL mode.
+the entry is named `Verre`, which the Windows uninstaller also removes). Such a
+launch creates the window hidden, so Verre waits in the tray. The switch reads the
+system's entry each time, so removing it in Task Manager or System Settings shows
+up as off. The tray's **Open Verre** action restores the window, and **Quit** stops
+the core and exits the application. On macOS, opening Verre again from the Dock
+also restores its window while the core continues running.
 
-With the embedded core, the main window opens where it was last, at the same size and
-maximized if it was. When no connected screen can show it any more, it is centered on the
-main one. The place is kept in `state.json` (see `apps/desktop/src-tauri/src/placement.rs`).
+The main window opens where it was last, at the same size and maximized if it was.
+When no connected screen can show it any more, it is centered on the main one. The
+place is kept in `state.json` (see `apps/native/src/placement.rs`).
 
 Useful knobs while developing:
 
-- `CARGO_TARGET_DIR=target/desktop` keeps this heavy dependency tree out of
-  the default `target/` dir.
-- Second launch of the binary focuses the existing window (single instance).
+- A second launch of the binary focuses the existing window (single instance).
 - `--new-instance`, `VERRE_MULTI_INSTANCE=1`, or a different executable name
-  allows a separate window. Use a different `VERRE_HOME` for each embedded core.
-- Links outside the core's origin open in the system browser.
+  allows a separate window. Use a different `VERRE_HOME` for each.
 
 ## Build
 
-From `apps/desktop` (the Tauri CLI finds `src-tauri/` automatically):
-
 ```sh
-pnpm dlx @tauri-apps/cli build
+pnpm --dir apps/web install --frozen-lockfile
+pnpm --dir apps/web build
+cargo build --profile native -p verre-native
 ```
 
-or `cargo build --release -p verre-desktop` for just the binary without
-bundling. Bundle targets come from the per-platform config files
-(`tauri.windows.conf.json`, `tauri.macos.conf.json`, `tauri.linux.conf.json`):
-NSIS on Windows, `.app` + `.dmg` on macOS, AppImage + deb on Linux.
+The `native` profile is `release` with unwinding panics. The scripts in
+`apps/native/packaging/` make the installers; see
+[native/packaging.md](native/packaging.md).
 
 ### Windows
 
-- MSVC toolchain (`rustup target add x86_64-pc-windows-msvc`) and the WebView2
-  runtime (present on Windows 11; the NSIS installer bootstraps it).
-- Output: `src-tauri/target/desktop/release/bundle/nsis/Verre_*.exe`.
+- MSVC toolchain (`rustup target add x86_64-pc-windows-msvc`), and NSIS for the
+  installer.
+- `./apps/native/packaging/windows/package.ps1` builds the app and the installer
+  into `target/native/package/`.
 
 ### macOS
 
-- `xcode-select --install` for the toolchain; nothing else is needed.
-- Output: `bundle/macos/Verre.app` and `bundle/dmg/Verre_*.dmg`.
+- `xcode-select --install` for the toolchain. The app needs macOS 10.15.7 or newer.
+- `bash apps/native/packaging/macos/package.sh target/native/verre-native <out>`
+  writes `Verre.app`, the updater archive and the DMG.
 
 ### Linux
 
@@ -142,20 +136,17 @@ Debian/Ubuntu packages needed before building:
 ```sh
 sudo apt update
 sudo apt install -y \
-  build-essential curl wget file libssl-dev \
-  libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
-  libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
-  patchelf
+  build-essential curl file pkg-config libssl-dev libasound2-dev libfontconfig-dev \
+  libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev \
+  libxcb1-dev libvulkan-dev libzstd-dev patchelf desktop-file-utils
 ```
 
-`patchelf` is used by the AppImage bundler; `fuse`/`libfuse2` is needed to run
-the resulting AppImage on distros without FUSE 3.
-
-The Linux release workflow builds on Ubuntu 24.04 and launches the resulting AppImage before uploading it. To check the native window, Python ACP handshake, default file opener, listener shutdown, and pasting a clipboard image, run:
-
-```sh
-APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a dbus-run-session -- node .github/scripts/smoke-appimage.mjs path/to/Verre.AppImage
-```
+The app draws with Vulkan, so running it needs a working Vulkan driver. With
+[linuxdeploy](https://github.com/linuxdeploy/linuxdeploy) downloaded,
+`LINUXDEPLOY=/path/to/linuxdeploy bash apps/native/packaging/linux/package.sh
+target/native/verre-native <out>` writes the AppImage and the `.deb`. The release
+workflow builds on Ubuntu 24.04 and starts the AppImage under Xvfb with a software
+Vulkan driver before uploading it.
 
 ## GitHub release
 

@@ -36,7 +36,7 @@
 ## Warum Verre
 
 - **Durchsichtig wie Glas.** Eingaben gehen unverändert an das offizielle Binary – keine System-Prompts, keine Wrapper, keine extra MCP-Server. `CLAUDE.md`, `config.toml`, Hooks, Skills, eigene Gateways und Limits verhalten sich exakt wie im Terminal, und jedes Rohprotokoll zeigt jeden Frame live. Die einzige Anfrage, die Verre selbst formuliert, ist der optionale automatische Titel, standardmäßig aus.
-- **Leichtes natives Fundament.** Ein Rust-Prozess (~14 MB Binary) plus System-WebView (~40 MB Ruhe-RAM, kein Electron oder Node), mit schreibgeschützten Git-Diffs, 10 integrierten & eigenen Themes, optionaler Offline-Spracheingabe und 8 UI-Sprachen.
+- **Leicht und nativ.** Die Desktop-App wird nativ in Rust gezeichnet, ohne WebView, Electron oder Node, und läuft als ein einziger Prozess. Unter Windows belegt sie rund 30 MB Arbeitsspeicher auf dem Startbildschirm und rund 80 MB mit einer geöffneten Unterhaltung aus 500 Runden (ohne die Agenten); die Downloads sind 21–36 MB groß. Mit schreibgeschützten Git-Diffs, 10 integrierten & eigenen Themes, optionaler Offline-Spracheingabe und 8 UI-Sprachen.
 - **Keine Spuren, sauberes Ende.** Verre schreibt nur nach `~/.verre` (`VERRE_HOME` überschreibt den Pfad) und in die Ordner, die Sie unter **Einstellungen → Speicher** wählen, liest fremde Stores strikt schreibgeschützt, lässt Projekte unberührt und beendet beim Schließen seine komplette Kindprozess-Hierarchie. Umbenennen oder Löschen einer Unterhaltung nutzt den eigenen Befehl des Agenten, als hätten Sie es dort getan, und Verre räumt seine eigenen Daten auf und schlüsselt sie unter **Einstellungen → Speicher** auf. App und diese Ordner löschen genügt zum Deinstallieren; ist **Bei der Anmeldung starten** aktiv, vorher ausschalten.
 - **Eine Seitenleiste für alle Tools.** Durchsuche lokale Sitzungen aus Verre, offiziellen Desktop-Apps und CLIs in Englisch und CJK und springe direkt in verknüpfte Subsitzungen (etwa wenn Claude Code `codex exec` startet).
 - **Privater Fernzugriff.** Steuere deine Agenten von Smartphone, Tablet oder einem anderen Rechner über lokales WLAN, Tailscale Serve oder deinen eigenen HTTPS-Reverse-Proxy – mit mobiler App-Installation, Push-Benachrichtigungen, Fernfreigaben und Nachsteuern laufender Züge (siehe [Von Smartphone oder anderem Gerät verbinden](#von-smartphone-oder-anderem-gerät-verbinden)).
@@ -80,8 +80,8 @@ Verre startet direkt das offizielle CLI-Protokoll des jeweiligen Agenten mit dei
 Desktop-Installer oder das fensterlose `verre`-CLI gibt es unter [Releases](https://github.com/EveningStudy/verre/releases/latest):
 
 - **Windows:** NSIS-Installer (`*-setup.exe`) und portables `verre`-CLI.
-- **macOS:** `.dmg` / `.app` für Apple Silicon & Intel sowie `verre`-CLI.
-- **Linux:** `.deb` und `.AppImage` (x86_64) sowie eine statische `verre`-CLI für x86_64 und ARM64, die auch auf Alpine und anderen musl-Systemen läuft.
+- **macOS:** `.dmg` / `.app` für Apple Silicon & Intel sowie `verre`-CLI. Die Desktop-App benötigt macOS 10.15.7 oder neuer.
+- **Linux:** `.deb` und `.AppImage` (x86_64) sowie eine statische `verre`-CLI für x86_64 und ARM64, die auch auf Alpine und anderen musl-Systemen läuft. Die Desktop-App benötigt einen funktionierenden Vulkan-Treiber.
 
 Verre speichert seine Daten in `~/.verre`. Schnellchats und Sprachmodelle lassen sich unter **Einstellungen → Speicher** auf ein anderes Laufwerk verlegen. Wie Sie auch den Rest verlegen oder beim Deinstallieren unter Windows mitlöschen, steht unter [Datenordner](../desktop.md#data-folder).
 
@@ -130,9 +130,8 @@ Erfordert stabiles Rust ([rust-toolchain.toml](../../rust-toolchain.toml)), Node
 pnpm --dir apps/web install --frozen-lockfile
 pnpm --dir apps/web build
 
-# 2. Desktop-Pakete bauen (oder unten nur das Headless-CLI)
-cd apps/desktop
-pnpm dlx @tauri-apps/cli build
+# 2. Desktop-App bauen (Installer-Skripte: apps/native/packaging/)
+cargo build --profile native -p verre-native
 
 # Nur Headless-CLI
 cargo build --release -p verre-cli --features claude,codex,acp,antigravity-store
@@ -154,7 +153,7 @@ cargo test --workspace
 - [Fernzugriff](../remote.md) — Tailscale Serve, eigener HTTPS-Reverse-Proxy, lokales Netzwerk, Geräte-Kopplung
 - [Architektur](../ARCHITECTURE.md) — Core-Design, Speicherstruktur, Tests (Englisch)
 - [WebSocket- / RPC-API](../API.md) — UI-Protokollvertrag (Englisch)
-- [Desktop-Shell](../desktop.md) — Tauri-2-Build, Plattformpakete, Icons (Englisch)
+- [Desktop-App](../desktop.md) — Datenordner, Build, Linux-Pakete und Signierung (Englisch)
 - [Sicherheitsrichtlinie](../../SECURITY.md) — Datengrenzen, Maskierung, Schwachstellen melden (Englisch)
 - [Hinweise zu Antigravity](../agents/antigravity.md) & [Abnahme-Checkliste](../ACCEPTANCE.md) (Englisch)
 

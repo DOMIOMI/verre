@@ -36,7 +36,7 @@
 ## Pourquoi « Verre »
 
 - **Transparent comme le verre.** Vos messages arrivent intacts au binaire officiel : aucune instruction système ajoutée, aucun enrobage, aucun serveur MCP injecté. Vos fichiers `CLAUDE.md`, `config.toml`, hooks, skills, passerelles et quotas fonctionnent comme dans le terminal, et le journal brut montre chaque trame échangée. La seule requête que Verre rédige lui-même est le titre automatique facultatif, désactivé par défaut.
-- **Socle natif léger.** Un seul cœur Rust (~14 Mo) et la WebView du système (~40 Mo de RAM au repos, sans Electron ni Node), avec diffs Git en lecture seule, 10 thèmes intégrés et personnalisés, dictée vocale hors ligne optionnelle et 8 langues d’interface.
+- **Léger et natif.** L’application de bureau est dessinée nativement en Rust, sans WebView, Electron ni Node, et tient en un seul processus. Sous Windows, elle occupe environ 30 Mo de mémoire sur l’écran d’accueil et environ 80 Mo avec une conversation de 500 tours ouverte (hors agents) ; les téléchargements pèsent de 21 à 36 Mo. Diffs Git en lecture seule, 10 thèmes intégrés et personnalisés, dictée vocale hors ligne optionnelle et 8 langues d’interface.
 - **Zéro trace, sortie propre.** Verre écrit uniquement dans `~/.verre` (`VERRE_HOME` permet de changer ce dossier) et dans les dossiers choisis dans **Paramètres → Stockage**, lit les autres bases en lecture seule, laisse vos projets intacts et ferme toute son arborescence de sous-processus à la sortie. Renommer ou supprimer une conversation passe par la commande de l’agent lui-même, comme si vous le faisiez chez lui, et Verre nettoie ses propres données et les détaille dans **Paramètres → Stockage**. Supprimer l’app et ces dossiers suffit pour tout désinstaller ; si **Démarrer à l’ouverture de session** est activé, désactivez-le d’abord.
 - **Une barre latérale unifiée.** Parcourez les sessions locales issues de Verre, des apps officielles et des CLI, recherchez en anglais et CJC, et ouvrez directement les sous-sessions liées (par exemple quand Claude Code lance `codex exec`).
 - **Accès distant privé.** Pilotez vos agents depuis un téléphone, une tablette ou un autre ordinateur via le Wi-Fi local, Tailscale Serve ou votre propre proxy inverse HTTPS — avec installation mobile, notifications push, approbations à distance et intervention en cours de tour (voir [Se connecter depuis un téléphone ou un autre appareil](#se-connecter-depuis-un-téléphone-ou-un-autre-appareil)).
@@ -80,8 +80,8 @@ Verre lance directement l’interface CLI officielle de chaque agent tout en con
 Téléchargez les installeurs de bureau ou le binaire `verre` CLI depuis [Releases](https://github.com/EveningStudy/verre/releases/latest) :
 
 - **Windows :** installeur NSIS (`*-setup.exe`) et CLI portable `verre`.
-- **macOS :** `.dmg` / `.app` Apple Silicon et Intel, plus CLI `verre`.
-- **Linux :** `.deb` et `.AppImage` (x86_64), plus une CLI `verre` statique pour x86_64 et ARM64 qui fonctionne aussi sur Alpine et les autres systèmes musl.
+- **macOS :** `.dmg` / `.app` Apple Silicon et Intel, plus CLI `verre`. L’application de bureau nécessite macOS 10.15.7 ou plus récent.
+- **Linux :** `.deb` et `.AppImage` (x86_64), plus une CLI `verre` statique pour x86_64 et ARM64 qui fonctionne aussi sur Alpine et les autres systèmes musl. L’application de bureau nécessite un pilote Vulkan fonctionnel.
 
 Verre stocke ses données dans `~/.verre`. Les chats rapides et les modèles vocaux peuvent aller sur un autre disque depuis **Paramètres → Stockage**. Pour déplacer le reste ou le supprimer lors de la désinstallation sous Windows, voir [Dossier de données](../desktop.md#data-folder).
 
@@ -130,9 +130,8 @@ Nécessite Rust stable ([rust-toolchain.toml](../../rust-toolchain.toml)), Node.
 pnpm --dir apps/web install --frozen-lockfile
 pnpm --dir apps/web build
 
-# 2. Générer les paquets bureau (ou compiler uniquement le CLI ci-dessous)
-cd apps/desktop
-pnpm dlx @tauri-apps/cli build
+# 2. Compiler l’application de bureau (scripts d’installeur : apps/native/packaging/)
+cargo build --profile native -p verre-native
 
 # CLI sans interface uniquement
 cargo build --release -p verre-cli --features claude,codex,acp,antigravity-store
@@ -154,7 +153,7 @@ cargo test --workspace
 - [Accès distant](../remote.md) — Tailscale Serve, proxy inverse HTTPS personnel, réseau local et règles d’association
 - [Architecture](../ARCHITECTURE.md) — Conception du cœur, stockage et tests de propreté (en anglais)
 - [API WebSocket / RPC](../API.md) — Contrat d’interface (en anglais)
-- [Application bureau](../desktop.md) — Compilation Tauri 2, empaquetage et icônes (en anglais)
+- [Application bureau](../desktop.md) — Dossier de données, compilation, paquets Linux et signature (en anglais)
 - [Politique de sécurité](../../SECURITY.md) — Frontières des données, masquage et signalement de failles (en anglais)
 - [Notes Antigravity](../agents/antigravity.md) & [liste de validation](../ACCEPTANCE.md) (en anglais)
 

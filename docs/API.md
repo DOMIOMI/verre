@@ -96,7 +96,7 @@ Besides the general codes, an error can name a cause the client words itself: `f
 | `app.installUpdate` | `UpdateInstallParams` | `UpdateInstallResult` | Local clients and HTTPS management devices. Fails with `background_work` if sessions or background work are active unless `force` is `true`. Downloads the signed release with `update.progress` events, checks again that nothing started meanwhile, installs it and restarts. Where this copy cannot replace itself (`AppInfo.selfUpdate` is false), a local client gets the release page opened and a remote one gets `bad_request`. |
 | `settings.get` | `Empty` | `Settings` | |
 | `settings.update` | `SettingsUpdateParams` | `Settings` | Local. HTTPS management devices may patch only agent enabled flags, notifications, idle release minutes, automatic titles, beta updates and automatic updates. The patch is saved and answered before changed agents are detected again; `agents.updated` follows. `customAcpAgents` also takes an object by ID, `{"<id>": {...} \| null}`, that adds, replaces or removes single agents, so two windows do not undo each other. A change that restarts an agent with working conversations fails with `background_work`; retry with `stopActive: true` only after the user confirms that they stop. |
-| `prefs.get` | `Empty` | `Prefs` | UI preferences of the calling device, stored by the core so they survive a WebView without persistent storage. |
+| `prefs.get` | `Empty` | `Prefs` | UI preferences of the calling device, stored by the core. |
 | `prefs.set` | `Prefs` | `Empty` | |
 | `remote.status` | `Empty` | `RemoteStatus` | `restoring` means remote access is wanted but not up and the core keeps trying; `resumeError` is why the last attempt failed. A remote client sees its own device. Only local clients see the pending pairing expiry and available private/VPN interfaces (`lanInterfaces`). |
 | `remote.set` | `RemoteSetParams` | `RemoteStatus` | Local client only. Enable with exactly one of `tailscaleServe: true`, `externalUrl` set to an HTTPS origin, or `lan: true` (plain HTTP on a selected private/VPN IPv4 address via optional `lanAddress`, or the preferred available interface when omitted, reported as `lanUrl`). Disable with `enabled: false`, which also ends `restoring`. The last method and chosen `lanAddress` started this way are kept in `state.json` for `remoteResume`. |
@@ -125,7 +125,7 @@ Besides the general codes, an error can name a cause the client words itself: `f
 - `settings.changed`: another window or device changed the settings. It carries nothing, because settings may hold secrets; clients read them again.
 - `agents.updated`, `projects.updated`, `index.progress`, `remote.updated`, `voice.progress`, `update.progress`.
 - `storage.updated`: `storage.set` changed a folder. Carries the new `StorageStatus`; clients update `AppInfo.quickChatDirs` from it.
-- `app.navigate`: the desktop shell asks its window to show a thread, for example after a notification click. `hostId` names the saved host the thread is on, and is absent for this computer. Only local clients receive it. `app.notify` takes the same `hostId`.
+- `app.navigate`: the desktop app asks its window to show a thread, for example after a notification click. `hostId` names the saved host the thread is on, and is absent for this computer. Only local clients receive it. `app.notify` takes the same `hostId`.
 - `hosts.updated`: the saved hosts changed. Only local clients receive it.
 - `app.resync`: replace cached lists and snapshots of open threads after a history replacement or missed events.
 

@@ -57,14 +57,14 @@ cargo build --release --manifest-path scripts/bench/probe/Cargo.toml
 Remove-Item Env:CARGO_TARGET_DIR
 
 pnpm --dir apps/web install; pnpm --dir apps/web build
-cargo build --release -p verre-desktop --features tauri/custom-protocol
 cargo build --profile native -p verre-native
-# A copy under another name runs beside an installed Verre. Never run its installer.
+# To compare with the WebView shell, copy the verre-desktop.exe of an installed 0.8.x. A copy
+# under another name runs beside an installed Verre. Never run its installer.
 New-Item -ItemType Directory -Force $env:TEMP\verre-builds | Out-Null
-Copy-Item target\release\verre-desktop.exe $env:TEMP\verre-builds\verre-branch.exe
+Copy-Item <path to 0.8.x>\verre-desktop.exe $env:TEMP\verre-builds\verre-webview.exe
 
 ./scripts/bench/gui.ps1 -Probe $env:TEMP\verre-probe\release\verre-bench-probe.exe `
-    -Builds "webview=$env:TEMP\verre-builds\verre-branch.exe,native=target\native\verre-native.exe"
+    -Builds "webview=$env:TEMP\verre-builds\verre-webview.exe,native=target\native\verre-native.exe"
 ./scripts/bench/gui-summary.ps1 bench/results/<the new file>.json
 ```
 

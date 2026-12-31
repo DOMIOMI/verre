@@ -36,7 +36,7 @@
 ## Why Verre
 
 - **Transparent like glass.** Prompts go straight to the official agent binary untouched — no injected system instructions, wrappers, tools, or MCP servers. `CLAUDE.md`, `config.toml`, hooks, skills, custom gateways, and rate limits work just like the terminal, and any thread's raw wire log lets you inspect every frame. The only request Verre writes itself is the optional automatic title, off by default.
-- **Light native stack.** One Rust core (~14 MB binary) and OS WebView (~40 MB idle RAM, zero Electron or Node), with read-only Git diffs, 10 built-in & custom themes, optional offline voice input, and 8 UI languages.
+- **Light and native.** The desktop app is drawn natively in Rust, with no WebView, Electron, or Node, and runs as a single process. On Windows it takes about 30 MB of memory on the start screen and about 80 MB with a 500-turn conversation open (agents not included); downloads are 21–36 MB. It has read-only Git diffs, 10 built-in & custom themes, optional offline voice input, and 8 UI languages.
 - **Zero footprint, clean exit.** Verre writes only inside `~/.verre` (`VERRE_HOME` overrides) and the folders you choose in **Settings → Storage**, reads other tools' stores read-only, leaves projects untouched, and terminates its managed child tree on exit. Renaming or deleting a conversation runs the agent's own command, as if you did it there, and Verre cleans up its own data and itemizes it in **Settings → Storage**. Remove the app and those folders to uninstall completely; if **Start at sign-in** is on, turn it off first.
 - **One sidebar across tools.** Browse local sessions from Verre, vendor desktop apps, and CLIs, search full transcripts across English and CJK, and jump straight into linked child sessions (such as Claude Code calling `codex exec`).
 - **Private remote access.** Control your agents from a phone, tablet, or another computer over local Wi-Fi, Tailscale Serve, or your own HTTPS reverse proxy — with mobile app install, push notifications, remote approvals, and mid-turn steering (see [Connect from a phone or another device](#connect-from-a-phone-or-another-device)).
@@ -80,8 +80,8 @@ Verre launches each agent's official CLI interface directly with your existing c
 Download desktop installers or the headless `verre` CLI from [Releases](https://github.com/EveningStudy/verre/releases/latest):
 
 - **Windows:** NSIS installer (`*-setup.exe`) and portable `verre` CLI.
-- **macOS:** Apple Silicon & Intel `.dmg` / `.app`, plus `verre` CLI.
-- **Linux:** `.deb` and `.AppImage` (x86_64), plus a static `verre` CLI for x86_64 and ARM64 that also runs on Alpine and other musl systems.
+- **macOS:** Apple Silicon & Intel `.dmg` / `.app`, plus `verre` CLI. The desktop app needs macOS 10.15.7 or newer.
+- **Linux:** `.deb` and `.AppImage` (x86_64), plus a static `verre` CLI for x86_64 and ARM64 that also runs on Alpine and other musl systems. The desktop app needs a working Vulkan driver.
 
 Verre keeps its data in `~/.verre`. Quick chats and voice models can move to another drive in **Settings → Storage**. To move the rest, or to remove it when uninstalling on Windows, see [Data folder](docs/desktop.md#data-folder).
 
@@ -130,9 +130,8 @@ Requires stable Rust ([rust-toolchain.toml](rust-toolchain.toml)), Node.js 24, a
 pnpm --dir apps/web install --frozen-lockfile
 pnpm --dir apps/web build
 
-# 2. Desktop installers (or headless CLI below)
-cd apps/desktop
-pnpm dlx @tauri-apps/cli build
+# 2. Desktop app (installer scripts: apps/native/packaging/)
+cargo build --profile native -p verre-native
 
 # Headless CLI only
 cargo build --release -p verre-cli --features claude,codex,acp,antigravity-store
@@ -154,7 +153,7 @@ cargo test --workspace
 - [Remote access](docs/remote.md) — Tailscale Serve, custom HTTPS reverse proxy, local network, device pairing boundaries
 - [Architecture](docs/ARCHITECTURE.md) — Core design, storage layout, verifiable cleanliness tests
 - [WebSocket / RPC API](docs/API.md) — UI wire contract
-- [Desktop shell](docs/desktop.md) — Tauri 2 build, platform packaging, icons
+- [Desktop app](docs/desktop.md) — Data folder, building, Linux packages and release signing
 - [Security policy](SECURITY.md) — Data boundaries, redaction rules, reporting vulnerabilities
 - [Antigravity notes](docs/agents/antigravity.md) & [Acceptance checklist](docs/ACCEPTANCE.md)
 

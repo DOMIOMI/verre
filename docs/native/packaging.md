@@ -65,8 +65,8 @@ native app and keeps the data.
 
 ## Not verified
 
-- macOS and Linux: the packaging scripts, the workflow steps and replacing the app in place have
-  never run there. The Unix updater code is only type-checked.
+- macOS and Linux: the packaging scripts and workflow steps run in the beta releases, but
+  replacing the app in place has not been checked there.
 - macOS needs 10.15.7 or newer; the WebView shell allowed 10.13. Unlike Tauri's updater, there is
   no administrator prompt when the app's folder is not writable.
 - Authenticode, Developer ID, notarization and the real updater key.

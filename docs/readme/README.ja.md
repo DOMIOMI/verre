@@ -36,7 +36,7 @@
 ## なぜ「ガラス（Verre）」なのか
 
 - **ガラスのように透過。** 入力したテキストを公式バイナリへそのまま届けます。システムプロンプトやラッパー、余計な MCP サーバーは一切注入せず、`CLAUDE.md`・`config.toml`・hooks・skills・独自ゲートウェイやレート制限も端末どおりに動き、生ログパネルで全フレームを確認できます。Verre が自ら書くリクエストは、既定でオフの自動タイトルだけです。
-- **軽量ネイティブ構成。** 単一 Rust コア（約 14 MB）と OS 標準 WebView（待機時約 40 MB、Electron / Node 不使用）で動作し、読み取り専用 Git 差分、10 種のテーマ、オフライン音声入力、8 言語 UI を備えています。
+- **軽量ネイティブ。** デスクトップ版は Rust でネイティブ描画し、WebView・Electron・Node を使わず、アプリ本体は 1 プロセスです。Windows での実測メモリは起動画面で約 30 MB、500 ターンの会話を開いて約 80 MB（エージェントのプロセスを除く）、ダウンロードサイズは 21〜36 MB です。読み取り専用 Git 差分、10 種のテーマ、オフライン音声入力、8 言語 UI を備えています。
 - **痕跡ゼロ・後腐れなし。** Verre が書くのは `~/.verre`（`VERRE_HOME` で変更可）と、**設定 → ストレージ**で選んだフォルダーだけ。他ツールの履歴 DB は読み取り専用で開き、プロジェクトを汚さず、終了時は子プロセスツリーもすべて停止します。会話の名前変更や削除はそのエージェント自身のコマンドで行うので、本家で操作したのと同じ結果になります。Verre 自身のデータは自動で整理され、**設定 → ストレージ**に内訳が表示されます。アンインストールはアプリとこれらのフォルダーを消すだけです（**サインイン時にバックグラウンドで起動**をオンにしている場合は先にオフにしてください）。
 - **ツール横断の単一サイドバー。** Verre や各社公式アプリ・CLI のローカル履歴をまとめて表示し、英語・CJK の全文検索や、Claude Code が起動した `codex exec` のような子セッションへのジャンプも行えます。
 - **プライベートなリモート操作。** ローカル Wi-Fi、Tailscale Serve、自前の HTTPS リバースプロキシ経由でスマートフォン・タブレット・別の PC からセッション閲覧、承認、割り込み送信が可能。HTTPS 接続時はホーム画面アプリ化とプッシュ通知にも対応します（詳細は[スマートフォンや別の端末から接続する](#スマートフォンや別の端末から接続する)を参照）。
@@ -80,8 +80,8 @@ Verre は各エージェントの公式プロトコルを既存の設定・認�
 [Releases](https://github.com/EveningStudy/verre/releases/latest) からインストーラーまたはヘッドレス版 `verre` CLI をダウンロードしてください：
 
 - **Windows:** NSIS インストーラー（`*-setup.exe`）および単体 `verre` CLI。
-- **macOS:** Apple Silicon / Intel 向け `.dmg`・`.app` および `verre` CLI。
-- **Linux:** `.deb`・`.AppImage`（x86_64）と、静的リンクの `verre` CLI（x86_64・ARM64。Alpine などの musl 環境でもそのまま動きます）。
+- **macOS:** Apple Silicon / Intel 向け `.dmg`・`.app` および `verre` CLI。デスクトップ版は macOS 10.15.7 以降が必要です。
+- **Linux:** `.deb`・`.AppImage`（x86_64）と、静的リンクの `verre` CLI（x86_64・ARM64。Alpine などの musl 環境でもそのまま動きます）。デスクトップ版の動作には Vulkan ドライバーが必要です。
 
 Verre のデータは `~/.verre` にあります。クイックチャットと音声モデルは**設定 → ストレージ**で別のドライブに移せます。残りも移す方法や、Windows でアンインストール時に一緒に削除する方法は[データフォルダー](../desktop.md#data-folder)を参照してください。
 
@@ -130,9 +130,8 @@ Verre とコーディングエージェントはホスト PC（またはサー�
 pnpm --dir apps/web install --frozen-lockfile
 pnpm --dir apps/web build
 
-# 2. デスクトップ版をビルド（ヘッドレス版のみの場合は下段を実行）
-cd apps/desktop
-pnpm dlx @tauri-apps/cli build
+# 2. デスクトップ版をビルド（インストーラー作成スクリプトは apps/native/packaging/）
+cargo build --profile native -p verre-native
 
 # ヘッドレス CLI のみ
 cargo build --release -p verre-cli --features claude,codex,acp,antigravity-store
@@ -154,7 +153,7 @@ cargo test --workspace
 - [リモートアクセス](../remote.md) — Tailscale Serve、HTTPS リバースプロキシ、ローカルネットワーク、ペアリング権限制御
 - [アーキテクチャ](../ARCHITECTURE.md) — コア構造、ストレージ設計、テスト構成（英語）
 - [WebSocket / RPC API](../API.md) — UI 通信仕様（英語）
-- [デスクトップシェル](../desktop.md) — Tauri 2 ビルドとプラットフォーム別パッケージ（英語）
+- [デスクトップアプリ](../desktop.md) — データフォルダー、ビルド、Linux の依存パッケージ、署名（英語）
 - [セキュリティポリシー](../../SECURITY.md) — データ境界、マスキング規則、脆弱性報告（英語）
 - [Antigravity ノート](../agents/antigravity.md) & [受け入れテスト項目](../ACCEPTANCE.md)（英語）
 

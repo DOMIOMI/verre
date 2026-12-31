@@ -36,7 +36,7 @@
 ## 为什么叫「玻璃」
 
 - **像玻璃一样透明直达。** 你的输入原样传给官方原生程序——不注入系统提示词、不包一层工具，也不改动配置。`CLAUDE.md`、`config.toml`、hooks、skills、自定义网关和订阅额度全部照常工作，原始日志面板可随时核对每一帧收发。唯一由 Verre 自己写的请求是可选的自动标题，默认关闭。
-- **原生轻量体验。** 单 Rust 核心（约 14 MB）搭配系统 WebView（空闲内存约 40 MB，无 Electron 与 Node），内置只读 Git Diff、10 套可定制主题、可选离线语音输入和 8 种界面语言。
+- **原生轻量。** 桌面端用 Rust 原生绘制，不用 WebView、Electron 或 Node，应用本身只有一个进程。Windows 实测首页约占 30 MB 内存，打开 500 轮长对话约 80 MB（不含代理进程），安装包 21–36 MB。内置只读 Git Diff、10 套可定制主题、可选离线语音输入和 8 种界面语言。
 - **零侵入，退出即净。** 自身数据只写在 `~/.verre`（可用 `VERRE_HOME` 改目录）和你在**设置 → 存储**里选的文件夹，只读打开各家历史库，绝不往项目里塞隐藏配置，退出时清理整棵子进程树；改名或删除对话走该代理自己的命令，和你在它里面操作一样；Verre 自己的数据会自动清理，并在**设置 → 存储**分项列出；删掉应用和这些文件夹即彻底卸载；开了**登录时在后台启动**的话先把它关掉。
 - **跨代理同一侧边栏。** 统一浏览 Verre、官方桌面端和 CLI 的本地会话，支持中英文全文检索，并直接点开代理调用产生的关联子会话（例如 Claude Code 启动的 `codex exec`）。
 - **手机与多设备私密远控。** 支持同一 Wi-Fi 局域网、Tailscale Serve 或自备 HTTPS 反向代理，从手机、平板或另一台电脑随时查看会话、审批权限并中途插话；HTTPS 下支持手机添加到主屏幕与推送提醒（见下方[连接手机或其他设备](#连接手机或其他设备)）。
@@ -80,8 +80,8 @@ Verre 直接按各家官方协议拉起代理，并完整保留你本机的配�
 前往 [Releases](https://github.com/EveningStudy/verre/releases/latest) 下载对应平台的桌面安装包或无窗口版 `verre` CLI：
 
 - **Windows：** NSIS 安装包（`*-setup.exe`）与独立 `verre` CLI。
-- **macOS：** Apple Silicon 与 Intel 版本的 `.dmg` / `.app` 与 `verre` CLI。
-- **Linux：** `.deb` 与 `.AppImage`（x86_64），以及静态链接的 `verre` CLI（x86_64 和 ARM64，Alpine 等 musl 系统也能直接运行）。
+- **macOS：** Apple Silicon 与 Intel 版本的 `.dmg` / `.app` 与 `verre` CLI。桌面端需要 macOS 10.15.7 或更新版本。
+- **Linux：** `.deb` 与 `.AppImage`（x86_64），以及静态链接的 `verre` CLI（x86_64 和 ARM64，Alpine 等 musl 系统也能直接运行）。桌面端需要可用的 Vulkan 驱动。
 
 Verre 的数据都在 `~/.verre`。快速对话和语音模型可以在**设置 → 存储**里换到其他磁盘；想把其余数据也搬走，或在 Windows 卸载时一并删除，见[数据目录](../desktop.md#data-folder)。
 
@@ -130,9 +130,8 @@ Verre 和编程代理都运行在你的主机（电脑或服务器）上，**不
 pnpm --dir apps/web install --frozen-lockfile
 pnpm --dir apps/web build
 
-# 2. 打包桌面客户端（或仅编译下方的无窗口 CLI）
-cd apps/desktop
-pnpm dlx @tauri-apps/cli build
+# 2. 构建桌面端（安装包脚本在 apps/native/packaging/）
+cargo build --profile native -p verre-native
 
 # 仅编译无窗口 CLI
 cargo build --release -p verre-cli --features claude,codex,acp,antigravity-store
@@ -154,7 +153,7 @@ cargo test --workspace
 - [远程访问指南](../remote.md) — Tailscale Serve、HTTPS 反向代理、局域网与配对权限边界
 - [架构说明](../ARCHITECTURE.md) — 核心设计、目录结构与可验证测试（英文）
 - [WebSocket / RPC 协议](../API.md) — 前后端通信接口契约（英文）
-- [桌面端说明](../desktop.md) — Tauri 2 构建、多平台打包与图标生成（英文）
+- [桌面端说明](../desktop.md) — 数据目录、构建、Linux 依赖与发布签名（英文）
 - [安全与数据边界](../../SECURITY.md) — 脱敏规则、存储清单与漏洞反馈（英文）
 - [Antigravity 说明](../agents/antigravity.md) & [验收清单](../ACCEPTANCE.md)（英文）
 

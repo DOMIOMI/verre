@@ -7,9 +7,9 @@ The core owns its data directory exclusively. The on-disk SQLite index uses a WA
 ## Shape
 
 ```
- desktop window (Tauri, system WebView)      browser / phone (private HTTPS)
+ desktop window (native, GPUI)               browser / phone (web UI, private HTTPS)
               \                                   /
-               \        HTTP + one WebSocket     /
+               \ in process                      / HTTP + one WebSocket
                 +----------- verre-core --------+        one Rust process, plus the voice worker (see Voice)
                 |  server      (axum, embedded UI, auth, pairing)
                 |  sessions    (live threads, event log, subscriptions, idle release)
@@ -22,9 +22,9 @@ The core owns its data directory exclusively. The on-disk SQLite index uses a WA
         claude -p (stream-json)   codex app-server   agy/devin/kiro-cli/dsh/codebuddy/... (acp)
 ```
 
-The desktop app and `verre serve` are the same core, on a Tokio runtime with four workers (fewer on smaller machines); anything that takes long runs on the blocking pool. The Tauri shell only creates a window that loads the core's local URL, a tray icon and single-instance handling. The UI is identical in the window and in a remote browser.
+The desktop app and `verre serve` are the same core, on a Tokio runtime with four workers (fewer on smaller machines); anything that takes long runs on the blocking pool. The native app (`apps/native`) draws its own window with GPUI and talks to the core inside its process, through `verre-client`; it also owns the tray icon and single-instance handling. Browsers get the web UI (`apps/web`), and the two follow the same design.
 
-The desktop window can show one other host at a time (`?host=<id>`). The page is still the local one; the local core relays that host's WebSocket and files under `/api/hosts/<id>/`, signed in as an ordinary paired device. Switching hosts reloads the page, so state from two hosts never mixes. A second light connection to each host not shown supplies its alerts and status. See `server/hosts.rs` and `apps/web/src/state/hosts.ts`.
+The desktop window can show one other host at a time. The local core relays that host's WebSocket and files under `/api/hosts/<id>/`, signed in as an ordinary paired device. Switching hosts starts the interface over, so state from two hosts never mixes. A second light connection to each host not shown supplies its alerts and status. See `server/hosts.rs` and `crates/verre-client`.
 
 ## Data directory
 
@@ -41,7 +41,7 @@ Verre writes under `~/.verre` (`VERRE_HOME` overrides), and in the quick chat an
 - `logs/core.log`: Verre's own diagnostic log. A message that could not be delivered, or took over 5 seconds, adds a line with the agent, the time and the reason, never the text. Lines are appended; at 256 KiB the file becomes `core.log.1`, replacing the previous one. Each voice transcription adds a line with the clip length, its peak level, the engine, the time taken and the number of characters, never the words.
 - `scratch/<date>-<title>-<id>/`: the working folder of each quick chat started without a project, unless the user chose another folder for new quick chats. A quick chat keeps running in the folder it started in, because each agent resumes a session by its working folder, so earlier quick chat folders stay where they are and are still listed in `AppInfo.quickChatDirs`.
 - `voice/`: offline voice runtimes (`sherpa-onnx` and `CrispASR`), Silero VAD weights, ASR models, and the optional built-in local polishing model, installed only on request, loaded only by the [voice worker](#voice) and evicted from memory after idle. A chosen voice folder replaces it; the files move with it, renamed on the same drive and copied otherwise.
-- `webview/` and `webview-instances/<tag>/`: the desktop window's WebView profile on Windows and Linux. The HTTP cache is capped at 16 MiB on Windows. At startup the main build removes `webview-instances/<tag>/` profiles of side-by-side builds that nobody opened for two weeks.
+- `webview/` and `webview-instances/<tag>/`: WebView profiles left by the desktop app up to 0.8.x. The native app writes nothing there.
 
 A chosen folder must be empty or new and outside every folder Verre already uses, so Verre's files are never mixed with others.
 
@@ -65,7 +65,7 @@ Adapters implement `verre_agent_api::Agent` and emit `SessionEvent`s. The core a
 
 Detection: a binary is looked up in `Settings.agents[id].binaryPath`, then `PATH`, then well-known install locations (npm global shims are resolved to the real executable; the Claude desktop app's bundled `claude` and Devin Desktop's bundled `devin` are fallbacks). Launchers other apps put on `PATH` to start or install an agent, such as VS Code's `bin/copilot-shim/copilot`, are skipped. An enabled agent that was not found, for example because it was being updated while Verre started, is looked for again every minute while a client is on screen. Detection never installs or downloads anything.
 
-The Linux AppImage uses bundled paths for its WebView. Agent processes and the workspace's Git, system file opener, editor, and terminal commands inherit the host environment with AppImage mount paths removed. Paths outside the bundle and configured agent environment overrides remain available.
+The Linux AppImage uses bundled library paths. Agent processes and the workspace's Git, system file opener, editor, and terminal commands inherit the host environment with AppImage mount paths removed. Paths outside the bundle and configured agent environment overrides remain available.
 
 ### Codex: `codex app-server`
 
@@ -211,13 +211,13 @@ Local transcription and polishing run in a **voice worker**: the same executable
 - `keep_up` in `server/auth.rs` is the only place that brings remote access back. It is wanted from the moment the user turns it on until they stop it, and across a launch with `remoteResume` on (the method is kept in `state.json` as `remote`, cleared when the user stops remote access). While it is wanted but not up, the status says `restoring`, the last failure is `resumeError`, and attempts repeat after 2 seconds, then further apart, up to every 30 seconds.
 - On Windows the Tailscale service goes idle whenever no client is connected to it and unattended mode is off. While restoring Serve, Verre therefore keeps `tailscale debug watch-ipn` running, which holds a connection and changes no setting; the Serve process takes over that role once it is up.
 - All HTTP routes and WebSocket upgrades check `Host` and any supplied `Origin`. The active remote authority must match the configured proxy or Verre's active Serve entry. Only the loopback origin supports local token exchange. Stopping remote access or switching its origin clears the pairing code and disconnects sockets on the old origin.
-- The desktop exchanges its bootstrap token for a local session token. Remote devices exchange a single-use, 10-minute code for a paired session token. Global and per-peer budgets apply to each pairing code. The core stores session hashes and validates the supplied token in `app.hello` or the HTTP bearer header. WebSockets must authenticate within four seconds. Disabling remote access or revoking a device closes its remote sockets. The local client can revoke its issued session tokens through `remote.revokeDevice` with device ID `local`.
+- The native window is attached in process. A browser on this computer exchanges the bootstrap token for a local session token. Remote devices exchange a single-use, 10-minute code for a paired session token. Global and per-peer budgets apply to each pairing code. The core stores session hashes and validates the supplied token in `app.hello` or the HTTP bearer header. WebSockets must authenticate within four seconds. Disabling remote access or revoking a device closes its remote sockets. The local client can revoke its issued session tokens through `remote.revokeDevice` with device ID `local`.
 - HTTP endpoints: `GET /api/health`, `POST /api/auth/local`, `POST /api/auth/pair`, `GET /api/ws`, the `/api/hosts/<id>/` relay, and the static UI with SPA fallback (`assets/` goes out gzip-compressed to remote browsers, never over loopback). Everything else goes over the WebSocket (see `docs/API.md`).
 - The UI is embedded in the binary from `apps/web/dist`. In development `VERRE_WEB_DIR` serves it from disk, and the Vite dev server proxies `/api` to the core.
 
 ## Updates
 
-- `UpdateDriver` hides how a copy of Verre replaces itself. The desktop shell uses the Tauri updater. The Linux CLI uses `self_update.rs`: it reads the `linux-<arch>-cli` entry of the same `latest.json`, verifies the minisign signature with the release key built into the binary, runs the new binary with `--version` and expects the announced version (the manifest itself is not signed), keeps the old binary as `<name>.old`, renames the new one into place, shuts down gracefully and `exec`s it. Builds without `VERRE_UPDATER_PUBKEY`, a `.deb` install, and a binary in a folder its user cannot write to only link to the release page.
+- `UpdateDriver` hides how a copy of Verre replaces itself. The desktop app (`apps/native/src/update.rs`) reads the signed `latest.json` that the 0.8.x shell read and installs the download the same way, so one set of release files serves both. The Linux CLI uses `self_update.rs`: it reads the `linux-<arch>-cli` entry of the same `latest.json`, verifies the minisign signature with the release key built into the binary, runs the new binary with `--version` and expects the announced version (the manifest itself is not signed), keeps the old binary as `<name>.old`, renames the new one into place, shuts down gracefully and `exec`s it. Builds without `VERRE_UPDATER_PUBKEY`, a `.deb` install, and a binary in a folder its user cannot write to only link to the release page.
 - With beta updates enabled for a machine, its updater also considers signed GitHub pre-releases tagged vX.Y.Z-beta.N. Turning the setting off returns to stable releases without downgrading. Both tracks use the same signature verification.
 - With `autoUpdate` on (off by default, per machine), `update_worker` checks every six hours, but only at an unused moment: no running session, background process, queued message or open question, and no client request for 10 minutes, or 30 while a client is on screen. The same condition is checked again after the download, right before anything is replaced. A version is tried automatically once (`updateTried`).
 - `state.json` keeps a `restart` marker while an update restarts Verre, so remote access that was on comes back even without `remoteResume`, and a window that was in the tray stays there. It is used once and ignored after 10 minutes.

@@ -2,6 +2,8 @@
 
 Status as of November 26, 2026. **Pass** records a check run for the stated scope. **Fail** records a reproduced mismatch. **Unchecked** records coverage still needed. A core assertion covers the data sent to the UI. A screenshot or interaction check covers what the user sees.
 
+The desktop checks here ran on the Tauri WebView shell shipped up to 0.8.x. The native app (`apps/native`) replaces it and has not been run against this list.
+
 ## Observable behavior
 
 1. A session Verre created or forked stays out of Automations regardless of its native entrypoint. **Pass with saved native history and a fork fixture.** `check_native_corpus` checks Verre-created Claude sessions recorded as `sdk-cli`. The Claude WebSocket fixture verifies the fork's effective native model and permission mode, releases it, builds a new index from the saved origin and native `sdk-cli` transcript, then reopens the fork from the default root list. The Codex adapter fixture verifies the fork's reported permission profile and approval policy.

@@ -36,7 +36,7 @@
 ## Por qué Verre
 
 - **Transparente como el vidrio.** Lo que escribes llega intacto al binario oficial: sin prompts del sistema añadidos, sin envoltorios ni servidores MCP extra. Tu `CLAUDE.md`, `config.toml`, hooks, skills, pasarelas y límites de uso funcionan igual que en la terminal, con registro sin procesar visible en cada hilo. La única petición que escribe Verre es el título automático opcional, desactivado por defecto.
-- **Ligero de verdad.** Un solo núcleo en Rust (~14 MB) y la WebView del sistema (~40 MB de RAM en reposo, sin Electron ni Node), con diffs Git de solo lectura, 10 temas integrados y personalizados, voz sin conexión opcional e interfaz en 8 idiomas.
+- **Ligero y nativo.** La app de escritorio se dibuja de forma nativa en Rust, sin WebView, Electron ni Node, y es un solo proceso. En Windows usa unos 30 MB de memoria en la pantalla inicial y unos 80 MB con una conversación de 500 turnos abierta (sin contar los agentes); las descargas ocupan de 21 a 36 MB. Incluye diffs Git de solo lectura, 10 temas integrados y personalizados, voz sin conexión opcional e interfaz en 8 idiomas.
 - **Cero rastro, salida limpia.** Solo escribe en `~/.verre` (`VERRE_HOME` lo cambia) y en las carpetas que elijas en **Ajustes → Almacenamiento**, abre las bases de otros agentes en modo solo lectura, deja tus proyectos intactos y detiene todos sus subprocesos al cerrar. Renombrar o borrar una conversación usa el propio comando del agente, como si lo hicieras allí, y Verre limpia sus propios datos y los desglosa en **Ajustes → Almacenamiento**. Para desinstalarlo, borra la app y esas carpetas; si activaste **Iniciar al iniciar sesión**, desactívalo antes.
 - **Una barra lateral para todo.** Explora sesiones locales de Verre, apps oficiales y CLIs, busca en inglés y CJK, y salta directo a sesiones secundarias lanzadas por otro agente (como Claude Code ejecutando `codex exec`).
 - **Acceso remoto privado.** Controla tus agentes desde un teléfono, tablet u otro equipo por Wi-Fi local, Tailscale Serve o tu propio proxy inverso HTTPS — con instalación como app móvil, notificaciones push, aprobaciones remotas e intervención en turnos activos (consulta [Conectar desde un teléfono u otro dispositivo](#conectar-desde-un-teléfono-u-otro-dispositivo)).
@@ -80,8 +80,8 @@ Verre inicia directamente la interfaz CLI oficial de cada agente conservando tu 
 Descarga los instaladores de escritorio o el binario `verre` CLI desde [Releases](https://github.com/EveningStudy/verre/releases/latest):
 
 - **Windows:** instalador NSIS (`*-setup.exe`) y CLI portable `verre`.
-- **macOS:** `.dmg` / `.app` para Apple Silicon e Intel, más CLI `verre`.
-- **Linux:** `.deb` y `.AppImage` (x86_64), más una CLI `verre` estática para x86_64 y ARM64 que también funciona en Alpine y otros sistemas musl.
+- **macOS:** `.dmg` / `.app` para Apple Silicon e Intel, más CLI `verre`. La app de escritorio requiere macOS 10.15.7 o posterior.
+- **Linux:** `.deb` y `.AppImage` (x86_64), más una CLI `verre` estática para x86_64 y ARM64 que también funciona en Alpine y otros sistemas musl. La app de escritorio necesita un controlador Vulkan funcional.
 
 Verre guarda sus datos en `~/.verre`. Los chats rápidos y los modelos de voz se pueden llevar a otra unidad en **Ajustes → Almacenamiento**. Para mover el resto o borrarlo al desinstalar en Windows, consulta [Carpeta de datos](../desktop.md#data-folder).
 
@@ -130,9 +130,8 @@ Requiere Rust estable ([rust-toolchain.toml](../../rust-toolchain.toml)), Node.j
 pnpm --dir apps/web install --frozen-lockfile
 pnpm --dir apps/web build
 
-# 2. Empaquetar la aplicación de escritorio (o compilar solo el CLI abajo)
-cd apps/desktop
-pnpm dlx @tauri-apps/cli build
+# 2. Compilar la app de escritorio (scripts de instalador: apps/native/packaging/)
+cargo build --profile native -p verre-native
 
 # Solo binario CLI sin ventana
 cargo build --release -p verre-cli --features claude,codex,acp,antigravity-store
@@ -154,7 +153,7 @@ cargo test --workspace
 - [Acceso remoto](../remote.md) — Tailscale Serve, proxy inverso HTTPS propio, red local y límites de emparejamiento
 - [Arquitectura](../ARCHITECTURE.md) — Diseño del núcleo, almacenamiento y pruebas de limpieza (en inglés)
 - [API WebSocket / RPC](../API.md) — Contrato de comunicación con la interfaz (en inglés)
-- [Aplicación de escritorio](../desktop.md) — Compilación con Tauri 2, paquetes e iconos (en inglés)
+- [Aplicación de escritorio](../desktop.md) — Carpeta de datos, compilación, paquetes de Linux y firma (en inglés)
 - [Política de seguridad](../../SECURITY.md) — Límites de datos, enmascarado y reporte de vulnerabilidades (en inglés)
 - [Notas sobre Antigravity](../agents/antigravity.md) y [lista de verificación](../ACCEPTANCE.md) (en inglés)
 

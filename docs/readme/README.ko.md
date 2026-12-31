@@ -36,7 +36,7 @@
 ## 왜 이름이 ‘유리(Verre)’인가요?
 
 - **유리처럼 투명한 전달.** 입력한 프롬프트가 공식 에이전트 바이너리에 그대로 전달됩니다. 시스템 프롬프트나 래퍼, 추가 MCP 서버를 주입하지 않으므로 `CLAUDE.md`, `config.toml`, hooks, skills, 사용자 지정 게이트웨이와 사용량 한도가 터미널과 똑같이 동작하며 원본 로그 패널에서 모든 프레임을 직접 확인할 수 있습니다. Verre가 직접 작성하는 요청은 기본으로 꺼져 있는 자동 제목 하나뿐입니다.
-- **가벼운 네이티브 스택.** 단일 Rust 코어(약 14 MB)와 OS 기본 WebView(유휴 RAM 약 40 MB, Electron/Node 없음) 위에 읽기 전용 Git diff, 10가지 기본/사용자 지정 테마, 선택적 오프라인 음성 입력, 8개 언어 UI를 담았습니다.
+- **가벼운 네이티브 앱.** 데스크톱 앱은 Rust로 화면을 직접 그리며 WebView, Electron, Node를 쓰지 않고, 앱 자체는 단일 프로세스입니다. Windows 실측 메모리는 시작 화면에서 약 30 MB, 500턴 대화를 연 상태에서 약 80 MB(에이전트 프로세스 제외)이며 다운로드 크기는 21–36 MB입니다. 읽기 전용 Git diff, 10가지 기본/사용자 지정 테마, 선택적 오프라인 음성 입력, 8개 언어 UI를 담았습니다.
 - **흔적 없이, 깔끔한 종료.** Verre는 `~/.verre`(`VERRE_HOME`으로 변경 가능)와 **설정 → 저장 공간**에서 고른 폴더에만 기록하고 다른 도구의 저장소는 읽기 전용으로만 엽니다. 작업 폴더를 건드리지 않으며 종료 시 자식 프로세스 트리까지 모두 정리합니다. 대화 이름 변경과 삭제는 해당 에이전트 자체 명령으로 처리되어 그 도구에서 직접 한 것과 같고, Verre 자체 데이터는 자동으로 정리되며 **설정 → 저장 공간**에서 항목별로 확인할 수 있습니다. 앱과 이 폴더들만 삭제하면 완전히 제거됩니다. **로그인 시 백그라운드에서 시작**을 켰다면 먼저 끄세요.
 - **도구를 아우르는 하나의 사이드바.** Verre, 공식 데스크톱 앱, CLI의 로컬 기록을 한곳에서 탐색하고 영어·한중일 전체 검색과 에이전트 간 하위 세션(예: Claude Code가 실행한 `codex exec`) 이동을 지원합니다.
 - **비공개 원격 액세스.** 같은 Wi-Fi 로컬 네트워크, Tailscale Serve 또는 직접 구성한 HTTPS 리버스 프록시로 스마트폰·태블릿·다른 PC에서 세션 확인, 권한 승인, 실행 중 개입이 가능하며 HTTPS에서는 홈 화면 앱 설치와 푸시 알림도 지원합니다([스마트폰 및 다른 기기에서 연결하기](#스마트폰-및-다른-기기에서-연결하기) 참고).
@@ -80,8 +80,8 @@ Verre는 각 에이전트의 공식 CLI 인터페이스를 기존 설정과 로�
 [Releases](https://github.com/EveningStudy/verre/releases/latest)에서 데스크톱 설치 파일이나 헤드리스 `verre` CLI를 받을 수 있습니다:
 
 - **Windows:** NSIS 설치 프로그램(`*-setup.exe`) 및 포터블 `verre` CLI.
-- **macOS:** Apple Silicon·Intel용 `.dmg` / `.app` 및 `verre` CLI.
-- **Linux:** `.deb` 및 `.AppImage`(x86_64), 그리고 정적 링크된 `verre` CLI(x86_64·ARM64, Alpine 등 musl 시스템에서도 실행).
+- **macOS:** Apple Silicon·Intel용 `.dmg` / `.app` 및 `verre` CLI. 데스크톱 앱은 macOS 10.15.7 이상이 필요합니다.
+- **Linux:** `.deb` 및 `.AppImage`(x86_64), 그리고 정적 링크된 `verre` CLI(x86_64·ARM64, Alpine 등 musl 시스템에서도 실행). 데스크톱 앱에는 Vulkan 드라이버가 필요합니다.
 
 Verre의 데이터는 `~/.verre`에 있습니다. 빠른 대화와 음성 모델은 **설정 → 저장 공간**에서 다른 드라이브로 옮길 수 있습니다. 나머지도 옮기거나 Windows에서 제거할 때 함께 삭제하려면 [데이터 폴더](../desktop.md#data-folder)를 참고하세요.
 
@@ -130,9 +130,8 @@ Verre와 코딩 에이전트는 호스트 컴퓨터(또는 서버)에서 실행�
 pnpm --dir apps/web install --frozen-lockfile
 pnpm --dir apps/web build
 
-# 2. 데스크톱 설치 패키지 빌드 (헤드리스 CLI만 빌드할 경우 아래 명령 사용)
-cd apps/desktop
-pnpm dlx @tauri-apps/cli build
+# 2. 데스크톱 앱 빌드 (설치 패키지 스크립트: apps/native/packaging/)
+cargo build --profile native -p verre-native
 
 # 헤드리스 CLI 전용 빌드
 cargo build --release -p verre-cli --features claude,codex,acp,antigravity-store
@@ -154,7 +153,7 @@ cargo test --workspace
 - [원격 액세스](../remote.md) — Tailscale Serve, 사용자 지정 HTTPS 리버스 프록시, 로컬 네트워크, 기기 페어링 경계
 - [아키텍처](../ARCHITECTURE.md) — 코어 구조, 저장소 구성, 클린니스 검증 테스트(영문)
 - [WebSocket / RPC API](../API.md) — UI 유선 계약(영문)
-- [데스크톱 셸](../desktop.md) — Tauri 2 빌드, 플랫폼별 패키징, 아이콘(영문)
+- [데스크톱 앱](../desktop.md) — 데이터 폴더, 빌드, Linux 패키지, 서명(영문)
 - [보안 정책](../../SECURITY.md) — 데이터 경계, 마스킹 규칙, 취약점 제보(영문)
 - [Antigravity 참고](../agents/antigravity.md) 및 [인수 체크리스트](../ACCEPTANCE.md)(영문)
 

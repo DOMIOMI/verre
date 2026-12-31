@@ -7,7 +7,7 @@ changing the UI, read `docs/DESIGN.md`.
 ## Build and test
 
 Prerequisites: a stable Rust toolchain (see `rust-toolchain.toml`), Node.js 24
-and pnpm 10. On Linux also install the Tauri system packages listed in
+and pnpm 10. On Linux also install the system packages listed in
 `docs/desktop.md`.
 
 ```sh
