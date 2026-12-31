@@ -49,7 +49,7 @@ import {
   setBrowserBadge,
   unlockNotificationAudio,
 } from "~/lib/notifications";
-import { connectPrefs, type Filters, flushPrefs, getPrefs, getStoredUnreadCompleted, type PrefsData, resolvedLanguage, sanitizeFilters, savePrefs, saveUnreadCompleted, splitPrefs, setSidebarCollapsed, usePrefs } from "./prefs";
+import { connectPrefs, type Filters, flushPrefs, followUnread, getPrefs, getStoredUnreadCompleted, type PrefsData, resolvedLanguage, sanitizeFilters, savePrefs, saveUnreadCompleted, splitPrefs, setSidebarCollapsed, usePrefs } from "./prefs";
 import { type DraftAttachment, joinDrafts, keepRecentDrafts, MAX_LOCAL_DRAFT_BYTES, MAX_LOCAL_DRAFTS, MAX_LOCAL_DRAFTS_TOTAL_BYTES, mentionsPath, readStoredDraft, storeDraft, type StoredDraft as DraftRecord, storedEntryBytes } from "./draftStorage";
 import { corePrefs, corePrefsSettled } from "./corePrefs";
 import { checkShownHost, hostName, setHosts, shownHostAnswers, useHosts, watchHosts } from "./hosts";
@@ -680,6 +680,14 @@ function clearUnread(threadId: string) {
 
 let summaryVersion = 0;
 const summaryUpdatedAt = new Map<string, number>();
+followUnread((unread) => {
+  if (Object.keys(unread).some((id) => !get().unreadCompleted[id])) badgeClearedOnFocus = false;
+  set({ unreadCompleted: unread });
+  // A reply on screen here has been read, whatever a window that does not show it recorded.
+  const { route } = get();
+  if (route.view === "thread" && route.threadId !== keptUnread && isThreadVisible(route.threadId)) clearUnread(route.threadId);
+});
+
 const summaryRemovedAt = new Map<string, number>();
 
 /** A thread just started must be seen, so its project folder opens in the sidebar. */

@@ -276,6 +276,32 @@ export function connectPrefs(remote: PrefsData | null, push: (prefs: PrefsData) 
   return data;
 }
 
+let onUnreadElsewhere: ((unread: Record<string, boolean>) => void) | null = null;
+
+/** Hears the unread marks another window of this browser set or cleared. */
+export function followUnread(heard: (unread: Record<string, boolean>) => void) {
+  onUnreadElsewhere = heard;
+}
+
+/** Another window of this browser saved. Every save writes all preferences, so what it changed is
+ * taken over here too, or the next save from this window would undo it. */
+function followWindow(event: StorageEvent) {
+  if (event.key !== CACHE_KEY && event.key !== hostKey(CACHE_KEY)) return;
+  const next = readCache();
+  // An emptied store is no choice the user made about any of them.
+  if (Object.keys(next).length === 0) return;
+  const unread = JSON.stringify(next.unreadCompleted ?? {}) !== JSON.stringify(data.unreadCompleted ?? {});
+  data = next;
+  for (const key of Object.keys(pending) as (keyof PrefsData)[]) pending = { ...pending, [key]: next[key] };
+  // How a window is laid out stays its own until it is opened again.
+  const { sidebarCollapsed, sidebarWidth, drawerWidth, uiZoom } = usePrefs.getState();
+  usePrefs.setState({ ...derived(data), sidebarCollapsed, sidebarWidth, drawerWidth, uiZoom });
+  applyTheme();
+  applyLanguage();
+  if (unread) onUnreadElsewhere?.(getStoredUnreadCompleted());
+}
+
+window.addEventListener("storage", followWindow);
 window.addEventListener("beforeunload", flushPrefs);
 window.addEventListener("pagehide", flushPrefs);
 
