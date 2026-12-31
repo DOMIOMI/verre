@@ -641,7 +641,7 @@ try {
     const box = document.querySelector("[data-item-id]").closest(".overflow-y-auto").getBoundingClientRect();
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   })()`);
-  const historyStart = `[...document.querySelectorAll("[data-item-id]")].some((node) => node.innerText.trim() === "History item 1")`;
+  const historyStart = `[...document.querySelectorAll("[data-item-id] [data-find-text]")].some((node) => node.innerText.trim() === "History item 1")`;
   for (let wheel = 0; wheel < 120 && !(await evaluate(historyStart)); wheel++) {
     await send("Input.dispatchMouseEvent", { type: "mouseWheel", ...timeline, deltaX: 0, deltaY: -900 });
     await delay(40);
