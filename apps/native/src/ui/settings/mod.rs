@@ -49,6 +49,8 @@ pub struct SettingsView {
     section: SettingsSection,
     fields: HashMap<&'static str, Field>,
     custom_days: bool,
+    /// A command for the editor was asked for and may not be written yet.
+    custom_editor: bool,
     /// Whether Verre starts at sign-in, once the system answers.
     launch_at_login: Option<bool>,
     appearance: appearance::State,
@@ -99,6 +101,7 @@ impl SettingsView {
             section,
             fields: HashMap::new(),
             custom_days: false,
+            custom_editor: false,
             launch_at_login: None,
             appearance: Default::default(),
             keyboard: Default::default(),
@@ -146,6 +149,7 @@ impl SettingsView {
             _ => {}
         }
         self.fields.clear();
+        self.custom_editor = false;
         self.custom_days =
             ![7, 14, 30, 0].contains(&self.model.read(cx).store.ui.sidebar_activity_days);
         self.scroll.set_offset(point(px(0.), px(0.)));
@@ -228,6 +232,7 @@ impl SettingsView {
     fn commit(&mut self, key: &str, value: String, window: &mut Window, cx: &mut Context<Self>) {
         match key {
             "idle" => self.commit_idle(value, window, cx),
+            "editor-command" => self.commit_editor(value, window, cx),
             "days" => self.commit_days(value, window, cx),
             "font-size" => self.commit_font_size(value, window, cx),
             _ => self.commit_voice(key, value, window, cx),

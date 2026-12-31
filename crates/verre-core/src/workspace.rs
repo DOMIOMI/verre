@@ -1453,7 +1453,14 @@ pub(crate) fn open_external(params: OpenExternalParams, editor: Option<&str>) ->
                 "code" => &["code"],
                 "zed" => &["zed"],
                 "system" => &[],
-                _ => return Err(bad_request("Unknown external editor")),
+                command => {
+                    let (program, args) =
+                        editor_command(command, target, path.as_ref().and(params.line))
+                            .ok_or_else(|| bad_request("The external editor command is empty"))?;
+                    let program = find_program(&program)
+                        .ok_or_else(|| no_opener("Configured external editor was not found"))?;
+                    return launch(&program, &args, &cwd).map_err(no_opener);
+                }
             };
             if let Some((name, program)) = editors
                 .iter()
@@ -1476,8 +1483,9 @@ pub(crate) fn open_external(params: OpenExternalParams, editor: Option<&str>) ->
                 return Err(no_opener("Configured external editor was not found"));
             }
             if path.is_some() && is_executable_file(target) {
-                return Err(bad_request(
-                    "Refusing to launch an executable with the system opener; choose an editor in Settings",
+                return Err(AgentError::new(
+                    ErrorCode::NoEditor,
+                    "No editor was found, and the system would run this file instead of opening it",
                 ));
             }
             open_in_system(target).map_err(no_opener)
@@ -1518,6 +1526,105 @@ fn is_executable_file(path: &Path) -> bool {
     )
 }
 
+/// A command as someone would write it in a terminal, split at spaces outside quotes. No shell
+/// reads it, so nothing in a file name is ever run.
+fn split_command(command: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote = None;
+    for c in command.chars() {
+        match quote {
+            Some(open) if c == open => quote = None,
+            Some(_) => word.get_or_insert_default().push(c),
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            None if c.is_whitespace() => words.extend(word.take()),
+            None => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    words
+}
+
+/// The program and arguments of a command the user wrote for their editor. `{file}` is what to
+/// open, added at the end when the command does not say where it goes, and `{line}` its line.
+/// Without a line, `{file}:{line}` is the file alone.
+fn editor_command(
+    command: &str,
+    target: &Path,
+    line: Option<u32>,
+) -> Option<(String, Vec<OsString>)> {
+    let mut words = split_command(command).into_iter();
+    let program = words.next().filter(|program| !program.is_empty())?;
+    let mut placed = false;
+    let mut args: Vec<OsString> = words
+        .map(|word| {
+            let word = match line {
+                Some(line) => word.replace("{line}", &line.to_string()),
+                None => word
+                    .replace("{file}:{line}", "{file}")
+                    .replace("{line}", "1"),
+            };
+            let mut parts = word.split("{file}");
+            let mut arg = OsString::from(parts.next().unwrap_or_default());
+            for part in parts {
+                placed = true;
+                arg.push(target);
+                arg.push(part);
+            }
+            arg
+        })
+        .collect();
+    if !placed {
+        args.push(target.into());
+    }
+    Some((program, args))
+}
+
+/// The file `name` runs: itself when it is a path, or the first of that name on `PATH`.
+fn find_program(name: &str) -> Option<PathBuf> {
+    let path = files::expand_tilde(name).ok()?;
+    let dirs = if path.is_absolute() {
+        vec![PathBuf::new()]
+    } else if path.components().count() == 1 {
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .filter(|dir| dir.is_absolute())
+            .collect()
+    } else {
+        return None;
+    };
+    dirs.iter().find_map(|dir| {
+        let file = dir.join(&path);
+        #[cfg(windows)]
+        {
+            let typed = path.extension().is_some().then(|| file.clone());
+            typed
+                .into_iter()
+                .chain(["exe", "cmd", "bat"].map(|ext| {
+                    let mut name = file.clone().into_os_string();
+                    name.push(".");
+                    name.push(ext);
+                    PathBuf::from(name)
+                }))
+                .find(|file| file.is_file())
+        }
+        #[cfg(unix)]
+        {
+            is_program(&file).then_some(file)
+        }
+    })
+}
+
+#[cfg(unix)]
+fn is_program(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    path.metadata()
+        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+}
+
 fn editor_program(name: &str) -> Option<PathBuf> {
     let paths = std::env::var_os("PATH")?;
     std::env::split_paths(&paths)
@@ -1539,12 +1646,8 @@ fn editor_program(name: &str) -> Option<PathBuf> {
             }
             #[cfg(unix)]
             {
-                use std::os::unix::fs::PermissionsExt;
-
                 let executable = dir.join(name);
-                let metadata = executable.metadata().ok()?;
-                (metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-                    .then_some(executable)
+                is_program(&executable).then_some(executable)
             }
         })
 }
@@ -1659,6 +1762,15 @@ fn launch(program: &Path, args: &[OsString], cwd: &Path) -> io::Result<()> {
     let mut command = Command::new(program);
     #[cfg(target_os = "linux")]
     verre_agent_api::process::remove_appimage_environment(&mut command);
+    // A batch file would flash a console window of its own.
+    #[cfg(windows)]
+    if program
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
     #[cfg_attr(windows, allow(unused_mut))]
     let mut child = command
         .args(args)
@@ -2501,7 +2613,13 @@ mod tests {
         );
         params.path = None;
         assert_eq!(
-            open_external(params, Some("code --flag")).unwrap_err().code,
+            open_external(params.clone(), Some("no-such-editor --flag"))
+                .unwrap_err()
+                .code,
+            ErrorCode::NoOpener
+        );
+        assert_eq!(
+            open_external(params, Some("\"\"")).unwrap_err().code,
             ErrorCode::BadRequest
         );
         let missing = OpenExternalParams {
@@ -2541,7 +2659,76 @@ mod tests {
         };
         assert_eq!(
             open_external(blocked_exe, Some("system")).unwrap_err().code,
-            ErrorCode::BadRequest
+            ErrorCode::NoEditor
+        );
+    }
+
+    #[test]
+    fn an_editor_command_is_split_without_a_shell_and_filled_in() {
+        let run = |command: &str, line| {
+            let (program, args) = editor_command(command, Path::new("/a b/$(x).rs"), line)?;
+            let args: Vec<_> = args
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            Some((program, args))
+        };
+        let expect = |program: &str, args: &[&str]| {
+            Some((
+                program.to_owned(),
+                args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>(),
+            ))
+        };
+        assert_eq!(run("subl", Some(7)), expect("subl", &["/a b/$(x).rs"]));
+        assert_eq!(
+            run("idea --line {line} {file}", Some(7)),
+            expect("idea", &["--line", "7", "/a b/$(x).rs"])
+        );
+        assert_eq!(
+            run("idea --line {line} {file}", None),
+            expect("idea", &["--line", "1", "/a b/$(x).rs"])
+        );
+        assert_eq!(
+            run("subl {file}:{line}", Some(7)),
+            expect("subl", &["/a b/$(x).rs:7"])
+        );
+        assert_eq!(
+            run("subl {file}:{line}", None),
+            expect("subl", &["/a b/$(x).rs"])
+        );
+        assert_eq!(
+            run(r#""C:\Program Files\Ed\ed.exe" -n '{file}'"#, None),
+            expect(r"C:\Program Files\Ed\ed.exe", &["-n", "/a b/$(x).rs"])
+        );
+        assert_eq!(run("  ", None), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_custom_editor_gets_the_file_and_line() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let cwd = files::normalize(root.path());
+        let (file, seen, editor) = (cwd.join("app.js"), cwd.join("seen"), cwd.join("my editor"));
+        fs::write(&file, "").unwrap();
+        fs::write(
+            &editor,
+            format!("#!/bin/sh\nprintf '%s|' \"$@\" > '{}'\n", seen.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).unwrap();
+        let params = OpenExternalParams {
+            cwd: cwd.to_string_lossy().into_owned(),
+            target: OpenTarget::Editor,
+            path: Some("app.js".into()),
+            line: Some(12),
+        };
+        let command = format!("'{}' +{{line}} {{file}}", editor.display());
+        open_external(params, Some(&command)).unwrap();
+        assert_eq!(
+            fs::read_to_string(&seen).unwrap(),
+            format!("+12|{}|", file.display())
         );
     }
 }

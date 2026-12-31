@@ -57,6 +57,8 @@ pub enum ErrorCode {
     DiskFull,
     /// The system has nothing that could open this, or what it started failed at once.
     NoOpener,
+    /// There is no editor to open this file with, and the system would run it instead.
+    NoEditor,
     Internal,
 }
 
@@ -1561,7 +1563,8 @@ pub struct Settings {
     pub port: u16,
     /// Turn remote access back on at launch when it was on as Verre last quit.
     pub remote_resume: bool,
-    /// Preferred external editor (`auto` / None, `cursor`, `code`, `zed`, `system`, or a command).
+    /// Preferred external editor: `auto` / None, `cursor`, `code`, `zed`, `system`, or a command
+    /// where `{file}` and `{line}` stand for what to open.
     pub external_editor: Option<String>,
     /// Show native desktop notifications when background threads need input or finish.
     pub notifications_enabled: bool,

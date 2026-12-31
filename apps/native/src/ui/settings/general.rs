@@ -23,6 +23,8 @@ use crate::{
 };
 
 const EDITORS: [&str; 5] = ["auto", "cursor", "code", "zed", "system"];
+/// The menu entry for a command of the user's own.
+const CUSTOM_EDITOR: &str = "custom";
 /// A year; the setting is a 32-bit count of minutes.
 const MAX_IDLE_MINUTES: u32 = 525_600;
 
@@ -42,6 +44,28 @@ impl SettingsView {
             self.patch(json!({ "idleReleaseMinutes": minutes }), cx);
         }
         self.reset_field("idle", minutes.to_string(), window, cx);
+    }
+
+    /// An emptied command goes back to finding an editor.
+    pub(super) fn commit_editor(
+        &mut self,
+        value: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let command = value.trim();
+        let settings = self.model.read(cx).store.settings.as_ref();
+        let Some(saved) = settings.map(|s| custom_editor(s.external_editor.as_deref())) else {
+            return;
+        };
+        // Leaving the field as it was, also empty, keeps it there to be filled in.
+        if command != saved.unwrap_or_default() {
+            let value = (!command.is_empty()).then_some(command);
+            self.patch(json!({ "externalEditor": value }), cx);
+            self.custom_editor = custom_editor(Some(command)).is_some_and(|name| !name.is_empty());
+        }
+        self.reset_field("editor-command", command.to_owned(), window, cx);
+        cx.notify();
     }
 
     pub(super) fn commit_days(
@@ -73,11 +97,14 @@ impl SettingsView {
             t("settings.externalEditor"),
             t("settings.externalEditorHint"),
         );
+        let (command_label, command_hint) =
+            (t("settings.editorCommand"), t("settings.editorCommandHint"));
         let (idle_label, idle_hint) = (t("settings.idleRelease"), t("settings.idleReleaseHint"));
         let system = t("settings.languageSystem");
         let idle_row = hosts::row_label(idle_label.clone(), store, cx);
         let editors: Vec<(String, SharedString)> = EDITORS
             .iter()
+            .chain([&CUSTOM_EDITOR])
             .map(|id| (id.to_string(), t(&format!("settings.editor.{id}"))))
             .collect();
         let languages: Vec<(String, SharedString)> =
@@ -103,27 +130,49 @@ impl SettingsView {
             |this, code, _, cx| this.pref("language", code, cx),
             cx,
         );
-        let editor = settings
-            .as_ref()
-            .and_then(|s| s.external_editor.clone())
-            .unwrap_or_else(|| "auto".into());
-        // A command set by editing the config file is shown as written.
-        let editor_name = editors.iter().find(|(id, _)| *id == editor).map_or_else(
-            || SharedString::from(editor.clone()),
-            |(_, label)| label.clone(),
-        );
+        let saved_editor = settings.as_ref().and_then(|s| s.external_editor.clone());
+        let command = custom_editor(saved_editor.as_deref()).map(str::to_owned);
+        let custom = self.custom_editor || command.is_some();
+        let editor = if custom {
+            CUSTOM_EDITOR.to_owned()
+        } else {
+            saved_editor.unwrap_or_else(|| "auto".into())
+        };
+        let editor_name = editors
+            .iter()
+            .find(|(id, _)| *id == editor)
+            .map(|(_, label)| label.clone())
+            .unwrap_or_default();
         let editor_select = select(
             "editor",
             editor_name,
             editors,
             editor,
             remote || settings.is_none(),
-            |this, id, _, cx| {
+            |this, id, window, cx| {
+                this.custom_editor = id == CUSTOM_EDITOR;
+                if this.custom_editor {
+                    cx.notify();
+                    return;
+                }
                 let value = if id == "auto" { json!(null) } else { json!(id) };
                 this.patch(json!({ "externalEditor": value }), cx);
+                this.reset_field("editor-command", String::new(), window, cx);
             },
             cx,
         );
+        let command_row = custom.then(|| {
+            let input = self.field("editor-command", command.unwrap_or_default(), window, cx);
+            let control = div()
+                .w(dp(280.))
+                .child(
+                    Input::new(&input)
+                        .aria_label(command_label.clone())
+                        .disabled(remote || settings.is_none()),
+                )
+                .into_any_element();
+            row(command_label, Some(command_hint), Some(control), cx)
+        });
         let idle = settings
             .as_ref()
             .map(|s| s.idle_release_minutes.to_string())
@@ -150,10 +199,15 @@ impl SettingsView {
         }
         page = page.child(
             group(
-                vec![
-                    row(editor_label, Some(editor_hint), Some(editor_select), cx),
-                    row(idle_row, Some(idle_hint), Some(idle), cx),
-                ],
+                std::iter::once(row(
+                    editor_label,
+                    Some(editor_hint),
+                    Some(editor_select),
+                    cx,
+                ))
+                .chain(command_row)
+                .chain([row(idle_row, Some(idle_hint), Some(idle), cx)])
+                .collect(),
                 cx,
             )
             .when(manage, |d| d.mt(dp(16.))),
@@ -472,4 +526,9 @@ impl SettingsView {
             ))
             .into_any_element()
     }
+}
+
+/// The command in the editor setting, when it names none of the listed editors.
+fn custom_editor(setting: Option<&str>) -> Option<&str> {
+    setting.filter(|editor| !EDITORS.contains(editor))
 }

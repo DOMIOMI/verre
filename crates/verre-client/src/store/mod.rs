@@ -637,6 +637,7 @@ impl Store {
             Some(ErrorCode::SaveFailed) => Some("error.saveFailed"),
             Some(ErrorCode::DiskFull) => Some("error.diskFull"),
             Some(ErrorCode::NoOpener) => Some("error.noOpener"),
+            Some(ErrorCode::NoEditor) => Some("error.noEditor"),
             _ => None,
         };
         error.message = if let Some(key) = named {

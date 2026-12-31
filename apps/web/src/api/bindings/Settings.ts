@@ -30,7 +30,8 @@ port: number,
  */
 remoteResume: boolean, 
 /**
- * Preferred external editor (`auto` / None, `cursor`, `code`, `zed`, `system`, or a command).
+ * Preferred external editor: `auto` / None, `cursor`, `code`, `zed`, `system`, or a command
+ * where `{file}` and `{line}` stand for what to open.
  */
 externalEditor: string | null, 
 /**

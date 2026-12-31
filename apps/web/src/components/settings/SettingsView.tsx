@@ -258,15 +258,17 @@ function Group({ children, className }: { children: ReactNode; className?: strin
   return <div className={cn("divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-card/40 shadow-xs/5", className)}>{children}</div>;
 }
 
+/** On a narrow screen a switch or a short control stays beside its title; one that leaves the title
+ * less than 11rem goes below it. */
 function Row({ label, hint, labelId, children }: { label: ReactNode; hint?: ReactNode; labelId?: string; children?: ReactNode }) {
   return (
     <div className="@container">
-      <div className="flex flex-col gap-3 px-4 py-3 @min-[32rem]:grid @min-[32rem]:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]:items-center @min-[32rem]:gap-8">
-        <div className="min-w-0">
+      <div className="flex min-h-12 flex-wrap items-center justify-end gap-x-4 gap-y-3 px-4 py-3 @min-[32rem]:grid @min-[32rem]:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]:items-center @min-[32rem]:gap-8">
+        <div className="min-w-0 grow basis-40">
           <div id={labelId} className="text-sm font-medium text-foreground">{label}</div>
           {hint ? <div className="mt-0.5 max-w-2xl text-pretty text-xs text-muted-foreground">{hint}</div> : null}
         </div>
-        {children ? <div className="flex shrink-0 items-center gap-2 @max-[32rem]:self-end">{children}</div> : null}
+        {children ? <div className="flex max-w-full shrink-0 items-center gap-2">{children}</div> : null}
       </div>
     </div>
   );
@@ -1909,21 +1911,65 @@ function ActivityWindow() {
 }
 
 const EDITORS = ["auto", "cursor", "code", "zed", "system"] as const;
+const isListedEditor = (editor: string) => (EDITORS as readonly string[]).includes(editor);
 
-function EditorSelect({ value, disabled, onChange }: { value: string | null; disabled: boolean; onChange: (value: string | null) => void }) {
+function EditorSetting() {
   const t = useT();
-  const current = value ?? "auto";
-  const known = (EDITORS as readonly string[]).includes(current);
-  const label = (id: string) => t(`settings.editor.${id as (typeof EDITORS)[number]}`);
+  const { settings, update } = useSettings();
+  const disabled = useRemoteDevice() || !settings;
+  const saved = settings?.externalEditor ?? "auto";
+  const command = isListedEditor(saved) ? "" : saved;
+  const [asked, setAsked] = useState(false);
+  const custom = asked || command !== "";
+  const save = async (editor: string) => (await update({ externalEditor: editor === "auto" ? null : editor })) !== null;
+  return (
+    <>
+      <Row label={t("settings.externalEditor")} hint={t("settings.externalEditorHint")}>
+        <EditorSelect
+          value={custom ? "custom" : saved}
+          disabled={disabled}
+          onChange={(next) => {
+            setAsked(next === "custom");
+            if (next !== "custom") void save(next);
+          }}
+        />
+      </Row>
+      {custom ? (
+        <Row label={t("settings.editorCommand")} hint={t("settings.editorCommandHint")}>
+          <div className="w-70 max-w-full">
+            <CommitText
+              label={t("settings.editorCommand")}
+              value={command}
+              disabled={disabled}
+              placeholder=""
+              onCommit={async (text) => {
+                // Leaving the field as it was, also empty, keeps it there to be filled in.
+                if (text.trim() === command) return true;
+                // An emptied command goes back to finding an editor.
+                if (!(await save(text.trim() || "auto"))) return false;
+                setAsked(false);
+                return true;
+              }}
+            />
+          </div>
+        </Row>
+      ) : null}
+    </>
+  );
+}
+
+function EditorSelect({ value, disabled, onChange }: { value: string; disabled: boolean; onChange: (value: string) => void }) {
+  const t = useT();
+  const label = (id: string) => t(`settings.editor.${id as (typeof EDITORS)[number] | "custom"}`);
   return (
     <Menu>
       <MenuTrigger disabled={disabled} render={<Button size="sm" variant="outline" className="min-w-32 justify-between" />}>
-        <span className="truncate">{known ? label(current) : current}</span>
+        <span className="truncate">{label(value)}</span>
         <ChevronDownIcon className="size-3.5 opacity-70" />
       </MenuTrigger>
       <MenuPopup align="end" className="w-44">
-        <MenuRadioGroup value={current} onValueChange={(next: string) => onChange(next === "auto" ? null : next)}>
-          {EDITORS.map((id) => (
+        <MenuRadioGroup value={value} onValueChange={(next: string) => onChange(next)}>
+          {[...EDITORS, "custom"].map((id) => (
             <MenuRadioItem key={id} value={id}>
               {label(id)}
             </MenuRadioItem>
@@ -1978,9 +2024,7 @@ function GeneralSection() {
       </Group>
       {!canManage ? <p className="mt-4 mb-2 px-4 text-xs text-muted-foreground">{t("settings.hostOnly")}</p> : null}
       <Group className={canManage ? "mt-4" : undefined}>
-        <Row label={t("settings.externalEditor")} hint={t("settings.externalEditorHint")}>
-          <EditorSelect value={settings?.externalEditor ?? null} disabled={remoteClient || !settings} onChange={(externalEditor) => void update({ externalEditor })} />
-        </Row>
+        <EditorSetting />
         <Row label={<HostRowLabel>{t("settings.idleRelease")}</HostRowLabel>} hint={t("settings.idleReleaseHint")}>
           <NumberField
             min={0}
