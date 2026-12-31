@@ -11,6 +11,7 @@ use ts_rs::TS;
 
 pub mod diff;
 pub mod excerpt;
+pub mod files;
 pub mod math;
 pub mod rpc;
 

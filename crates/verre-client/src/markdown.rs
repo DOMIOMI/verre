@@ -8,7 +8,7 @@ use std::ops::Range;
 use markdown::mdast::Node;
 
 use crate::{
-    math,
+    html, math,
     outline::{self, Tag},
 };
 
@@ -435,6 +435,45 @@ pub fn is_network_path(path: &str) -> bool {
     path.starts_with("\\\\") || path.starts_with("//")
 }
 
+/// The rest of `path` below `folder`.
+pub fn within<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
+    let folder = folder.trim_end_matches(is_separator);
+    path.strip_prefix(folder)
+        .filter(|_| !folder.is_empty())?
+        .strip_prefix(is_separator)
+        .filter(|rest| !rest.is_empty())
+}
+
+/// Where the picture a text names is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Picture {
+    /// On the web, at this host.
+    Web(String),
+    File(FileTarget),
+    /// In the address itself.
+    Data,
+    Unknown,
+}
+
+impl Picture {
+    pub fn of(url: &str, has_cwd: bool) -> Self {
+        let url = url.trim();
+        let starts = |scheme: &str| {
+            url.get(..scheme.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+        };
+        if starts("data:image/") {
+            return Self::Data;
+        }
+        if starts("http://") || starts("https://") {
+            let host = url.split_once("//").map_or("", |(_, rest)| rest);
+            let host = host.split(['/', '?', '#']).next().unwrap_or_default();
+            return Self::Web(host.rsplit('@').next().unwrap_or_default().to_owned());
+        }
+        link_path(url, has_cwd).map_or(Self::Unknown, Self::File)
+    }
+}
+
 // --- links ---------------------------------------------------------------------------------------
 
 /// What clicking a link does.
@@ -499,7 +538,7 @@ pub enum Files {
 }
 
 /// Text inside brackets must not start or end a link of its own.
-fn escape_label(text: &str) -> String {
+pub(crate) fn escape_label(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         if matches!(c, '[' | ']' | '\\' | '$') {
@@ -522,7 +561,7 @@ pub(crate) fn code_span(content: &str) -> String {
     format!("{fence}{pad}{content}{pad}{fence}")
 }
 
-fn attribute<'a>(attributes: &'a str, names: &[&str]) -> Option<&'a str> {
+pub(crate) fn attribute<'a>(attributes: &'a str, names: &[&str]) -> Option<&'a str> {
     let lower = attributes.to_ascii_lowercase();
     let mut from = 0;
     while from < lower.len() {
@@ -544,7 +583,7 @@ fn attribute<'a>(attributes: &'a str, names: &[&str]) -> Option<&'a str> {
     None
 }
 
-fn decode_entities(value: &str) -> String {
+pub(crate) fn decode_entities(value: &str) -> String {
     value
         .replace("&lt;", "<")
         .replace("&gt;", ">")
@@ -824,7 +863,7 @@ impl Inline<'_> {
         Some((label + tail, &text[1..label - 1], &rest[1..tail - 1]))
     }
 
-    /// Images are never loaded: their alt text, or else their address, stands for them.
+    /// What stands for a picture where none can be drawn: its alt text, or else its address.
     fn image(alt: &str, destination: &str) -> String {
         if !alt.trim().is_empty() {
             return format!("\\[{}\\]", escape_label(alt));
@@ -995,12 +1034,12 @@ impl Inline<'_> {
                 }
                 '!' if rest[1..].starts_with('[') => {
                     if let Some((len, alt, destination)) = Self::link(&rest[1..]) {
-                        if self.links == Files::Document && local_picture(&rest[3 + alt.len()..]) {
+                        // The renderer cannot follow `![name][reference]`.
+                        if rest[3 + alt.len()..].starts_with('(') {
                             out.push_str(&rest[..1 + len]);
-                            at += 1 + len;
-                            continue;
+                        } else {
+                            out.push_str(&Self::image(alt, destination));
                         }
-                        out.push_str(&Self::image(alt, destination));
                         at += 1 + len;
                         continue;
                     }
@@ -1034,6 +1073,11 @@ impl Inline<'_> {
                         at += tag.len;
                         continue;
                     }
+                    if let Some((len, written)) = html::markdown(rest, self.links) {
+                        out.push_str(&written);
+                        at += len;
+                        continue;
+                    }
                     if self.tags {
                         let (len, written) = Self::angle(text, at, &mut open);
                         out.push_str(&written);
@@ -1065,16 +1109,6 @@ impl Inline<'_> {
             at += c.len_utf8();
         }
     }
-}
-
-/// Whether what follows a picture's name is the path of a file rather than an address.
-fn local_picture(tail: &str) -> bool {
-    tail.strip_prefix('(').is_some_and(|target| {
-        let target = target.trim_start_matches([' ', '<']);
-        scheme_len(target.split([')', '>']).next().unwrap_or_default())
-            .is_none_or(|scheme| scheme == 1)
-            && !target.starts_with("//")
-    })
 }
 
 /// Where the table cells of a run of prose lie, when it may hold a formula.
@@ -1387,11 +1421,11 @@ mod tests {
     }
 
     #[test]
-    fn images_are_named_not_loaded() {
-        assert_eq!(shown("![a cat](http://x.test/c.png)"), "\\[a cat\\]");
+    fn images_are_left_to_the_view_outside_links() {
+        assert_eq!(shown("![a cat](x/c.png)"), "![a cat](x/c.png)");
         assert_eq!(
             shown("![](http://x.test/c.png \"t\")"),
-            "`[http://x.test/c.png]`"
+            "![](http://x.test/c.png \"t\")"
         );
         assert_eq!(
             shown("[![logo](http://x.test/l.png)](https://x.test)"),
@@ -1399,6 +1433,63 @@ mod tests {
         );
         assert_eq!(shown("![ref][pic]"), "\\[ref\\]");
         assert_eq!(shown("`![x](y)`"), "`![x](y)`");
+        // On a line of its own it gets a paragraph of its own, inside the list or quote it is in.
+        assert_eq!(shown("a\n![x](y.png)\nb"), "a  \n\n![x](y.png)  \n\nb");
+        assert_eq!(
+            shown("- a\n  ![x](y.png)\n- b ![z](w.png)"),
+            "- a  \n\n  ![x](y.png)  \n- b ![z](w.png)"
+        );
+        assert_eq!(shown("> a\n> ![x](y.png)"), "> a  \n>\n> ![x](y.png)");
+    }
+
+    #[test]
+    fn a_picture_is_read_only_from_this_machine() {
+        let file = |path: &str| Picture::File(target(path, None));
+        for (url, picture) in [
+            (
+                "https://u@x.test:8/a.png?b",
+                Picture::Web("x.test:8".into()),
+            ),
+            ("data:image/png;base64,AA", Picture::Data),
+            ("data:text/html,x", Picture::Unknown),
+            ("a/my%20b.png", file("a/my b.png")),
+            ("/tmp/a.png", file("/tmp/a.png")),
+            ("file:///tmp/a.png", file("/tmp/a.png")),
+            ("//x.test/a.png", Picture::Unknown),
+            ("ftp://x.test/a.png", Picture::Unknown),
+        ] {
+            assert_eq!(Picture::of(url, true), picture, "{url}");
+        }
+        assert_eq!(within("/a/b/c.png", "/a/b/"), Some("c.png"));
+        assert_eq!(within("/a/bc.png", "/a/b"), None);
+        assert_eq!(within("/a", ""), None);
+    }
+
+    #[test]
+    fn common_html_reads_as_markdown() {
+        assert_eq!(
+            shown("see <img src=\"a b.png\" alt='x [y]' width=3>"),
+            "see ![x \\[y\\]](<a b.png>)"
+        );
+        assert_eq!(
+            shown("<a href=\"https://x.test/?a&amp;b\">go</a>"),
+            "[go](<https://x.test/?a&b>)"
+        );
+        let blocks = |text: &str| -> Vec<String> {
+            let lines = text.lines().map(str::trim_end);
+            lines.filter(|l| !l.is_empty()).map(str::to_owned).collect()
+        };
+        let details = "<details>\n<summary><b>More</b> here</summary>\n\ntext\n\n</details>";
+        assert_eq!(blocks(&shown(details)), ["**More here**", "text"]);
+        // Without its end a tag is words.
+        for text in ["use <summary> for it", "`<details>`", "a <a> b", "<img>"] {
+            assert_eq!(shown(text), text);
+        }
+        assert_eq!(shown("<b>x</b>"), "<b data-verre>x</b>");
+        let document = |text| display(text, false, Files::Document);
+        let page = "<!-- note -->\n<h1 align=\"center\">T</h1>\n<p align=\"center\">\n<img src=\"a.png\">\n</p>";
+        assert_eq!(blocks(&document(page)), ["# T", "![](<a.png>)"]);
+        assert_eq!(shown("<!-- note -->"), "<!-- note -->");
     }
 
     #[test]

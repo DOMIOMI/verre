@@ -1,22 +1,24 @@
 import {
-  CheckIcon, CodeIcon, CopyIcon, ExternalLinkIcon, EyeIcon, FolderOpenIcon, InfoIcon, LightbulbIcon, type LucideIcon, MessageSquareWarningIcon,
+  CheckIcon, CopyIcon, ExternalLinkIcon, ImageIcon, InfoIcon, LightbulbIcon, type LucideIcon, MessageSquareWarningIcon,
   OctagonAlertIcon, TriangleAlertIcon, WrapTextIcon,
 } from "lucide-react";
 import { type Token, type Tokens } from "marked";
-import { type CSSProperties, createContext, Fragment, memo, type MouseEvent, type ReactNode, use, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, createContext, Fragment, memo, type ReactNode, use, useEffect, useMemo, useRef, useState } from "react";
 import { client } from "~/api/client";
 import { type MessageKey, useT } from "~/i18n";
 import { type TableCopyFormat, copyTable } from "~/lib/markdownClipboard";
+import { HOME_PATH, isAbsolutePath, isNetworkPath, UNC_PATH, WINDOWS_ABSOLUTE } from "~/lib/openWith";
 import { cn, copyText } from "~/lib/utils";
 import { usePrefs } from "~/state/prefs";
-import { actions, useIsLocalDesktop, useStore } from "~/state/store";
+import { actions } from "~/state/store";
 import { toast } from "~/state/toast";
+import { FileMenu, useOpenFile } from "../FileMenu";
 import { Button } from "../ui/button";
-import { ContextMenu, Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, Tip } from "../ui/overlay";
+import { ContextMenu, Menu, MenuItem, MenuPopup, MenuTrigger, Tip } from "../ui/overlay";
 import { useHighlighter } from "./highlight";
 import { type AlertKind, answerMarkdown, type CitationToken, type FileRefToken, type FootnoteToken, isClosedFence, isMathCodeLang, lexMarkdown, type MathRenderFn, type MathToken, tokensContainMath, useMathRenderer, type VisualizationToken } from "./math";
 import { MermaidBlock } from "./MermaidBlock";
-import { DocumentContext, JumpContext, ThreadCwdContext, useThreadCwd } from "./threadContext";
+import { DocumentContext, JumpContext, StreamingContext, ThreadCwdContext, ThreadIdContext, useThreadCwd } from "./threadContext";
 import { Visualization } from "./Visualization";
 
 function CodeBlock({ code, lang }: { code: string; lang?: string }) {
@@ -136,15 +138,10 @@ interface FileTarget {
   line?: number;
 }
 
-const WINDOWS_ABSOLUTE = /^[A-Za-z]:[\\/]/;
-const UNC_PATH = /^\\\\[^\\/\s]+[\\/]/;
-const HOME_PATH = /^~[\\/]./;
 const LINE_SUFFIX = /(?:#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?|:(\d+)(?::\d+)?(?:-\d+)?)$/;
 const UNIX_ROOTS = new Set(["Users", "home", "usr", "opt", "etc", "var", "tmp", "private", "Volumes", "mnt", "root", "srv", "Applications", "Library", "nix", "bin", "sbin"]);
 const DOMAIN_LIKE = /^(?:www\.|[\w-]+\.(?:com|org|net|io|dev|ai|app|co|sh)$)/i;
 const RELATIVE_SEGMENT = /^[\w@.+\-()[\]]+$/;
-const NO_PREVIEW = /\.(?:exe|msi|dll|dmg|appimage|so|dylib|pkg|deb|rpm|iso|zip|7z|gz|tar|rar)$/i;
-
 function splitLine(value: string): FileTarget {
   const match = LINE_SUFFIX.exec(value);
   if (!match || match.index === 0) return { path: value };
@@ -163,10 +160,6 @@ const PLAIN_FILE = /^(?:makefile|gnumakefile|dockerfile|containerfile|justfile|r
 
 function looksLikeFile(name: string) {
   return hasExtension(name) || PLAIN_FILE.test(name);
-}
-
-function isAbsolutePath(path: string) {
-  return WINDOWS_ABSOLUTE.test(path) || UNC_PATH.test(path) || HOME_PATH.test(path) || path.startsWith("/");
 }
 
 function safeDecode(value: string) {
@@ -274,12 +267,6 @@ export function picturePath(document: string, href: string) {
   return server === null || server === share(document) ? path : null;
 }
 
-function resolveHome(path: string, home: string | undefined) {
-  if (!home || !/^~(?=[\\/]|$)/.test(path)) return path;
-  const separator = home.includes("\\") ? "\\" : "/";
-  return home.replace(/[\\/]+$/, "") + path.slice(1).replace(/[\\/]/g, separator);
-}
-
 /** Off for text that does not come from the user's own threads, such as release notes. */
 const FileRefsContext = createContext(true);
 
@@ -293,83 +280,25 @@ function FileRef({ target, variant, children }: { target: FileTarget; variant: "
 }
 
 function ActiveFileRef({ target, variant, children }: { target: FileTarget; variant: "code" | "link"; children: ReactNode }) {
-  const t = useT();
-  const local = useIsLocalDesktop();
   const cwd = useThreadCwd();
-  const home = useStore((s) => s.app?.homeDir);
-  const inDocument = !!use(DocumentContext);
-  const label = target.line ? `${target.path}:${target.line}` : target.path;
-  const className = cn("chat-file-ref", variant === "link" && "chat-file-ref-link");
-  const copy = () => void copyText(target.path).then(() => toast.success(t("common.copied")));
-  const previewable = !NO_PREVIEW.test(target.path);
-  if (!local) {
-    const preview = !!cwd && previewable && !isAbsolutePath(target.path);
-    return (
+  const threadId = use(ThreadIdContext);
+  const { click } = useOpenFile(target, cwd, threadId);
+  return (
+    <FileMenu file={target} cwd={cwd} threadId={threadId}>
       <button
         type="button"
-        title={label}
-        className={className}
-        onClick={preview && cwd ? () => actions.openPreviewDrawer(cwd, target.path, target.line, inDocument) : copy}
+        title={target.line ? `${target.path}:${target.line}` : target.path}
+        className={cn("chat-file-ref", variant === "link" && "chat-file-ref-link")}
+        onClick={click}
       >
         {children}
       </button>
-    );
-  }
-  const path = resolveHome(target.path, home);
-  const openCwd = isAbsolutePath(target.path) ? "" : (cwd ?? "");
-  const directory = /[\\/]$/.test(target.path);
-  /** A network path is only touched from the menu, where its full address is shown. */
-  const network = /^[\\/]{2}/.test(path);
-  const preview = () => actions.openPreviewDrawer(openCwd, path, target.line, inDocument);
-  const reveal = () => void actions.openExternal(openCwd, "folder", path);
-  const edit = () => void actions.openExternal(openCwd, "editor", path, target.line);
-  const open = (event: MouseEvent) => {
-    if (network) copy();
-    else if (previewable && (event.ctrlKey || event.metaKey)) edit();
-    else if (previewable && !directory) preview();
-    else reveal();
-  };
-  return (
-    <ContextMenu
-      className="max-w-[min(24rem,calc(100vw-2rem))]"
-      content={() => (
-        <>
-          <div title={label} dir="rtl" className="truncate px-2 pt-1 pb-1.5 text-left font-mono text-2xs text-muted-foreground">
-            <bdi>{label}</bdi>
-          </div>
-          {previewable && !directory ? (
-            <MenuItem onClick={preview}>
-              <EyeIcon />
-              {t("open.preview")}
-            </MenuItem>
-          ) : null}
-          {previewable ? (
-            <MenuItem onClick={edit}>
-              <CodeIcon />
-              {t("open.editor")}
-            </MenuItem>
-          ) : null}
-          <MenuItem onClick={reveal}>
-            <FolderOpenIcon />
-            {t("open.reveal")}
-          </MenuItem>
-          <MenuSeparator />
-          <MenuItem onClick={copy}>
-            <CopyIcon />
-            {t("open.copyFilePath")}
-          </MenuItem>
-        </>
-      )}
-    >
-      <button type="button" title={label} className={className} onClick={open}>
-        {children}
-      </button>
-    </ContextMenu>
+    </FileMenu>
   );
 }
 
 /** Opens in the system browser; right-click offers the same and copying the address. */
-function WebLink({ href, children }: { href: string; children: ReactNode }) {
+function WebLink({ href, title = href, className, children }: { href: string; title?: string; className?: string; children: ReactNode }) {
   const t = useT();
   const copy = () => void copyText(href).then((ok) => ok && toast.success(t("common.copied")));
   return (
@@ -391,7 +320,7 @@ function WebLink({ href, children }: { href: string; children: ReactNode }) {
         </>
       )}
     >
-      <a href={href} title={href} target="_blank" rel="noreferrer noopener">
+      <a href={href} title={title} className={className} target="_blank" rel="noreferrer noopener">
         {children}
       </a>
     </ContextMenu>
@@ -441,29 +370,115 @@ function AnchorLink({ anchor, label, children }: { anchor: string; label?: strin
   );
 }
 
-/** A picture a document names in its own folder; one from the web is only named. */
-function DocumentImage({ href, alt }: { href: string; alt: string }) {
-  const document = use(DocumentContext);
-  const [src, setSrc] = useState<string | null>(null);
-  const path = document && picturePath(document.path, href);
-  const cwd = document?.cwd ?? "";
+const CHIP =
+  "inline-flex max-w-60 cursor-pointer items-center gap-1 rounded-md border px-1.5 align-middle text-xs leading-[18px] text-muted-foreground no-underline hover:text-foreground";
+
+function PictureName({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <ImageIcon className="size-3 shrink-0" />
+      <span className="min-w-0 truncate">{children}</span>
+    </>
+  );
+}
+
+/** A picture on this machine, read through the core; until it is here, and when it cannot be
+ * shown, its name stands for it. */
+function LocalPicture({ file, cwd, threadId, alt, inLine }: { file: FileTarget; cwd: string | null; threadId: string | null; alt: string; inLine: boolean }) {
+  const t = useT();
+  const streaming = use(StreamingContext);
+  const { path, folder, reachable, click } = useOpenFile(file, cwd, threadId);
+  const [state, setState] = useState<{ src: string | null; early: boolean }>({ src: null, early: false });
+  const wanted = reachable && (!isNetworkPath(path) || threadId === null);
+  // The file may not have been there yet while the reply was being written.
+  const again = state.early && !streaming;
+  const early = useRef(streaming);
+  early.current = streaming;
   useEffect(() => {
-    setSrc(null);
-    if (!path) return;
+    setState({ src: null, early: false });
+    if (!wanted) return;
     let active = true;
+    const show = (src: string | null) => active && setState({ src, early: !src && early.current });
     client()
-      .request("workspace.readFile", { cwd, path })
+      .request("workspace.readFile", { cwd: folder, path, ...(threadId ? { threadId } : {}) })
       .then(({ content }) => {
-        if (!active) return;
-        if (content.kind === "image") setSrc(`data:${content.mimeType};base64,${content.base64}`);
-        else if (content.kind === "text" && /\.svg$/i.test(path) && !content.truncated) setSrc(`data:image/svg+xml,${encodeURIComponent(content.text)}`);
+        if (content.kind === "image") show(`data:${content.mimeType};base64,${content.base64}`);
+        else if (content.kind === "text" && /\.svg$/i.test(path) && !content.truncated) show(`data:image/svg+xml,${encodeURIComponent(content.text)}`);
+        else show(null);
       })
-      .catch(() => undefined);
+      .catch(() => show(null));
     return () => {
       active = false;
     };
-  }, [cwd, path]);
-  return src ? <img src={src} alt={alt} title={alt || undefined} className="inline-block max-w-full" /> : <span className="text-muted-foreground">[{alt || href}]</span>;
+  }, [folder, path, threadId, wanted, again]);
+  const name = path.split(/[\\/]/).at(-1) || path;
+  return (
+    <FileMenu file={file} cwd={cwd} threadId={threadId}>
+      {state.src ? (
+        <button
+          type="button"
+          title={alt || name}
+          aria-label={`${alt || name} · ${t("image.expand")}`}
+          onClick={() => actions.openLightbox({ src: state.src!, alt: alt || name, filename: name })}
+          className="inline-block max-w-full cursor-zoom-in rounded-lg align-bottom outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <img src={state.src} alt="" className={cn("max-w-full rounded-lg", threadId === null ? "" : inLine ? "max-h-40 max-w-60" : "max-h-80")} />
+        </button>
+      ) : (
+        <button type="button" title={file.path} data-find-skip className={CHIP} onClick={click}>
+          <PictureName>{alt || name}</PictureName>
+        </button>
+      )}
+    </FileMenu>
+  );
+}
+
+/** A picture the text names. One on the web is only named: asking for it could tell its server
+ * what was in the conversation. */
+function Picture({ href, alt, inLine }: { href: string; alt: string; inLine: boolean }) {
+  const t = useT();
+  const document = use(DocumentContext);
+  const threadId = use(ThreadIdContext);
+  const cwd = useThreadCwd();
+  const beside = document && picturePath(document.path, href);
+  const file = useMemo(() => (beside ? { path: beside } : /^data:/i.test(href) ? null : linkPath(href, !!cwd)), [beside, href, cwd]);
+  if (/^https?:/i.test(href)) {
+    const host = URL.canParse(href) ? new URL(href).host : href;
+    return (
+      <WebLink href={href} title={`${t("image.web")}\n${href}`} className={CHIP}>
+        <span data-find-skip className="contents">
+          <PictureName>{alt ? `${alt} · ${host}` : host}</PictureName>
+        </span>
+      </WebLink>
+    );
+  }
+  if (/^data:image\//i.test(href)) {
+    return (
+      <button type="button" aria-label={t("image.expand")} onClick={() => actions.openLightbox({ src: href, alt })} className="inline-block max-w-full cursor-zoom-in align-bottom">
+        <img src={href} alt={alt} className="max-h-80 max-w-full rounded-lg" />
+      </button>
+    );
+  }
+  // Text from elsewhere, such as release notes, reads nothing here.
+  if (file && (beside || threadId)) {
+    return <LocalPicture file={file} cwd={document ? document.cwd : cwd} threadId={document ? null : threadId} alt={alt} inLine={inLine} />;
+  }
+  return (
+    <span title={href} data-find-skip className={cn(CHIP, "cursor-default hover:text-muted-foreground")}>
+      <PictureName>{alt || href}</PictureName>
+    </span>
+  );
+}
+
+/** Whether words share the line of the picture at `at`. */
+function amongWords(tokens: Token[], at: number) {
+  const words = (token: Token) => token.type !== "image" && !(token.type === "text" && !token.raw.trim());
+  for (const step of [-1, 1]) {
+    for (let index = at + step; index >= 0 && index < tokens.length && tokens[index]!.type !== "br"; index += step) {
+      if (words(tokens[index]!)) return true;
+    }
+  }
+  return false;
 }
 
 const ALERTS: Record<AlertKind, { icon: LucideIcon; title: MessageKey }> = {
@@ -504,7 +519,7 @@ function Footnotes({ notes, children }: { notes: FootnoteToken[]; children: (tok
   );
 }
 
-const STYLED = { sub: "sub", sup: "sup", kbd: "kbd" } as const;
+const STYLED = new Set(["sub", "sup", "kbd", "b", "strong", "i", "em", "s", "del", "u"]);
 
 /** The few tags without attributes that only style their words; every other tag stays text. */
 function withTags(tokens: Token[]): Token[] {
@@ -512,12 +527,12 @@ function withTags(tokens: Token[]): Token[] {
   const out: Token[] = [];
   for (let at = 0; at < tokens.length; at++) {
     const token = tokens[at]!;
-    const tag = token.type === "html" ? /^<(br|sub|sup|kbd)\s*\/?>$/i.exec(token.raw.trim())?.[1]?.toLowerCase() : undefined;
+    const tag = token.type === "html" ? /^<([a-z]+)\s*\/?>$/i.exec(token.raw.trim())?.[1]?.toLowerCase() : undefined;
     if (tag === "br") {
       out.push({ type: "br", raw: token.raw });
       continue;
     }
-    const end = tag ? tokens.findIndex((other, index) => index > at && other.type === "html" && other.raw.toLowerCase() === `</${tag}>`) : -1;
+    const end = tag && STYLED.has(tag) ? tokens.findIndex((other, index) => index > at && other.type === "html" && other.raw.toLowerCase() === `</${tag}>`) : -1;
     if (end < 0) {
       out.push(token);
       continue;
@@ -579,7 +594,7 @@ function MathView({ tex, raw, display, renderMath }: { tex: string; raw: string;
 
 function inline(tokens: Token[] | undefined, renderMath: MathRenderFn | null, keyPrefix = "", plain = false): ReactNode {
   if (!tokens) return null;
-  return withTags(tokens).map((token, index) => {
+  return withTags(tokens).map((token, index, line) => {
     const key = `${keyPrefix}${index}`;
     switch (token.type) {
       case "text":
@@ -634,10 +649,12 @@ function inline(tokens: Token[] | undefined, renderMath: MathRenderFn | null, ke
       }
       case "image": {
         const image = token as Tokens.Image;
-        return <DocumentImage key={key} href={decode(image.href)} alt={decode(image.text)} />;
+        const [href, alt] = [decode(image.href), decode(image.text)];
+        if (plain) return <Fragment key={key}>[{alt || href}]</Fragment>;
+        return <Picture key={key} href={href} alt={alt} inLine={amongWords(line, index)} />;
       }
       case "styled": {
-        const Tag = STYLED[token.tag as keyof typeof STYLED];
+        const Tag = token.tag as "b";
         return <Tag key={key}>{inline(token.tokens, renderMath, `${key}.`, plain)}</Tag>;
       }
       case "footnoteRef": {
@@ -805,12 +822,15 @@ export const Markdown = memo(function Markdown({
   streaming?: boolean;
   agentMessage?: boolean;
 }) {
-  const tokens = useMemo(() => lexMarkdown(text, agentMessage), [text, agentMessage]);
+  const inDocument = !!use(DocumentContext);
+  const tokens = useMemo(() => lexMarkdown(text, agentMessage, inDocument), [text, agentMessage, inDocument]);
   const hasMath = useMemo(() => tokensContainMath(tokens), [tokens]);
   const renderMath = useMathRenderer(hasMath);
   return (
     <FileRefsContext value={fileRefs}>
-      <div className={cn("chat-markdown", className)}>{blocks(tokens, renderMath, "", streaming)}</div>
+      <StreamingContext value={streaming}>
+        <div className={cn("chat-markdown", className)}>{blocks(tokens, renderMath, "", streaming)}</div>
+      </StreamingContext>
     </FileRefsContext>
   );
 });

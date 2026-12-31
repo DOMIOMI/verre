@@ -1,22 +1,22 @@
-import { ArrowLeftIcon, CodeIcon, CopyIcon, DownloadIcon, EyeIcon, FileIcon, FolderOpenIcon, MoreHorizontalIcon, RefreshCwIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeftIcon, DownloadIcon, EyeIcon, FileIcon, MoreHorizontalIcon, RefreshCwIcon } from "lucide-react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { client, fetchWorkspacePdf } from "~/api/client";
 import type { PreviewProblem, WorkspaceFileResult } from "~/api/types";
 import { type MessageKey, useT } from "~/i18n";
 import { saveBlob } from "~/lib/download";
-import { basename, formatBytes } from "~/lib/format";
-import { cn, copyText } from "~/lib/utils";
+import { basename, formatBytes, tildePath } from "~/lib/format";
+import { isAbsolutePath, isPage, type OpenWith } from "~/lib/openWith";
+import { cn } from "~/lib/utils";
 import { actions, type PreviewDrawer, useIsLocalDesktop, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { useHighlighter } from "../chat/highlight";
 import { MarkdownDocument } from "../chat/Markdown";
+import { useOpenFile } from "../FileMenu";
 import { Button } from "../ui/button";
 import { LazyRows } from "../ui/LazyRows";
 import { Menu, MenuItem, MenuPopup, MenuTrigger, Tip } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
 import { DrawerCloseButton, DrawerHeader } from "./DrawerHeader";
-
-const EXECUTABLE = /\.(?:exe|msi|dll|dmg|appimage|so|dylib|pkg|deb|rpm|iso)$/i;
 
 function supportsInlinePdf(): boolean {
   if (typeof navigator === "undefined") return false;
@@ -89,7 +89,7 @@ function SvgPreview({ text, name }: { text: string; name: string }) {
   );
 }
 
-function PdfPreview({ cwd, path, name, local }: { cwd: string; path: string; name: string; local: boolean }) {
+function PdfPreview({ cwd, path, name, open }: { cwd: string; path: string; name: string; open: ReactNode }) {
   const t = useT();
   const [state, setState] = useState<{ loading: true } | { loading: false; url: string; error: null } | { loading: false; url: null; error: string }>({ loading: true });
   const [attempt, setAttempt] = useState(0);
@@ -153,12 +153,7 @@ function PdfPreview({ cwd, path, name, local }: { cwd: string; path: string; nam
               <DownloadIcon />
               {t("preview.downloadPdf")}
             </Button>
-            {local ? (
-              <Button size="sm" variant="default" onClick={() => void actions.openExternal(cwd, "editor", path)}>
-                <FolderOpenIcon />
-                {t("open.editor")}
-              </Button>
-            ) : null}
+            {open}
           </div>
         </div>
       </div>
@@ -280,7 +275,7 @@ const PROBLEM: Record<PreviewProblem, MessageKey> = {
 /** Read-only preview of one workspace file: source with line numbers, rendered Markdown or an image.
  * Read again when its link is opened again and when a turn ends, and until then left as it is. */
 export function PreviewPanel({ threadId, target }: { threadId: string; target: PreviewDrawer }) {
-  const { cwd, path, line } = target;
+  const { line, threadId: named } = target;
   const t = useT();
   const settled = useStore((s) => {
     const status = (s.threads[threadId] ?? s.open[threadId]?.summary)?.status;
@@ -300,7 +295,7 @@ export function PreviewPanel({ threadId, target }: { threadId: string; target: P
     let cancelled = false;
     setState((last) => (last.loading || last.error !== null ? { loading: true } : last));
     client()
-      .request("workspace.readFile", { cwd, path, ...(line ? { line } : {}) })
+      .request("workspace.readFile", { cwd: target.cwd, path: target.path, ...(line ? { line } : {}), ...(named ? { threadId: named } : {}) })
       .then((result) => {
         if (cancelled) return;
         setState((last) =>
@@ -316,6 +311,11 @@ export function PreviewPanel({ threadId, target }: { threadId: string; target: P
   const result = state.loading ? null : state.result;
   const content = result?.content;
   const folder = content?.kind === "directory";
+  /** Where the file turned out to be; a paired device is told its place in the project. */
+  const path = result?.resolvedPath ?? target.path;
+  const cwd = isAbsolutePath(path) ? "" : target.cwd;
+  const home = useStore((s) => s.app?.homeDir);
+  const { choices } = useOpenFile({ path, line }, cwd || null, result ? null : named);
 
   useEffect(() => {
     if (!folder || !local) return;
@@ -330,15 +330,18 @@ export function PreviewPanel({ threadId, target }: { threadId: string; target: P
   const isSvg = content?.kind === "text" && /\.svg$/i.test(path) && !content.truncated;
   const hasRenderedView = isMarkdown || isSvg;
   const name = basename(path) || path;
-  const copyPath = () => void copyText(result?.resolvedPath ?? path).then((ok) => ok && toast.success(t("common.copied")));
   const language = content?.kind === "text" ? (content.language ?? path.split(".").at(-1)) : undefined;
-  const fileActions = [
-    local ? { id: "reveal", label: t("open.reveal"), icon: <FolderOpenIcon />, run: () => void actions.openExternal(cwd, "folder", path) } : null,
-    local && !EXECUTABLE.test(path)
-      ? { id: "editor", label: t("open.editor"), icon: <CodeIcon />, run: () => void actions.openExternal(cwd, "editor", path, line) }
-      : null,
-    { id: "copy", label: t("open.copyFilePath"), icon: <CopyIcon />, run: copyPath },
-  ].filter((action) => action !== null);
+  const fileActions = choices.filter((choice) => choice.id !== "preview");
+  const openButton = (id: OpenWith) => {
+    const choice = choices.find((entry) => entry.id === id);
+    return choice ? (
+      <Button size="xs" variant="outline" onClick={choice.run}>
+        {choice.icon}
+        {choice.label}
+      </Button>
+    ) : null;
+  };
+  const place = path.slice(0, Math.max(0, path.length - name.length - 1));
   /** In a narrow drawer the file actions fold into one menu so the bar keeps room for the name. */
   const foldable = fileActions.length > 1;
   const rendered = mode === "preview";
@@ -359,9 +362,14 @@ export function PreviewPanel({ threadId, target }: { threadId: string; target: P
         ) : (
           <FileIcon className="size-4 shrink-0 text-muted-foreground" />
         )}
-        <span className="min-w-0 truncate text-sm font-medium" title={result?.resolvedPath ?? path}>
+        <span className="min-w-0 truncate text-sm font-medium" title={path}>
           {name}
         </span>
+        {place ? (
+          <span dir="rtl" title={path} className="min-w-12 flex-1 truncate text-left text-xs text-muted-foreground @max-[20rem]:hidden">
+            <bdi>{tildePath(place, home)}</bdi>
+          </span>
+        ) : null}
         {result ? (
           <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-2xs tabular-nums text-muted-foreground @max-[20rem]:hidden">
             {[formatBytes(result.sizeBytes), text?.encoding].filter(Boolean).join(" · ")}
@@ -425,6 +433,7 @@ export function PreviewPanel({ threadId, target }: { threadId: string; target: P
           </div>
         ) : content?.kind === "text" ? (
           <>
+            {isPage(path) && local ? <div className="border-b px-3 py-2">{openButton("default")}</div> : null}
             {isMarkdown && mode === "preview" ? (
               <div className="px-5 py-4 text-sm leading-relaxed">
                 <MarkdownDocument text={content.text} cwd={cwd} path={path} />
@@ -440,11 +449,7 @@ export function PreviewPanel({ threadId, target }: { threadId: string; target: P
                   {outside ? `${t("preview.lineOutside", { n: line! })} ` : null}
                   {content.truncated ? t("preview.part", { from: firstLine, to: lastLine }) : null}
                 </span>
-                {local ? (
-                  <Button size="xs" variant="outline" onClick={() => void actions.openExternal(cwd, "editor", path, line)}>
-                    {t("open.editor")}
-                  </Button>
-                ) : null}
+                {openButton("editor")}
               </div>
             ) : null}
           </>
@@ -470,7 +475,7 @@ export function PreviewPanel({ threadId, target }: { threadId: string; target: P
             </button>
           </div>
         ) : content?.kind === "pdf" ? (
-          <PdfPreview cwd={cwd} path={path} name={name} local={local} />
+          <PdfPreview cwd={cwd} path={path} name={name} open={openButton("default")} />
         ) : folder ? (
           <div className="flex min-h-full items-center justify-center p-6">
             <div className="max-w-sm rounded-xl border bg-muted/40 px-4 py-6 text-center text-sm text-muted-foreground">{t("preview.folder")}</div>
@@ -479,11 +484,7 @@ export function PreviewPanel({ threadId, target }: { threadId: string; target: P
           <div className="flex min-h-full items-center justify-center p-6">
             <div className="flex max-w-sm flex-col items-center gap-3 rounded-xl border bg-muted/40 px-4 py-6 text-center text-sm text-muted-foreground">
               {content.problem ? t(PROBLEM[content.problem]) : content.reason}
-              {local && !EXECUTABLE.test(path) ? (
-                <Button size="xs" variant="outline" onClick={() => void actions.openExternal(cwd, "editor", path, line)}>
-                  {t("open.editor")}
-                </Button>
-              ) : null}
+              {openButton("default")}
             </div>
           </div>
         ) : null}

@@ -49,6 +49,7 @@ const WORDED: Partial<Record<ErrorCode, MessageKey>> = {
   disk_full: "error.diskFull",
   no_opener: "error.noOpener",
   no_editor: "error.noEditor",
+  no_terminal: "error.noTerminal",
 };
 
 export function errorMessage(error: unknown) {

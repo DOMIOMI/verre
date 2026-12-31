@@ -15,7 +15,7 @@ import { Dialog, DialogDescription, DialogFooter, DialogPopup, DialogTitle } fro
 import { Spinner } from "../ui/primitives";
 import { focusComposer } from "./Composer";
 import { isNativeForkTurnId, resolveMessageEditActions } from "./historyEdit";
-import { JumpContext, ThreadCwdContext, UnobservedCallsContext } from "./threadContext";
+import { JumpContext, ThreadCwdContext, ThreadIdContext, UnobservedCallsContext } from "./threadContext";
 import { AgentContent, AnswerFooter, AgentMessage, NoticeRow, PlanCard, Reasoning, RequestItem, ToolCallRow, TurnEnd, UserMessage } from "./Items";
 import { OutgoingMessage } from "./OutgoingMessage";
 import { SelectionActions } from "./SelectionActions";
@@ -412,6 +412,7 @@ const TimelineRows = memo(function TimelineRows({
   const showWorkingRow = working && !outgoing && !hasVisibleLive && rows.at(-1) === model.segments.at(-1);
 
   return (
+    <ThreadIdContext value={threadId}>
     <ThreadCwdContext value={cwd}>
       <UnobservedCallsContext value={unobservedBefore}>
         {segments.map((current, index) => {
@@ -511,6 +512,7 @@ const TimelineRows = memo(function TimelineRows({
         />
       ) : null}
     </ThreadCwdContext>
+    </ThreadIdContext>
   );
 });
 

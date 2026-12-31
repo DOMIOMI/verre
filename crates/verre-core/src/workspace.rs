@@ -1444,7 +1444,22 @@ pub(crate) fn open_external(params: OpenExternalParams, editor: Option<&str>) ->
             Some(target) if target.is_dir() => open_folder(target).map_err(no_opener),
             _ => open_folder(&cwd).map_err(no_opener),
         },
-        OpenTarget::Terminal => open_terminal(&cwd).map_err(no_opener),
+        OpenTarget::Terminal => open_terminal(&cwd).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => AgentError::new(ErrorCode::NoTerminal, error.to_string()),
+            _ => no_opener(error),
+        }),
+        OpenTarget::Default => {
+            let target = path
+                .as_deref()
+                .ok_or_else(|| bad_request("Expected a file to open"))?;
+            if is_executable_file(target) {
+                return Err(bad_request("The system would run this file, not open it"));
+            }
+            if target.is_dir() {
+                return open_folder(target).map_err(no_opener);
+            }
+            open_in_system(target).map_err(no_opener)
+        }
         OpenTarget::Editor => {
             let target = path.as_deref().unwrap_or(&cwd);
             let editors: &[&str] = match editor.unwrap_or("auto") {
@@ -1482,7 +1497,12 @@ pub(crate) fn open_external(params: OpenExternalParams, editor: Option<&str>) ->
             if !editors.is_empty() && editor.is_some_and(|name| name != "auto") {
                 return Err(no_opener("Configured external editor was not found"));
             }
-            if path.is_some() && is_executable_file(target) {
+            // Desktops on Linux show these as text; elsewhere they may run.
+            let shown = cfg!(target_os = "linux")
+                && target
+                    .extension()
+                    .is_some_and(|ext| ["py", "pyw", "rb", "pl"].iter().any(|text| ext == *text));
+            if path.is_some() && !shown && is_executable_file(target) {
                 return Err(AgentError::new(
                     ErrorCode::NoEditor,
                     "No editor was found, and the system would run this file instead of opening it",
@@ -1497,33 +1517,14 @@ fn no_opener(error: impl std::fmt::Display) -> AgentError {
     AgentError::new(ErrorCode::NoOpener, error.to_string())
 }
 
+/// Whether the system would run the file rather than show it.
 fn is_executable_file(path: &Path) -> bool {
-    let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
-        return false;
-    };
-    matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "exe"
-            | "bat"
-            | "cmd"
-            | "com"
-            | "msi"
-            | "ps1"
-            | "vbs"
-            | "vbe"
-            | "js"
-            | "jse"
-            | "wsf"
-            | "wsh"
-            | "lnk"
-            | "scr"
-            | "pif"
-            | "app"
-            | "command"
-            | "sh"
-            | "desktop"
-            | "run"
-    )
+    // A program without an extension runs in a terminal of its own there.
+    #[cfg(target_os = "macos")]
+    if path.extension().is_none() && is_program(path) {
+        return true;
+    }
+    verre_proto::files::runs(&path.to_string_lossy())
 }
 
 /// A command as someone would write it in a terminal, split at spaces outside quotes. No shell
@@ -1733,24 +1734,56 @@ fn open_terminal(cwd: &Path) -> io::Result<()> {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn open_terminal(cwd: &Path) -> io::Result<()> {
+    // Those that hand the window to a running copy of themselves need to be told the folder.
+    const TERMINALS: [(&str, &[&str]); 22] = [
+        // The user's choice, on desktops that keep one.
+        ("xdg-terminal-exec", &[]),
+        ("x-terminal-emulator", &[]),
+        ("gnome-terminal", &["--working-directory"]),
+        ("ptyxis", &["--new-window", "--working-directory"]),
+        ("kgx", &["--working-directory"]),
+        ("konsole", &["--workdir"]),
+        ("xfce4-terminal", &["--working-directory"]),
+        ("mate-terminal", &["--working-directory"]),
+        ("cosmic-term", &[]),
+        ("deepin-terminal", &["--work-directory"]),
+        ("lxterminal", &["--working-directory"]),
+        ("qterminal", &["--workdir"]),
+        ("tilix", &["--working-directory"]),
+        ("terminator", &["--working-directory"]),
+        ("ghostty", &[]),
+        ("wezterm", &["start", "--cwd"]),
+        ("alacritty", &["--working-directory"]),
+        ("kitty", &["--directory"]),
+        ("foot", &["--working-directory"]),
+        ("rio", &["--working-dir"]),
+        ("urxvt", &["-cd"]),
+        ("xterm", &[]),
+    ];
     let mut failed = None;
-    for (program, directory_flag) in [
-        ("x-terminal-emulator", None),
-        ("gnome-terminal", Some("--working-directory")),
-        ("konsole", Some("--workdir")),
-        ("alacritty", Some("--working-directory")),
-        ("kitty", Some("--directory")),
-        ("xterm", None),
-    ] {
-        let args = directory_flag.map(|flag| [OsString::from(flag), cwd.as_os_str().into()]);
-        match launch(
-            Path::new(program),
-            args.as_ref().map_or(&[][..], |args| &args[..]),
-            cwd,
-        ) {
-            Ok(()) => return Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => failed = Some(error),
+    let mut open = |program: &Path, args: &[OsString]| match launch(program, args, cwd) {
+        Ok(()) => true,
+        Err(error) => {
+            if error.kind() != io::ErrorKind::NotFound {
+                failed = Some(error);
+            }
+            false
+        }
+    };
+    let wanted = std::env::var("TERMINAL").unwrap_or_default();
+    if let Some((program, args)) = split_command(&wanted).split_first() {
+        let args: Vec<_> = args.iter().map(OsString::from).collect();
+        if open(Path::new(program), &args) {
+            return Ok(());
+        }
+    }
+    for (program, flags) in TERMINALS {
+        let mut args: Vec<_> = flags.iter().map(OsString::from).collect();
+        if !flags.is_empty() {
+            args.push(cwd.into());
+        }
+        if open(Path::new(program), &args) {
+            return Ok(());
         }
     }
     Err(failed.unwrap_or_else(|| {
@@ -2601,6 +2634,7 @@ mod tests {
             target: OpenTarget::Editor,
             path: Some("../outside".into()),
             line: None,
+            thread_id: None,
         };
         assert_eq!(
             open_external(params.clone(), None).unwrap_err().code,
@@ -2627,6 +2661,7 @@ mod tests {
             target: OpenTarget::Folder,
             path: Some("relative/file.txt".into()),
             line: None,
+            thread_id: None,
         };
         assert_eq!(
             open_external(missing, None).unwrap_err().code,
@@ -2637,6 +2672,7 @@ mod tests {
             target: OpenTarget::Folder,
             path: None,
             line: None,
+            thread_id: None,
         };
         assert_eq!(
             open_external(gone, None).unwrap_err().code,
@@ -2656,6 +2692,7 @@ mod tests {
             target: OpenTarget::Editor,
             path: Some(exe.to_string_lossy().into_owned()),
             line: None,
+            thread_id: None,
         };
         assert_eq!(
             open_external(blocked_exe, Some("system")).unwrap_err().code,
@@ -2703,6 +2740,40 @@ mod tests {
         assert_eq!(run("  ", None), None);
     }
 
+    #[test]
+    fn the_default_program_never_gets_a_file_the_system_would_run() {
+        let root = tempfile::tempdir().unwrap();
+        let cwd = files::normalize(root.path());
+        for name in ["run.sh", "Setup.EXE", "tool.py", "page.hta"] {
+            fs::write(cwd.join(name), "").unwrap();
+            let params = OpenExternalParams {
+                cwd: cwd.to_string_lossy().into_owned(),
+                target: OpenTarget::Default,
+                path: Some(name.into()),
+                line: None,
+                thread_id: None,
+            };
+            let error = open_external(params, None).unwrap_err();
+            assert_eq!(error.code, ErrorCode::BadRequest, "{name}");
+        }
+        // A link's own name does not hide what it leads to.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(cwd.join("run.sh"), cwd.join("notes.pdf")).unwrap();
+            let params = OpenExternalParams {
+                cwd: String::new(),
+                target: OpenTarget::Default,
+                path: Some(cwd.join("notes.pdf").to_string_lossy().into_owned()),
+                line: None,
+                thread_id: None,
+            };
+            assert_eq!(
+                open_external(params, None).unwrap_err().code,
+                ErrorCode::BadRequest
+            );
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_custom_editor_gets_the_file_and_line() {
@@ -2723,6 +2794,7 @@ mod tests {
             target: OpenTarget::Editor,
             path: Some("app.js".into()),
             line: Some(12),
+            thread_id: None,
         };
         let command = format!("'{}' +{{line}} {{file}}", editor.display());
         open_external(params, Some(&command)).unwrap();

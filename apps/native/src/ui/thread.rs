@@ -4,6 +4,7 @@ use gpui_kit::component::{
     Selectable as _, Sizable as _, Size,
     button::{Button, ButtonVariants as _},
     input::{Escape, Input, InputEvent, InputState},
+    live_region::LiveRegion,
     menu::{DropdownMenu as _, PopupMenuItem},
     tooltip::Tooltip,
 };
@@ -16,7 +17,8 @@ use verre_client::{
     keyboard::Command,
     sidebar::is_quick_chat_folder,
     store::{AgentGone, RightDrawer, Route, SendKind, Status, Store},
-    timeline::{changed_count, edited_files},
+    thread_state::is_busy,
+    timeline::{changed_count, edited_files, end_label, last_end},
     updates,
 };
 use verre_proto::{ConfigCategory, ThreadSource, ThreadStatus, ThreadSummary, rpc::OpenTarget};
@@ -44,6 +46,8 @@ pub struct ThreadView {
     requests: Entity<RequestDock>,
     composer: Entity<Composer>,
     idle_seen: bool,
+    /// The turn that had ended when the thread was opened, none when none had.
+    ended_before: Option<Option<String>>,
     sign_in: Option<(Entity<SignIn>, Subscription)>,
     /// Automatic reopens after the connection dropped while loading.
     retries: u8,
@@ -153,9 +157,29 @@ fn spec(model: &Model, thread_id: &str) -> Spec {
     }
 }
 
-fn agent_name<'a>(store: &'a Store, id: &'a str) -> &'a str {
+pub(super) fn agent_name<'a>(store: &'a Store, id: &'a str) -> &'a str {
     let agent = store.agents.iter().find(|agent| agent.id == id);
     agent.map_or(id, |agent| agent.name.as_str())
+}
+
+/// Tells a screen reader what others see: the turn has ended. Drawn nowhere.
+fn said_end(store: &Store, id: &str, before: &mut Option<Option<String>>) -> LiveRegion {
+    let mut said = String::new();
+    if let Some(thread) = store.open.get(id) {
+        let last = last_end(&thread.items);
+        let before = before.get_or_insert_with(|| last.map(|(id, _)| id.to_owned()));
+        if let Some((_, reason)) = last.filter(|(id, _)| before.as_deref() != Some(*id))
+            && !is_busy(thread.summary.status)
+        {
+            let who = agent_name(store, &thread.summary.agent_id);
+            let text = store.tr(end_label(reason));
+            said = store.trv("item.said", &[("who", who), ("text", text)]);
+        }
+    }
+    LiveRegion::new(ElementId::Name(format!("turn-ended:{id}").into()), said)
+        .absolute()
+        .size_0()
+        .overflow_hidden()
 }
 
 fn gone_text(store: &Store, gone: AgentGone, agent: &str) -> String {
@@ -205,6 +229,7 @@ impl ThreadView {
             requests,
             composer,
             idle_seen: false,
+            ended_before: None,
             sign_in: None,
             retries: 0,
             renaming: None,
@@ -1041,7 +1066,7 @@ impl ThreadView {
                         .icon(widgets::lucide(icon))
                         .on_click(move |_, _, cx| {
                             model.update(cx, |model, cx| {
-                                model.act(cx, |store| store.open_external(&cwd, target, None, None))
+                                model.act(cx, |store| store.open_external(&cwd, target))
                             });
                         }),
                 );
@@ -1141,6 +1166,8 @@ impl Render for ThreadView {
         }
         let gone = self.agent_gone(cx);
         let card = self.sign_in_card(cx).filter(|_| gone.is_none());
+        let store = &self.model.read(cx).store;
+        let ended = said_end(store, &self.thread_id, &mut self.ended_before);
         let model = self.model.read(cx);
         let dock = rows::column(
             model,
@@ -1149,6 +1176,7 @@ impl Render for ThreadView {
                 .flex_col()
                 .gap(dp(8.))
                 .pb(dp(12.))
+                .child(ended)
                 .child(self.requests.clone())
                 .children(card)
                 .children(gone)

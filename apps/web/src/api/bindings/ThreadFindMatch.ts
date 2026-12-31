@@ -2,6 +2,6 @@
 
 export type ThreadFindMatch = { itemId: string, ordinal: number, 
 /**
- * Non-overlapping occurrences in the message text.
+ * Non-overlapping occurrences in the message text; a tool call counts once.
  */
 count: number, };

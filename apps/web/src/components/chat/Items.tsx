@@ -27,7 +27,7 @@ import {
   WrenchIcon,
   XIcon,
 } from "lucide-react";
-import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { memo, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { flushSync } from "react-dom";
 import type { ConfigOption, Item, ItemOf, ToolContent, ToolKind } from "~/api/types";
 import { htmlLangTag, type MessageKey, type Translate, useLang, useT } from "~/i18n";
@@ -48,8 +48,9 @@ import { ChildOutcome, exitCodeOf } from "./ChildOutcome";
 import { Markdown } from "./Markdown";
 import { recordedLabel } from "./optionChoices";
 import { QuestionCard, useQuestionTitle } from "./QuestionCard";
-import { useUnobservedBefore } from "./threadContext";
-import { useFindReveal } from "./threadFind";
+import { ThreadIdContext, useUnobservedBefore } from "./threadContext";
+import { includesMatch, useFindReveal } from "./threadFind";
+import { ThreadFileMenu } from "../FileMenu";
 import { diffStats } from "./diffLines";
 import { DiffBlock, JsonBlock, TerminalBlock, TextBlock } from "./ToolDetails";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
@@ -138,6 +139,17 @@ function CollapsibleUserText({ itemId, text }: { itemId: string; text: string })
   );
 }
 
+/** Who wrote a message, for screen readers; everyone else sees it from the layout. */
+function Speaker({ user }: { user?: boolean }) {
+  const t = useT();
+  const threadId = useContext(ThreadIdContext);
+  const summary = useStore((s) => (threadId ? (s.open[threadId]?.summary ?? s.threads[threadId]) : undefined));
+  const agent = useStore((s) => s.agents.find((info) => info.id === summary?.agentId)?.name) ?? summary?.agentId;
+  // What a subagent was asked came from an agent, not from the user.
+  const who = user ? (summary?.parent ? null : t("item.you")) : agent;
+  return who ? <h2 className="sr-only select-none">{who}</h2> : null;
+}
+
 export const UserMessage = memo(function UserMessage({
   item,
   onEdit,
@@ -156,7 +168,8 @@ export const UserMessage = memo(function UserMessage({
   const images = item.content.filter((block) => block.type === "image");
   const files = item.content.filter((block) => block.type === "file");
   return (
-    <div className="group flex flex-col items-end gap-1">
+    <div className="group relative flex flex-col items-end gap-1">
+      <Speaker user />
       {images.length > 0 ? (
         <div className="flex max-w-[80%] flex-wrap justify-end gap-1.5">
           {images.map((image, index) => {
@@ -235,9 +248,12 @@ export const AgentMessage = memo(function AgentMessage({ item, muted }: { item: 
   const text = useDeferredValue(item.text);
   const streaming = item.streaming || text !== item.text;
   return (
-    <div data-find-text data-quote-source className={cn("min-w-0 px-0.5 text-sm leading-relaxed", muted ? "text-muted-foreground" : "text-foreground")}>
-      {text ? <Markdown text={streaming ? completeMarkdown(text) : text} agentMessage streaming={streaming} className={item.streaming ? "streaming" : undefined} /> : null}
-      {item.streaming && !item.text ? <span className="inline-block h-3.5 w-1.5 animate-pulse rounded-[1px] bg-foreground/55" /> : null}
+    <div className="relative min-w-0">
+      <Speaker />
+      <div data-find-text data-quote-source className={cn("min-w-0 px-0.5 text-sm leading-relaxed", muted ? "text-muted-foreground" : "text-foreground")}>
+        {text ? <Markdown text={streaming ? completeMarkdown(text) : text} agentMessage streaming={streaming} className={item.streaming ? "streaming" : undefined} /> : null}
+        {item.streaming && !item.text ? <span className="inline-block h-3.5 w-1.5 animate-pulse rounded-[1px] bg-foreground/55" /> : null}
+      </div>
     </div>
   );
 });
@@ -330,6 +346,9 @@ export function unwrapShell(command: string) {
   return (quote === '"' || quote === "'") && inner.endsWith(quote) && inner.length > 1 ? inner.slice(1, -1) : inner;
 }
 
+/** How much of a step's title is sure to be in view in its one line. */
+const TITLE_IN_VIEW = 60;
+
 function toolTitle(item: ItemOf<"tool_call">) {
   if (item.kind === "execute") {
     const lines = unwrapShell(item.title).split("\n").filter((line) => line.trim());
@@ -406,19 +425,29 @@ export const ToolCallRow = memo(function ToolCallRow({ item, threadId }: { item:
   const activity = steps && !open && running ? subagentActivity(item, steps) : "";
   const omitted = !!omittedBody(item);
   const expandable = item.content.length > 0 || item.input !== null || item.output !== null;
+  const title = toolTitle(item);
+  useFindReveal(
+    (id) => id === item.id,
+    (query) => {
+      if (!includesMatch(title.slice(0, TITLE_IN_VIEW), query)) setOpen(true);
+    },
+  );
+  // The one file a step is about has the menu its links have.
+  const file = item.locations.length && new Set(item.locations.map((place) => place.path)).size === 1 ? item.locations[0]!.path : null;
+  const label = (
+    <span title={revealHidden(item.title)} className={cn(failed ? "text-destructive-foreground" : "text-secondary-label", running && "live-tool-shine")}>
+      {steps ? <span className="me-1.5 font-medium text-foreground/80">{t("item.subagent")}</span> : null}
+      <span data-find-text>{revealHidden(title)}</span>
+      {activity ? <span className="ms-1.5 text-muted-foreground">{activity}</span> : null}
+    </span>
+  );
   return (
     <div>
       <WorkLogRow
         icon={running ? <Spinner className="size-3.5" /> : <Icon className={cn("size-4", failed && "text-error")} />}
         expanded={open}
         onToggle={expandable ? () => setOpen(!open) : undefined}
-        label={
-          <span title={revealHidden(item.title)} className={cn(failed ? "text-destructive-foreground" : "text-secondary-label", running && "live-tool-shine")}>
-            {steps ? <span className="me-1.5 font-medium text-foreground/80">{t("item.subagent")}</span> : null}
-            {revealHidden(toolTitle(item))}
-            {activity ? <span className="ms-1.5 text-muted-foreground">{activity}</span> : null}
-          </span>
-        }
+        label={file ? <ThreadFileMenu file={{ path: file }}>{label}</ThreadFileMenu> : label}
         trailing={
           <>
             {toolSummary(item)}

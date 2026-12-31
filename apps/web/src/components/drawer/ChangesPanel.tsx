@@ -12,6 +12,7 @@ import { diffStats } from "../chat/diffLines";
 import { DiffBlock } from "../chat/ToolDetails";
 import { bodyOf, omittedBody } from "../chat/subagent";
 import { ToolBodyLoader } from "../chat/toolBody";
+import { FileMenu } from "../FileMenu";
 import { OpenFileButton } from "../OpenFileButton";
 import { Button } from "../ui/button";
 import { LazyRows } from "../ui/LazyRows";
@@ -156,7 +157,7 @@ function FileRow({
   onMention?: () => void;
 }) {
   const t = useT();
-  return (
+  const row = (
     <div
       role="button"
       tabIndex={0}
@@ -202,6 +203,8 @@ function FileRow({
       </div>
     </div>
   );
+  // A deleted file is not there to be opened.
+  return file?.status === "deleted" ? row : <FileMenu file={{ path }} cwd={openCwd}>{row}</FileMenu>;
 }
 
 type DiffState = { result: GitDiffResult; error: null } | { result: null; error: string };

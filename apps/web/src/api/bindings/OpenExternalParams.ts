@@ -3,6 +3,10 @@ import type { OpenTarget } from "./OpenTarget";
 
 export type OpenExternalParams = { cwd: string, target: OpenTarget, 
 /**
- * Optional file path (relative to `cwd` or inside `cwd`) when `target` is `editor`.
+ * Optional file path, absolute with an empty `cwd` or else inside `cwd`.
  */
-path?: string, line?: number, };
+path?: string, line?: number, 
+/**
+ * As in `WorkspaceFileParams`.
+ */
+threadId?: string, };

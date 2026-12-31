@@ -27,6 +27,7 @@ use verre_client::{markdown::VISUALIZATION, math, outline};
 use super::{
     chart, lightbox,
     markdown::Links,
+    picture,
     widgets::{self, dp},
 };
 use crate::{
@@ -186,6 +187,8 @@ enum Block {
         title: Option<String>,
         wide: bool,
     },
+    /// A line of pictures.
+    Pictures(Vec<picture::Named>),
 }
 
 /// The source of a math node: a wrapped formula holds it as its value.
@@ -566,6 +569,16 @@ struct Blocks {
 impl Blocks {
     fn claim(&self, node: &mdast::Node, source: &str) -> Option<(Block, String, String)> {
         match node {
+            mdast::Node::Paragraph(_) if outline::only_pictures(node) => {
+                let pictures: Vec<_> = node
+                    .children()?
+                    .iter()
+                    .filter_map(picture::Named::of)
+                    .collect();
+                let names: Vec<_> = pictures.iter().map(|named| named.alt.as_str()).collect();
+                let names = names.join(" ");
+                Some((Block::Pictures(pictures), names, source.to_owned()))
+            }
             mdast::Node::Math(math) => {
                 let raw = formula_source(&math.value, Some(source))?;
                 let (tex, _) = math::delimited(&raw)?;
@@ -857,6 +870,11 @@ pub fn extensions(
         links: links.clone(),
     })
     .plugin(ListMarks)
+    .plugin(picture::InLine {
+        view,
+        links: links.clone(),
+        streaming,
+    })
     .plugin(Blocks {
         view,
         links: links.clone(),
@@ -899,6 +917,23 @@ impl MarkdownPlugin for Blocks {
                     wide: *wide,
                 };
                 chart::block(&self.links, visual, key, self.streaming, window, cx)
+            }
+            Some(Block::Pictures(pictures)) => {
+                let mut row = div().w_full().flex().flex_wrap().items_start().gap(dp(8.));
+                let start = node.source_range().map_or(0, |range| range.start);
+                for (index, named) in pictures.iter().enumerate() {
+                    let place = picture::Place {
+                        view: self.view,
+                        links: &self.links,
+                        streaming: self.streaming,
+                        at: start + index,
+                        // Several share a line, as they do in a browser.
+                        in_line: pictures.len() > 1,
+                    };
+                    row = row.child(picture::picture(&place, named, window, cx));
+                }
+                row.when_some(tint(self.view, node, cx), |d, color| d.bg(color))
+                    .into_any_element()
             }
             None => Empty.into_any_element(),
         }

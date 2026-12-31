@@ -4,12 +4,14 @@
 use std::ops::Range;
 
 use markdown::mdast::Node;
-use verre_proto::rpc::ThreadFindMatch;
+use verre_proto::{rpc::ThreadFindMatch, ToolCall};
 
-use crate::math;
+use crate::{math, timeline};
 
 /// Longest selection that seeds the search box, in UTF-16 units as the web counts.
 const PREFILL: usize = 200;
+/// How much of a step's title is sure to be in view in its one line.
+const TITLE: usize = 60;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Occurrence {
@@ -64,6 +66,12 @@ pub fn prefill(selection: &str) -> Option<&str> {
         && selected.encode_utf16().count() <= PREFILL
         && !selected.contains(['\r', '\n']))
     .then_some(selected)
+}
+
+/// Whether a step's own line shows a match, or it has to be opened for one.
+pub fn in_title(call: &ToolCall, query: &str) -> bool {
+    let title: String = timeline::tool_title(call).chars().take(TITLE).collect();
+    !ranges(&title, query).is_empty()
 }
 
 /// The first unit of a character's lowercase, so `İ` folds to the `i` the core's match found.

@@ -4,4 +4,9 @@ export type WorkspaceFileParams = { cwd: string, path: string, workspaceOnly?: b
 /**
  * The line wanted. A text too large to send whole is then read around it.
  */
-line?: number, };
+line?: number, 
+/**
+ * The thread whose text names the file. Its agent may have worked in another folder, so a
+ * relative path is looked for among the files it touched as well.
+ */
+threadId?: string, };

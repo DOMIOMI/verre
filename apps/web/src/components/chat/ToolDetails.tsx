@@ -6,6 +6,7 @@ import { cn } from "~/lib/utils";
 import { relativeToCwd } from "~/lib/format";
 import { revealHidden } from "~/lib/hiddenText";
 import { type TerminalColor, terminalSpans } from "~/lib/terminalText";
+import { ThreadFileMenu } from "../FileMenu";
 import { OpenFileButton } from "../OpenFileButton";
 import { LazyRows } from "../ui/LazyRows";
 import { type DiffLine, diffLines, diffRows, diffStats } from "./diffLines";
@@ -45,7 +46,7 @@ export function TerminalBlock({ command, output, exitCode, running }: { command:
       {command ? (
         <div className={cn(mono, "flex items-start gap-2 border-b px-3 py-1.5 text-foreground")}>
           <span className="select-none text-muted-foreground">$</span>
-          <span className="min-w-0 flex-1 whitespace-pre-wrap break-all">{revealHidden(command)}</span>
+          <span data-find-text className="min-w-0 flex-1 whitespace-pre-wrap break-all">{revealHidden(command)}</span>
           {exitCode !== null ? (
             <span className={cn("shrink-0 text-2xs", exitCode === 0 ? "text-muted-foreground" : "text-error-foreground")}>
               {t("item.exitCode", { code: exitCode })}
@@ -148,6 +149,7 @@ export function DiffBlock({ block, bare }: { block: Extract<ToolContent, { type:
   return (
     <div className={bare ? "min-w-0 overflow-hidden" : panel}>
       {bare ? null : (
+      <ThreadFileMenu file={{ path: block.path }}>
       <div className="group/diff-header flex items-center gap-2 border-b px-3 py-1.5 text-xs">
         <span className="min-w-0 flex-1 truncate font-mono text-foreground" title={block.path}>
           {revealHidden(relativeToCwd(block.path, cwd))}
@@ -159,6 +161,7 @@ export function DiffBlock({ block, bare }: { block: Extract<ToolContent, { type:
           <span className="text-diff-deletion-foreground">−{deletions}</span>
         </span>
       </div>
+      </ThreadFileMenu>
       )}
       {lines.length > 0 ? (
         <DiffLines lines={lines} lang={languageOf(block.path)} />

@@ -138,7 +138,14 @@ impl Store {
     }
 
     /// Shows a file; `follow` keeps the document its link is in to go back to.
-    pub fn open_preview(&mut self, cwd: String, path: String, line: Option<u32>, follow: bool) {
+    pub fn open_preview(
+        &mut self,
+        cwd: String,
+        path: String,
+        line: Option<u32>,
+        thread: Option<String>,
+        follow: bool,
+    ) {
         let from = self
             .right_drawer
             .take_if(|shown| follow && matches!(shown, RightDrawer::Preview { .. }))
@@ -147,6 +154,7 @@ impl Store {
             cwd,
             path,
             line,
+            thread,
             from,
         });
     }
@@ -582,14 +590,35 @@ impl Store {
         });
     }
 
-    pub fn open_external(
+    /// Opens a folder.
+    pub fn open_external(&mut self, cwd: &str, target: OpenTarget) {
+        self.open_in(cwd, target, None, None, None);
+    }
+
+    /// Opens a file. `thread` is the one whose text names it.
+    pub fn open_file(
+        &mut self,
+        cwd: &str,
+        target: OpenTarget,
+        path: &str,
+        line: Option<u32>,
+        thread: Option<&str>,
+    ) {
+        self.open_in(cwd, target, Some(path), line, thread);
+    }
+
+    fn open_in(
         &mut self,
         cwd: &str,
         target: OpenTarget,
         path: Option<&str>,
         line: Option<u32>,
+        thread: Option<&str>,
     ) {
         let mut params = json!({"cwd": cwd, "target": target});
+        if let Some(thread) = thread {
+            params["threadId"] = thread.into();
+        }
         if let Some(path) = path {
             params["path"] = path.into();
         }

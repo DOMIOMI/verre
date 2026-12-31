@@ -1,3 +1,4 @@
+import { htmlAsMarkdown } from "./htmlMarkdown";
 import { Marked, type MarkedExtension, type Token, type Tokens } from "marked";
 import { useEffect, useState } from "react";
 
@@ -543,7 +544,9 @@ function connect(parser: Marked, tokens: Token[]): Token[] {
   return [...tokens.filter((token) => token.type !== "footnote" || !list.includes(token as FootnoteToken)), { type: "footnotes", raw: "", tokens: list }];
 }
 
-export function lexMarkdown(text: string, agentMessage = false): Token[] {
+/** `document`: a file shown as one, whose page layout tags and comments are left out. */
+export function lexMarkdown(source: string, agentMessage = false, document = false): Token[] {
+  const text = htmlAsMarkdown(source, document);
   const parser = agentMessage && text.includes("\uE200") ? agentParser : markdownParser;
   return connect(parser, parser.lexer(text));
 }

@@ -23,11 +23,16 @@ use verre_client::selection::shown;
 use verre_client::terminal::{self, Color};
 use verre_client::{
     format::{relative_to_cwd, reveal_hidden},
+    markdown::FileTarget,
+    open_with::OpenWith,
     timeline::{DiffLine, DiffRow, LineKind, diff_lines, diff_rows, unwrap_shell},
 };
-use verre_proto::{ToolContent, rpc::OpenTarget};
+use verre_proto::ToolContent;
 
-use super::widgets::{self, dp};
+use super::{
+    markdown::Links,
+    widgets::{self, dp},
+};
 use crate::{model::Model, theme};
 
 /// Longer code stays plain, as in the web app.
@@ -259,31 +264,20 @@ pub fn diff(content: &ToolContent) -> Rc<Diff> {
 }
 
 /// Opens a file in the user's editor on the desktop, else copies its path.
-pub fn open_file_button(
-    id: SharedString,
-    cwd: Option<String>,
-    path: String,
-    model: &Entity<Model>,
-    cx: &App,
-) -> Button {
-    let store = &model.read(cx).store;
-    let cwd = cwd.filter(|_| !store.app.as_ref().is_some_and(|app| app.remote_client));
-    let (icon, label) = if cwd.is_some() {
-        ("square-arrow-out-up-right", store.tr("open.editor"))
+pub fn open_file_button(id: SharedString, links: &Links, path: String, cx: &App) -> Button {
+    let store = &links.model.read(cx).store;
+    let remote = store.app.as_ref().is_some_and(|app| app.remote_client);
+    let (icon, with) = if remote || links.cwd.is_none() {
+        ("copy", OpenWith::Copy)
     } else {
-        ("copy", store.tr("open.copyPath"))
+        ("square-arrow-out-up-right", OpenWith::Editor)
     };
-    let model = model.clone();
+    let label = store.tr(with.label(&path));
+    let links = links.clone();
     widgets::icon_button_xs(id, icon, label, cx).on_click(move |_, _, cx| {
         cx.stop_propagation();
-        match &cwd {
-            Some(cwd) => model.update(cx, |model, cx| {
-                model.act(cx, |store| {
-                    store.open_external(cwd, OpenTarget::Editor, Some(&path), None)
-                })
-            }),
-            None => super::actions::copy(&model, &path, cx),
-        }
+        let path = path.clone();
+        links.open_with(&FileTarget { path, line: None }, with, cx);
     })
 }
 
@@ -346,8 +340,7 @@ fn copy_whole(key: &str, whole: impl FnOnce() -> String, truncated: bool) -> Opt
 pub fn diff_block(
     key: &str,
     content: &ToolContent,
-    cwd: Option<&str>,
-    model: &Entity<Model>,
+    links: &Links,
     bare: bool,
     select: Option<Slot>,
     cx: &App,
@@ -361,6 +354,7 @@ pub fn diff_block(
     else {
         return div().into_any_element();
     };
+    let (model, cwd) = (&links.model, links.cwd.as_deref());
     let diff = diff(content);
     let wrap = model.read(cx).store.ui.code_wrap;
     let muted = theme::color(cx, "mutedForeground");
@@ -372,9 +366,14 @@ pub fn diff_block(
         let new_file = old_text.is_none() && unified.as_deref().is_none_or(str::is_empty);
         let relative = reveal_hidden(&relative_to_cwd(path, cwd.unwrap_or_default())).into_owned();
         let new_label = model.read(cx).store.tr("item.newFile");
+        let (menu, named) = (links.clone(), path.clone());
         header(cx)
             .group(group.clone())
             .items_center()
+            .on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                cx.stop_propagation();
+                menu.file_menu(event.position, &named, cx)
+            })
             .child(
                 div().flex_1().min_w_0().child(widgets::with_tooltip(
                     div()
@@ -392,9 +391,8 @@ pub fn diff_block(
                     .group_hover(group, |s| s.visible())
                     .child(open_file_button(
                         format!("diff-open:{key}").into(),
-                        cwd.map(str::to_owned),
+                        links,
                         path.clone(),
-                        model,
                         cx,
                     )),
             )
@@ -705,6 +703,7 @@ pub fn terminal_block(
     running: bool,
     model: &Entity<Model>,
     select: Option<Slot>,
+    mark: &dyn Fn(&str) -> Vec<(Range<usize>, HighlightStyle)>,
     cx: &App,
 ) -> AnyElement {
     let muted = theme::color(cx, "mutedForeground");
@@ -724,6 +723,8 @@ pub fn terminal_block(
             .child(label)
     });
     let head = command.map(|command| {
+        let command = unwrap_shell(command);
+        let marked = mark(&command);
         header(cx)
             .items_start()
             .font_family(super::rows::mono(cx))
@@ -733,8 +734,8 @@ pub fn terminal_block(
                     part: format!("{}:command", slot.part),
                     ..slot.clone()
                 }),
-                unwrap_shell(command),
-                Vec::new(),
+                command,
+                marked,
             )))
             .children(exit)
     });

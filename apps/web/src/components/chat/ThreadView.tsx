@@ -24,15 +24,17 @@ import {
 } from "lucide-react";
 import { type SyntheticEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ItemOf, ThreadSummary } from "~/api/types";
-import { useT } from "~/i18n";
+import { type MessageKey, useT } from "~/i18n";
 import { threadLabel, tildePath } from "~/lib/format";
 import { projectLabel } from "~/lib/projects";
 import { exportThreadAsMarkdown } from "~/lib/exportThread";
 import { digitOf } from "~/lib/digit";
+import { revealHidden } from "~/lib/hiddenText";
 import { formatShortcut, useBinding } from "~/lib/keyboard";
 import { cn, copyText } from "~/lib/utils";
 import { type OpenThread, actions, canAskSide, useAgentGone, useCanManageHost, useIsLocalDesktop, useStore } from "~/state/store";
 import { rememberAgentOption, usePrefs } from "~/state/prefs";
+import { isBusy } from "~/state/threadState";
 import { errorMessage, toast } from "~/state/toast";
 import { AgentIcon } from "../AgentIcon";
 import { DeleteThreadDialog } from "../DeleteThreadDialog";
@@ -173,6 +175,7 @@ export function ThreadView({ threadId }: { threadId: string }) {
             <div className="shrink-0 px-(--workspace-gutter) pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
               {thread ? (
                 <>
+                  <ThreadNews key={threadId} thread={thread} />
                   <DockedRequests thread={thread} />
                   <ThreadComposer thread={thread} />
                 </>
@@ -186,11 +189,41 @@ export function ThreadView({ threadId }: { threadId: string }) {
   );
 }
 
-/** Questions and approvals the agent is waiting on sit above the composer, outside the scroller,
- * so reading back through the thread never hides them. */
+/** Tells a screen reader what others see happen: the agent asks for something, or its turn ends. */
+function ThreadNews({ thread }: { thread: OpenThread }) {
+  const t = useT();
+  const agent = useStore((s) => s.agents.find((info) => info.id === thread.summary.agentId)?.name) ?? thread.summary.agentId;
+  const asked = useMemo(() => thread.items.findLast(isPendingRequest), [thread.items]);
+  const ended = useMemo(() => thread.items.findLast((item): item is ItemOf<"turn_end"> => item.type === "turn_end"), [thread.items]);
+  const endedBefore = useRef(ended?.id);
+  let news = "";
+  if (asked) {
+    const questions = asked.body.type === "questions" ? asked.body.questions.map((question) => question.text) : [];
+    const detail = asked.detail && asked.detail !== asked.title ? [asked.detail] : [];
+    news = [t("request.waiting"), asked.title, ...detail, ...questions].map(revealHidden).join(". ");
+  } else if (ended && ended.id !== endedBefore.current && !isBusy(thread.summary)) {
+    news = t("item.said", { who: agent, text: t(turnEndKey(ended.stopReason)) });
+  }
+  // Only a change to a region that is already there is read out.
+  const [said, setSaid] = useState("");
+  useEffect(() => setSaid(news), [news]);
+  return (
+    <div role="status" className="sr-only">
+      {said}
+    </div>
+  );
+}
+
+function turnEndKey(reason: ItemOf<"turn_end">["stopReason"]): MessageKey {
+  if (reason === "cancelled" || reason === "error") return `item.stop.${reason}`;
+  if (reason === "max_tokens" || reason === "refusal") return `item.stopNote.${reason}`;
+  return "notify.finished";
+}
+
 const SETTLE_MS = 500;
 
-/** Questions and approvals the agent is waiting on. The oldest stays next to the composer and newer
+/** Questions and approvals the agent is waiting on sit above the composer, outside the scroller, so
+ * reading back through the thread never hides them. The oldest stays next to the composer and newer
  * ones stack above it, so none ever takes the place of one the user is about to click. */
 function DockedRequests({ thread }: { thread: OpenThread }) {
   const pending = useMemo(() => thread.items.filter(isPendingRequest), [thread.items]);

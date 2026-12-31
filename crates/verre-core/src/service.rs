@@ -21,6 +21,7 @@ use crate::{
     registry::Registry,
     sessions::Sessions,
     storage::{Filter, Index, SearchScope},
+    touched,
     voice::VoiceManager,
     workspace,
 };
@@ -299,18 +300,35 @@ impl Core {
         remote: bool,
     ) -> Result<WorkspaceFileResult> {
         let projects = remote.then(|| self.projects()).transpose()?;
+        let touched = self.touched_files(params.thread_id.as_deref(), &params.path);
         tokio::task::spawn_blocking(move || {
             let raw_cwd = params.cwd.trim();
-            let cwd = if let Some(projects) = projects {
+            let mut cwd = if let Some(projects) = projects {
                 Some(project_directory(Path::new(raw_cwd), &projects)?)
             } else if raw_cwd.is_empty() {
                 None
             } else {
                 Some(files::directory(Path::new(raw_cwd))?)
             };
+            let mut path = params.path;
+            if let Some(meant) = touched::meant(cwd.as_deref(), &path, &touched) {
+                // A paired device reads nothing outside the project it asks about.
+                if let Some(inside) = cwd
+                    .as_deref()
+                    .filter(|_| remote)
+                    .map(|cwd| meant.strip_prefix(cwd))
+                {
+                    if let Some(inside) = inside.ok().and_then(Path::to_str) {
+                        path = inside.to_owned();
+                    }
+                } else if let Some(meant) = meant.to_str() {
+                    path = meant.to_owned();
+                    cwd = None;
+                }
+            }
             workspace::read_file(
                 cwd.as_deref(),
-                &params.path,
+                &path,
                 params.line,
                 remote || params.workspace_only == Some(true),
             )
@@ -403,9 +421,30 @@ impl Core {
 
     pub(crate) async fn open_external(&self, params: OpenExternalParams) -> Result<()> {
         let editor = self.home.settings().external_editor;
-        tokio::task::spawn_blocking(move || workspace::open_external(params, editor.as_deref()))
-            .await
-            .map_err(internal)?
+        let touched = params.path.as_deref().map_or_else(Vec::new, |path| {
+            self.touched_files(params.thread_id.as_deref(), path)
+        });
+        tokio::task::spawn_blocking(move || {
+            let mut params = params;
+            let cwd = files::directory(Path::new(params.cwd.trim())).ok();
+            let meant = params
+                .path
+                .as_deref()
+                .and_then(|path| touched::meant(cwd.as_deref(), path, &touched));
+            if let Some(meant) = meant.as_deref().and_then(Path::to_str) {
+                params.cwd.clear();
+                params.path = Some(meant.to_owned());
+            }
+            workspace::open_external(params, editor.as_deref())
+        })
+        .await
+        .map_err(internal)?
+    }
+
+    fn touched_files(&self, thread_id: Option<&str>, path: &str) -> Vec<touched::Touched> {
+        thread_id
+            .and_then(|id| self.sessions.get(id))
+            .map_or_else(Vec::new, |thread| thread.touched_files(path))
     }
 
     pub(crate) fn prefs_set(&self, device_id: &str, prefs: Value) -> Result<()> {

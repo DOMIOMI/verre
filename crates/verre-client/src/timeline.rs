@@ -461,6 +461,13 @@ pub fn tool_title(call: &ToolCall) -> String {
     call.title.clone()
 }
 
+/// The file a step is about, when it is one.
+pub fn file_of(call: &ToolCall) -> Option<&str> {
+    let first = call.locations.first()?.path.as_str();
+    let one = call.locations.iter().all(|place| place.path == first);
+    (one && !first.is_empty()).then_some(first)
+}
+
 fn flat(value: &str) -> String {
     value
         .replace("**", "")
@@ -1303,6 +1310,21 @@ pub fn stop_label(reason: StopReason) -> Option<&'static str> {
     }
 }
 
+/// How a turn ended, in the words a screen reader says it with.
+pub fn end_label(reason: StopReason) -> &'static str {
+    stop_label(reason)
+        .or_else(|| stop_note(reason, false))
+        .unwrap_or("notify.finished")
+}
+
+/// The last turn that ended here.
+pub fn last_end(items: &[Item]) -> Option<(&str, StopReason)> {
+    items.iter().rev().find_map(|item| match &item.kind {
+        ItemKind::TurnEnd { stop_reason, .. } => Some((item.id.as_str(), *stop_reason)),
+        _ => None,
+    })
+}
+
 /// The sentence for a turn that ended without the answer one would expect, saying what can be
 /// done about it.
 pub fn stop_note(reason: StopReason, silent: bool) -> Option<&'static str> {
@@ -1546,6 +1568,21 @@ mod tests {
 
     fn user(id: &str, turn: &str) -> Item {
         item(id, 1, turn, json!({"type": "user_message", "content": []}))
+    }
+
+    #[test]
+    fn says_how_the_last_turn_ended() {
+        let items = [
+            end("e1", "t1"),
+            user("u2", "t2"),
+            end("e2", "t2"),
+            user("u3", "t3"),
+        ];
+        assert_eq!(last_end(&items), Some(("e2", StopReason::EndTurn)));
+        assert_eq!(last_end(&items[1..2]), None);
+        assert_eq!(end_label(StopReason::EndTurn), "notify.finished");
+        assert_eq!(end_label(StopReason::Cancelled), "item.stop.cancelled");
+        assert_eq!(end_label(StopReason::MaxTokens), "item.stopNote.max_tokens");
     }
 
     fn end(id: &str, turn: &str) -> Item {

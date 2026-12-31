@@ -1086,6 +1086,7 @@ impl TimelineView {
                 }
             });
         }
+        let said = self.said(true, &text, cx);
         let bubble = div()
             .max_w(relative(0.8))
             .flex()
@@ -1104,7 +1105,7 @@ impl TimelineView {
                     .id(ElementId::Name(format!("user-text:{id}").into()))
                     // The styled text has no node of its own.
                     .role(Role::Label)
-                    .aria_value(SharedString::from(text.clone()))
+                    .aria_value(SharedString::from(said))
                     .relative()
                     .flex()
                     .flex_col()
@@ -1224,7 +1225,12 @@ impl TimelineView {
         } else {
             self.model.read(cx).store.ui.chat_font_size as f32
         };
+        let said = self.said(false, text, cx);
         div()
+            .id(ElementId::Name(format!("reply:{}", item.id).into()))
+            // Text drawn from Markdown has no node of its own.
+            .role(Role::Label)
+            .aria_value(SharedString::from(said))
             .w_full()
             // Faded as a whole, so links and code keep their own colours, as on the web.
             .when(look != Look::Plain, |d| d.opacity(muted_opacity(cx)))
@@ -1326,7 +1332,7 @@ impl TimelineView {
         agent: bool,
         cx: &mut Context<Self>,
     ) -> (Parsed, Links) {
-        let mut links = Links::new(&self.model, self.cwd(cx));
+        let mut links = self.links(cx);
         links.scroller = Some(Scroller::Timeline(cx.weak_entity()));
         let source = Source {
             agent,
@@ -1339,6 +1345,31 @@ impl TimelineView {
         let parsed = self.markdown.parsed(key, text, source, cx);
         self.settling.drawn.push(parsed.state.clone());
         (parsed, links)
+    }
+
+    /// A message with who wrote it, as a screen reader says it.
+    fn said(&self, user: bool, text: &str, cx: &App) -> String {
+        let model = self.model.read(cx);
+        let Some(thread) = self.thread(model).map(|thread| &thread.summary) else {
+            return text.to_owned();
+        };
+        let who = match user {
+            // What a subagent was asked came from an agent, not from the user.
+            true if thread.parent.is_some() => return text.to_owned(),
+            true => model.store.tr("item.you"),
+            false => super::thread::agent_name(&model.store, &thread.agent_id),
+        };
+        model
+            .store
+            .trv("item.said", &[("who", who), ("text", text)])
+    }
+
+    /// What names of files in this thread lead to.
+    fn links(&self, cx: &App) -> Links {
+        Links {
+            thread: Some(self.thread_id.clone()),
+            ..Links::new(&self.model, self.cwd(cx))
+        }
     }
 
     pub(super) fn cwd(&self, cx: &App) -> Option<String> {
@@ -1527,6 +1558,8 @@ impl TimelineView {
         };
         let pending = call.status == ToolStatus::Pending;
         let title_full = reveal_hidden(&call.title).into_owned();
+        let shown_title = one_line(&title);
+        let found = self.mark_text(&id, &shown_title, cx);
         let spoken = [Some(&title), activity.as_ref(), status_label.as_ref()]
             .into_iter()
             .flatten()
@@ -1542,15 +1575,15 @@ impl TimelineView {
                 .gap(dp(8.))
                 .min_w_0()
                 .when(failed, |d| d.text_color(error))
-                .child(if running {
+                .child(if running && found.is_empty() {
                     let base = if failed { error } else { muted };
                     let bright = theme::color(cx, "foreground");
-                    motion::shine(id.clone(), one_line(&title), base, bright)
+                    motion::shine(id.clone(), shown_title, base, bright)
                 } else {
                     div()
                         .min_w_0()
                         .truncate()
-                        .child(one_line(&title))
+                        .child(StyledText::new(shown_title).with_highlights(found))
                         .into_any_element()
                 })
                 .when_some(activity, |d, activity| {
@@ -1588,6 +1621,19 @@ impl TimelineView {
         } else {
             widgets::with_tooltip(header, title_full)
         };
+        let line = self.active_in(&id).map(|_| self.matches.line.clone());
+        let header = div()
+            .child(header)
+            // The one file a step is about has the menu its links have.
+            .when_some(timeline::file_of(call), |d, file| {
+                let (links, path) = (self.links(cx), file.to_owned());
+                d.on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                    links.file_menu(event.position, &path, cx)
+                })
+            })
+            .when_some(line, |d, line| {
+                d.on_prepaint(move |bounds, _, _| line.set(Some(bounds)))
+            });
         let body = open.then(|| self.tool_body(row, item, call, nested, window, cx));
         let children = self.delegations(&item.id, call, cx);
         div()
@@ -1852,7 +1898,7 @@ impl TimelineView {
         let hide_content =
             nested.as_ref().is_some_and(|s| !s.is_empty()) && call.status != ToolStatus::Failed;
         if !hide_content {
-            let cwd = self.cwd(cx);
+            let links = self.links(cx);
             let running = self.running_call(item, call, cx);
             for (index, content) in timeline::body(call).iter().enumerate() {
                 let key = format!("{}:{index}", item.id);
@@ -1862,15 +1908,7 @@ impl TimelineView {
                     }
                     ToolContent::Diff { .. } => {
                         let select = slot(format!("c{index}"));
-                        code::diff_block(
-                            &key,
-                            content,
-                            cwd.as_deref(),
-                            &self.model,
-                            false,
-                            select,
-                            cx,
-                        )
+                        code::diff_block(&key, content, &links, false, select, cx)
                     }
                     ToolContent::Terminal {
                         command,
@@ -1885,6 +1923,7 @@ impl TimelineView {
                         running,
                         &self.model,
                         slot(format!("c{index}")),
+                        &|command| self.mark_text(&item.id, command, cx),
                         cx,
                     ),
                     ToolContent::Image { .. }

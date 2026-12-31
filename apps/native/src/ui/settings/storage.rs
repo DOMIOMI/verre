@@ -141,9 +141,7 @@ impl SettingsView {
                     cx,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.act(cx, |store| {
-                        store.open_external(&path, OpenTarget::Folder, None, None)
-                    })
+                    this.act(cx, |store| store.open_external(&path, OpenTarget::Folder))
                 }))
                 .into_any_element(),
             );

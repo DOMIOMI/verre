@@ -201,6 +201,8 @@ pub enum RightDrawer {
         cwd: String,
         path: String,
         line: Option<u32>,
+        /// The thread whose text names the file, for the core to find it by.
+        thread: Option<String>,
         /// The document whose link opened this one.
         from: Option<Box<RightDrawer>>,
     },
@@ -641,6 +643,7 @@ impl Store {
             Some(ErrorCode::DiskFull) => Some("error.diskFull"),
             Some(ErrorCode::NoOpener) => Some("error.noOpener"),
             Some(ErrorCode::NoEditor) => Some("error.noEditor"),
+            Some(ErrorCode::NoTerminal) => Some("error.noTerminal"),
             _ => None,
         };
         error.message = if let Some(key) = named {

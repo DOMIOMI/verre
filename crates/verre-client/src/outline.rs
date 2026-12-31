@@ -12,7 +12,9 @@ use crate::markdown::{code_span, percent_decode};
 
 /// Ends every tag kept as HTML, so that no other text turns HTML on.
 const KEPT: &str = " data-verre>";
-const TAGS: [&str; 3] = ["sub", "sup", "kbd"];
+const TAGS: [&str; 10] = [
+    "sub", "sup", "kbd", "b", "strong", "i", "em", "s", "del", "u",
+];
 
 /// Opens a code span holding a list marker the view draws and no copy takes.
 const MARK: &str = "\u{E200}mark\u{E202}";
@@ -51,11 +53,11 @@ pub(crate) enum Tag {
     Close(&'static str),
 }
 
-/// A `<br>`, `<sub>`, `<sup>` or `<kbd>` without attributes at the start of `text`, or its end
+/// A `<br>` or one of [`TAGS`] without attributes at the start of `text`, or its end
 /// tag, and how long it is.
 pub(crate) fn tag(text: &str) -> Option<(usize, Tag)> {
     let inner = text.strip_prefix('<')?;
-    let end = inner.find('>').filter(|end| *end <= 5)?;
+    let end = inner.find('>').filter(|end| *end <= 7)?;
     let len = end + 2;
     let name = inner[..end].to_ascii_lowercase();
     if name.trim_end_matches('/').trim_end() == "br" {
@@ -135,6 +137,17 @@ pub(crate) fn alert(quote: &Node) -> Option<(&'static str, usize)> {
 /// The label of a list marker written as a code span's `value`.
 pub fn list_mark(value: &str) -> Option<&str> {
     value.strip_prefix(MARK)?.strip_suffix(MARK_END)
+}
+
+/// Whether a paragraph holds pictures and no words.
+pub fn only_pictures(paragraph: &Node) -> bool {
+    let children = paragraph.children().map(Vec::as_slice).unwrap_or_default();
+    children.iter().any(|node| matches!(node, Node::Image(_)))
+        && children.iter().all(|node| match node {
+            Node::Image(_) | Node::Break(_) => true,
+            Node::Text(text) => text.value.trim().is_empty(),
+            _ => false,
+        })
 }
 
 fn plain_text(node: &Node, out: &mut String) {
@@ -318,6 +331,40 @@ impl Edits<'_> {
         }
     }
 
+    /// Gives pictures on lines of their own a paragraph of their own, where they have the room of
+    /// the column rather than of a line.
+    fn pictures(&mut self, tree: &Node) {
+        walk(tree, &mut |node| {
+            let Node::Paragraph(paragraph) = node else {
+                return;
+            };
+            if only_pictures(node) {
+                return;
+            }
+            let lines = paragraph
+                .children
+                .split(|child| matches!(child, Node::Break(_)));
+            let mut before = None;
+            for line in lines {
+                let pictures = line.iter().any(|node| matches!(node, Node::Image(_)))
+                    && line.iter().all(|node| match node {
+                        Node::Image(_) => true,
+                        Node::Text(text) => text.value.trim().is_empty(),
+                        _ => false,
+                    });
+                let start = line.first().and_then(Node::position);
+                let start = start.filter(|_| before.is_some_and(|before| before || pictures));
+                if let Some(start) = start {
+                    let at = start.start.offset;
+                    let line = self.source[..at].rfind('\n').map_or(0, |end| end + 1);
+                    let prefix = self.source[line..at].trim_end();
+                    self.edits.push((line..line, format!("{prefix}\n")));
+                }
+                before = Some(pictures);
+            }
+        });
+    }
+
     /// Links to headings that are not there become plain text.
     fn anchors(&mut self, tree: &Node) {
         let headings = headings(tree);
@@ -360,7 +407,8 @@ fn nests_lists(shown: &str) -> bool {
 /// `shown` with what only its structure tells: see the module.
 pub(crate) fn finish(shown: String) -> String {
     let (lists, anchors) = (nests_lists(&shown), shown.contains("](#"));
-    if !lists && !anchors {
+    let pictures = shown.contains("![");
+    if !lists && !anchors && !pictures {
         return shown;
     }
     let Some(tree) = parse(&shown) else {
@@ -375,6 +423,9 @@ pub(crate) fn finish(shown: String) -> String {
     }
     if anchors {
         edits.anchors(&tree);
+    }
+    if pictures {
+        edits.pictures(&tree);
     }
     let mut edits = edits.edits;
     edits.sort_by_key(|(range, _)| range.start);
@@ -474,15 +525,15 @@ mod tests {
     #[test]
     fn keeps_only_the_few_harmless_tags() {
         assert_eq!(
-            shown("H<sub>2</sub>O <b>x</b> a < b"),
-            "H<sub data-verre>2</sub>O \\<b>x\\</b> a < b"
+            shown("H<sub>2</sub>O <q>x</q> a < b"),
+            "H<sub data-verre>2</sub>O \\<q>x\\</q> a < b"
         );
         assert_eq!(
             shown("| a |\n|---|\n| x<br>y<BR/>z |"),
             "| a |  \n|---|  \n| x<br data-verre>y<br data-verre>z |"
         );
         // Without one of them nothing is read as HTML.
-        assert_eq!(shown("<b>x</b>"), "<b>x</b>");
+        assert_eq!(shown("<q>x</q>"), "<q>x</q>");
         assert_eq!(shown("`<br>`"), "`<br>`");
         assert_eq!(shown("<sub>open"), "\\<sub>open");
         assert_eq!(

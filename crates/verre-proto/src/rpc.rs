@@ -59,6 +59,8 @@ pub enum ErrorCode {
     NoOpener,
     /// There is no editor to open this file with, and the system would run it instead.
     NoEditor,
+    /// No terminal program was found on this machine.
+    NoTerminal,
     Internal,
 }
 
@@ -537,7 +539,8 @@ pub struct ThreadItemResult {
 #[ts(export)]
 pub struct ThreadFindParams {
     pub thread_id: String,
-    /// Literal, case-insensitive text. Only user and agent messages are searched.
+    /// Literal, case-insensitive text. User and agent messages are searched, and of a tool call
+    /// its title, command, address and the files it changed.
     pub query: String,
 }
 
@@ -548,7 +551,7 @@ pub struct ThreadFindMatch {
     pub item_id: String,
     #[ts(type = "number")]
     pub ordinal: u64,
-    /// Non-overlapping occurrences in the message text.
+    /// Non-overlapping occurrences in the message text; a tool call counts once.
     pub count: u32,
 }
 
@@ -893,6 +896,11 @@ pub struct WorkspaceFileParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub line: Option<u32>,
+    /// The thread whose text names the file. Its agent may have worked in another folder, so a
+    /// relative path is looked for among the files it touched as well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub thread_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1082,6 +1090,8 @@ pub enum OpenTarget {
     Folder,
     Terminal,
     Editor,
+    /// The program the system opens a file of this kind with. Never one that would run the file.
+    Default,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -1090,9 +1100,11 @@ pub enum OpenTarget {
 pub struct OpenExternalParams {
     pub cwd: String,
     pub target: OpenTarget,
-    /// Optional file path (relative to `cwd` or inside `cwd`) when `target` is `editor`.
+    /// Optional file path, absolute with an empty `cwd` or else inside `cwd`.
     pub path: Option<String>,
     pub line: Option<u32>,
+    /// As in `WorkspaceFileParams`.
+    pub thread_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

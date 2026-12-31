@@ -19,7 +19,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
     format::{basename, bytes, relative_to_cwd, split_name},
-    markdown::Files,
+    markdown::{FileTarget, Files, is_absolute_path, within},
+    open_with::OpenWith,
     outline,
     store::{RightDrawer, Route, Store},
     thread_state,
@@ -28,7 +29,7 @@ use verre_client::{
 use verre_proto::{
     Item, ItemKind, RawDirection, RawEntry, ThreadStatus, ToolContent, ToolStatus,
     rpc::{
-        FilePreviewContent, GitDiffResult, GitFileChange, GitInside, GitStatusResult, OpenTarget,
+        FilePreviewContent, GitDiffResult, GitFileChange, GitInside, GitStatusResult,
         PreviewProblem, ThreadRawResult, WorkspaceFileResult,
     },
 };
@@ -47,13 +48,8 @@ use crate::{
     theme,
 };
 
-/// One thing to do with a previewed file: its id, icon, name and what it does.
-type FileAction = (
-    &'static str,
-    &'static str,
-    SharedString,
-    Rc<dyn Fn(&mut App)>,
-);
+/// One thing to do with a previewed file: its icon, name and what it does.
+type FileAction = (&'static str, SharedString, Rc<dyn Fn(&mut App)>);
 
 /// A drawer title after its icon, as the web draws it.
 fn heading(icon: &str, title: impl IntoElement, cx: &App) -> Div {
@@ -172,6 +168,8 @@ struct Raw {
 struct Preview {
     cwd: String,
     path: String,
+    /// The thread whose text named the file.
+    thread: Option<String>,
     result: Loaded<WorkspaceFileResult>,
     source: bool,
     /// The file as a picture, decoded once: an image, or an SVG's rendered view.
@@ -190,6 +188,17 @@ struct Preview {
 }
 
 impl Preview {
+    /// Where the file turned out to be, as a folder and a path in it.
+    fn place(&self) -> (String, String) {
+        match &self.result {
+            Loaded::Ready(result) if is_absolute_path(&result.resolved_path) => {
+                (String::new(), result.resolved_path.clone())
+            }
+            Loaded::Ready(result) => (self.cwd.clone(), result.resolved_path.clone()),
+            _ => (self.cwd.clone(), self.path.clone()),
+        }
+    }
+
     /// The text and language of the source view, unless a rendered view shows instead.
     fn source_text(&self) -> Option<(&str, &str)> {
         let Loaded::Ready(result) = &self.result else {
@@ -811,16 +820,19 @@ impl Drawer {
         &mut self,
         cwd: String,
         path: String,
+        thread: Option<String>,
         line: Option<u32>,
         cx: &mut Context<Self>,
     ) {
         let kept = self.preview.as_ref().is_some_and(|preview| {
-            preview.cwd == cwd && preview.path == path && matches!(preview.result, Loaded::Ready(_))
+            (&preview.cwd, &preview.path, &preview.thread) == (&cwd, &path, &thread)
+                && matches!(preview.result, Loaded::Ready(_))
         });
         if !kept {
             self.preview = Some(Preview {
                 cwd: cwd.clone(),
                 path: path.clone(),
+                thread: thread.clone(),
                 result: Loaded::Loading,
                 source: false,
                 picture: None,
@@ -838,8 +850,8 @@ impl Drawer {
         preview.asked += 1;
         preview.pending = true;
         let asked = preview.asked;
-        super::document::forget_pictures(cx);
-        let mut params = serde_json::json!({"cwd": cwd, "path": path});
+        super::picture::forget(cx);
+        let mut params = serde_json::json!({"cwd": cwd, "path": path, "threadId": thread});
         if let Some(line) = line {
             params["line"] = line.into();
         }
@@ -875,7 +887,11 @@ impl Drawer {
     /// Opens what the drawer now points at, and reads it again when a turn has ended.
     fn sync_preview(&mut self, cx: &mut Context<Self>) {
         let Some(RightDrawer::Preview {
-            cwd, path, line, ..
+            cwd,
+            path,
+            line,
+            thread,
+            ..
         }) = self.drawer.clone()
         else {
             return;
@@ -888,13 +904,13 @@ impl Drawer {
         let asks = store.preview_asks;
         let (asked, was_settled) = std::mem::replace(&mut self.preview_seen, (asks, settled));
         if asked != asks {
-            self.load_preview(cwd, path, line, cx);
+            self.load_preview(cwd, path, thread, line, cx);
             if let Some(preview) = &mut self.preview {
                 preview.reveal = line;
                 preview.source |= line.is_some();
             }
         } else if settled && !was_settled {
-            self.load_preview(cwd, path, line, cx);
+            self.load_preview(cwd, path, thread, line, cx);
         }
     }
 
@@ -1311,12 +1327,15 @@ impl Drawer {
         let (mention_model, mention_path) = (self.model.clone(), relative_to_cwd(&full, &cwd));
         let (copy_model, copy_path) = (self.model.clone(), full.clone());
         let local = store.host.is_none() && !cwd.is_empty();
-        let open_label = store.tr(if local {
-            "open.editor"
-        } else {
-            "open.copyPath"
+        let links = Links::new(&self.model, Some(cwd.clone()));
+        let open_button = local.then(|| {
+            let id = SharedString::from(format!("open:{path}"));
+            code::open_file_button(id, &links, full.clone(), cx)
         });
-        let (open_model, open_cwd, open_path) = (self.model.clone(), cwd.clone(), full.clone());
+        // A deleted file is not there to be opened.
+        let menu = file
+            .is_none_or(|file| file.status != "deleted")
+            .then(|| (links.clone(), full.clone()));
         let hint = SharedString::from(match old {
             Some(old) => format!("{old} → {path}"),
             None => full,
@@ -1395,30 +1414,13 @@ impl Drawer {
                             app_actions::copy(&copy_model, &copy_path, cx)
                         }),
                     )
-                    .when(local, |d| {
-                        d.child(
-                            widgets::icon_button_xs(
-                                SharedString::from(format!("open:{path}")),
-                                "square-arrow-out-up-right",
-                                open_label,
-                                cx,
-                            )
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                open_model.update(cx, |model, cx| {
-                                    model.act(cx, |store| {
-                                        store.open_external(
-                                            &open_cwd,
-                                            OpenTarget::Editor,
-                                            Some(&open_path),
-                                            None,
-                                        )
-                                    })
-                                });
-                            }),
-                        )
-                    }),
+                    .children(open_button),
             )
+            .when_some(menu, |d, (links, path)| {
+                d.on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                    links.file_menu(event.position, &path, cx)
+                })
+            })
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_file(&toggle, cx)));
         widgets::with_tooltip(row, hint).into_any_element()
     }
@@ -1500,8 +1502,7 @@ impl Drawer {
                 d.child(code::diff_block(
                     &format!("git:{}", file.path),
                     &content,
-                    None,
-                    &self.model,
+                    &Links::new(&self.model, None),
                     true,
                     None,
                     cx,
@@ -1533,8 +1534,7 @@ impl Drawer {
                 .child(code::diff_block(
                     &format!("edited:{path}:{index}"),
                     block,
-                    None,
-                    &self.model,
+                    &Links::new(&self.model, None),
                     true,
                     None,
                     cx,
@@ -2327,10 +2327,6 @@ impl Drawer {
         };
         let picture = preview.picture.clone();
         let store = &self.model.read(cx).store;
-        let open: SharedString = store.tr("open.editor").into();
-        let reveal: SharedString = store.tr("open.reveal").into();
-        let local = store.host.is_none();
-        let copy: SharedString = store.tr("open.copyFilePath").into();
         let more = store.tr("thread.more");
         let lines = preview.lines();
         let truncated_note = lines.map(|(from, to)| {
@@ -2358,10 +2354,32 @@ impl Drawer {
         let retry = store.tr("common.retry");
         let source_label = store.tr("preview.rendered");
         let muted = theme::color(cx, "mutedForeground");
-        let name = basename(&preview.path).to_owned();
-        let (cwd, path, source) = (preview.cwd.clone(), preview.path.clone(), preview.source);
+        let (cwd, path) = preview.place();
+        let name = basename(&path).to_owned();
+        let source = preview.source;
         let mut size = None;
-        let mut resolved = None;
+        let file = FileTarget {
+            path: path.clone(),
+            line,
+        };
+        let links = Links {
+            thread: preview.thread.clone(),
+            ..Links::new(&self.model, Some(cwd.clone()).filter(|cwd| !cwd.is_empty()))
+        };
+        let offered = links.offered(&file, cx);
+        let button = |id: &'static str, with: OpenWith| {
+            let (_, label) = offered.iter().find(|(choice, _)| *choice == with)?;
+            let (links, file) = (links.clone(), file.clone());
+            Some(
+                Button::new(id)
+                    .outline()
+                    .small()
+                    .icon(widgets::lucide(with.icon()))
+                    .label(*label)
+                    .on_click(move |_, _, cx| links.open_with(&file, with, cx)),
+            )
+        };
+        let page = verre_proto::files::is_page(&path);
         // Markdown and SVG have a rendered view beside their source.
         let mut rendered_view = false;
         // The source view scrolls by itself, in the room the drawer leaves it.
@@ -2374,6 +2392,7 @@ impl Drawer {
             Loaded::Loading => loading_block(cx).into_any_element(),
             Loaded::Failed(error) => {
                 let (cwd, path) = (cwd.clone(), path.clone());
+                let thread = preview.thread.clone();
                 div()
                     .px(dp(24.))
                     .py(dp(40.))
@@ -2396,7 +2415,13 @@ impl Drawer {
                             .icon(widgets::lucide("refresh-cw"))
                             .label(retry)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.load_preview(cwd.clone(), path.clone(), line, cx)
+                                this.load_preview(
+                                    cwd.clone(),
+                                    path.clone(),
+                                    thread.clone(),
+                                    line,
+                                    cx,
+                                )
                             })),
                     )
                     .into_any_element()
@@ -2409,7 +2434,6 @@ impl Drawer {
                     } => format!("{} · {encoding}", bytes(result.size_bytes)),
                     _ => bytes(result.size_bytes),
                 });
-                resolved = Some(result.resolved_path.clone());
                 match result.content.clone() {
                     FilePreviewContent::Text {
                         text,
@@ -2421,6 +2445,10 @@ impl Drawer {
                         let is_svg = !truncated && picture.is_some();
                         rendered_view = is_markdown || is_svg;
                         let mut column = div().flex().flex_col().p(dp(12.));
+                        if let Some(open) = button("open-page", OpenWith::Default).filter(|_| page)
+                        {
+                            column = column.child(div().flex_none().flex().pb(dp(10.)).child(open));
+                        }
                         if let Some((outside, part)) = truncated_note {
                             let note: Vec<String> = outside
                                 .into_iter()
@@ -2465,10 +2493,8 @@ impl Drawer {
                             let links = Links {
                                 document: Some(path.clone()),
                                 scroller: Some(Scroller::Drawer(cx.weak_entity())),
-                                ..Links::new(
-                                    &self.model,
-                                    Some(cwd.clone()).filter(|cwd| !cwd.is_empty()),
-                                )
+                                thread: None,
+                                ..links.clone()
                             };
                             let kind = Source {
                                 agent: false,
@@ -2510,53 +2536,30 @@ impl Drawer {
                         problem: kind,
                     } => div()
                         .p(dp(16.))
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(dp(12.))
                         .text_sm()
                         .text_color(muted)
                         .child(problem(kind).map_or(reason, str::to_owned))
+                        .children(button("open-unshown", OpenWith::Default))
                         .into_any_element(),
                     FilePreviewContent::Directory {} => {
-                        let cwd = cwd.clone();
-                        let path = path.clone();
-                        let model = self.model.clone();
+                        let (links, file, model) =
+                            (links.clone(), file.clone(), self.model.clone());
                         cx.defer(move |cx| {
+                            links.open_with(&file, OpenWith::Reveal, cx);
                             model.update(cx, |model, cx| {
-                                model.act(cx, |store| {
-                                    store.open_external(
-                                        &cwd,
-                                        OpenTarget::Folder,
-                                        Some(&path),
-                                        None,
-                                    );
-                                    store.close_drawer();
-                                })
+                                model.act(cx, |store| store.close_drawer())
                             });
                         });
                         div().into_any_element()
                     }
-                    FilePreviewContent::Pdf {} => {
-                        let (model, cwd, path) = (self.model.clone(), cwd.clone(), path.clone());
-                        div()
-                            .p(dp(16.))
-                            .child(
-                                Button::new("open-pdf")
-                                    .outline()
-                                    .label(open.clone())
-                                    .on_click(move |_, _, cx| {
-                                        let (cwd, path) = (cwd.clone(), path.clone());
-                                        model.update(cx, |model, cx| {
-                                            model.act(cx, |store| {
-                                                store.open_external(
-                                                    &cwd,
-                                                    OpenTarget::Editor,
-                                                    Some(&path),
-                                                    None,
-                                                )
-                                            })
-                                        });
-                                    }),
-                            )
-                            .into_any_element()
-                    }
+                    FilePreviewContent::Pdf {} => div()
+                        .p(dp(16.))
+                        .children(button("open-pdf", OpenWith::Default))
+                        .into_any_element(),
                 }
             }
         };
@@ -2588,36 +2591,22 @@ impl Drawer {
                     .into_any_element(),
             );
         }
-        let mut files: Vec<FileAction> = Vec::new();
-        if local {
-            let (model, cwd, path) = (self.model.clone(), cwd.clone(), path.clone());
-            let run = move |cx: &mut App| {
-                model.update(cx, |model, cx| {
-                    model.act(cx, |store| {
-                        store.open_external(&cwd, OpenTarget::Folder, Some(&path), None)
-                    })
-                });
-            };
-            files.push(("reveal-preview", "folder-open", reveal, Rc::new(run)));
-        }
-        let (model_a, cwd_a, path_a) = (self.model.clone(), cwd.clone(), path.clone());
-        let run = move |cx: &mut App| {
-            model_a.update(cx, |model, cx| {
-                model.act(cx, |store| {
-                    store.open_external(&cwd_a, OpenTarget::Editor, Some(&path_a), line)
-                })
-            });
-        };
-        files.push(("open-editor", "code", open, Rc::new(run)));
-        let (model_b, full) = (self.model.clone(), resolved.clone().unwrap_or(path.clone()));
-        let run = move |cx: &mut App| app_actions::copy(&model_b, &full, cx);
-        files.push(("copy-preview-path", "copy", copy, Rc::new(run)));
+        let files: Vec<FileAction> = offered
+            .iter()
+            .filter(|(with, _)| *with != OpenWith::Preview)
+            .map(|(with, label)| {
+                let (links, file, with) = (links.clone(), file.clone(), *with);
+                let run = move |cx: &mut App| links.open_with(&file, with, cx);
+                let action: Rc<dyn Fn(&mut App)> = Rc::new(run);
+                (with.icon(), SharedString::from(*label), action)
+            })
+            .collect();
         // In a narrow drawer the file actions fold into one menu, as on the web.
         if room < 256. {
             actions.push(
                 widgets::invocable(widgets::icon_button("preview-more", "ellipsis", more, cx))
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                        files.iter().fold(menu, |menu, (_, icon, label, run)| {
+                        files.iter().fold(menu, |menu, (icon, label, run)| {
                             let run = run.clone();
                             menu.item(
                                 PopupMenuItem::new(label.clone())
@@ -2629,9 +2618,9 @@ impl Drawer {
                     .into_any_element(),
             );
         } else {
-            for (id, icon, label, run) in files {
+            for (icon, label, run) in files {
                 actions.push(
-                    widgets::icon_button(id, icon, label, cx)
+                    widgets::icon_button(icon, icon, label, cx)
                         .on_click(move |_, _, cx| run(cx))
                         .into_any_element(),
                 );
@@ -2649,7 +2638,32 @@ impl Drawer {
             }
             None => heading("file", name, cx),
         };
+        // Which of the files of this name it is.
+        let folder = path.rfind(['/', '\\']).map(|end| &path[..end]);
+        let folder = folder.filter(|folder| !folder.is_empty() && room >= 320.);
+        let home = self.model.read(cx).store.app.as_ref();
+        let home = home.map_or("", |app| app.home_dir.as_str());
+        let folder = folder.map(|folder| match within(folder, home) {
+            Some(rest) => format!("~/{rest}"),
+            None => folder.to_owned(),
+        });
         let title = title
+            .when_some(folder, |d, folder| {
+                d.child(widgets::with_tooltip(
+                    div()
+                        .id("preview-folder")
+                        .min_w(dp(48.))
+                        .flex_1()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis_start()
+                        .text_xs()
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(muted)
+                        .child(folder),
+                    path.clone(),
+                ))
+            })
             .when_some(size.filter(|_| room >= 320.), |d, size| {
                 d.child(
                     div()

@@ -116,7 +116,7 @@ fn continue_in_terminal(
             cx.write_to_clipboard(ClipboardItem::new_string(command));
             model.update(cx, |model, cx| {
                 model.act(cx, |store| {
-                    store.open_external(&cwd, OpenTarget::Terminal, None, None);
+                    store.open_external(&cwd, OpenTarget::Terminal);
                     let message = store.tr("thread.resumeCopied");
                     store.toast_info(message);
                 })
@@ -294,9 +294,7 @@ pub fn thread_menu(
             .separator()
             .item(item(folder, "folder-open").on_click(move |_, _, cx| {
                 model_a.update(cx, |model, cx| {
-                    model.act(cx, |store| {
-                        store.open_external(&path, OpenTarget::Folder, None, None)
-                    })
+                    model.act(cx, |store| store.open_external(&path, OpenTarget::Folder))
                 });
             }));
         if let Some(command) = resume.clone() {

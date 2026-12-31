@@ -23,9 +23,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use verre_client::{
     markdown::{
-        FileTarget, Files, LinkTarget, display, is_absolute_path, link_target, previewable,
-        table_columns,
+        FileTarget, Files, LinkTarget, display, is_absolute_path, link_target, table_columns,
+        within,
     },
+    open_with::{self, OpenWith},
     outline::{self, ALERTS},
 };
 use verre_proto::rpc::OpenTarget;
@@ -194,6 +195,8 @@ fn copy(model: &Entity<Model>, text: String, cx: &mut App) {
 pub struct Links {
     pub model: Entity<Model>,
     pub cwd: Option<String>,
+    /// The thread the text is from, whose agent may have worked in another folder.
+    pub thread: Option<String>,
     /// The path of the document the text is, whose links lead from its folder.
     pub document: Option<String>,
     /// What scrolls the text, for links to another part of it.
@@ -269,13 +272,14 @@ impl Links {
         Self {
             model: model.clone(),
             cwd,
+            thread: None,
             document: None,
             scroller: None,
         }
     }
 
     /// What a click on `url` does here.
-    fn target(&self, url: &str) -> LinkTarget {
+    pub(super) fn target(&self, url: &str) -> LinkTarget {
         match &self.document {
             Some(document) => link_target(&outline::beside(document, url), true),
             None => link_target(url, self.cwd.is_some()),
@@ -283,7 +287,7 @@ impl Links {
     }
 
     /// The thread's folder and home, resolved for one reference.
-    fn place(&self, target: &FileTarget, cx: &App) -> (String, String) {
+    pub(super) fn place(&self, target: &FileTarget, cx: &App) -> (String, String) {
         let store = &self.model.read(cx).store;
         let home = store
             .app
@@ -291,47 +295,59 @@ impl Links {
             .map(|app| app.home_dir.clone())
             .unwrap_or_default();
         let path = verre_client::markdown::resolve_home(&target.path, &home);
-        let cwd = if is_absolute_path(&target.path) {
-            String::new()
-        } else {
-            self.cwd.clone().unwrap_or_default()
+        let cwd = self.cwd.clone().unwrap_or_default();
+        if !is_absolute_path(&target.path) {
+            return (cwd, path);
+        }
+        // Another machine reads by the path in the project.
+        match within(&path, &cwd).filter(|_| !self.local(cx)) {
+            Some(inside) => (cwd, inside.to_owned()),
+            None => (String::new(), path),
+        }
+    }
+
+    /// Whether the files are on the machine this runs on.
+    fn local(&self, cx: &App) -> bool {
+        let app = &self.model.read(cx).store.app;
+        !app.as_ref().is_some_and(|app| app.remote_client)
+    }
+
+    pub(super) fn open_with(&self, target: &FileTarget, with: OpenWith, cx: &mut App) {
+        let (cwd, path) = self.place(target, cx);
+        let external = match with {
+            OpenWith::Copy => return copy(&self.model, target.path.clone(), cx),
+            OpenWith::Preview => None,
+            OpenWith::Default => Some(OpenTarget::Default),
+            OpenWith::Editor => Some(OpenTarget::Editor),
+            OpenWith::Reveal => Some(OpenTarget::Folder),
         };
-        (cwd, path)
-    }
-
-    fn preview(&self, target: &FileTarget, cx: &mut App) {
-        let (cwd, path) = self.place(target, cx);
-        let (line, follow) = (target.line, self.document.is_some());
+        let line = target.line;
+        let follow = self.document.is_some();
+        let thread = self.thread.clone();
         self.model.update(cx, |model, cx| {
-            model.act(cx, |store| store.open_preview(cwd, path, line, follow))
-        });
-    }
-
-    /// Shows the folder holding the file, or opens it in the editor.
-    fn external(&self, target: &FileTarget, open: OpenTarget, cx: &mut App) {
-        let (cwd, path) = self.place(target, cx);
-        let line = target.line.filter(|_| open == OpenTarget::Editor);
-        self.model.update(cx, |model, cx| {
-            model.act(cx, |store| {
-                store.open_external(&cwd, open, Some(&path), line)
+            model.act(cx, |store| match external {
+                Some(target) => {
+                    let line = line.filter(|_| target == OpenTarget::Editor);
+                    store.open_file(&cwd, target, &path, line, thread.as_deref())
+                }
+                None => store.open_preview(cwd, path, line, thread, follow),
             })
         });
     }
 
+    /// What can be done with a file, and the words for it.
+    pub(super) fn offered(&self, file: &FileTarget, cx: &App) -> Vec<(OpenWith, &'static str)> {
+        let (_, path) = self.place(file, cx);
+        let store = &self.model.read(cx).store;
+        open_with::choices(&path, self.local(cx))
+            .into_iter()
+            .map(|with| (with, store.tr(with.label(&path))))
+            .collect()
+    }
+
     pub(super) fn open_file(&self, target: &FileTarget, edit: bool, cx: &mut App) {
         let (_, path) = self.place(target, cx);
-        if verre_client::markdown::is_network_path(&path) {
-            copy(&self.model, target.path.clone(), cx);
-            return;
-        }
-        let can_preview = previewable(&target.path);
-        if can_preview && edit {
-            self.external(target, OpenTarget::Editor, cx);
-        } else if can_preview && !target.path.ends_with(['/', '\\']) {
-            self.preview(target, cx);
-        } else {
-            self.external(target, OpenTarget::Folder, cx);
-        }
+        self.open_with(target, open_with::click(&path, self.local(cx), edit), cx);
     }
 
     pub(super) fn menu(&self, at: Point<Pixels>, target: LinkTarget, url: String, cx: &mut App) {
@@ -357,52 +373,35 @@ impl Links {
                 });
             }
             LinkTarget::File(file) => {
-                let labels = (
-                    store.tr("open.preview"),
-                    store.tr("open.editor"),
-                    store.tr("open.reveal"),
-                    store.tr("open.copyFilePath"),
-                );
+                let items = self.offered(&file, cx);
                 self.show(at, cx, move |menu| {
-                    let can_preview = previewable(&file.path);
-                    let mut menu = menu.label(short(&file.label()));
-                    if can_preview && !file.path.ends_with(['/', '\\']) {
-                        let (links, file) = (links.clone(), file.clone());
-                        menu = menu.item(
-                            PopupMenuItem::new(labels.0)
-                                .icon(widgets::lucide("eye"))
-                                .on_click(move |_, _, cx| links.preview(&file, cx)),
-                        );
-                    }
-                    if can_preview {
-                        let (links, file) = (links.clone(), file.clone());
-                        menu = menu.item(
-                            PopupMenuItem::new(labels.1)
-                                .icon(widgets::lucide("code"))
-                                .on_click(move |_, _, cx| {
-                                    links.external(&file, OpenTarget::Editor, cx)
-                                }),
-                        );
-                    }
-                    let (reveal, revealed) = (links.clone(), file.clone());
-                    let (model, path) = (links.model.clone(), file.path.clone());
-                    menu.item(
-                        PopupMenuItem::new(labels.2)
-                            .icon(widgets::lucide("folder-open"))
-                            .on_click(move |_, _, cx| {
-                                reveal.external(&revealed, OpenTarget::Folder, cx)
-                            }),
-                    )
-                    .separator()
-                    .item(
-                        PopupMenuItem::new(labels.3)
-                            .icon(widgets::lucide("copy"))
-                            .on_click(move |_, _, cx| copy(&model, path.clone(), cx)),
-                    )
+                    let menu = menu.label(short(&file.label()));
+                    items.iter().fold(menu, |menu, (with, label)| {
+                        let (links, file, with) = (links.clone(), file.clone(), *with);
+                        let menu = if with == OpenWith::Copy {
+                            menu.separator()
+                        } else {
+                            menu
+                        };
+                        menu.item(
+                            PopupMenuItem::new(*label)
+                                .icon(widgets::lucide(with.icon()))
+                                .on_click(move |_, _, cx| links.open_with(&file, with, cx)),
+                        )
+                    })
                 });
             }
             LinkTarget::Citation(_) | LinkTarget::Anchor | LinkTarget::Inert => {}
         }
+    }
+
+    /// The menu of a file named by its path alone.
+    pub(super) fn file_menu(&self, at: Point<Pixels>, path: &str, cx: &mut App) {
+        let file = FileTarget {
+            path: path.to_owned(),
+            line: None,
+        };
+        self.menu(at, LinkTarget::File(file), String::new(), cx);
     }
 
     pub(super) fn show(
@@ -614,7 +613,6 @@ pub fn view(parsed: &Parsed, links: &Links, size: f32, cx: &App) -> TextView {
     };
     let clicks = links.clone();
     let tooltips = links.clone();
-    let pictures = links.clone();
     let clicked = parsed.state.clone();
     let mut base = MarkdownExtensions::default().raw_html(parsed.tags);
     for name in ALERTS {
@@ -640,8 +638,8 @@ pub fn view(parsed: &Parsed, links: &Links, size: f32, cx: &App) -> TextView {
             links,
             parsed.streaming,
         ))
-        // Nothing is ever fetched; a document shows the pictures beside it.
-        .image_source(move |url| super::document::picture(&pictures, url))
+        // `picture` draws them; what it leaves is never fetched.
+        .image_source(|_| ImageSource::Resource(Resource::Embedded(SharedString::default())))
         .style(style)
         .list_style(StyleRefinement::default().text_color(markers))
         .blockquote_style(StyleRefinement::default().text_color(muted))

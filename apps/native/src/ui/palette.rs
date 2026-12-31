@@ -372,7 +372,7 @@ impl PaletteView {
         let open = |target: OpenTarget| -> Option<Run> {
             let cwd = cwd.clone()?;
             Some(with_store(Box::new(move |store| {
-                store.open_external(&cwd, target, None, None)
+                store.open_external(&cwd, target)
             })))
         };
         let (icon, title, run): (&'static str, String, Run) = match &action {

@@ -17,6 +17,20 @@ pub struct Picture {
     pub filename: Option<String>,
 }
 
+/// A picture's own size in design pixels, which is its pixel size, as a browser shows it. None
+/// until it is decoded.
+pub fn natural(image: &Arc<Image>, window: &mut Window, cx: &mut App) -> Option<(f32, f32)> {
+    let render = image.clone().use_render_image(window, cx)?;
+    // A drawing is rasterized finer than its size; a picture is not.
+    let fine = match image.format() {
+        ImageFormat::Svg => SMOOTH_SVG_SCALE_FACTOR,
+        _ => 1.,
+    };
+    let size = render.size(0);
+    let (width, height) = (size.width.0 as f32 / fine, size.height.0 as f32 / fine);
+    (width > 0. && height > 0.).then_some((width, height))
+}
+
 /// Asks the window to show a picture over everything.
 pub fn show(model: &Entity<Model>, image: Arc<Image>, filename: Option<String>, cx: &mut App) {
     model.update(cx, |_, cx| {
@@ -224,25 +238,9 @@ impl Render for Lightbox {
         let close_label = store.tr("common.close");
         let zoomed = self.zoomed;
 
-        // The picture's own size is its pixel size in design pixels, as a browser shows it.
         let scale = window.rem_size() / px(16.);
-        let natural = self
-            .picture
-            .image
-            .clone()
-            .use_render_image(window, cx)
-            .map(|render| {
-                // A drawing is rasterized finer than its size; a picture is not.
-                let fine = match self.picture.image.format() {
-                    ImageFormat::Svg => SMOOTH_SVG_SCALE_FACTOR,
-                    _ => 1.,
-                };
-                let size = render.size(0);
-                (
-                    size.width.0 as f32 * scale / fine,
-                    size.height.0 as f32 * scale / fine,
-                )
-            });
+        let natural = natural(&self.picture.image, window, cx)
+            .map(|(width, height)| (width * scale, height * scale));
         let viewport = window.viewport_size();
         let stage = viewport.map(f32::from);
         let room = 80. * scale;

@@ -449,8 +449,7 @@ impl RequestDock {
                     ToolContent::Diff { .. } => Some(code::diff_block(
                         &key,
                         content,
-                        cwd.as_deref(),
-                        &self.model,
+                        &Links::new(&self.model, cwd.clone()),
                         false,
                         None,
                         cx,
@@ -1039,12 +1038,12 @@ fn card_frame(border: Hsla, surface: Hsla, cx: &App) -> Div {
         .shadow(widgets::composer_shadow(cx))
         .text_sm()
 }
+
 /// Whether the answers show the digits that choose them. A mouse press also moves the focus here;
 /// numbers appearing then would move the buttons from under it, and the click would be lost.
 fn numbered(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
     window.last_input_was_keyboard() && focus.contains_focused(window, cx)
 }
-
 
 impl Render for RequestDock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

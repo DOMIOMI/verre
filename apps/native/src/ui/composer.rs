@@ -24,7 +24,7 @@ use verre_client::{
         leaving_command, matching_commands, mention_query, option_text, partition, rank_targets,
         unlisted_command,
     },
-    format::{basename, relative_to_cwd},
+    format::{basename, relative_to_cwd, reveal_hidden},
     prefs::SendKey,
     store::{AttachmentSource, DraftNotice, Route, SendKind, Stage, Stop},
 };
@@ -1678,6 +1678,19 @@ fn attach_paths(
             .shown_host_name()
             .map_or_else(String::new, str::to_owned)
     });
+    // The system sometimes hands over a path cut short; the agent would only fail to find it.
+    let (paths, missing): (Vec<_>, Vec<_>) = paths
+        .into_iter()
+        .partition(|path| path.symlink_metadata().is_ok());
+    let missing = missing.first().map(|path| {
+        let path = reveal_hidden(&path.to_string_lossy()).into_owned();
+        store.trv("composer.fileMissing", &[("path", &path)])
+    });
+    if let Some(text) = missing {
+        model.update(cx, |model, cx| {
+            model.act(cx, |store| store.toast_error(text))
+        });
+    }
     for path in paths {
         match mime_of(&path).filter(|_| target.takes_images) {
             Some(mime) => {

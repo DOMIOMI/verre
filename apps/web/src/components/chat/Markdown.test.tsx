@@ -56,7 +56,7 @@ it("numbers footnotes by first mention and leaves a mention without a note as wr
 it("draws only bare tags that style their words", () => {
   expect(render("H<sub>2</sub>O and <kbd>Ctrl</kbd>")).toContain("H<sub>2</sub>O and <kbd>Ctrl</kbd>");
   expect(render("| a |\n|--|\n| x<br>y |")).toContain("x<br/>y");
-  for (const text of ['<sub onclick="x">2</sub>', "<b>x</b>", "a <sub>2"]) expect(render(text)).toContain(text.split(">")[0]!.replace("<", "&lt;").replaceAll('"', "&quot;"));
+  for (const text of ['<sub onclick="x">2</sub>', "<q>x</q>", "a <sub>2"]) expect(render(text)).toContain(text.split(">")[0]!.replace("<", "&lt;").replaceAll('"', "&quot;"));
 });
 
 it("links a table of contents to the headings that exist", () => {

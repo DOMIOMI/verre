@@ -149,6 +149,8 @@ export interface PreviewDrawer {
   cwd: string;
   path: string;
   line?: number;
+  /** The thread whose text names the file, for the core to find it by. */
+  threadId?: string;
   /** The file whose link led here. */
   from?: PreviewDrawer;
 }
@@ -678,8 +680,6 @@ function clearUnread(threadId: string) {
   saveUnreadCompleted(unreadCompleted);
 }
 
-let summaryVersion = 0;
-const summaryUpdatedAt = new Map<string, number>();
 followUnread((unread) => {
   if (Object.keys(unread).some((id) => !get().unreadCompleted[id])) badgeClearedOnFocus = false;
   set({ unreadCompleted: unread });
@@ -688,6 +688,8 @@ followUnread((unread) => {
   if (route.view === "thread" && route.threadId !== keptUnread && isThreadVisible(route.threadId)) clearUnread(route.threadId);
 });
 
+let summaryVersion = 0;
+const summaryUpdatedAt = new Map<string, number>();
 const summaryRemovedAt = new Map<string, number>();
 
 /** A thread just started must be seen, so its project folder opens in the sidebar. */
@@ -2830,10 +2832,10 @@ export const actions = {
   },
 
   /** `follow`: from a link in the file being shown, which Back then returns to. */
-  openPreviewDrawer(cwd: string, path: string, line?: number, follow = false) {
+  openPreviewDrawer(cwd: string, path: string, line?: number, follow = false, threadId?: string) {
     const shown = get().rightDrawer;
     const from = follow && shown?.kind === "preview" ? shown : undefined;
-    set({ rightDrawer: { kind: "preview", cwd, path, ...(line ? { line } : {}), ...(from ? { from } : {}) } });
+    set({ rightDrawer: { kind: "preview", cwd, path, ...(line ? { line } : {}), ...(threadId ? { threadId } : {}), ...(from ? { from } : {}) } });
   },
 
   previewBack() {
@@ -2841,9 +2843,9 @@ export const actions = {
     if (shown?.kind === "preview" && shown.from) set({ rightDrawer: shown.from });
   },
 
-  async openExternal(cwd: string, target: OpenTarget, path?: string, line?: number) {
+  async openExternal(cwd: string, target: OpenTarget, path?: string, line?: number, threadId?: string) {
     await client()
-      .request("workspace.openExternal", { cwd, target, ...(path ? { path } : {}), ...(line ? { line } : {}) })
+      .request("workspace.openExternal", { cwd, target, ...(path ? { path } : {}), ...(line ? { line } : {}), ...(threadId ? { threadId } : {}) })
       .catch((error) => {
         const copyPath = {
           label: translate(resolvedLanguage(usePrefs.getState().language), path ? "common.copy" : "open.copyPath"),

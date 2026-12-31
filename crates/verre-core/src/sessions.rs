@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     path::Path,
     sync::{
@@ -22,6 +23,7 @@ use crate::{
     links::Projection,
     not_found, now, page_limit,
     service::CachedOptions,
+    touched::{self, Touched},
     Core,
 };
 
@@ -1253,6 +1255,14 @@ impl Thread {
                             .collect::<Vec<_>>()
                             .join("\n"),
                         ItemKind::AgentMessage { text, .. } => text.clone(),
+                        ItemKind::ToolCall(call) => {
+                            // One hit for a step, however often it holds the words: its row shows
+                            // them once and its command another time.
+                            let found =
+                                step_texts(call).any(|text| text.to_lowercase().contains(&needle));
+                            return found
+                                .then(|| (item.id.clone(), item.ordinal, needle.clone(), false));
+                        }
                         _ => return None,
                     };
                     Some((
@@ -1285,6 +1295,12 @@ impl Thread {
 
     pub(crate) fn turns(&self) -> ThreadTurnsResult {
         self.state.lock().unwrap().turns()
+    }
+
+    /// The files this thread's agent touched that `path` could name.
+    pub(crate) fn touched_files(&self, path: &str) -> Vec<Touched> {
+        let state = self.state.lock().unwrap();
+        touched::matching(&state.items, state.summary.cwd.as_deref(), path)
     }
 
     fn listen(
@@ -4210,6 +4226,35 @@ fn rollback_reload_error(error: AgentError) -> AgentError {
     )
 }
 
+/// What names a step: its title, the command or address it was given and the files it changed.
+/// Output is left out.
+fn step_texts(call: &ToolCall) -> impl Iterator<Item = Cow<'_, str>> {
+    let input = ["command", "cmd", "url"].into_iter().filter_map(|key| {
+        match call.input.as_ref()?.get(key)? {
+            Value::String(text) => Some(Cow::Borrowed(text.as_str())),
+            Value::Array(words) => Some(Cow::Owned(
+                words
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )),
+            _ => None,
+        }
+    });
+    let files = call.content.iter().flat_map(|content| match content {
+        ToolContent::Diff { path, .. } => vec![Cow::Borrowed(path.as_str())],
+        ToolContent::Omitted { files, .. } => files
+            .iter()
+            .map(|file| Cow::Borrowed(file.path.as_str()))
+            .collect(),
+        _ => Vec::new(),
+    });
+    std::iter::once(Cow::Borrowed(call.title.as_str()))
+        .chain(input)
+        .chain(files)
+}
+
 /// The text a rendered message shows as selectable text, which is what find highlights. Formulas
 /// (drawn by KaTeX) and diagrams are left out, as the web view cannot highlight inside them.
 fn searchable_markdown(text: &str) -> String {
@@ -4231,7 +4276,11 @@ fn searchable_markdown(text: &str) -> String {
                 drawn = false;
                 visible.push('\n');
             }
-            Event::Text(s) | Event::Code(s) | Event::Html(s) | Event::InlineHtml(s) => {
+            // The clients draw a picture, or name it beside an icon.
+            Event::Start(Tag::Image { .. }) => drawn = true,
+            Event::End(TagEnd::Image) => drawn = false,
+            Event::Html(s) | Event::InlineHtml(s) => push_shown_html(&s, &mut visible),
+            Event::Text(s) | Event::Code(s) => {
                 if !drawn {
                     visible.push_str(&s)
                 }
@@ -4244,6 +4293,30 @@ fn searchable_markdown(text: &str) -> String {
         }
     }
     visible
+}
+
+/// Adds HTML as the clients show it: as text, but for the tags they read.
+fn push_shown_html(html: &str, visible: &mut String) {
+    const READ: [&str; 15] = [
+        "a", "b", "br", "del", "details", "em", "i", "img", "kbd", "s", "strong", "sub", "summary",
+        "sup", "u",
+    ];
+    let mut rest = html;
+    while let Some(at) = rest.find('<') {
+        visible.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let name = rest[1..].trim_start_matches('/');
+        let name = &name[..name
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(name.len())];
+        let read = READ.iter().any(|tag| tag.eq_ignore_ascii_case(name));
+        let end = rest.find('>').map_or(rest.len(), |end| end + 1);
+        if !read {
+            visible.push_str(&rest[..end]);
+        }
+        rest = &rest[end..];
+    }
+    visible.push_str(rest);
 }
 
 /// Blanks the formulas outside code, which the clients draw instead of writing.
@@ -5201,6 +5274,115 @@ mod tests {
             .items(7, Some(9), Some(2), Bodies::All)
             .items
             .is_empty());
+    }
+
+    #[test]
+    fn pictures_and_read_tags_are_not_searched() {
+        let body = searchable_markdown(
+            "a ![needle](x.png) b <img src=\"needle.png\"> <b>bold</b> <nav>shown</nav>\n\n\
+             <details>\n<summary>more</summary>\n\nrest\n\n</details>",
+        );
+        for hidden in ["needle", "<b>", "summary", "details"] {
+            assert!(!body.contains(hidden), "{hidden}: {body}");
+        }
+        for shown in ["bold", "<nav>", "more", "rest"] {
+            assert!(body.contains(shown), "{shown}: {body}");
+        }
+    }
+
+    fn step(id: &str, call: Value) -> ItemDraft {
+        let mut kind = json!({
+            "type": "tool_call", "callId": id, "kind": "execute", "name": null, "title": "Step",
+            "status": "completed", "input": null, "output": null, "content": [],
+            "locations": [], "childThreadIds": [],
+        });
+        for (key, value) in call.as_object().unwrap() {
+            kind[key] = value.clone();
+        }
+        ItemDraft {
+            id: id.into(),
+            ts: None,
+            turn_id: None,
+            kind: serde_json::from_value(kind).unwrap(),
+        }
+    }
+
+    #[test]
+    fn find_reads_what_a_step_was_asked_but_not_what_it_answered() {
+        let (_root, core) = test_core();
+        let mut state = Timeline::new(new_summary("fake", "steps", "steps".into(), None));
+        state.item(step("title", json!({"title": "npm run Needle needle"})));
+        state.item(step(
+            "command",
+            json!({"input": {"command": ["bash", "-lc", "cat needle"]}}),
+        ));
+        state.item(step(
+            "url",
+            json!({"kind": "fetch", "input": {"url": "https://needle.test"}}),
+        ));
+        state.item(step(
+            "file",
+            json!({"kind": "edit", "content": [
+                {"type": "diff", "path": "/w/needle.rs", "oldText": null, "newText": "x"}
+            ]}),
+        ));
+        state.item(step(
+            "output",
+            json!({"output": "needle", "content": [{"type": "text", "text": "needle"}]}),
+        ));
+        let found = Thread::new(&core, state).find("needle").matches;
+        let found: Vec<_> = found
+            .iter()
+            .map(|found| (found.item_id.as_str(), found.count))
+            .collect();
+        assert_eq!(
+            found,
+            [("title", 1), ("command", 1), ("url", 1), ("file", 1)]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_is_opened_where_the_agent_worked() {
+        let (root, core) = test_core();
+        let root = crate::files::normalize(root.path());
+        let (main, tree) = (root.join("main"), root.join("tree"));
+        for (dir, text) in [(&main, "old"), (&tree, "new")] {
+            std::fs::create_dir_all(dir.join("src")).unwrap();
+            std::fs::write(dir.join("src/a.txt"), text).unwrap();
+        }
+        let cwd = main.to_string_lossy().into_owned();
+        let mut state = Timeline::new(new_summary(
+            "fake",
+            "tree",
+            "tree".into(),
+            Some(cwd.clone()),
+        ));
+        let path = tree.join("src/a.txt");
+        state.item(step(
+            "edit",
+            json!({"kind": "edit", "locations": [{"path": path, "line": null}]}),
+        ));
+        let id = state.summary.id.clone();
+        core.sessions.insert(Arc::new(Thread::new(&core, state)));
+        let read = |thread_id: Option<String>, remote| {
+            core.read_workspace_file(
+                WorkspaceFileParams {
+                    cwd: cwd.clone(),
+                    path: "src/a.txt".into(),
+                    workspace_only: None,
+                    line: None,
+                    thread_id,
+                },
+                remote,
+            )
+        };
+        let found = read(Some(id.clone()), false).await.unwrap();
+        assert_eq!(found.resolved_path, path.to_string_lossy());
+        let plain = read(None, false).await.unwrap();
+        assert_eq!(
+            plain.resolved_path,
+            main.join("src/a.txt").to_string_lossy()
+        );
     }
 
     #[test]

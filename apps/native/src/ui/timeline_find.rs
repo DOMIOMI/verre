@@ -324,10 +324,17 @@ impl TimelineView {
     /// Opens whatever folds the item away, and returns its row.
     fn unfold(&mut self, item_id: &str, cx: &mut Context<Self>) -> Option<usize> {
         let (mut row, tucked) = self.row_of(item_id, cx)?;
-        let long = self
+        let query = self.find_query(cx);
+        let folded = self
             .thread(self.model.read(cx))
             .and_then(|thread| thread.timeline().0.iter().find(|item| item.id == item_id))
-            .is_some_and(|item| matches!(item.kind, ItemKind::UserMessage { .. }));
+            .is_some_and(|item| match &item.kind {
+                ItemKind::UserMessage { .. } => true,
+                ItemKind::ToolCall(call) => {
+                    query.is_some_and(|query| !find::in_title(call, &query))
+                }
+                _ => false,
+            });
         match tucked {
             Some(Tucked::Fold(id)) => {
                 self.expanded.insert(id);
@@ -340,7 +347,7 @@ impl TimelineView {
             }
             None => {}
         }
-        if long {
+        if folded {
             self.expanded.insert(item_id.to_owned());
         }
         self.list.remeasure_items(row..row + 1);

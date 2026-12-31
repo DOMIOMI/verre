@@ -1432,7 +1432,7 @@ fn project_items(
                     .on_click(move |_, _, cx| {
                         let path = path.clone();
                         model.update(cx, |model, cx| {
-                            model.act(cx, |store| store.open_external(&path, target, None, None))
+                            model.act(cx, |store| store.open_external(&path, target))
                         });
                     }),
             );

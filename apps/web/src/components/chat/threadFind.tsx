@@ -21,11 +21,11 @@ export interface FindOccurrence {
 export const FindRevealContext = createContext<{ itemId: string; nonce: number } | null>(null);
 
 /** Opens a fold when find lands on one of the items it hides. */
-export function useFindReveal(contains: (itemId: string) => boolean, open: () => void) {
+export function useFindReveal(contains: (itemId: string) => boolean, open: (query: string) => void) {
   const reveal = use(FindRevealContext);
   const target = reveal && contains(reveal.itemId) ? reveal.nonce : null;
   useLayoutEffect(() => {
-    if (target !== null) open();
+    if (target !== null) open(useStore.getState().find?.query ?? "");
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- reopens only when find lands here again
   }, [target]);
 }
@@ -54,6 +54,9 @@ function foldCase(text: string) {
   }
   return folded;
 }
+
+/** Whether find would mark a match of `query` in `text`. */
+export const includesMatch = (text: string, query: string) => foldCase(text).includes(foldCase(query));
 
 export interface FindRange {
   readonly itemId: string;

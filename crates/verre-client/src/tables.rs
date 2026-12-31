@@ -271,9 +271,9 @@ mod tests {
 
     #[test]
     fn leaves_out_the_quote_around_a_table() {
-        let text = "> | a |\n> |---|\n> | <b>1</b> |";
+        let text = "> | a |\n> |---|\n> | <q>1</q> |";
         let copied = Table::first(text).unwrap();
-        assert_eq!(copied.markdown(), "| a |\n|---|\n| <b>1</b> |");
-        assert_eq!(copied.csv(), "a\r\n<b>1</b>");
+        assert_eq!(copied.markdown(), "| a |\n|---|\n| <q>1</q> |");
+        assert_eq!(copied.csv(), "a\r\n<q>1</q>");
     }
 }
