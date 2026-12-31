@@ -118,7 +118,7 @@ function StatusLabel({ thread, iconOnly }: { thread: ThreadSummary; iconOnly?: b
   );
 }
 
-const ROW_HEIGHT = { hint: 56, project: 40, thread: 37, more: 29, empty: 29, loadall: 37, section: 40, heading: 32, subgroup: 30 } as const;
+const ROW_HEIGHT = { hint: 56, project: 40, thread: 36, more: 29, empty: 29, loadall: 37, section: 40, heading: 32, subgroup: 30 } as const;
 
 type Heading = "active" | "pinned" | "quick" | "projects";
 
@@ -286,7 +286,7 @@ const ThreadRow = memo(function ThreadRow({
     event.stopPropagation();
     onToggleChildren?.(thread.id);
   };
-  return (
+  const button = (
     <ContextMenu content={() => <ThreadMenuItems thread={thread} />}>
       <button
         type="button"
@@ -307,11 +307,10 @@ const ThreadRow = memo(function ThreadRow({
         title={[label, forked, branch, (!inProject || branch) && thread.cwd, thread.updatedAt && startTime(thread.updatedAt)].filter(Boolean).join(" · ")}
         className={cn(
           rowBase,
-          "@container h-9 pe-2.5",
-          parentId ? "ps-4" : "ps-2.5",
-          inProject && (parentId ? "ps-10.5" : "ps-9"),
+          "@container h-[34px] gap-2 rounded-[7px]",
+          inProject ? (parentId ? "ps-4 pe-2" : "px-2") : parentId ? "ps-4 pe-2" : "ps-2.5 pe-2",
           active
-            ? "bg-sidebar-row-active text-sidebar-foreground light:not-focus-visible:ring-1 light:not-focus-visible:ring-inset light:not-focus-visible:ring-sidebar-border/70"
+            ? "bg-sidebar-row-active text-sidebar-foreground not-focus-visible:ring-1 not-focus-visible:ring-inset dark:not-focus-visible:ring-sidebar-foreground/6 light:not-focus-visible:ring-sidebar-border/85 light:shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
             : "text-sidebar-foreground hover:bg-sidebar-row-hover data-popup-open:bg-sidebar-row-hover",
         )}
       >
@@ -319,7 +318,7 @@ const ThreadRow = memo(function ThreadRow({
         <span
           className={cn(
             "flex shrink-0 items-center transition-opacity",
-            !active && !busy && !unread && "opacity-60 group-focus-within/sidebar-row:opacity-100 group-hover/sidebar-row:opacity-100",
+            !active && !busy && !unread && "opacity-75 group-focus-within/sidebar-row:opacity-100 group-hover/sidebar-row:opacity-100",
           )}
         >
           <AgentIcon agentId={thread.agentId} className="size-4" />
@@ -333,7 +332,7 @@ const ThreadRow = memo(function ThreadRow({
         >
           {label}
         </span>
-        {context ? <span className="max-w-[35%] shrink truncate text-xs text-sidebar-muted-foreground">{context}</span> : null}
+        {context ? <span className="max-w-[35%] shrink truncate text-xs text-sidebar-muted-foreground/75">{context}</span> : null}
         {/* What tells the row apart is in its title; the marks say what it is and the tooltip names them. */}
         {forked ? <GitForkIcon className="size-3 shrink-0 text-sidebar-muted-foreground/80" aria-label={forked} /> : null}
         {branch ? <GitBranchIcon className="size-3 shrink-0 text-sidebar-muted-foreground/80" aria-label={branch} /> : null}
@@ -364,7 +363,7 @@ const ThreadRow = memo(function ThreadRow({
             {thread.childCount}
           </span>
         ) : null}
-        <span className="ml-auto flex h-6 shrink-0 items-center justify-end gap-1.5 text-xs tabular-nums text-sidebar-muted-foreground">
+        <span className="ml-auto flex h-6 shrink-0 items-center justify-end gap-1.5 text-[11px] tabular-nums text-sidebar-muted-foreground/72">
           {attaching ? (
             <Spinner className="size-3.5 text-muted-foreground" aria-label={t("thread.attaching")} />
           ) : busy ? (
@@ -407,6 +406,8 @@ const ThreadRow = memo(function ThreadRow({
       </button>
     </ContextMenu>
   );
+  if (!inProject) return <div className="py-px">{button}</div>;
+  return <div className="flex h-full items-center ps-[18px]">{button}</div>;
 });
 
 function ProjectMenuItems({ project, onArchive, onRemove }: { project: Pick<Project, "path" | "name" | "exists" | "pinned" | "hidden">; onArchive: () => void; onRemove: () => void }) {
@@ -525,7 +526,7 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
           aria-expanded={!collapsed}
           onClick={() => actions.toggleProject(project.path, collapsed)}
           title={project.path || undefined}
-          className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-sidebar-row-hover"
+          className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) ps-(--sidebar-row-content-inset) pe-2 text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-sidebar-row-hover"
         >
           {project.exists && real ? (
             <ProjectMonogram name={project.name} place={suffix} className={cn("size-4 shrink-0", project.hidden && "opacity-55")} />
@@ -536,7 +537,7 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
           )}
           <span
             className={cn(
-              "min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90",
+              "min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/92",
               (!project.exists || project.hidden) && "text-sidebar-muted-foreground",
               real &&
                 (project.exists
@@ -546,7 +547,7 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
             )}
           >
             {project.name}
-            {suffix ? <span className="ms-1.5 font-normal text-xs text-sidebar-muted-foreground">{suffix}</span> : null}
+            {suffix ? <span className="ms-1.5 font-normal text-xs text-sidebar-muted-foreground/72">{suffix}</span> : null}
           </span>
           {project.pinned ? (
             <PinIcon
@@ -568,14 +569,14 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
           {collapsed && count > 0 ? (
             <span
               className={cn(
-                "shrink-0 text-xs tabular-nums text-sidebar-muted-foreground",
+                "shrink-0 text-[11px] tabular-nums text-sidebar-muted-foreground/72",
                 real && "group-hover/project-folder:hidden group-focus-within/project-folder:hidden group-has-[[data-popup-open]]/project-folder:hidden pointer-coarse:hidden",
               )}
             >
               {count}
             </span>
           ) : null}
-          <ChevronDownIcon className={cn("size-3 shrink-0 text-sidebar-muted-foreground transition-transform", collapsed && "-rotate-90")} />
+          <ChevronDownIcon className={cn("size-3 shrink-0 text-sidebar-muted-foreground/75 transition-transform", collapsed && "-rotate-90")} />
         </button>
       </ContextMenu>
       {real ? (
@@ -674,12 +675,12 @@ function HeadingRow({ row }: { row: Extract<SidebarRow, { kind: "heading" }> }) 
           ? t("sidebar.quickChats")
           : t("sidebar.projects");
   return (
-    <div className="flex h-full items-end gap-2 px-(--sidebar-row-content-inset) pb-1 text-xs font-medium text-sidebar-muted-foreground">
+    <div className="flex h-full items-end gap-2 px-(--sidebar-row-content-inset) pb-1 text-xs font-medium text-sidebar-muted-foreground/85">
       <span className="min-w-0 flex-1 truncate">{label}</span>
-      {row.heading !== "projects" && row.heading !== "quick" && row.count > 0 ? <span className="tabular-nums text-sidebar-muted-foreground/70">{row.count}</span> : null}
+      {row.heading !== "projects" && row.heading !== "quick" && row.count > 0 ? <span className="text-[11px] tabular-nums text-sidebar-muted-foreground/72">{row.count}</span> : null}
       {row.heading === "quick" ? (
-        <span className="-me-1.5 -mb-0.5 flex items-center gap-1">
-          {row.count > 0 ? <span className="tabular-nums text-sidebar-muted-foreground/70">{row.count}</span> : null}
+        <span className="-me-2 -mb-0.5 flex items-center gap-1">
+          {row.count > 0 ? <span className="text-[11px] tabular-nums text-sidebar-muted-foreground/72">{row.count}</span> : null}
           <Tip label={t("sidebar.newThreadIn", { name: t("sidebar.quickChats") })}>
             <Button
               size="icon-xs"
@@ -693,7 +694,7 @@ function HeadingRow({ row }: { row: Extract<SidebarRow, { kind: "heading" }> }) 
         </span>
       ) : null}
       {row.heading === "projects" ? (
-        <span className="-me-1.5 -mb-0.5 flex items-center gap-0.5">
+        <span className="-me-2 -mb-0.5 flex items-center gap-0.5">
           <FilterMenu />
           <AddProjectButton />
         </span>
@@ -735,15 +736,19 @@ function AddProjectButton() {
 function SubgroupRow({ row, onToggle }: { row: Extract<SidebarRow, { kind: "subgroup" }>; onToggle: (group: string, open: boolean) => void }) {
   const t = useT();
   return (
-    <button
-      type="button"
-      aria-expanded={row.open}
-      onClick={() => onToggle(row.group, !row.open)}
-      className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md ps-5 text-left text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-    >
-      <ChevronDownIcon className={cn("size-3 shrink-0 transition-transform", !row.open && "-rotate-90")} />
-      <span className="min-w-0 flex-1 truncate">{t("sidebar.automated", { n: row.count })}</span>
-    </button>
+    <div className="flex h-full items-center ps-[18px]">
+      <button
+        type="button"
+        aria-expanded={row.open}
+        onClick={() => onToggle(row.group, !row.open)}
+        className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-sidebar-muted-foreground/85 outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          <ChevronDownIcon className={cn("size-3 shrink-0 text-sidebar-muted-foreground/75 transition-transform", !row.open && "-rotate-90")} />
+        </span>
+        <span className="min-w-0 flex-1 truncate">{t("sidebar.automated", { n: row.count })}</span>
+      </button>
+    </div>
   );
 }
 
@@ -804,7 +809,7 @@ function VirtualRows({
       <div style={{ height: offsets.at(-1), position: "relative" }}>
         <div style={{ transform: `translateY(${offsets[start]}px)` }}>
           {rows.slice(start, end).map((row) => (
-            <div key={row.key} style={{ height: rowHeight(row) }} className={row.kind === "thread" ? "pb-px" : undefined}>
+            <div key={row.key} style={{ height: rowHeight(row) }}>
               {row.kind === "project" ? (
                 <ProjectHeader row={row} />
               ) : row.kind === "thread" ? (
@@ -834,12 +839,12 @@ function VirtualRows({
                 <HeadingRow row={row} />
               ) : row.kind === "loadall" ? (
                 <LoadAllRow />
+              ) : row.inProject ? (
+                <div className="flex h-full items-center ps-[18px]">
+                  <div className={cn("flex h-full items-center text-xs text-sidebar-muted-foreground", row.nested ? "ps-6" : "ps-2")}>{row.text}</div>
+                </div>
               ) : (
-                <div className={cn(
-                  "flex h-full items-center text-xs text-sidebar-muted-foreground",
-                  row.nested ? "ps-10" : "ps-9",
-                  row.inProject && row.nested && "ps-16.5",
-                )}>{row.text}</div>
+                <div className={cn("flex h-full items-center text-xs text-sidebar-muted-foreground", row.nested ? "ps-10" : "ps-2.5")}>{row.text}</div>
               )}
             </div>
           ))}
@@ -877,7 +882,7 @@ function LoadAllRow() {
 
 function MoreRow({ row, onToggle }: { row: Extract<SidebarRow, { kind: "more" }>; onToggle: (path: string) => void }) {
   const t = useT();
-  return (
+  const button = (
     <button
       type="button"
       onClick={() => {
@@ -888,8 +893,8 @@ function MoreRow({ row, onToggle }: { row: Extract<SidebarRow, { kind: "more" }>
         } else onToggle(row.path);
       }}
       className={cn(
-        "h-7 w-full rounded-md text-left text-xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-        row.flat ? "ps-2.5" : "ps-9",
+        "h-7 w-full cursor-pointer rounded-md text-left text-xs text-sidebar-muted-foreground/85 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+        row.flat ? "px-2.5" : "px-2",
       )}
     >
       {!row.expanded && row.hidden > 0
@@ -899,6 +904,8 @@ function MoreRow({ row, onToggle }: { row: Extract<SidebarRow, { kind: "more" }>
           : t("sidebar.showLess")}
     </button>
   );
+  if (row.flat) return button;
+  return <div className="flex h-full items-center ps-[18px]">{button}</div>;
 }
 
 function SectionRow({ row, onToggle }: { row: Extract<SidebarRow, { kind: "section" }>; onToggle: (group: SectionGroup, open: boolean) => void }) {
@@ -915,9 +922,11 @@ function SectionRow({ row, onToggle }: { row: Extract<SidebarRow, { kind: "secti
         type="button"
         aria-expanded={row.open}
         onClick={() => onToggle(row.group, !row.open)}
-        className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left text-xs font-medium text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) ps-(--sidebar-row-content-inset) pe-2 text-left text-xs font-medium text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        <ChevronDownIcon className={cn("size-3 shrink-0 transition-transform", !row.open && "-rotate-90")} />
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          <ChevronDownIcon className={cn("size-3 shrink-0 text-sidebar-muted-foreground/75 transition-transform", !row.open && "-rotate-90")} />
+        </span>
         <span className="min-w-0 flex-1 truncate">{title}</span>
       </button>
     </div>
@@ -1541,7 +1550,7 @@ export function SidebarContent() {
     <RenameContext value={setRenaming}>
       <DeleteContext value={setDeleting}>
       <div className="flex h-full min-h-0 flex-col select-none">
-        <div {...drag} className={cn("flex h-(--workspace-topbar-height) shrink-0 items-center gap-1 ps-4 pe-2", chromeClass)}>
+        <div {...drag} className={cn("flex h-(--workspace-topbar-height) shrink-0 items-center gap-1 ps-[17px] pe-2.5", chromeClass)}>
           {brand ? (
             <>
               <VerreMark className="size-4.5" />
@@ -1574,7 +1583,7 @@ export function SidebarContent() {
                 onClick={() => useStore.setState({ paletteOpen: true })}
                 className={cn(
                   rowBase,
-                  "h-8 min-w-0 flex-1 gap-2 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground active:bg-sidebar-row-active",
+                  "h-8 min-w-0 flex-1 gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground active:bg-sidebar-row-active",
                 )}
               >
                 <SearchIcon className="size-4 shrink-0 text-sidebar-muted-foreground transition-colors group-hover/sidebar-row:text-sidebar-foreground" />

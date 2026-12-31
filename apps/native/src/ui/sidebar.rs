@@ -277,11 +277,12 @@ impl SidebarView {
         );
         let count_text = || {
             div()
-                .text_color(muted.opacity(0.7))
+                .text_size(dp(11.))
+                .text_color(muted.opacity(0.72))
                 .child(count.to_string())
         };
-        // The buttons hang into the row's padding, as on the web.
-        let actions = || div().flex().items_center().mr(dp(-6.)).mb(dp(-2.));
+        // The buttons hang into the row's padding so their icons share the sidebar's right axis.
+        let actions = || div().flex().items_center().mr(dp(-8.)).mb(dp(-2.));
         div()
             .h(dp(32.))
             .flex()
@@ -291,7 +292,7 @@ impl SidebarView {
             .pb(dp(4.))
             .text_xs()
             .font_weight(FontWeight::MEDIUM)
-            .text_color(muted)
+            .text_color(muted.opacity(0.85))
             .child(div().flex_1().truncate().child(label))
             .when(show_count && heading != Heading::Quick, |d| {
                 d.child(count_text())
@@ -410,7 +411,8 @@ impl SidebarView {
             .flex()
             .items_center()
             .gap(dp(10.))
-            .px(dp(10.))
+            .pl(dp(10.))
+            .pr(dp(8.))
             .rounded(dp(8.))
             .cursor_pointer()
             .hover(|s| s.bg(hover))
@@ -427,7 +429,7 @@ impl SidebarView {
                     .text_color(if !exists || hidden {
                         muted
                     } else {
-                        foreground.opacity(0.9)
+                        foreground.opacity(0.92)
                     })
                     .child(div().min_w_0().truncate().child(name.clone()))
                     .when_some(suffix, |d, suffix| {
@@ -436,7 +438,7 @@ impl SidebarView {
                                 .flex_none()
                                 .text_xs()
                                 .font_weight(FontWeight::NORMAL)
-                                .text_color(muted)
+                                .text_color(muted.opacity(0.72))
                                 .child(suffix),
                         )
                     }),
@@ -448,7 +450,12 @@ impl SidebarView {
                 d.child(div().size(dp(6.)).rounded_full().bg(dot))
             })
             .when(collapsed && count > 0, |d| {
-                d.child(div().text_xs().text_color(muted).child(count.to_string()))
+                d.child(
+                    div()
+                        .text_size(dp(11.))
+                        .text_color(muted.opacity(0.72))
+                        .child(count.to_string()),
+                )
             })
             .child(widgets::icon(
                 if collapsed {
@@ -457,7 +464,7 @@ impl SidebarView {
                     "chevron-down"
                 },
                 12.,
-                muted,
+                muted.opacity(0.75),
             ))
             .when(real && exists, |d| {
                 let model = self.model.clone();
@@ -612,11 +619,12 @@ impl SidebarView {
             Attention::Error => ("status.error", "circle-alert", "errorForeground"),
         });
         let padding = match (in_project, parent.is_some()) {
-            (true, true) => IN_PROJECT + 6.,
-            (true, false) => IN_PROJECT,
+            (true, true) => 16.,
+            (true, false) => 8.,
             (false, true) => 16.,
             (false, false) => 10.,
         };
+        let right_pad = 8.;
         let group = SharedString::from(format!("row-{id}"));
         let archived = thread.archived;
         let children = thread.child_count;
@@ -683,28 +691,43 @@ impl SidebarView {
             .focus_visible(|s| s.bg(theme::color(cx, "sidebarRowHover")))
             .group(group.clone())
             .relative()
-            .h(dp(36.))
-            .w_full()
+            .h(dp(34.))
+            .when(in_project, |d| d.flex_1().min_w_0())
+            .when(!in_project, |d| d.w_full())
             .flex()
             .items_center()
-            .gap(dp(10.))
+            .gap(dp(8.))
             .pl(dp(padding))
-            .pr(dp(10.))
-            .rounded(dp(6.))
+            .pr(dp(right_pad))
+            .rounded(dp(7.))
             .overflow_hidden()
             .cursor_pointer();
         row = if active {
-            // The web's inset ring around the open thread, in light themes only.
-            let ring = theme::color(cx, "sidebarBorder").opacity(0.7);
-            row.bg(selected).when(!theme::is_dark(cx), |d| {
-                d.shadow(vec![BoxShadow {
-                    color: ring,
-                    offset: point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: px(1.),
-                    inset: true,
-                }])
-            })
+            // In light themes a crisp hairline ring and whisper shadow lift the active card;
+            // in dark themes a faint inset rim gives the same quiet definition.
+            let dark = theme::is_dark(cx);
+            let ring = if dark {
+                theme::color(cx, "sidebarForeground").opacity(0.06)
+            } else {
+                theme::color(cx, "sidebarBorder").opacity(0.85)
+            };
+            let mut shadows = vec![BoxShadow {
+                color: ring,
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: px(1.),
+                inset: true,
+            }];
+            if !dark {
+                shadows.push(BoxShadow {
+                    color: hsla(0., 0., 0., 0.04),
+                    offset: point(px(0.), px(1.)),
+                    blur_radius: px(2.),
+                    spread_radius: px(0.),
+                    inset: false,
+                });
+            }
+            row.bg(selected).shadow(shadows)
         } else {
             row.hover(|s| s.bg(hover)).when(beside, |d| d.bg(hover))
         };
@@ -717,7 +740,8 @@ impl SidebarView {
                     .flex_none()
                     .flex()
                     .when(!strong, |d| {
-                        d.opacity(0.6).group_hover(group.clone(), |s| s.opacity(1.))
+                        d.opacity(0.75)
+                            .group_hover(group.clone(), |s| s.opacity(1.))
                     })
                     .child(widgets::agent_icon(&agent, 16., cx)),
             )
@@ -796,8 +820,8 @@ impl SidebarView {
             .justify_end()
             .gap(dp(6.))
             .h(dp(24.))
-            .text_xs()
-            .text_color(muted);
+            .text_size(dp(11.))
+            .text_color(muted.opacity(0.72));
         let trailing = if attaching {
             trailing.child(widgets::spinner().small().color(muted))
         } else if let Some((label, icon, role)) = status {
@@ -889,12 +913,14 @@ impl SidebarView {
         let row = widgets::with_tooltip(row, tooltip);
         let model = self.model.clone();
         let menu_id = id_owned;
-        div()
-            .pb(dp(1.))
-            .child(row.context_menu(move |menu, _, cx| {
-                app_actions::thread_menu(menu, model.clone(), &menu_id, cx)
-            }))
-            .into_any_element()
+        let item = row.context_menu(move |menu, _, cx| {
+            app_actions::thread_menu(menu, model.clone(), &menu_id, cx)
+        });
+        if in_project {
+            in_project_row(item, dp(1.), cx)
+        } else {
+            div().py(dp(1.)).child(item).into_any_element()
+        }
     }
 
     fn toggle_children(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -929,20 +955,25 @@ impl SidebarView {
         let muted = theme::color(cx, "sidebarMutedForeground");
         let hover = theme::color(cx, "sidebarRowHover");
         let load = hidden == 0 && remote > 0;
-        div()
+        let button = div()
             .id(ElementId::Name(format!("more:{path}").into()))
             .tab_index(0)
             .focus_visible(|s| s.bg(theme::color(cx, "sidebarRowHover")))
-            .h(dp(29.))
+            .h(dp(28.))
+            .when(!flat, |d| d.flex_1().min_w_0())
+            .when(flat, |d| d.w_full())
             .flex()
             .items_center()
             .gap(dp(6.))
-            .pl(dp(if flat { 10. } else { IN_PROJECT }))
+            .px(dp(if flat { 10. } else { 8. }))
             .rounded(dp(6.))
             .text_xs()
-            .text_color(muted)
+            .text_color(muted.opacity(0.85))
             .cursor_pointer()
-            .hover(|s| s.bg(hover))
+            .hover(|s| {
+                s.bg(hover)
+                    .text_color(theme::color(cx, "sidebarForeground"))
+            })
             .when(load && loading, |d| d.child(widgets::spinner().xsmall()))
             .role(Role::Button)
             .aria_label(label.clone())
@@ -962,8 +993,12 @@ impl SidebarView {
                     this.view.expanded_more.insert(path.clone());
                 }
                 this.rebuild(cx);
-            }))
-            .into_any_element()
+            }));
+        if flat {
+            button.into_any_element()
+        } else {
+            in_project_row(button, dp(0.5), cx)
+        }
     }
 
     fn group_row(
@@ -1002,23 +1037,32 @@ impl SidebarView {
                 .w_full()
                 .flex()
                 .items_center()
-                .gap(dp(8.))
-                .px(dp(10.))
+                .gap(dp(10.))
+                .pl(dp(10.))
+                .pr(dp(8.))
                 .rounded(dp(6.))
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(muted)
                 .cursor_pointer()
                 .hover(|s| s.bg(hover))
-                .child(widgets::icon(
-                    if open {
-                        "chevron-down"
-                    } else {
-                        "chevron-right"
-                    },
-                    12.,
-                    muted,
-                ))
+                .child(
+                    div()
+                        .w(dp(16.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(widgets::icon(
+                            if open {
+                                "chevron-down"
+                            } else {
+                                "chevron-right"
+                            },
+                            12.,
+                            muted.opacity(0.75),
+                        )),
+                )
                 .child(div().flex_1().truncate().child(label))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let key = key.clone();
@@ -1056,7 +1100,63 @@ impl SidebarView {
     ) -> AnyElement {
         let store = &self.model.read(cx).store;
         let label = store.trv("sidebar.automated", &[("n", &count.to_string())]);
-        self.group_row(group, label, open, 30., cx)
+        let muted = theme::color(cx, "sidebarMutedForeground");
+        let foreground = theme::color(cx, "sidebarForeground");
+        let hover = theme::color(cx, "sidebarRowHover");
+        let spoken = label.clone();
+        let toggle = {
+            let (model, key) = (self.model.clone(), group.clone());
+            move |cx: &mut App| {
+                model.update(cx, |model, cx| {
+                    model.act(cx, |store| store.set_sidebar_group_open(&key, !open))
+                });
+            }
+        };
+        let row = widgets::disclosure(
+            div().id(ElementId::Name(format!("group:{group}").into())),
+            open,
+            toggle,
+        )
+        .aria_label(spoken)
+        .tab_index(0)
+        .focus_visible(|s| s.bg(theme::color(cx, "sidebarRowHover")))
+        .h(dp(28.))
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(dp(8.))
+        .px(dp(8.))
+        .rounded(dp(6.))
+        .text_xs()
+        .text_color(muted.opacity(0.85))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover).text_color(foreground))
+        .child(
+            div()
+                .w(dp(16.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(widgets::icon(
+                    if open {
+                        "chevron-down"
+                    } else {
+                        "chevron-right"
+                    },
+                    12.,
+                    muted.opacity(0.75),
+                )),
+        )
+        .child(div().flex_1().truncate().child(label))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let key = group.clone();
+            this.model.update(cx, |model, cx| {
+                model.act(cx, |store| store.set_sidebar_group_open(&key, !open))
+            });
+        }));
+        in_project_row(row, dp(1.), cx)
     }
 
     fn note(
@@ -1075,22 +1175,27 @@ impl SidebarView {
             Note::NoThreads => "sidebar.noThreads",
             Note::Missing => "sidebar.missing",
         });
-        div()
-            .min_h(dp(29.))
+        let content = div()
+            .min_h(dp(28.))
+            .when(in_project, |d| d.flex_1().min_w_0())
             .py(dp(4.))
-            .pr(dp(10.))
+            .pr(dp(8.))
             .flex()
             .items_center()
             .pl(dp(match (in_project, nested) {
-                (true, true) => IN_PROJECT + 30.,
-                (true, false) => IN_PROJECT,
+                (true, true) => 24.,
+                (true, false) => 8.,
                 (false, true) => 40.,
                 (false, false) => 10.,
             }))
             .text_xs()
             .text_color(theme::color(cx, "sidebarMutedForeground"))
-            .child(div().flex_1().min_w_0().whitespace_normal().child(text))
-            .into_any_element()
+            .child(div().flex_1().min_w_0().whitespace_normal().child(text));
+        if in_project {
+            in_project_row(content, dp(0.5), cx)
+        } else {
+            content.into_any_element()
+        }
     }
 
     fn load_all(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -1119,8 +1224,23 @@ impl SidebarView {
     }
 }
 
-/// Where the rows of a project start: under its name.
-const IN_PROJECT: f32 = 36.;
+/// Where rows inside an expanded project begin: aligned with the 16px project monogram's center
+/// (10px row padding + 8px half-icon), so the symmetric 8px inner padding places each thread icon
+/// at 26px — cleanly clearing the project monogram with a +16px tree step and no extra lines.
+const PROJECT_INSET: f32 = 18.;
+
+/// Wraps a row belonging to an expanded project with a cleanly indented container so active/hover
+/// pills keep symmetric horizontal padding without adding tree chrome.
+fn in_project_row(child: impl IntoElement, pad_y: Rems, _cx: &App) -> AnyElement {
+    div()
+        .relative()
+        .w_full()
+        .flex()
+        .py(pad_y)
+        .pl(dp(PROJECT_INSET))
+        .child(child)
+        .into_any_element()
+}
 
 /// Where a thread row is listed.
 struct Place {
@@ -1546,8 +1666,8 @@ impl Render for SidebarView {
             .flex()
             .items_center()
             .gap(dp(4.))
-            .pl(dp(16.))
-            .pr(dp(8.))
+            .pl(dp(17.))
+            .pr(dp(10.))
             .window_control_area(WindowControlArea::Drag)
             // macOS has its traffic lights there, so the mark and name are left out.
             .map(|d| {
@@ -1573,7 +1693,7 @@ impl Render for SidebarView {
                 .child(
                     div()
                         .flex_1()
-                        .ml(dp(4.))
+                        .ml(dp(5.))
                         .truncate()
                         .text_sm()
                         .font_weight(FontWeight::MEDIUM)
@@ -1603,7 +1723,7 @@ impl Render for SidebarView {
                     .flex_1()
                     .flex()
                     .items_center()
-                    .gap(dp(8.))
+                    .gap(dp(10.))
                     .px(dp(10.))
                     .rounded(dp(8.))
                     .text_sm()

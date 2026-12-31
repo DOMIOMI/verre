@@ -245,6 +245,12 @@ pub fn monogram(name: &str, place: Option<&str>, cx: &App) -> Div {
         .chars()
         .find(|c| c.is_alphanumeric())
         .map_or_else(|| "P".to_owned(), |c| c.to_uppercase().to_string());
+    let wide = letter.chars().next().is_some_and(|c| {
+        matches!(
+            c as u32,
+            0x3040..=0x30ff | 0x3400..=0x9fff | 0xac00..=0xd7af | 0xf900..=0xfaff
+        )
+    });
     div()
         .size(rems(1.))
         .flex_none()
@@ -252,9 +258,9 @@ pub fn monogram(name: &str, place: Option<&str>, cx: &App) -> Div {
         .items_center()
         .justify_center()
         .rounded(dp(4.5))
-        .bg(color.opacity(0.15))
+        .bg(color.opacity(0.14))
         .text_color(color)
-        .text_size(rems(10.5 / 16.))
+        .text_size(rems(if wide { 9.5 } else { 10.5 } / 16.))
         .line_height(rems(1.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(letter)
