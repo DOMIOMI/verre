@@ -140,6 +140,7 @@ export const fr: Record<MessageKey, string> = {
   "thread.readOnlyHint": "{agent} ne peut pas poursuivre cette session ; elle est affichée comme historique.",
   "thread.live": "Actif",
   "thread.more": "Plus d’actions",
+  "thread.openTab": "Ouvrir dans un nouvel onglet",
   "thread.copyId": "Copier l’ID de session",
   "thread.parent": "Lancé par",
   "thread.openParent": "Ouvrir la session parente",

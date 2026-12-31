@@ -39,6 +39,8 @@ A read-only checkout lives at `.orchestra/ref/t3code` during development (not sh
 - A running turn shows its progress: steps add up as compact rows and thinking streams in a short window. Once it ends normally, steps and short narration fold into one line (`turnFold.ts`); substantial replies are never folded.
 - The composer footer has a strict visual budget. Keep option slots in a fixed order across all agents (`agent -> model -> thinking -> permissions/mode -> overflow`) so muscle memory never breaks when switching agents.
 - Agents name their settings in English. Wording that several agents share, or that Verre writes itself, is translated by its text through `optionText` (`option.*` in `apps/web/src/i18n`), whichever agent sends it. Anything else, and every model name, is shown as the agent wrote it.
+- The chat column grows with the page by itself, from 46rem to 60rem. Text size, width and font stay in Settings → Appearance; no such control belongs on the conversation.
+- The desktop app shows at most two threads side by side, to compare them. The pane in use owns the shortcuts, stop, find bar and drawer. Where both do not fit at 480px each, only the pane in use shows. No grids, tabs or saved layouts: on the web a thread opens in another browser tab instead.
 - Every control added to the composer must degrade gracefully at narrow widths (wrap, truncate labels cleanly, or fold into an overflow menu) and never overlap neighboring buttons.
 
 ### Settings information architecture

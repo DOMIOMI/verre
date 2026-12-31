@@ -58,6 +58,7 @@ gpui_kit::assets::icon_assets!(
         Check,
         Copy,
         Code,
+        Columns2,
         Command,
         CornerDownLeft,
         CornerDownRight,

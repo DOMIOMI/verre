@@ -140,6 +140,7 @@ export const zhHant: Record<MessageKey, string> = {
   "thread.readOnlyHint": "{agent} 無法繼續此工作階段，因此僅顯示為歷史紀錄。",
   "thread.live": "即時連線",
   "thread.more": "更多動作",
+  "thread.openTab": "在新分頁中開啟",
   "thread.copyId": "複製工作階段 ID",
   "thread.parent": "由以下啟動",
   "thread.openParent": "開啟上層工作階段",

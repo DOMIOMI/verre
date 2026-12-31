@@ -8,7 +8,11 @@
     "native.quitBody": "Sessions or background processes are still running. Quitting stops them.",
     "native.quitLosesDrafts": "Your latest drafts could not be written to disk. Quitting now loses them.",
     "native.quitLosesDraftsTitle": "Quit without saving drafts?",
-    "native.startFailed": "Verre could not start"
+    "native.startFailed": "Verre could not start",
+    "native.openBeside": "Open to the side",
+    "native.closePane": "Close this side",
+    "native.besideNarrow": "The window is too narrow for two threads. Widen it or collapse the sidebar to see both.",
+    "native.otherPane": "Switch between two threads side by side"
   },
   "zh": {
     "native.draftUnsaved": "草稿暂时存不进磁盘：{error}。Verre 会继续重试。",
@@ -19,7 +23,11 @@
     "native.quitBody": "还有会话或后台进程在运行，退出会停止它们。",
     "native.quitLosesDrafts": "最近的草稿没能写入磁盘，现在退出就会丢失。",
     "native.quitLosesDraftsTitle": "草稿还没存好，要退出吗？",
-    "native.startFailed": "Verre 无法启动"
+    "native.startFailed": "Verre 无法启动",
+    "native.openBeside": "在右侧打开",
+    "native.closePane": "关闭这一栏",
+    "native.besideNarrow": "窗口太窄，放不下两栏。加宽窗口或收起侧栏后会并排显示。",
+    "native.otherPane": "在并排的两栏之间切换"
   },
   "zh-Hant": {
     "native.draftUnsaved": "草稿暫時無法寫入磁碟：{error}。Verre 會繼續重試。",
@@ -30,7 +38,11 @@
     "native.quitBody": "仍有工作階段或背景程序在執行，結束會停止它們。",
     "native.quitLosesDrafts": "最近的草稿未能寫入磁碟，現在結束就會遺失。",
     "native.quitLosesDraftsTitle": "草稿尚未儲存，要結束嗎？",
-    "native.startFailed": "Verre 無法啟動"
+    "native.startFailed": "Verre 無法啟動",
+    "native.openBeside": "在右側開啟",
+    "native.closePane": "關閉這一欄",
+    "native.besideNarrow": "視窗太窄，放不下兩欄。加寬視窗或收合側邊欄後會並排顯示。",
+    "native.otherPane": "在並排的兩欄之間切換"
   },
   "ja": {
     "native.draftUnsaved": "下書きを保存できません: {error}。Verre は再試行を続けます。",
@@ -41,7 +53,11 @@
     "native.quitBody": "セッションまたはバックグラウンドプロセスがまだ実行中です。終了すると停止します。",
     "native.quitLosesDrafts": "最新の下書きをディスクに書き込めませんでした。今終了すると失われます。",
     "native.quitLosesDraftsTitle": "下書きを保存せずに終了しますか？",
-    "native.startFailed": "Verre を起動できませんでした"
+    "native.startFailed": "Verre を起動できませんでした",
+    "native.openBeside": "右側に開く",
+    "native.closePane": "この側を閉じる",
+    "native.besideNarrow": "ウィンドウが狭く 2 つ並べられません。広げるかサイドバーを閉じると両方表示されます。",
+    "native.otherPane": "並べた 2 つのスレッドを切り替え"
   },
   "ko": {
     "native.draftUnsaved": "초안을 저장하지 못했습니다: {error}. Verre가 계속 다시 시도합니다.",
@@ -52,7 +68,11 @@
     "native.quitBody": "세션이나 백그라운드 프로세스가 아직 실행 중입니다. 종료하면 중지됩니다.",
     "native.quitLosesDrafts": "최근 초안을 디스크에 쓰지 못했습니다. 지금 종료하면 사라집니다.",
     "native.quitLosesDraftsTitle": "초안을 저장하지 않고 종료할까요?",
-    "native.startFailed": "Verre를 시작할 수 없습니다"
+    "native.startFailed": "Verre를 시작할 수 없습니다",
+    "native.openBeside": "오른쪽에 열기",
+    "native.closePane": "이 쪽 닫기",
+    "native.besideNarrow": "창이 좁아 둘을 나란히 표시할 수 없습니다. 창을 넓히거나 사이드바를 접으면 함께 표시됩니다.",
+    "native.otherPane": "나란히 연 두 스레드 간 전환"
   },
   "es": {
     "native.draftUnsaved": "Los borradores no se están guardando: {error}. Verre sigue intentándolo.",
@@ -63,7 +83,11 @@
     "native.quitBody": "Todavía hay sesiones o procesos en segundo plano en ejecución. Al salir se detendrán.",
     "native.quitLosesDrafts": "No se pudieron escribir en el disco los últimos borradores. Si sales ahora, se perderán.",
     "native.quitLosesDraftsTitle": "¿Salir sin guardar los borradores?",
-    "native.startFailed": "Verre no pudo iniciarse"
+    "native.startFailed": "Verre no pudo iniciarse",
+    "native.openBeside": "Abrir al lado",
+    "native.closePane": "Cerrar este lado",
+    "native.besideNarrow": "La ventana es demasiado estrecha para dos hilos. Ensánchala o contrae la barra lateral para ver ambos.",
+    "native.otherPane": "Cambiar entre dos hilos en paralelo"
   },
   "de": {
     "native.draftUnsaved": "Entwürfe werden nicht gespeichert: {error}. Verre versucht es weiter.",
@@ -74,7 +98,11 @@
     "native.quitBody": "Sitzungen oder Hintergrundprozesse laufen noch. Beim Beenden werden sie gestoppt.",
     "native.quitLosesDrafts": "Die neuesten Entwürfe konnten nicht auf die Festplatte geschrieben werden. Beim Beenden gehen sie verloren.",
     "native.quitLosesDraftsTitle": "Ohne Speichern der Entwürfe beenden?",
-    "native.startFailed": "Verre konnte nicht gestartet werden"
+    "native.startFailed": "Verre konnte nicht gestartet werden",
+    "native.openBeside": "Rechts daneben öffnen",
+    "native.closePane": "Diese Seite schließen",
+    "native.besideNarrow": "Das Fenster ist zu schmal für zwei Threads. Mache es breiter oder klappe die Seitenleiste ein, um beide zu sehen.",
+    "native.otherPane": "Zwischen zwei Threads nebeneinander wechseln"
   },
   "fr": {
     "native.draftUnsaved": "Les brouillons ne sont pas enregistrés : {error}. Verre continue d’essayer.",
@@ -85,6 +113,10 @@
     "native.quitBody": "Des sessions ou des processus en arrière-plan sont encore en cours. Quitter les arrête.",
     "native.quitLosesDrafts": "Les derniers brouillons n’ont pas pu être écrits sur le disque. Ils seront perdus si vous quittez maintenant.",
     "native.quitLosesDraftsTitle": "Quitter sans enregistrer les brouillons ?",
-    "native.startFailed": "Verre n’a pas pu démarrer"
+    "native.startFailed": "Verre n’a pas pu démarrer",
+    "native.openBeside": "Ouvrir à droite",
+    "native.closePane": "Fermer ce côté",
+    "native.besideNarrow": "La fenêtre est trop étroite pour deux fils. Élargissez-la ou repliez la barre latérale pour voir les deux.",
+    "native.otherPane": "Passer d’un fil à l’autre côte à côte"
   }
 }

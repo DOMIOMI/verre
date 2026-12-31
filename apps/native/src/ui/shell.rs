@@ -54,6 +54,36 @@ enum Main {
     Settings(Entity<SettingsView>),
 }
 
+impl Main {
+    /// Whether this is the view of a route. There is one New thread page and one settings page.
+    fn shows(&self, route: &Route, cx: &App) -> bool {
+        match (self, route) {
+            (Main::Empty, Route::Empty)
+            | (Main::New(_), Route::New { .. })
+            | (Main::Settings(_), Route::Settings(_)) => true,
+            (Main::Thread(view), Route::Thread(id)) => view.read(cx).thread_id == *id,
+            _ => false,
+        }
+    }
+
+    fn element(&self) -> Option<AnyElement> {
+        match self {
+            Main::Empty => None,
+            Main::Thread(view) => Some(view.clone().into_any_element()),
+            Main::New(view) => Some(view.clone().into_any_element()),
+            Main::Settings(view) => Some(view.clone().into_any_element()),
+        }
+    }
+
+    fn focus_composer(&self, window: &mut Window, cx: &mut App) {
+        match self {
+            Main::Thread(view) => view.update(cx, |view, cx| view.focus_composer(window, cx)),
+            Main::New(view) => view.update(cx, |view, cx| view.focus_composer(window, cx)),
+            Main::Empty | Main::Settings(_) => {}
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Panel {
     Sidebar,
@@ -62,6 +92,12 @@ enum Panel {
 
 /// Below this the sidebar and drawer slide over the page (the web's `md` breakpoint).
 const NARROW_WIDTH: f32 = 768.;
+/// Two threads side by side each need this much.
+const PANE_MIN: f64 = 480.;
+/// How long a new zoom level is named.
+const ZOOM_SHOWN: Duration = Duration::from_millis(1200);
+/// Wheel pixels for one step of zoom: one notch.
+const ZOOM_NOTCH: f32 = 100.;
 
 #[derive(Clone, Copy)]
 struct Resize {
@@ -84,6 +120,10 @@ pub struct Shell {
     focus: FocusHandle,
     sidebar: Entity<SidebarView>,
     main: Main,
+    /// The pane not in use: a second thread, or the New thread page, next to the page.
+    beside: Option<Main>,
+    /// The click that changed panes gives the keyboard to what it hit.
+    pane_clicked: bool,
     route: Option<Route>,
     /// The language the window was last set up for.
     language: Option<&'static str>,
@@ -100,6 +140,10 @@ pub struct Shell {
     save_placement: Option<Task<()>>,
     popup: Option<Popup>,
     lightbox: Option<OpenLightbox>,
+    /// Present while a new zoom level is named.
+    zoomed: Option<Task<()>>,
+    /// Wheel movement towards the next step of zoom.
+    zoom_wheel: f32,
     /// Grows each time the narrow sidebar opens, so it slides in once.
     overlays: u64,
     overlay_open: bool,
@@ -204,7 +248,13 @@ impl Shell {
                 &model,
                 window,
                 |this, _, event: &ModelEvent, window, cx| match event {
-                    ModelEvent::FocusComposer(_) => this.focus_composer(window, cx),
+                    ModelEvent::FocusComposer(key) => {
+                        // A message box named by its thread takes the keyboard itself.
+                        let beside = this.model.read(cx).store.beside() == Some(key.as_str());
+                        if !beside {
+                            this.focus_composer(window, cx)
+                        }
+                    }
                     ModelEvent::ThemeChanged => this.apply_theme(window, cx),
                     ModelEvent::FocusSide(_) | ModelEvent::Drop(_) => {}
                     ModelEvent::HostSwitched => this.start_over(window, cx),
@@ -289,6 +339,8 @@ impl Shell {
             focus,
             sidebar,
             main: Main::Empty,
+            beside: None,
+            pane_clicked: false,
             route: None,
             language: None,
             drawer,
@@ -302,6 +354,8 @@ impl Shell {
             save_placement: None,
             popup: None,
             lightbox: None,
+            zoomed: None,
+            zoom_wheel: 0.,
             overlays: 0,
             overlay_open: false,
             _subscriptions: subscriptions,
@@ -317,6 +371,7 @@ impl Shell {
         self.sidebar = cx.new(|cx| SidebarView::new(model.clone(), cx));
         self.drawer = cx.new(|cx| Drawer::new(model.clone(), window, cx));
         self.main = Main::Empty;
+        self.beside = None;
         self.route = None;
         self.resize = None;
         self.release_prompt = None;
@@ -354,6 +409,13 @@ impl Shell {
         let collapsed = store.ui.sidebar_collapsed;
         let prompt = store.detach_prompt.clone();
         let moved = self.route.as_ref() != Some(&route);
+        let beside_moved = match (&self.beside, store.beside_route()) {
+            (Some(view), Some(route)) => !view.shows(route, cx),
+            (view, route) => view.is_some() != route.is_some(),
+        };
+        if beside_moved && !moved {
+            self.show(route.clone(), window, cx);
+        }
         if moved {
             // Going anywhere closes the narrow sidebar.
             if self.route.is_some() {
@@ -412,10 +474,11 @@ impl Shell {
         }
     }
 
-    /// Whether the window has room for the columns side by side.
+    /// Whether the window has room for the columns side by side, and how wide the page is.
     fn measure(&mut self, window: &Window, cx: &mut Context<Self>) {
         let zoom = self.model.read(cx).store.ui.ui_zoom as f32;
-        let narrow = f32::from(window.viewport_size().width) / zoom < NARROW_WIDTH;
+        let viewport = f32::from(window.viewport_size().width) / zoom;
+        let narrow = viewport < NARROW_WIDTH;
         if narrow != self.model.read(cx).narrow {
             self.model.update(cx, |model, cx| {
                 model.narrow = narrow;
@@ -423,6 +486,42 @@ impl Shell {
                 cx.notify();
             });
         }
+        let model = self.model.read(cx);
+        let dragged = |panel| {
+            let resize = self.resize.filter(|resize| resize.panel == panel);
+            resize.map(|resize| if resize.collapse { 0. } else { resize.width })
+        };
+        let sidebar = if narrow || model.store.ui.sidebar_collapsed {
+            0.
+        } else {
+            dragged(Panel::Sidebar).unwrap_or(model.store.ui.sidebar_width)
+        };
+        let drawer = self
+            .docked_drawer(window, cx)
+            .filter(|_| chrome::drawer_shown(model))
+            .map_or(0., |_| self.drawer_width(window, cx));
+        let page = f64::from(viewport) - sidebar - drawer;
+        let fits = page >= 2. * PANE_MIN;
+        if fits != model.store.panes_fit() {
+            self.act(cx, |store| store.set_panes_fit(fits));
+        }
+        let split = self.model.read(cx).store.split();
+        let width = (if split { page / 2. } else { page }) as f32;
+        if width != self.model.read(cx).page_width {
+            self.model.update(cx, |model, cx| {
+                model.page_width = width;
+                cx.notify();
+            });
+        }
+    }
+
+    fn drawer_width(&self, window: &Window, cx: &App) -> f64 {
+        self.resize
+            .filter(|resize| resize.panel == Panel::Drawer)
+            .map_or(self.model.read(cx).store.ui.drawer_width, |resize| {
+                resize.width
+            })
+            .min(self.docked_drawer(window, cx).unwrap_or(DRAWER_MIN))
     }
 
     fn show_overlay(&mut self, open: bool, cx: &mut Context<Self>) {
@@ -519,37 +618,53 @@ impl Shell {
     }
 
     fn show(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        // The views move between the panes as their threads do, keeping where each was read.
+        let main = std::mem::replace(&mut self.main, Main::Empty);
+        let stays = main.shows(&route, cx);
+        let mut views = vec![main];
+        views.extend(self.beside.take());
+        let clicked = std::mem::take(&mut self.pane_clicked);
+        let beside = self.model.read(cx).store.beside_route().cloned();
+        self.beside = beside.map(|route| self.view(&route, &mut views, window, cx));
+        self.main = self.view(&route, &mut views, window, cx);
+        match (&self.main, route) {
+            (Main::New(view), Route::New { project, agent }) => {
+                view.update(cx, |view, cx| view.set_route(project, agent, window, cx));
+            }
+            (Main::Settings(view), Route::Settings(section)) if stays => {
+                view.update(cx, |view, cx| view.set_section(section, window, cx));
+            }
+            _ => {}
+        }
+        match &self.main {
+            Main::Empty => window.focus(&self.focus, cx),
+            Main::Settings(_) if !stays => window.focus(&self.focus, cx),
+            main if !stays && !clicked => main.focus_composer(window, cx),
+            _ => {}
+        }
+    }
+
+    /// The view of a route, taken from those on screen when it is one of them.
+    fn view(
+        &self,
+        route: &Route,
+        views: &mut Vec<Main>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Main {
+        if let Some(at) = views.iter().position(|view| view.shows(route, cx)) {
+            return views.swap_remove(at);
+        }
         let model = self.model.clone();
-        match route {
-            Route::Empty => {
-                self.main = Main::Empty;
-                window.focus(&self.focus, cx);
+        match route.clone() {
+            Route::Empty => Main::Empty,
+            Route::Thread(id) => Main::Thread(cx.new(|cx| ThreadView::new(model, id, window, cx))),
+            Route::New { project, agent } => {
+                Main::New(cx.new(|cx| NewThreadView::new(model, project, agent, window, cx)))
             }
-            Route::Thread(id) => {
-                if !matches!(&self.main, Main::Thread(view) if view.read(cx).thread_id == id) {
-                    self.main = Main::Thread(cx.new(|cx| ThreadView::new(model, id, window, cx)));
-                }
+            Route::Settings(section) => {
+                Main::Settings(cx.new(|cx| SettingsView::new(model, section, window, cx)))
             }
-            Route::New { project, agent } => match &self.main {
-                Main::New(view) => {
-                    view.update(cx, |view, cx| view.set_route(project, agent, window, cx))
-                }
-                _ => {
-                    self.main = Main::New(
-                        cx.new(|cx| NewThreadView::new(model, project, agent, window, cx)),
-                    );
-                }
-            },
-            Route::Settings(section) => match &self.main {
-                Main::Settings(view) => {
-                    view.update(cx, |view, cx| view.set_section(section, window, cx))
-                }
-                _ => {
-                    self.main =
-                        Main::Settings(cx.new(|cx| SettingsView::new(model, section, window, cx)));
-                    window.focus(&self.focus, cx);
-                }
-            },
         }
     }
 
@@ -598,11 +713,7 @@ impl Shell {
     }
 
     fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match &self.main {
-            Main::Thread(view) => view.update(cx, |view, cx| view.focus_composer(window, cx)),
-            Main::New(view) => view.update(cx, |view, cx| view.focus_composer(window, cx)),
-            Main::Empty | Main::Settings(_) => {}
-        }
+        self.main.focus_composer(window, cx);
     }
 
     fn ask_release(&mut self, prompt: DetachPrompt, window: &mut Window, cx: &mut Context<Self>) {
@@ -849,6 +960,10 @@ impl Shell {
         if !press.is_bare() {
             return;
         }
+        if press.key == "f6" && self.use_other_pane(window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let contexts = window.context_stack();
         let typing = contexts.iter().any(|context| context.contains("Input"));
         let composing = contexts.iter().any(|context| context.contains("Composer"));
@@ -1014,6 +1129,141 @@ impl Shell {
             clamp_zoom(self.model.read(cx).store.ui.ui_zoom + step)
         });
         self.act(cx, |store| store.save_pref("uiZoom", next.into(), false));
+        self.zoomed = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ZOOM_SHOWN).await;
+            let _ = this.update(cx, |this, cx| {
+                this.zoomed = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Ctrl and the wheel, or ⌘ on macOS, zoom as in a browser. A picture filling the window has a
+    /// zoom of its own.
+    fn zoom_wheel(&mut self, delta: ScrollDelta, cx: &mut Context<Self>) -> bool {
+        if self.lightbox.is_some() {
+            return false;
+        }
+        let moved = match delta {
+            ScrollDelta::Pixels(moved) => f32::from(moved.y),
+            ScrollDelta::Lines(moved) | ScrollDelta::Pages(moved) => {
+                moved.y.clamp(-1., 1.) * ZOOM_NOTCH
+            }
+        };
+        if moved * self.zoom_wheel < 0. {
+            self.zoom_wheel = 0.;
+        }
+        self.zoom_wheel += moved;
+        if self.zoom_wheel.abs() >= ZOOM_NOTCH {
+            let step = if self.zoom_wheel > 0. { 0.1 } else { -0.1 };
+            self.zoom_wheel = 0.;
+            self.zoom(Some(step), cx);
+        }
+        true
+    }
+
+    /// Hears the wheel before anything that scrolls.
+    fn zoom_listener(&self, cx: &Context<Self>) -> impl IntoElement {
+        let shell = cx.weak_entity();
+        canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                window.on_mouse_event(move |event: &ScrollEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Capture || !event.modifiers.secondary(cx) {
+                        return;
+                    }
+                    let taken = shell.update(cx, |shell, cx| shell.zoom_wheel(event.delta, cx));
+                    if taken.unwrap_or(false) {
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    fn zoom_level(&self, cx: &App) -> Option<AnyElement> {
+        self.zoomed.as_ref()?;
+        let percent = (self.model.read(cx).store.ui.ui_zoom * 100.).round();
+        let level = div()
+            .id("zoom-level")
+            .role(Role::Status)
+            .aria_label(SharedString::from(format!("{percent}%")))
+            .px(dp(12.))
+            .py(dp(6.))
+            .rounded_full()
+            .border_1()
+            .border_color(theme::color(cx, "border"))
+            .bg(theme::color(cx, "popover"))
+            .shadow_lg()
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .child(format!("{percent}%"));
+        Some(
+            div()
+                .absolute()
+                .top(dp(chrome::TOPBAR + 8.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(level)
+                .into_any_element(),
+        )
+    }
+
+    // --- panes ----------------------------------------------------------------------------------
+
+    fn use_other_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.model.read(cx).store.split() || !self.unobstructed(window, cx) {
+            return false;
+        }
+        self.act(cx, |store| store.use_other_pane());
+        true
+    }
+
+    /// A press in the pane not in use makes it the one in use, its message box ready to type in,
+    /// before what was pressed gets to act.
+    fn press_beside(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = &self.beside {
+            view.focus_composer(window, cx);
+            self.pane_clicked = true;
+            self.act(cx, |store| store.use_other_pane());
+        }
+    }
+
+    /// One of two threads side by side.
+    fn pane(&self, view: AnyElement, right: bool, in_use: bool, cx: &mut Context<Self>) -> Div {
+        div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .when(right, |d| {
+                d.border_l_1().border_color(theme::color(cx, "border"))
+            })
+            .child(view)
+            .when(!in_use, |d| {
+                d.on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                    this.act(cx, |store| store.use_other_pane());
+                    this.drop_files(paths, cx);
+                }))
+                // On top, as the header's buttons block what is under them.
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .capture_any_mouse_down(cx.listener(Self::press_beside)),
+                )
+            })
+    }
+
+    fn drop_files(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
+        let paths = paths.paths().to_vec();
+        self.model
+            .update(cx, |_, cx| cx.emit(ModelEvent::Drop(paths)));
     }
 
     // --- resizing -------------------------------------------------------------------------------
@@ -1051,6 +1301,7 @@ impl Shell {
                 resize.width = clamp_drawer_width(resize.from - delta).min(max_drawer);
             }
         }
+        self.measure(window, cx);
         cx.notify();
     }
 
@@ -1176,14 +1427,7 @@ impl Shell {
     }
 
     fn drawer_column(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let saved = self.model.read(cx).store.ui.drawer_width;
-        let dragged = self
-            .resize
-            .filter(|resize| resize.panel == Panel::Drawer)
-            .map(|resize| resize.width);
-        let width = dragged
-            .unwrap_or(saved)
-            .min(self.docked_drawer(window, cx).unwrap_or(DRAWER_MIN));
+        let width = self.drawer_width(window, cx);
         div()
             .relative()
             .h_full()
@@ -1454,11 +1698,9 @@ impl Render for Shell {
         if narrow && self.model.read(cx).sidebar_overlay {
             overlays.push(self.overlay(Panel::Sidebar, window, cx));
         }
-        let main = match &self.main {
-            Main::Empty => self.start_page(window, cx),
-            Main::Thread(view) => view.clone().into_any_element(),
-            Main::New(view) => view.clone().into_any_element(),
-            Main::Settings(view) => view.clone().into_any_element(),
+        let main = match self.main.element() {
+            Some(main) => main,
+            None => self.start_page(window, cx),
         };
         let main = match &self.problem {
             Some(problem) if !matches!(self.main, Main::Settings(_)) => {
@@ -1466,6 +1708,14 @@ impl Render for Shell {
             }
             _ => main,
         };
+        let beside = self
+            .model
+            .read(cx)
+            .store
+            .pane_in_use()
+            .filter(|_| self.problem.is_none())
+            .zip(self.beside.as_ref().and_then(Main::element));
+        let zoom_level = self.zoom_level(cx);
         let toasts = self.toasts(cx);
         let banner = self.connection_banner(cx);
         let grain = self.grain(window, cx);
@@ -1477,6 +1727,7 @@ impl Render for Shell {
             .text_color(theme::color(cx, "foreground"))
             .key_context("Verre")
             .track_focus(&self.focus)
+            .child(self.zoom_listener(cx))
             .child(super::wheel::as_webview())
             .on_action(cx.listener(|this, _: &app::NewThread, _, cx| this.new_thread(cx)))
             .on_action(
@@ -1516,22 +1767,32 @@ impl Render for Shell {
                     }
                 }),
             )
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                let paths = paths.paths().to_vec();
-                this.model
-                    .update(cx, |_, cx| cx.emit(ModelEvent::Drop(paths)));
-            }))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.drop_files(paths, cx)))
             .on_mouse_move(cx.listener(Self::resize))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.finish_resize(cx)),
             )
             .children(sidebar)
-            .child(div().flex_1().min_w_0().h_full().child(main))
+            .child(match beside {
+                None => div().flex_1().min_w_0().h_full().child(main),
+                Some((pane, beside)) => {
+                    let page = self.pane(main, pane.right, true, cx);
+                    let beside = self.pane(beside, !pane.right, false, cx);
+                    let (left, right) = if pane.right {
+                        (beside, page)
+                    } else {
+                        (page, beside)
+                    };
+                    let panes = div().flex_1().min_w_0().h_full().flex();
+                    panes.child(left).child(right)
+                }
+            })
             .children(drawer)
             .children(overlays)
             .children(chrome::caption_buttons(self.model.read(cx), window, cx))
             .children(banner.map(|banner| deferred(banner).with_priority(2)))
+            .children(zoom_level.map(|level| deferred(level).with_priority(3)))
             .children(toasts.map(|toasts| deferred(toasts).with_priority(3)))
             .children(grain.map(|grain| deferred(grain).with_priority(4)))
             .children(self.popup.as_ref().map(Popup::element))

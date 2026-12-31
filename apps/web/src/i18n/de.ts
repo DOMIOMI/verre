@@ -140,6 +140,7 @@ export const de: Record<MessageKey, string> = {
   "thread.readOnlyHint": "{agent} kann diese Sitzung nicht fortsetzen, daher wird sie nur als Verlauf angezeigt.",
   "thread.live": "Aktiv",
   "thread.more": "Weitere Aktionen",
+  "thread.openTab": "In neuem Tab öffnen",
   "thread.copyId": "Sitzungs-ID kopieren",
   "thread.parent": "Gestartet von",
   "thread.openParent": "Übergeordnete Sitzung öffnen",

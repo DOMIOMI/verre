@@ -49,6 +49,9 @@ pub struct ThreadView {
     retries: u8,
     /// The title being edited in the header.
     renaming: Option<(Entity<InputState>, Subscription)>,
+    /// The press on the changes button came from the other pane: it asks for these changes, also
+    /// while the drawer is open.
+    changes_turned_to: bool,
     _observe: Subscription,
     _quotes: Subscription,
 }
@@ -205,6 +208,7 @@ impl ThreadView {
             sign_in: None,
             retries: 0,
             renaming: None,
+            changes_turned_to: false,
             _observe: observe,
             _quotes: quotes,
         };
@@ -397,6 +401,8 @@ impl ThreadView {
     /// Before the thread is known there is nothing to name yet.
     fn bare_header(&self, loading: bool, window: &Window, cx: &App) -> AnyElement {
         let model = self.model.read(cx);
+        let pane = model.store.pane_of(&self.thread_id);
+        let (start, end) = chrome::insets(model, pane, window);
         chrome::drag_region(
             div()
                 .h(dp(48.))
@@ -404,10 +410,10 @@ impl ThreadView {
                 .flex()
                 .items_center()
                 .gap(dp(8.))
-                .pl(dp(20. + chrome::start_inset(model, window)))
-                .pr(dp(chrome::end_inset(chrome::Slot::Main, model))),
+                .pl(dp(20. + start))
+                .pr(dp(20. + end)),
         )
-        .children(chrome::expand_button(&self.model, cx))
+        .children(chrome::pane_start(&self.model, pane, cx))
         .when(loading, |d| {
             d.child(
                 widgets::spinner()
@@ -415,6 +421,13 @@ impl ThreadView {
                     .color(theme::color(cx, "mutedForeground")),
             )
         })
+        .children(pane.map(|pane| {
+            div()
+                .flex_1()
+                .flex()
+                .justify_end()
+                .child(chrome::close_pane(&self.model, pane, cx))
+        }))
         .into_any_element()
     }
 
@@ -535,6 +548,7 @@ impl ThreadView {
             source: source.clone(),
         };
         let footer = (source, place.cwd.clone());
+        let pane = store.pane_of(&self.thread_id);
         let muted = theme::color(cx, "mutedForeground");
         let attaching = store.attaching.contains(&self.thread_id);
         let parent = summary
@@ -638,7 +652,11 @@ impl ThreadView {
                     .truncate()
                     .occlude()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(summary.title.clone())
+                    // Of two threads side by side, the one in use has its title in full colour.
+                    .when(pane.is_some_and(|pane| !pane.in_use), |d| {
+                        d.text_color(muted)
+                    })
+                    .child(title.clone())
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         if event.click_count() == 2 {
                             this.start_rename(title.clone(), window, cx);
@@ -713,9 +731,9 @@ impl ThreadView {
                 }),
         );
 
+        right = right.children(pane.map(|pane| chrome::close_pane(&self.model, pane, cx)));
         let model = self.model.read(cx);
-        let start = chrome::start_inset(model, window);
-        let end = chrome::end_inset(chrome::Slot::Main, model);
+        let (start, end) = chrome::insets(model, pane, window);
         chrome::drag_region(
             div()
                 .h(dp(48.))
@@ -726,7 +744,7 @@ impl ThreadView {
                 .pl(dp(20. + start))
                 .pr(dp(20. + end)),
         )
-        .children(chrome::expand_button(&self.model, cx))
+        .children(chrome::pane_start(&self.model, pane, cx))
         .child(left)
         .child(right.occlude())
         .into_any_element()
@@ -851,7 +869,8 @@ impl ThreadView {
     fn changes_pill(&mut self, cwd: Option<&str>, cx: &mut Context<Self>) -> Option<AnyElement> {
         let store = &self.model.read(cx).store;
         let status = cwd.and_then(|c| store.git_status.get(c));
-        let open = store.right_drawer == Some(RightDrawer::Changes);
+        let in_use = store.route.thread() == Some(self.thread_id.as_str());
+        let open = in_use && store.right_drawer == Some(RightDrawer::Changes);
         let (count, added, removed) = match status.filter(|s| s.is_repo && s.dirty) {
             Some(status) => (
                 changed_count(status) as usize,
@@ -888,7 +907,6 @@ impl ThreadView {
             label = format!("{label} · {}", store.tr("changes.status.conflicted"));
         }
         let label = keys::hint(self.model.read(cx), &label, Command::Changes);
-        let model = self.model.clone();
         let tone = theme::color(
             cx,
             if conflicts {
@@ -897,30 +915,42 @@ impl ThreadView {
                 "mutedForeground"
             },
         );
+        let button = Button::new("changes")
+            .ghost()
+            .small()
+            .selected(open)
+            .tooltip(label)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(dp(6.))
+                    .text_xs()
+                    .text_color(tone)
+                    .child(widgets::icon("file-diff", 14., tone))
+                    .child(count.to_string())
+                    .when(added + removed > 0, |d| {
+                        d.child(rows::diff_counts(added, removed, cx))
+                    }),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                let turned_to = std::mem::take(&mut this.changes_turned_to);
+                this.model.update(cx, |model, cx| {
+                    model.act(cx, |store| {
+                        if turned_to {
+                            store.open_drawer(RightDrawer::Changes);
+                        } else {
+                            store.toggle_drawer(RightDrawer::Changes);
+                        }
+                    })
+                });
+            }));
         Some(
-            Button::new("changes")
-                .ghost()
-                .small()
-                .selected(open)
-                .tooltip(label)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(dp(6.))
-                        .text_xs()
-                        .text_color(tone)
-                        .child(widgets::icon("file-diff", 14., tone))
-                        .child(count.to_string())
-                        .when(added + removed > 0, |d| {
-                            d.child(rows::diff_counts(added, removed, cx))
-                        }),
-                )
-                .on_click(move |_, _, cx| {
-                    model.update(cx, |model, cx| {
-                        model.act(cx, |store| store.toggle_drawer(RightDrawer::Changes))
-                    });
-                })
+            div()
+                .capture_any_mouse_down(cx.listener(move |this, _, _, _| {
+                    this.changes_turned_to = !in_use;
+                }))
+                .child(button)
                 .into_any_element(),
         )
     }

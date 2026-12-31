@@ -140,6 +140,7 @@ export const ja: Record<MessageKey, string> = {
   "thread.readOnlyHint": "{agent} はこのセッションを続行できないため、履歴としてのみ表示されます。",
   "thread.live": "接続中",
   "thread.more": "その他の操作",
+  "thread.openTab": "新しいタブで開く",
   "thread.copyId": "セッション ID をコピー",
   "thread.parent": "起動元",
   "thread.openParent": "親セッションを開く",

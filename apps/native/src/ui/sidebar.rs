@@ -590,6 +590,8 @@ impl SidebarView {
             in_pinned,
         } = place;
         let active = store.route.thread() == Some(id) && !echo;
+        // The thread of the other pane, as dim as a row under the pointer.
+        let beside = !active && !echo && store.on_screen(id);
         let busy = thread_state::needs_attention(thread);
         let unread = store.unread.contains_key(id);
         let attaching = store.attaching.contains(id);
@@ -704,7 +706,7 @@ impl SidebarView {
                 }])
             })
         } else {
-            row.hover(|s| s.bg(hover))
+            row.hover(|s| s.bg(hover)).when(beside, |d| d.bg(hover))
         };
         row = row
             .when(parent.is_some(), |d| {
@@ -859,9 +861,15 @@ impl SidebarView {
         };
         row = row.child(trailing);
         let click_id = id_owned.clone();
-        row = row.on_click(cx.listener(move |this, _, _, cx| {
+        row = row.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
             let id = click_id.clone();
             let parent = parent_owned.clone();
+            if event.modifiers().secondary(cx) {
+                this.model.update(cx, |model, cx| {
+                    model.act(cx, |store| store.open_beside(&id))
+                });
+                return;
+            }
             if let Some(slot) = slot {
                 this.view.held = Some((id.clone(), slot));
             }

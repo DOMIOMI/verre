@@ -26,7 +26,7 @@ use verre_client::{
     },
     format::{basename, relative_to_cwd},
     prefs::SendKey,
-    store::{AttachmentSource, DraftNotice, SendKind, Stage, Stop},
+    store::{AttachmentSource, DraftNotice, Route, SendKind, Stage, Stop},
 };
 use verre_proto::{
     ConfigCategory, ConfigOption, ContentBlock, MentionKind, MentionTarget, SlashCommand,
@@ -176,38 +176,39 @@ impl Composer {
         let voice = Self::new_voice(&model, &input, window, cx);
         cx.on_release(|this: &mut Self, cx| this.voice.0.update(cx, |voice, cx| voice.leave(cx)))
             .detach();
-        let subscriptions =
-            vec![
-                cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
-                    match event {
-                        InputEvent::Change => this.changed(window, cx),
-                        InputEvent::Blur => this.close_menu_later(cx),
-                        _ => {}
+        let subscriptions = vec![
+            cx.subscribe_in(
+                &input,
+                window,
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => this.changed(window, cx),
+                    InputEvent::Blur => this.close_menu_later(cx),
+                    _ => {}
+                },
+            ),
+            cx.observe_in(&model, window, |this, _, window, cx| this.sync(window, cx)),
+            // Moving the caret out of a token closes its menu, and into one opens it.
+            cx.observe(&input, |this, input, cx| {
+                let input = input.read(cx);
+                let (caret, same) = (input.cursor(), input.value() == this.synced.as_str());
+                if caret != this.caret {
+                    this.caret = caret;
+                    if same {
+                        this.update_menu(cx);
                     }
-                }),
-                cx.observe_in(&model, window, |this, _, window, cx| this.sync(window, cx)),
-                // Moving the caret out of a token closes its menu, and into one opens it.
-                cx.observe(&input, |this, input, cx| {
-                    let input = input.read(cx);
-                    let (caret, same) = (input.cursor(), input.value() == this.synced.as_str());
-                    if caret != this.caret {
-                        this.caret = caret;
-                        if same {
-                            this.update_menu(cx);
-                        }
+                }
+            }),
+            cx.subscribe_in(&model, window, |this, _, event, window, cx| {
+                match event {
+                    ModelEvent::FocusComposer(key) if *key == this.spec.key && !this.aside(cx) => {
+                        this.focus(window, cx)
                     }
-                }),
-                cx.subscribe_in(&model, window, |this, _, event, window, cx| {
-                    match event {
-                        ModelEvent::FocusComposer(key) if *key == this.spec.key => {
-                            this.focus(window, cx)
-                        }
-                        // Files dropped anywhere in the window belong to the box on screen.
-                        ModelEvent::Drop(paths) => this.add_paths(paths.clone(), cx),
-                        _ => {}
-                    }
-                }),
-            ];
+                    // Files dropped anywhere in the window belong to the box in use.
+                    ModelEvent::Drop(paths) if !this.aside(cx) => this.add_paths(paths.clone(), cx),
+                    _ => {}
+                }
+            }),
+        ];
         let mut this = Self {
             model,
             leading: None,
@@ -245,6 +246,15 @@ impl Composer {
         this.sync(window, cx);
         this.aim_voice(cx);
         this
+    }
+
+    /// The box is in the pane not in use.
+    fn aside(&self, cx: &App) -> bool {
+        match (&self.spec.thread, self.model.read(cx).store.beside_route()) {
+            (Some(thread), Some(Route::Thread(beside))) => thread == beside,
+            (None, Some(Route::New { .. })) => true,
+            _ => false,
+        }
     }
 
     fn new_voice(

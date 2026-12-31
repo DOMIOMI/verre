@@ -271,6 +271,9 @@ fn reserved(press: &Press) -> Option<&'static str> {
     if alt_only && matches!(press.key.as_bytes(), [b'1'..=b'9']) {
         return Some("keys.jumpActive");
     }
+    if press.key == "f6" && press.is_bare() && !press.shift {
+        return Some("native.otherPane");
+    }
     None
 }
 

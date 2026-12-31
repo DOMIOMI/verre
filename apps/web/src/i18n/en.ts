@@ -138,6 +138,7 @@ export const en = {
   "thread.readOnlyHint": "{agent} cannot continue this session, so it is shown as history only.",
   "thread.live": "Live",
   "thread.more": "More actions",
+  "thread.openTab": "Open in new tab",
   "thread.copyId": "Copy session id",
   "thread.parent": "Started by",
   "thread.openParent": "Open parent session",

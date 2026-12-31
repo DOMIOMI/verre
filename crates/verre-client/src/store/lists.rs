@@ -221,7 +221,7 @@ impl Store {
 
     /// Marks a thread to come back to; opening it again clears the mark.
     pub fn mark_unread(&mut self, thread_id: &str) {
-        if self.route.thread() == Some(thread_id) {
+        if self.on_screen(thread_id) {
             self.lists.kept_unread = Some(thread_id.to_owned());
         }
         if !self.unread.contains_key(thread_id) {
@@ -240,10 +240,9 @@ impl Store {
         }
     }
 
-    pub(super) fn leaving_thread(&mut self, thread_id: Option<&str>) {
-        if thread_id != self.lists.kept_unread.as_deref() {
-            self.lists.kept_unread = None;
-        }
+    pub(super) fn drop_kept_unread(&mut self) {
+        let kept = self.lists.kept_unread.take();
+        self.lists.kept_unread = kept.filter(|id| self.on_screen(id));
     }
 
     pub(super) fn save_unread(&mut self) {
@@ -1373,7 +1372,7 @@ impl Store {
         let listed: Vec<_> = self
             .active_threads()
             .into_iter()
-            .filter(|thread| self.route.thread() != Some(thread.id.as_str()))
+            .filter(|thread| !self.on_screen(&thread.id))
             .collect();
         let waiting = listed
             .iter()

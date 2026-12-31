@@ -235,6 +235,7 @@ impl SettingsView {
             answer,
             jump,
             zoom,
+            other_pane,
         ] = [
             "settings.keyboard",
             "settings.shortcutsResetAll",
@@ -246,6 +247,7 @@ impl SettingsView {
             "keys.answer",
             "keys.jumpActive",
             "keys.zoom",
+            "native.otherPane",
         ]
         .map(t);
 
@@ -284,6 +286,7 @@ impl SettingsView {
             row(answer, None, Some(kbd("1–9", cx)), cx),
             row(jump, None, Some(kbd(alt_digits, cx)), cx),
             row(zoom, None, Some(kbd(zoom_keys, cx)), cx),
+            row(other_pane, None, Some(kbd("F6", cx)), cx),
         ];
         div()
             .flex()

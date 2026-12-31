@@ -140,6 +140,7 @@ export const zh: Record<MessageKey, string> = {
   "thread.readOnlyHint": "{agent} 无法继续这个会话，因此只作为历史记录显示。",
   "thread.live": "已连接",
   "thread.more": "更多操作",
+  "thread.openTab": "在新标签页打开",
   "thread.copyId": "复制会话 ID",
   "thread.parent": "由此启动",
   "thread.openParent": "打开父会话",

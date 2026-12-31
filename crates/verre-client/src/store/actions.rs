@@ -46,6 +46,11 @@ impl Store {
     // --- navigation -----------------------------------------------------------------------------
 
     pub fn navigate(&mut self, route: Route, replace: bool) {
+        let route = match route {
+            Route::Empty => self.take_beside().unwrap_or_default(),
+            route => route,
+        };
+        self.settle_panes(&route);
         if replace {
             if let Some(current) = self.history.get_mut(self.history_index) {
                 *current = route.clone();
@@ -59,7 +64,6 @@ impl Store {
     }
 
     fn apply_route(&mut self, route: Route) {
-        self.leaving_thread(route.thread());
         let child_drawer = matches!(
             self.right_drawer,
             Some(RightDrawer::Child { .. } | RightDrawer::Children { .. } | RightDrawer::Side)
@@ -78,12 +82,14 @@ impl Store {
         }
         let changed = self.route != route;
         self.route = route;
+        self.drop_kept_unread();
         if changed {
             self.remember_route();
         }
         if let Some(id) = self.route.thread().map(str::to_owned) {
             self.clear_unread(&id);
         }
+        self.read_on_screen();
         self.touch_lists();
     }
 
@@ -101,6 +107,7 @@ impl Store {
         }
         self.history_index -= 1;
         let route = self.history[self.history_index].clone();
+        self.settle_panes(&route);
         self.apply_route(route);
         true
     }
@@ -111,6 +118,7 @@ impl Store {
         }
         self.history_index += 1;
         let route = self.history[self.history_index].clone();
+        self.settle_panes(&route);
         self.apply_route(route);
         true
     }
@@ -287,6 +295,7 @@ impl Store {
                 store.toast_error(error.message);
                 return then(store, false);
             }
+            store.forget_beside(&thread_id);
             if store.route.thread() == Some(thread_id.as_str()) {
                 store.navigate(Route::Empty, true);
             }

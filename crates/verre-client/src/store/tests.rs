@@ -1413,3 +1413,175 @@ fn a_request_seen_but_left_unanswered_is_brought_up_again() {
     h.store.navigate(Route::Empty, false);
     assert_eq!(h.store.hidden_attention(), (1, Some("warning")));
 }
+
+fn panes(store: &Store) -> (Option<&str>, Option<&str>, Option<bool>) {
+    let right = store.pane_in_use().map(|pane| pane.right);
+    (store.route.thread(), store.beside(), right)
+}
+
+#[test]
+fn a_second_thread_opens_on_the_right_and_the_panes_trade_places() {
+    let mut harness = Harness::new();
+    let store = &mut harness.store;
+    store.set_panes_fit(true);
+    let open = |store: &mut Store, id: &str| store.navigate(Route::Thread(id.into()), false);
+    store.open_beside("a");
+    assert_eq!(panes(store), (Some("a"), None, None));
+    store.open_beside("b");
+    assert_eq!(panes(store), (Some("b"), Some("a"), Some(true)));
+    // The left one stays when the right one is replaced, whichever is in use.
+    store.open_beside("c");
+    assert_eq!(panes(store), (Some("c"), Some("a"), Some(true)));
+    store.use_other_pane();
+    assert_eq!(panes(store), (Some("a"), Some("c"), Some(false)));
+    store.open_beside("d");
+    assert_eq!(panes(store), (Some("d"), Some("a"), Some(true)));
+    // Opening a thread already on screen goes to its pane; any other takes the pane in use.
+    open(store, "a");
+    assert_eq!(panes(store), (Some("a"), Some("d"), Some(false)));
+    open(store, "e");
+    assert_eq!(panes(store), (Some("e"), Some("d"), Some(false)));
+    assert_eq!(
+        store.pane_of("d"),
+        Some(Pane {
+            right: true,
+            in_use: false
+        })
+    );
+    // Each closes by its side, in use or not.
+    store.close_pane(false);
+    assert_eq!(panes(store), (Some("d"), None, None));
+    store.open_beside("e");
+    store.use_other_pane();
+    store.close_pane(true);
+    assert_eq!(panes(store), (Some("d"), None, None));
+}
+
+#[test]
+fn a_pane_without_a_thread_gives_the_page_to_the_other() {
+    let mut harness = Harness::new();
+    harness.answer_lists(vec![summary("a"), summary("b")]);
+    let store = &mut harness.store;
+    store.set_panes_fit(true);
+    store.navigate(Route::Thread("a".into()), false);
+    store.open_beside("b");
+    store.remove_threads(&["b".into()]);
+    assert_eq!(panes(store), (Some("a"), None, None));
+    store.open_beside("b");
+    store.navigate(Route::Settings(SettingsSection::General), false);
+    assert!(!store.split());
+    assert!(!store.on_screen("a"));
+    store.go_back();
+    assert_eq!(panes(store), (Some("b"), Some("a"), Some(true)));
+}
+
+#[test]
+fn the_new_thread_page_shares_the_window_like_a_thread() {
+    let mut harness = Harness::new();
+    let store = &mut harness.store;
+    store.set_panes_fit(true);
+    let new = |project: &str| Route::New {
+        project: Some(project.into()),
+        agent: None,
+    };
+    store.navigate(Route::Thread("a".into()), false);
+    store.open_beside("b");
+    store.navigate(new("D:/p"), false);
+    assert_eq!(store.beside(), Some("a"));
+    store.use_other_pane();
+    assert_eq!(panes(store), (Some("a"), None, Some(false)));
+    assert_eq!(store.beside_route(), Some(&new("D:/p")));
+    assert_eq!(
+        store.pane_of_new(),
+        Some(Pane {
+            right: true,
+            in_use: false
+        })
+    );
+    // There is one such page: asking for another project goes to it.
+    store.navigate(new("D:/q"), false);
+    assert_eq!(store.route, new("D:/q"));
+    assert_eq!(panes(store), (None, Some("a"), Some(true)));
+    // The thread its first message starts takes its place, in use or not.
+    store.use_other_pane();
+    assert!(!store.started_beside("c", |route| *route == new("D:/p")));
+    assert!(store.started_beside("c", |route| *route == new("D:/q")));
+    assert_eq!(panes(store), (Some("a"), Some("c"), Some(false)));
+}
+
+#[test]
+fn going_back_to_the_start_page_shows_it_and_keeps_the_panes() {
+    let mut harness = Harness::new();
+    let store = &mut harness.store;
+    store.set_panes_fit(true);
+    store.navigate(Route::Thread("a".into()), false);
+    store.open_beside("b");
+    store.go_back();
+    assert_eq!(store.route.thread(), Some("a"));
+    store.go_back();
+    assert_eq!(store.route, Route::Empty);
+    assert!(!store.split());
+    store.go_forward();
+    assert_eq!(panes(store), (Some("a"), Some("b"), Some(false)));
+}
+
+#[test]
+fn coming_back_to_two_panes_reads_both() {
+    let mut harness = Harness::new();
+    let store = &mut harness.store;
+    store.set_focused(true);
+    store.set_panes_fit(true);
+    store.navigate(Route::Thread("a".into()), false);
+    store.open_beside("b");
+    store.navigate(Route::Settings(SettingsSection::General), false);
+    store.set_unread("a");
+    store.go_back();
+    assert!(store.unread.is_empty());
+    // A mark set by hand stays.
+    store.mark_unread("a");
+    store.navigate(Route::Thread("c".into()), false);
+    assert!(store.unread.contains_key("a"));
+}
+
+#[test]
+fn both_panes_are_read_unless_one_has_no_room() {
+    let mut harness = Harness::new();
+    let store = &mut harness.store;
+    store.set_focused(true);
+    store.set_panes_fit(true);
+    store.navigate(Route::Thread("a".into()), false);
+    store.open_beside("b");
+    assert!(store.thread_visible("a") && store.thread_visible("b"));
+    store.set_panes_fit(false);
+    assert!(!store.thread_visible("a") && store.thread_visible("b"));
+    store.set_unread("a");
+    store.set_panes_fit(true);
+    assert!(store.unread.is_empty());
+}
+
+#[test]
+fn the_next_waiting_thread_goes_round_those_that_need_the_user() {
+    let mut harness = Harness::new();
+    let store = &mut harness.store;
+    for (id, status) in [
+        ("asks", "awaiting_input"),
+        ("asks-too", "awaiting_input"),
+        ("busy", "running"),
+        ("done", "idle"),
+    ] {
+        let mut thread = summary(id);
+        thread["status"] = status.into();
+        let thread = serde_json::from_value(thread).unwrap();
+        store.threads.insert(id.into(), thread);
+    }
+    store.set_focused(true);
+    store.navigate(Route::Thread("busy".into()), false);
+    store.mark_unread("done");
+    let mut visited = Vec::new();
+    for _ in 0..4 {
+        store.open_next_waiting();
+        visited.extend(store.route.thread().map(str::to_owned));
+    }
+    // The unread one is read once it was opened.
+    assert_eq!(visited, ["asks", "asks-too", "done", "asks"]);
+}

@@ -7,6 +7,7 @@ import {
   CodeIcon,
   CopyIcon,
   CornerDownRightIcon,
+  ExternalLinkIcon,
   EyeIcon,
   EyeOffIcon,
   FolderIcon,
@@ -38,7 +39,8 @@ import { normalizePathKey as normalize, relativeTime, startTime, threadLabel } f
 import { projectPlaces } from "~/lib/projects";
 import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
 import { ariaShortcut, formatShortcut, useBinding } from "~/lib/keyboard";
-import { cn, copyText } from "~/lib/utils";
+import { getDesktopChrome } from "~/lib/desktopChrome";
+import { cn, copyText, isMac } from "~/lib/utils";
 import { RpcFailure } from "~/api/protocol";
 import { type SidebarScope, setHideDisabledAgentHistory, setSidebarGroupOpen, setSidebarScope, THREAD_SOURCES, usePrefs } from "~/state/prefs";
 import { actions, compareActive, hasUnseenFailure, hiddenProjectKeys, isActiveRootThread, isCatalogStub, needsThreadAttention, newDraftKey, threadAttention, useCanManageHost, useIsLocalDesktop, useRemoteDevice, useStore } from "~/state/store";
@@ -156,6 +158,9 @@ function holdSlot(list: ThreadSummary[], held: { thread: ThreadSummary; slot: nu
 const RenameContext = createContext<(thread: ThreadSummary) => void>(() => undefined);
 const DeleteContext = createContext<(thread: ThreadSummary) => void>(() => undefined);
 
+/** Only a browser has tabs to put a second thread in. */
+const opensTabs = () => getDesktopChrome().chrome === "web";
+
 function copy(text: string, t: ReturnType<typeof useT>) {
   void copyText(text).then((ok) => (ok ? toast.success(t("common.copied")) : undefined));
 }
@@ -173,6 +178,12 @@ function ThreadMenuItems({ thread }: { thread: ThreadSummary }) {
         <MenuItem onClick={() => void actions.acknowledgeFailure(thread.id, failureId)}>
           <EyeIcon />
           {t("thread.acknowledgeFailure")}
+        </MenuItem>
+      ) : null}
+      {opensTabs() && hasKeyboard() ? (
+        <MenuItem onClick={() => actions.openThreadTab(thread.id)}>
+          <ExternalLinkIcon />
+          {t("thread.openTab")}
         </MenuItem>
       ) : null}
       <MenuItem onClick={() => rename(thread)}>
@@ -280,7 +291,11 @@ const ThreadRow = memo(function ThreadRow({
       <button
         type="button"
         aria-current={active ? "page" : undefined}
-        onClick={() => {
+        onClick={(event) => {
+          if ((isMac ? event.metaKey : event.ctrlKey) && opensTabs()) {
+            actions.openThreadTab(thread.id);
+            return;
+          }
           if (slot !== undefined) onHold?.({ id: thread.id, slot });
           if (!parentId) {
             actions.navigate({ view: "thread", threadId: thread.id });

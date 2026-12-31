@@ -11,6 +11,8 @@ mod lists;
 mod new_thread;
 pub use new_thread::AgentGone;
 mod open;
+mod panes;
+pub use panes::Pane;
 #[cfg(test)]
 mod tests;
 mod updates;
@@ -407,6 +409,7 @@ pub struct Store {
     pub hosts: Vec<SavedHost>,
     hosting: hosts::Hosting,
     pub route: Route,
+    panes: panes::Panes,
     history: Vec<Route>,
     history_index: usize,
     pub right_drawer: Option<RightDrawer>,
@@ -1163,6 +1166,9 @@ impl Store {
         if let Some(first) = ids.first() {
             self.persist_removed(first, ids);
         }
+        for id in ids {
+            self.forget_beside(id);
+        }
         if self
             .route
             .thread()
@@ -1179,7 +1185,7 @@ impl Store {
     // --- alerts ---------------------------------------------------------------------------------
 
     pub(crate) fn thread_visible(&self, thread_id: &str) -> bool {
-        self.visible && self.focused && self.route.thread() == Some(thread_id)
+        self.visible && self.focused && self.on_screen(thread_id)
     }
 
     pub fn notification_settings(&self) -> NotificationSettings {
@@ -1301,12 +1307,17 @@ impl Store {
         if notify::clears_on_focus(&self.notification_settings()) {
             self.lists.badge_cleared_on_focus = true;
         }
-        if let Some(id) = self.route.thread().map(str::to_owned) {
+        self.read_on_screen();
+        self.touch();
+    }
+
+    /// What is on screen has been read, but for the thread marked unread there.
+    fn read_on_screen(&mut self) {
+        for id in self.threads_on_screen() {
             if self.lists.kept_unread.as_deref() != Some(id.as_str()) {
                 self.clear_unread(&id);
             }
         }
-        self.touch();
     }
 
     fn report_presence(&mut self) {

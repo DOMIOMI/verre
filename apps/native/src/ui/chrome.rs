@@ -4,7 +4,7 @@
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use verre_client::keyboard::Command;
+use verre_client::{keyboard::Command, store::Pane};
 
 use super::{actions as app_actions, hosts, keys, widgets};
 use crate::{model::Model, theme};
@@ -44,6 +44,45 @@ pub fn start_inset(model: &Model, window: &Window) -> f32 {
     } else {
         0.
     }
+}
+
+/// Room the header of a page keeps at its start and end. Of two panes the left one is next to the
+/// traffic lights and the right one to the caption buttons.
+pub fn insets(model: &Model, pane: Option<Pane>, window: &Window) -> (f32, f32) {
+    let right = pane.map(|pane| pane.right);
+    (
+        if right == Some(true) {
+            0.
+        } else {
+            start_inset(model, window)
+        },
+        if right == Some(false) {
+            0.
+        } else {
+            end_inset(Slot::Main, model)
+        },
+    )
+}
+
+/// The sidebar's button, except in the right one of two panes.
+pub fn pane_start(model: &Entity<Model>, pane: Option<Pane>, cx: &App) -> Option<Div> {
+    expand_button(model, cx).filter(|_| pane.is_none_or(|pane| !pane.right))
+}
+
+/// Closes one of two panes.
+pub fn close_pane(model: &Entity<Model>, pane: Pane, cx: &App) -> Div {
+    let label = model.read(cx).store.tr("native.closePane");
+    let model = model.clone();
+    div()
+        .occlude()
+        .flex_none()
+        .child(
+            widgets::icon_button("close-pane", "x", label, cx).on_click(move |_, _, cx| {
+                model.update(cx, |model, cx| {
+                    model.act(cx, |store| store.close_pane(pane.right))
+                })
+            }),
+        )
 }
 
 /// Lets the empty parts of a header move the window. Controls inside it must occlude it.

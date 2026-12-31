@@ -1218,10 +1218,14 @@ impl Store {
             self.drafts.insert(thread.id.clone(), typed);
             self.persist_drafts(&thread.id, None, &[]);
         }
-        let still_there = matches!(&self.route, Route::New { project, .. }
-            if new_draft_key(project.as_deref()) == key);
-        if still_there {
+        let wrote = |route: &Route| {
+            matches!(route, Route::New { project, .. }
+                if new_draft_key(project.as_deref()) == key)
+        };
+        if wrote(&self.route) {
             self.navigate(Route::Thread(thread.id), false);
+        } else if self.started_beside(&thread.id, wrote) {
+            self.touch_lists();
         } else if !self.viewed(&thread.id)
             && !self.is_opening(&thread.id)
             && !self.open.contains_key(&thread.id)

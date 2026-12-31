@@ -2028,6 +2028,20 @@ export const actions = {
     if (route.view !== "thread" || next.id !== route.threadId) actions.navigate({ view: "thread", threadId: next.id });
   },
 
+  /** The next thread with something for the user: a question, an error or an unread reply, in the
+   * order the Active list has them. Pressing again goes round. */
+  openNextWaiting() {
+    const waiting = activeThreads().filter((thread) => threadAttention(thread) !== "running");
+    const route = get().route;
+    const current = route.view === "thread" ? waiting.findIndex((thread) => thread.id === route.threadId) : -1;
+    const next = waiting[(current + 1) % waiting.length];
+    if (next && waiting[current] !== next) actions.navigate({ view: "thread", threadId: next.id });
+  },
+
+  openThreadTab(threadId: string) {
+    window.open(routeToUrl({ view: "thread", threadId }), "_blank", "noopener");
+  },
+
   /** Alt+1..9: jump straight to the nth Active (awaiting_input/error/running) thread. */
   jumpToActive(index: number) {
     const thread = activeThreads()[index];

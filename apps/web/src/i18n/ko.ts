@@ -140,6 +140,7 @@ export const ko: Record<MessageKey, string> = {
   "thread.readOnlyHint": "{agent}이(가) 이 세션을 계속할 수 없어 기록으로만 표시됩니다.",
   "thread.live": "연결됨",
   "thread.more": "더 보기",
+  "thread.openTab": "새 탭에서 열기",
   "thread.copyId": "세션 ID 복사",
   "thread.parent": "시작한 세션",
   "thread.openParent": "상위 세션 열기",

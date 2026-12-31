@@ -144,7 +144,7 @@ impl NewThreadView {
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (project, agent) = (self.project.clone(), self.agent.clone());
         let model = self.model.read(cx);
-        if !matches!(model.store.route, Route::New { .. }) {
+        if model.store.composing().is_none() {
             return;
         }
         let worktree_cwd = model.store.new_thread_cwd().filter(|cwd| {
@@ -193,8 +193,8 @@ impl NewThreadView {
         self.model.update(cx, |model, cx| {
             model.act(cx, |store| {
                 store.retarget_new_draft(from.as_deref(), next.as_deref());
-                let agent = match &store.route {
-                    Route::New { agent, .. } => agent.clone(),
+                let agent = match store.composing() {
+                    Some(Route::New { agent, .. }) => agent.clone(),
                     _ => None,
                 };
                 store.navigate(
@@ -785,6 +785,8 @@ impl Render for NewThreadView {
         ));
         // Over the page rather than above it, so the content centres in the whole window as on
         // the web.
+        let pane = model.store.pane_of_new();
+        let (start, end) = chrome::insets(model, pane, window);
         let top = chrome::drag_region(
             div()
                 .absolute()
@@ -794,10 +796,12 @@ impl Render for NewThreadView {
                 .h(dp(48.))
                 .flex()
                 .items_center()
-                .pl(dp(8. + chrome::start_inset(model, window)))
-                .pr(dp(chrome::end_inset(chrome::Slot::Main, model))),
+                .justify_end()
+                .pl(dp(8. + start))
+                .pr(dp(8. + end)),
         )
-        .children(chrome::expand_button(&self.model, cx));
+        .children(chrome::pane_start(&self.model, pane, cx).map(|button| button.mr_auto()))
+        .children(pane.map(|pane| chrome::close_pane(&self.model, pane, cx)));
         div()
             .relative()
             .size_full()

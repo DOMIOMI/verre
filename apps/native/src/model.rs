@@ -49,6 +49,8 @@ pub struct Model {
     pub system_dark: bool,
     /// The window is narrower than the two-column layout needs (under 768 design pixels).
     pub narrow: bool,
+    /// How wide the page of a thread is, in design pixels.
+    pub page_width: f32,
     /// The drawer lies over the page instead of beside it.
     pub drawer_covers: bool,
     /// The sidebar drawer of a narrow window is open.
@@ -130,6 +132,7 @@ impl Model {
             theme_key: String::new(),
             system_dark: false,
             narrow: false,
+            page_width: 0.,
             drawer_covers: false,
             sidebar_overlay: false,
             theme_preview: None,

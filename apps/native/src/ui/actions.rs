@@ -154,6 +154,7 @@ pub fn thread_menu(
     let manages = updates::manages(store.app.as_ref());
     let tr = |key: &str| store.tr(key);
     let local = store.host.is_none();
+    let beside = store.can_open_beside(id).then(|| tr("native.openBeside"));
     let (viewed, folder, terminal) = (
         tr("thread.acknowledgeFailure"),
         tr("open.folder"),
@@ -217,6 +218,14 @@ pub fn thread_menu(
         menu = menu.item(item(viewed, "eye").on_click(move |_, _, cx| {
             model.update(cx, |model, cx| {
                 model.act(cx, |store| store.acknowledge_failure(&id, &failure))
+            });
+        }));
+    }
+    if let Some(label) = beside {
+        let (model, id) = (model.clone(), id.clone());
+        menu = menu.item(item(label, "columns-2").on_click(move |_, _, cx| {
+            model.update(cx, |model, cx| {
+                model.act(cx, |store| store.open_beside(&id))
             });
         }));
     }
