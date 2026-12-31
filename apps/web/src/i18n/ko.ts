@@ -840,7 +840,7 @@ export const ko: Record<MessageKey, string> = {
   "settings.fontListUnavailable": "설치된 글꼴을 표시할 수 없습니다. 글꼴 이름을 입력하세요.",
   "settings.fontNoMatches": "일치하는 글꼴이 없습니다",
   "settings.chatWidth": "대화 너비",
-  "settings.chatWidth.standard": "표준",
+  "settings.chatWidth.standard": "자동",
   "settings.chatWidth.wide": "넓게",
   "settings.chatWidth.full": "전체",
   "settings.paperGrain": "종이 질감",

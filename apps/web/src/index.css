@@ -24,6 +24,7 @@
   --workspace-topbar-height: 48px;
   --sidebar-width: 256px;
   --chat-content-max-width: 46rem;
+  --chat-box-max-width: 46rem;
   --chat-code-size: 0.9em;
   --workspace-gutter: 0.75rem;
   --composer-outline: color-mix(in srgb, var(--foreground) 8%, transparent);

@@ -840,7 +840,7 @@ export const de: Record<MessageKey, string> = {
   "settings.fontListUnavailable": "Installierte Schriftarten können nicht angezeigt werden. Gib den Namen einer Schriftart ein.",
   "settings.fontNoMatches": "Keine passenden Schriftarten",
   "settings.chatWidth": "Chatbreite",
-  "settings.chatWidth.standard": "Standard",
+  "settings.chatWidth.standard": "Auto",
   "settings.chatWidth.wide": "Breit",
   "settings.chatWidth.full": "Voll",
   "settings.paperGrain": "Papierstruktur",

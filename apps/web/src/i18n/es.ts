@@ -840,7 +840,7 @@ export const es: Record<MessageKey, string> = {
   "settings.fontListUnavailable": "No se pueden listar las fuentes instaladas. Escribe el nombre de una fuente.",
   "settings.fontNoMatches": "No hay fuentes que coincidan",
   "settings.chatWidth": "Ancho del chat",
-  "settings.chatWidth.standard": "Estándar",
+  "settings.chatWidth.standard": "Auto",
   "settings.chatWidth.wide": "Ancho",
   "settings.chatWidth.full": "Completo",
   "settings.paperGrain": "Textura de papel",

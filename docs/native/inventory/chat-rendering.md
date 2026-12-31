@@ -370,7 +370,7 @@ Related areas not inventoried here: composer, question cards (`QuestionCard`), r
 
 | ID | Behaviour or interaction detail | Source file:line | How to verify |
 |---|---|---|---|
-| RENDER-242 | Chat font family sans/serif/mono; size 11-24px in 0.1 steps (presets 13, 14 default, 15.5, 17); column 46rem, 60rem or full; code stays mono. | state/prefs.ts:287-299, 451-452, 500-502; index.css:445-456 | Each setting, including 15.5. |
+| RENDER-242 | Chat font family sans/serif/mono; size 11-24px in 0.1 steps (presets 13, 14 default, 15.5, 17); column automatic (46rem to 60rem), 60rem or full; code stays mono. | state/prefs.ts:287-299, 451-452, 500-502; index.css:445-456 | Each setting, including 15.5. |
 | RENDER-243 | Gutter 12px, 20px from sm width; bottom padding 32px, top 16px. | index.css:28-33; Timeline.tsx:1899 | Resize. |
 | RENDER-244 | Light/dark tokens for surfaces, status, diff and message colours. | index.css:146-240 | Theme switch screenshots. |
 | RENDER-245 | Running labels shine (4.5rem highlight, 2.2s, 30 steps); off with reduced motion. Global "no transitions" class zeroes durations. | index.css:298-331 | Reduced motion on. |

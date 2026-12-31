@@ -697,7 +697,7 @@ export function Composer(props: ComposerProps) {
   };
 
   return (
-    <div className="mx-auto w-full max-w-(--chat-content-max-width)">
+    <div className="mx-auto w-full max-w-(--chat-box-max-width)">
       {unconfirmed && hasContent && !props.readOnly ? (
         <div
           role="alert"

@@ -840,7 +840,7 @@ export const zhHant: Record<MessageKey, string> = {
   "settings.fontListUnavailable": "無法列出已安裝的字型。可以直接輸入字型名稱。",
   "settings.fontNoMatches": "沒有相符的字型",
   "settings.chatWidth": "對話寬度",
-  "settings.chatWidth.standard": "標準",
+  "settings.chatWidth.standard": "自動",
   "settings.chatWidth.wide": "寬",
   "settings.chatWidth.full": "滿版",
   "settings.paperGrain": "紙張紋理",

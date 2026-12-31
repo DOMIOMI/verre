@@ -366,11 +366,11 @@ export function NewThread({ projectPath, agentId: routeAgent }: { projectPath: s
       </header>
       <div className={cn("flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-(--workspace-gutter) pb-[calc(1rem+env(safe-area-inset-bottom))] max-sm:justify-end", outgoing && "justify-end")}>
         {outgoing ? (
-          <div className="mx-auto min-h-0 w-full max-w-(--chat-content-max-width) flex-1 overflow-y-auto px-(--workspace-gutter) pt-4 pb-8">
+          <div className="mx-auto min-h-0 w-full max-w-(--chat-box-max-width) flex-1 overflow-y-auto px-(--workspace-gutter) pt-4 pb-8">
             <OutgoingMessage key={outgoing.id} message={outgoing} agentName={agentName} />
           </div>
         ) : null}
-        <div className={cn("mx-auto mb-6 w-full max-w-(--chat-content-max-width) text-center max-sm:mb-4 max-sm:text-left", outgoing && "hidden")}>
+        <div className={cn("mx-auto mb-6 w-full max-w-(--chat-box-max-width) text-center max-sm:mb-4 max-sm:text-left", outgoing && "hidden")}>
           {effectiveCwd && selectedName ? (
             <>
               <h1
@@ -393,7 +393,7 @@ export function NewThread({ projectPath, agentId: routeAgent }: { projectPath: s
           )}
         </div>
         {noneEnabled ? (
-          <div role="status" className="mx-auto mb-3 flex w-full max-w-(--chat-content-max-width) flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-4 py-3 text-sm">
+          <div role="status" className="mx-auto mb-3 flex w-full max-w-(--chat-box-max-width) flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-4 py-3 text-sm">
             <span>{t("new.noAgentsEnabled")}</span>
             <Button size="sm" variant="outline" onClick={() => actions.navigate({ view: "settings", section: "agents" })}>
               {t("new.openAgentSettings")}
@@ -635,7 +635,7 @@ function WorktreePicker({
 export function SignInCard({ agent, onDone }: { agent: AgentInfo; onDone?: () => void }) {
   const t = useT();
   return (
-    <div className="mx-auto mb-3 w-full max-w-(--chat-content-max-width) rounded-xl border border-warning/40 bg-warning-surface/60 px-4 py-3">
+    <div className="mx-auto mb-3 w-full max-w-(--chat-box-max-width) rounded-xl border border-warning/40 bg-warning-surface/60 px-4 py-3">
       <div className="flex items-start gap-3">
         <AgentIcon agentId={agent.id} className="mt-0.5 size-5" />
         <div className="min-w-0 flex-1">

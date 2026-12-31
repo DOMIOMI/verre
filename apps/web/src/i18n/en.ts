@@ -838,7 +838,7 @@ export const en = {
   "settings.fontListUnavailable": "Installed fonts are unavailable. Enter a font family by name.",
   "settings.fontNoMatches": "No matching fonts",
   "settings.chatWidth": "Chat width",
-  "settings.chatWidth.standard": "Standard",
+  "settings.chatWidth.standard": "Auto",
   "settings.chatWidth.wide": "Wide",
   "settings.chatWidth.full": "Full",
   "settings.paperGrain": "Paper texture",

@@ -17,10 +17,11 @@ use super::widgets::dp;
 use super::{lightbox, widgets};
 use crate::{model::Model, theme};
 
-/// The widest the chat column gets, in design pixels; `None` for the whole width.
+/// The widest the chat column gets, in design pixels; `None` for the whole width. By itself it
+/// grows with the page as far as lines stay easy to read, the same on the web.
 pub fn column_width(model: &Model) -> Option<f32> {
     match model.store.ui.chat_width {
-        ChatWidth::Standard => Some(46. * 16.),
+        ChatWidth::Standard => Some((model.page_width * 0.6).clamp(46. * 16., 60. * 16.)),
         ChatWidth::Wide => Some(60. * 16.),
         ChatWidth::Full => None,
     }

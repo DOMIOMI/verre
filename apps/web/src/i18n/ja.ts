@@ -840,7 +840,7 @@ export const ja: Record<MessageKey, string> = {
   "settings.fontListUnavailable": "インストール済みのフォントを表示できません。フォント名を入力してください。",
   "settings.fontNoMatches": "一致するフォントがありません",
   "settings.chatWidth": "チャット幅",
-  "settings.chatWidth.standard": "標準",
+  "settings.chatWidth.standard": "自動",
   "settings.chatWidth.wide": "ワイド",
   "settings.chatWidth.full": "フル",
   "settings.paperGrain": "紙の質感",

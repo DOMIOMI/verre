@@ -449,7 +449,10 @@ function derived(prefs: PrefsData): UiPrefs {
 export const usePrefs = create<UiPrefs>(() => derived(data));
 
 const FONT_FAMILIES: Record<FontStyle, string> = { sans: "var(--font-sans)", serif: "var(--font-serif)", mono: "var(--font-mono)" };
-const CHAT_MAX_WIDTHS: Record<ChatWidth, string> = { standard: "46rem", wide: "60rem", full: "100%" };
+/** By itself the column grows with the page as far as lines stay easy to read, the same in the native app. */
+const CHAT_MAX_WIDTHS: Record<ChatWidth, string> = { standard: "clamp(46rem, 60%, 60rem)", wide: "60rem", full: "100%" };
+/** The same width for boxes whose parent already takes the gutters off. */
+const CHAT_BOX_MAX_WIDTHS: Record<ChatWidth, string> = { ...CHAT_MAX_WIDTHS, standard: "clamp(46rem, 60% + 1.2 * var(--workspace-gutter), 60rem)" };
 const BOOT_BG_KEY = "verre:boot-bg";
 const BOOT_MODE_KEY = "verre:boot-mode";
 
@@ -500,6 +503,7 @@ export function applyTheme() {
   root.style.setProperty("--chat-font-family", FONT_FAMILIES[state.fontStyle]);
   root.style.setProperty("--chat-font-size", `${state.chatFontSize / 16}rem`);
   root.style.setProperty("--chat-content-max-width", CHAT_MAX_WIDTHS[state.chatWidth]);
+  root.style.setProperty("--chat-box-max-width", CHAT_BOX_MAX_WIDTHS[state.chatWidth]);
   root.style.setProperty("--sidebar-width", `${state.sidebarWidth}px`);
   void setDesktopZoom(state.uiZoom);
   if (state.paperGrain) root.dataset.paperGrain = "true";

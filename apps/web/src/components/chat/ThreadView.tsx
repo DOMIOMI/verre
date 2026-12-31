@@ -198,7 +198,7 @@ function DockedRequests({ thread }: { thread: OpenThread }) {
 
   if (pending.length === 0) return null;
   return (
-    <div className="mx-auto mb-2 flex max-h-[55vh] w-full max-w-(--chat-content-max-width) flex-col-reverse gap-2 overflow-y-auto">
+    <div className="mx-auto mb-2 flex max-h-[55vh] w-full max-w-(--chat-box-max-width) flex-col-reverse gap-2 overflow-y-auto">
       {pending.map((item, index) => (
         <DockedRequest key={item.id} item={item} threadId={threadId} below={pending[index - 1]?.id ?? null} />
       ))}
@@ -670,7 +670,7 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
   return (
     <>
     {goneText ? (
-      <div className="mx-auto mb-3 flex w-full max-w-(--chat-content-max-width) items-center gap-3 rounded-xl border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+      <div className="mx-auto mb-3 flex w-full max-w-(--chat-box-max-width) items-center gap-3 rounded-xl border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
         <span className="min-w-0 flex-1">{goneText}</span>
         {gone === "off" && canManageHost ? (
           <Button size="sm" variant="outline" onClick={() => void actions.updateSettings({ agents: { [summary.agentId]: { enabled: true } } })}>

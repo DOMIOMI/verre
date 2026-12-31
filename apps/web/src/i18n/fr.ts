@@ -840,7 +840,7 @@ export const fr: Record<MessageKey, string> = {
   "settings.fontListUnavailable": "Impossible de lister les polices installées. Saisissez le nom d’une police.",
   "settings.fontNoMatches": "Aucune police correspondante",
   "settings.chatWidth": "Largeur du chat",
-  "settings.chatWidth.standard": "Standard",
+  "settings.chatWidth.standard": "Auto",
   "settings.chatWidth.wide": "Large",
   "settings.chatWidth.full": "Pleine",
   "settings.paperGrain": "Grain papier",
