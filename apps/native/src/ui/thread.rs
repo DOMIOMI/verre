@@ -32,6 +32,7 @@ use super::{
     rows,
     sign_in::{self, SignIn, SignedIn},
     timeline::{TimelineEvent, TimelineView},
+    usage,
     voice::VoiceControl,
     widgets,
 };
@@ -1158,9 +1159,7 @@ impl ThreadView {
             .gap(dp(6.))
             .px(dp(8.))
             .rounded_full()
-            .border_1()
-            .border_color(theme::color(cx, "warning").opacity(0.4))
-            .bg(surface.opacity(0.6))
+            .bg(surface.opacity(0.4))
             .text_xs()
             .font_weight(FontWeight::MEDIUM)
             .text_color(color)
@@ -1173,11 +1172,32 @@ impl ThreadView {
             .on_click(move |_, _, cx| {
                 app_actions::update_thread(&model, &id, serde_json::json!({"autoAllow": false}), cx)
             });
+        Some(widgets::with_tooltip(badge, off))
+    }
+
+    fn composer_status(&self, cx: &App) -> Option<Div> {
+        let badge = self.auto_allow_badge(cx);
+        let chips = usage::chips(
+            self.model.read(cx),
+            Some(&self.thread_id),
+            &self.agent_id(cx),
+            cx,
+        );
+        if badge.is_none() && chips.is_none() {
+            return None;
+        }
         Some(
             div()
                 .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x(dp(12.))
+                .gap_y(dp(4.))
                 .px(dp(4.))
-                .child(widgets::with_tooltip(badge, off)),
+                .children(badge)
+                .when_some(chips, |row, chips| {
+                    row.child(div().ml_auto().min_w_0().child(chips))
+                }),
         )
     }
 }
@@ -1216,8 +1236,14 @@ impl Render for ThreadView {
                 .child(self.requests.clone())
                 .children(card)
                 .children(gone)
-                .child(self.composer.clone())
-                .children(self.auto_allow_badge(cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(dp(6.))
+                        .child(self.composer.clone())
+                        .children(self.composer_status(cx)),
+                )
                 .into_any_element(),
         );
         div()

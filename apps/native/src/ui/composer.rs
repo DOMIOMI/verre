@@ -39,7 +39,7 @@ use super::widgets::dp;
 use super::{
     lightbox,
     picker::{self, Picker},
-    rows, usage, widgets,
+    rows, widgets,
 };
 use crate::{
     model::{Model, ModelEvent},
@@ -1038,20 +1038,6 @@ impl Composer {
         )
         .absolute()
         .inset_0()
-    }
-
-    /// Context and limits of an existing thread, under the box.
-    fn second_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let thread = self.spec.thread.as_deref()?;
-        let chips = usage::chips(self.model.read(cx), Some(thread), &self.spec.agent_id, cx)?;
-        Some(
-            div()
-                .flex()
-                .justify_end()
-                .px(dp(4.))
-                .child(chips)
-                .into_any_element(),
-        )
     }
 
     fn add_menu(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2156,7 +2142,7 @@ impl Render for Composer {
             .shadow(widgets::composer_shadow(cx))
             .children(self.thumbnails(cx))
             .child(
-                div().min_h(dp(52.)).px(dp(6.)).pt(dp(6.)).child(
+                div().min_h(dp(42.)).px(dp(6.)).pt(dp(4.)).child(
                     // Read-only, not disabled: a draft left in a finished conversation can
                     // still be copied out.
                     Textarea::new(&self.input)
@@ -2181,7 +2167,7 @@ impl Render for Composer {
                     .justify_between()
                     .gap(dp(6.))
                     .px(dp(8.))
-                    .pt(dp(4.))
+                    .pt(dp(2.))
                     .pb(dp(8.))
                     .child(toolbar.flex_1())
                     .child(actions),
@@ -2265,7 +2251,6 @@ impl Render for Composer {
             .children(self.queue(cx))
             .children(self.warnings(cx))
             .child(box_view)
-            .children(self.second_row(cx))
             .children(self.menu_view(cx))
     }
 }

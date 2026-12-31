@@ -90,7 +90,7 @@ export function AutoAllowBadge({ thread }: { thread: ThreadSummary }) {
       aria-label={`${t("autoAllow.on")}. ${t("autoAllow.off")}`}
       title={t("autoAllow.off")}
       onClick={() => void actions.updateThread(thread.id, { autoAllow: false })}
-      className="inline-flex h-6 min-w-0 cursor-pointer items-center gap-1.5 rounded-full border border-warning/40 bg-warning-surface/60 px-2 text-xs font-medium text-warning-foreground outline-none hover:bg-warning-surface focus-visible:ring-2 focus-visible:ring-ring"
+      className="inline-flex h-6 min-w-0 cursor-pointer items-center gap-1.5 rounded-full bg-warning-surface/40 px-2 text-xs font-medium text-warning-foreground outline-none hover:bg-warning-surface focus-visible:ring-2 focus-visible:ring-ring"
     >
       <ShieldOffIcon className="size-3.5 shrink-0" />
       <span className="truncate">{t("autoAllow.on")}</span>
