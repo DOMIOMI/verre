@@ -637,7 +637,7 @@ export const zhHant: Record<MessageKey, string> = {
   "thread.autoAllow": "自動允許全部",
   "autoAllow.title": "自動允許這個對話的工具請求？",
   "autoAllow.body": "Verre 會對這個對話裡的每個工具請求回答「允許一次」，執行命令和修改檔案都不再問你。",
-  "autoAllow.exceptions": "提問和計畫仍然等你回應。如果 Claude Code 警告某條命令會刪除根目錄、主目錄或整個磁碟，這條命令會被拒絕。",
+  "autoAllow.exceptions": "提問和計畫仍然等你回應。如果 Claude Code 警告某條命令可能刪除根目錄、主目錄、系統目錄、整個磁碟或專案資料夾本身，這條命令會被拒絕。",
   "autoAllow.ends": "對話閒置一段時間、釋放工作階段或結束 Verre 後，它會自動關閉。",
   "autoAllow.confirm": "開啟自動允許",
   "autoAllow.on": "自動允許已開啟",

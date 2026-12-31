@@ -637,7 +637,7 @@ export const ja: Record<MessageKey, string> = {
   "thread.autoAllow": "すべて自動許可",
   "autoAllow.title": "この会話のツール要求を自動許可しますか？",
   "autoAllow.body": "この会話のすべてのツール要求に Verre が「一度だけ許可」と答えます。確認なしでコマンドが実行され、ファイルが変更されます。",
-  "autoAllow.exceptions": "質問とプランは引き続き応答を待ちます。ルート、ホーム、ドライブのフォルダーを削除すると Claude Code が警告したコマンドは拒否されます。",
+  "autoAllow.exceptions": "質問とプランは引き続き応答を待ちます。ルート、ホーム、システム、ドライブ、またはプロジェクトのフォルダー自体を削除するおそれがあると Claude Code が警告したコマンドは拒否されます。",
   "autoAllow.ends": "会話がしばらくアイドルになるか、セッションを解放するか、Verre を終了すると自動的にオフになります。",
   "autoAllow.confirm": "自動許可をオンにする",
   "autoAllow.on": "自動許可オン",

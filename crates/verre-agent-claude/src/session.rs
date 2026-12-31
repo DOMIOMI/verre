@@ -1955,29 +1955,34 @@ fn warns_of_removal(reason: &str) -> bool {
         || reason.contains("relative glob target")
 }
 
-/// Whether Claude Code says it recognised what a removal reaches, such as a root, home or drive
-/// folder. Only a warning that says the target could not be worked out is anything less, so new
-/// wording counts as recognised.
+/// Whether Claude Code says a removal reaches, or could reach, a root, home, system, drive or
+/// working folder. It marks some of these with a code and only names the others, and it reports a
+/// symbolic link when what is behind it is one of them. A warning that names none of them says that
+/// Claude Code could not tell, or that a variable may be empty, and is no reason to hold back a
+/// command the user already chose to allow.
 fn is_known_wide_removal(source: &Value) -> bool {
     if string(source, "decision_reason_code") == Some("wide_removal") {
         return true;
     }
     string(source, "decision_reason").is_some_and(|reason| {
-        let lower = reason.to_ascii_lowercase().replace('\u{2019}', "'");
-        let unknown = [
-            "can't tell",
-            "can't follow",
-            "not ruled out",
-            "can't rule out",
-            "could not be checked",
-            "could not be fully checked",
-            "could not check it",
-            "cannot be statically resolved",
-            "relative glob target",
-        ]
-        .iter()
-        .any(|words| lower.contains(words));
-        warns_of_removal(&lower) && (!unknown || lower.contains("critical path"))
+        let lower = reason.to_ascii_lowercase();
+        warns_of_removal(&lower)
+            && [
+                "critical path",
+                "drive root",
+                "home directory",
+                "home folder",
+                "mounted drive",
+                "removes '/'",
+                "symbolic link",
+                "system directory",
+                "system path",
+                "top level of a drive",
+                "working directory",
+                "workspace directory",
+            ]
+            .iter()
+            .any(|place| lower.contains(place))
     })
 }
 
@@ -2688,16 +2693,43 @@ mod tests {
             ));
             assert!(can_allow(mode, "Edit", "", None));
             assert!(can_allow(mode, "Bash", follow, None));
+            // The words are those of Claude Code 2.1.356 and earlier.
             for unknown in [
-                "Dangerous rm operation not ruled out",
+                "Dangerous rm operation not ruled out \u{2014} the shell may read this command differently than it was parsed",
+                "Dangerous rm operation in a shell -c script, on a target built from a value known only when it runs",
+                "Dangerous rm operation on possibly-empty variable path: \"$S\"/{dl,out} in `rm -rf \"$S\"/{dl,out}` (rewrite it as \"${S:?}\"/{dl,out} or use a literal path)",
+                "Dangerous rm operation on possibly-empty variable path: $S/*.log in `rm -f $S/*.log /home/me/app/x` (rewrite it as \"${S:?}\"/*.log or use a literal path)",
+                "Dangerous rm operation detected: the target is the output of a command substitution (`$(...)` or backticks) and cannot be checked before the command runs. This requires explicit approval and cannot be auto-allowed by permission rules.",
+                "Claude Code can't be sure it read this command the way the shell will, so it can't rule out a dangerous removal. This requires explicit approval.",
                 "Claude Code can\u{2019}t be sure it read this command the way the shell will, so it can\u{2019}t rule out a dangerous removal.",
                 "This shell -c script runs rm and could not be checked",
-                "This command could not be fully checked for dangerous rm operations",
-                "Claude Code could not check it for dangerous removals",
-                "This command's removal target cannot be statically resolved to a directory.",
-                "This command also changes directories, so this relative glob target requires explicit approval",
+                "This command passes a shell -c script that runs rm, and Claude Code could not check the script for dangerous removals. Approve only if you have read the script.",
+                "This command could not be fully checked for dangerous rm operations: not all of its nested commands or function substitutions could be analyzed. This requires explicit approval.",
+                "This command holds too many nested command substitutions to analyze for catastrophic removals. This requires explicit approval.",
+                "Checking this command took too long, and it may remove files. This requires explicit approval.",
+                "This command's removal target cannot be statically resolved to a directory. This requires explicit approval and cannot be auto-allowed by permission rules.",
+                "This command also changes directories, so this relative glob target requires explicit approval and cannot be auto-allowed by permission rules.",
             ] {
                 assert!(can_allow(mode, "Bash", unknown, None), "{unknown}");
+                assert!(
+                    !can_allow(mode, "Bash", unknown, Some("wide_removal")),
+                    "{unknown}"
+                );
+            }
+            for wide in [
+                "This command would remove a critical system directory. This requires explicit approval and cannot be auto-allowed by permission rules.",
+                "This command would remove a workspace directory (the working directory, an additional working directory, or one of their parent directories). This requires explicit approval and cannot be auto-allowed by permission rules.",
+                "This command could remove the working directory, the directory Claude Code was started in, or one of their parent directories. This requires explicit approval and cannot be auto-allowed by permission rules.\n\nIf you meant to remove only a link, run rm on the link with no trailing slash.",
+                "This command would remove a mounted drive, the folder that holds mounted drives, or a file or folder at the top level of a drive. This requires explicit approval and cannot be auto-allowed by permission rules.",
+                "Dangerous rm operation on critical path: '/etc'",
+                "Dangerous rmdir operation on drive root: \\",
+                "Dangerous rm operation on mounted drive path: /mnt/c",
+                "Dangerous rm operation on working directory or its ancestor: '/home/me/app'",
+                "Dangerous rm operation on 'link/': leads through a symbolic link to '/home/me/app'",
+                "Dangerous rm operation in a shell -c script: its target is built from a variable or command output known only when it runs, and if that is empty the rm can reach a directory like / or your home directory.",
+                "Dangerous rm operation detected: the target starts with a shell expansion this check cannot read and ends in a top-level directory name: if the expansion is empty, this removes '/'usr.",
+            ] {
+                assert!(!can_allow(mode, "Bash", wide, None), "{wide}");
             }
             assert!(!can_allow(mode, "Bash", follow, Some("wide_removal")));
             assert!(!can_allow(

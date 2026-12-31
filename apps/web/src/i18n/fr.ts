@@ -637,7 +637,7 @@ export const fr: Record<MessageKey, string> = {
   "thread.autoAllow": "Tout autoriser",
   "autoAllow.title": "Autoriser automatiquement les outils dans cette conversation ?",
   "autoAllow.body": "Verre répond « Autoriser une fois » à chaque demande d’outil : des commandes s’exécutent et des fichiers changent sans vous consulter.",
-  "autoAllow.exceptions": "Les questions et les plans vous attendent toujours. Si Claude Code signale qu’une commande supprime la racine, votre dossier personnel ou un disque, elle est refusée.",
+  "autoAllow.exceptions": "Les questions et les plans vous attendent toujours. Si Claude Code signale qu’une commande pourrait supprimer la racine, votre dossier personnel, un dossier système, un disque ou le dossier du projet, elle est refusée.",
   "autoAllow.ends": "S’arrête quand la conversation reste inactive un moment, quand vous libérez sa session ou quand Verre se ferme.",
   "autoAllow.confirm": "Activer l’autorisation auto",
   "autoAllow.on": "Autorisation auto activée",

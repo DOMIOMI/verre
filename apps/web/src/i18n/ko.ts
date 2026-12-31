@@ -637,7 +637,7 @@ export const ko: Record<MessageKey, string> = {
   "thread.autoAllow": "모두 자동 허용",
   "autoAllow.title": "이 대화의 도구 요청을 자동으로 허용할까요?",
   "autoAllow.body": "Verre가 이 대화의 모든 도구 요청에 ‘한 번 허용’으로 답합니다. 묻지 않고 명령이 실행되고 파일이 변경됩니다.",
-  "autoAllow.exceptions": "질문과 계획은 계속 응답을 기다립니다. Claude Code가 루트, 홈 또는 드라이브 폴더를 삭제한다고 경고한 명령은 거부됩니다.",
+  "autoAllow.exceptions": "질문과 계획은 계속 응답을 기다립니다. Claude Code가 루트, 홈, 시스템, 드라이브 또는 프로젝트 폴더 자체를 삭제할 수 있다고 경고한 명령은 거부됩니다.",
   "autoAllow.ends": "대화가 한동안 유휴 상태이거나 세션을 해제하거나 Verre를 종료하면 자동으로 꺼집니다.",
   "autoAllow.confirm": "자동 허용 켜기",
   "autoAllow.on": "자동 허용 켜짐",

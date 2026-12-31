@@ -635,7 +635,7 @@ export const en = {
   "thread.autoAllow": "Auto-allow all",
   "autoAllow.title": "Auto-allow tool requests in this conversation?",
   "autoAllow.body": "Verre answers “Allow once” to every tool request here, so commands run and files change without asking you.",
-  "autoAllow.exceptions": "Questions and plans still wait for you. When Claude Code warns that a command deletes a root, home or drive folder, the command is declined instead.",
+  "autoAllow.exceptions": "Questions and plans still wait for you. When Claude Code warns that a command could delete a root, home, system, drive or project folder, the command is declined instead.",
   "autoAllow.ends": "It turns off once this conversation has been idle for a while, when you release its session, or when Verre quits.",
   "autoAllow.confirm": "Turn on auto-allow",
   "autoAllow.on": "Auto-allow is on",

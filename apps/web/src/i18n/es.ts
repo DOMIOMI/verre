@@ -637,7 +637,7 @@ export const es: Record<MessageKey, string> = {
   "thread.autoAllow": "Permitir todas",
   "autoAllow.title": "¿Permitir automáticamente las herramientas en esta conversación?",
   "autoAllow.body": "Verre responderá «Permitir una vez» a cada solicitud de herramienta: se ejecutarán comandos y cambiarán archivos sin preguntarte.",
-  "autoAllow.exceptions": "Las preguntas y los planes siguen esperándote. Si Claude Code avisa de que un comando borra la raíz, tu carpeta personal o una unidad, se rechaza.",
+  "autoAllow.exceptions": "Las preguntas y los planes siguen esperándote. Si Claude Code avisa de que un comando podría borrar la raíz, tu carpeta personal, una del sistema, una unidad o la carpeta del proyecto, se rechaza.",
   "autoAllow.ends": "Se desactiva cuando la conversación lleva un rato inactiva, cuando liberas su sesión o al cerrar Verre.",
   "autoAllow.confirm": "Activar permiso automático",
   "autoAllow.on": "Permiso automático activado",

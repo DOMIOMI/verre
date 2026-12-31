@@ -637,7 +637,7 @@ export const de: Record<MessageKey, string> = {
   "thread.autoAllow": "Alle automatisch erlauben",
   "autoAllow.title": "Tool-Anfragen in dieser Unterhaltung automatisch erlauben?",
   "autoAllow.body": "Verre beantwortet hier jede Tool-Anfrage mit „Einmal erlauben“. Befehle laufen und Dateien ändern sich, ohne dass du gefragt wirst.",
-  "autoAllow.exceptions": "Fragen und Pläne warten weiterhin auf dich. Warnt Claude Code, dass ein Befehl ein Stamm-, Home- oder Laufwerksverzeichnis löscht, wird er abgelehnt.",
+  "autoAllow.exceptions": "Fragen und Pläne warten weiterhin auf dich. Warnt Claude Code, dass ein Befehl ein Stamm-, Home-, System-, Laufwerks- oder Projektverzeichnis löschen könnte, wird er abgelehnt.",
   "autoAllow.ends": "Es schaltet sich aus, wenn die Unterhaltung eine Weile inaktiv war, du ihre Sitzung freigibst oder Verre beendet wird.",
   "autoAllow.confirm": "Automatisch erlauben",
   "autoAllow.on": "Automatisches Erlauben ist an",
