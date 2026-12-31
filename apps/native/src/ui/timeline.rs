@@ -1685,7 +1685,7 @@ impl TimelineView {
                     .iter()
                     .find(|a| a.id == agent_id)
                     .map_or_else(|| agent_id.clone(), |a| a.name.clone());
-                let title = thread.map(|t| t.title.clone()).unwrap_or_default();
+                let title = thread.map(|t| t.label().to_owned()).unwrap_or_default();
                 let running = thread.is_some_and(|t| {
                     matches!(
                         t.status,

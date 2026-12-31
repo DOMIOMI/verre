@@ -1,7 +1,7 @@
 import { ArrowLeftIcon, CornerDownRightIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "~/i18n";
-import { relativeTime } from "~/lib/format";
+import { relativeTime, threadLabel } from "~/lib/format";
 import { cn } from "~/lib/utils";
 import { DRAWER_MIN, clampDrawerWidth, setDrawerWidth, usePrefs } from "~/state/prefs";
 import { actions, useStore } from "~/state/store";
@@ -165,7 +165,7 @@ function ChildSessionsList({ parentId }: { parentId: string }) {
             className="flex h-10 w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-md px-2 text-left outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <AgentIcon agentId={child.agentId} className="size-4 shrink-0" />
-            <span className="min-w-0 flex-1 truncate text-sm">{child.title}</span>
+            <span className="min-w-0 flex-1 truncate text-sm">{threadLabel(child)}</span>
             {child.parent?.callId === null ? (
               <span className="shrink-0 text-2xs text-muted-foreground/80">{t(`drawer.link.${child.parent.confidence}`)}</span>
             ) : null}
@@ -205,8 +205,8 @@ function ChildSessionPeek({ threadId, fromParentId }: { threadId: string; fromPa
           <span className="w-2" />
         )}
         <AgentIcon agentId={agentId} className="size-4 shrink-0" />
-        <span className="min-w-0 flex-1 truncate text-sm font-medium" title={summary?.title}>
-          {summary?.title ?? t("drawer.child")}
+        <span className="min-w-0 flex-1 truncate text-sm font-medium" title={summary && threadLabel(summary)}>
+          {summary ? threadLabel(summary) : t("drawer.child")}
         </span>
         {summary?.status === "running" ? <Spinner className="size-3.5 shrink-0 text-info-foreground" /> : null}
         <Button

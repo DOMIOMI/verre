@@ -16,7 +16,7 @@ use verre_proto::{
         AgentOptionsResult, ErrorCode, NotificationMode, RemoteDevice, RemoteSetParams, Settings,
         SettingsProblem,
     },
-    QueuedMessage, RateLimit, RawEntry, SideAnswer,
+    QueuedMessage, RateLimit, RawEntry, SideAnswer, ThreadFork,
 };
 
 use crate::{internal, not_found, now};
@@ -167,6 +167,8 @@ pub(crate) struct ThreadOverlay {
     pub history_rolled_back: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub created_here: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<ThreadFork>,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]

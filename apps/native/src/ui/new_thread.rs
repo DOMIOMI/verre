@@ -19,7 +19,9 @@ use super::widgets::dp;
 use super::{
     chrome,
     composer::{Composer, ComposerEvent, Spec},
-    dialogs, hosts,
+    dialogs,
+    drawer::path_label,
+    hosts,
     project_menu::ProjectMenu,
     rows,
     sign_in::{self, SignIn},
@@ -519,12 +521,14 @@ impl NewThreadView {
                         let spoken = format!("{name}. {shown}");
                         menu = menu.item(
                             PopupMenuItem::element(move |_, cx| {
-                                div().flex().flex_col().child(name.clone()).child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme::color(cx, "mutedForeground"))
-                                        .child(shown.clone()),
-                                )
+                                let muted = theme::color(cx, "mutedForeground");
+                                let path = path_label(&shown, None, cx);
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .max_w(dp(320.))
+                                    .child(div().truncate().child(name.clone()))
+                                    .child(path.text_xs().text_color(muted))
                             })
                             .accessibility_label(spoken)
                             .checked(path_key(&worktree.path) == path_key(&cwd))

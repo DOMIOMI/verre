@@ -46,7 +46,7 @@ fn content_markdown(block: &ToolContent) -> String {
 
 pub fn markdown(summary: &ThreadSummary, items: &[Item], agent_name: &str) -> String {
     let skipped = skipped_narration(items);
-    let mut out = format!("# {}\n\n", summary.title);
+    let mut out = format!("# {}\n\n", summary.label());
     let meta: Vec<&str> = [Some(agent_name), summary.cwd.as_deref()]
         .into_iter()
         .flatten()

@@ -205,6 +205,7 @@ export const ko: Record<MessageKey, string> = {
   "item.copyAnswer": "응답 복사",
   "item.forkFromHere": "여기서 분기",
   "thread.fork": "스레드 분기",
+  "thread.forkedFrom": "“{title}”에서 분기",
   "thread.forkReady": "분기가 만들어졌습니다.",
   "thread.forkOpen": "열기",
   "item.stop.cancelled": "중지됨",

@@ -410,7 +410,7 @@ impl Core {
                 device,
                 body: format!("{body} · {}", crate::hostname()),
                 subscription,
-                title: thread.title.chars().take(120).collect(),
+                title: thread.label().chars().take(120).collect(),
                 thread_id: Some(thread.id.clone()),
                 urgent: kind == PushKind::NeedsInput,
             });

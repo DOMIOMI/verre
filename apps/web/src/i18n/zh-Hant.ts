@@ -205,6 +205,7 @@ export const zhHant: Record<MessageKey, string> = {
   "item.copyAnswer": "複製回覆",
   "item.forkFromHere": "從此處分支",
   "thread.fork": "分支對話",
+  "thread.forkedFrom": "分支自「{title}」",
   "thread.forkReady": "分支已建立。",
   "thread.forkOpen": "開啟",
   "item.stop.cancelled": "已停止",

@@ -112,7 +112,24 @@ pub(crate) mod tests {
             open_question: false,
             auto_deny: false,
             auto_allow: false,
+            forked_from: None,
         }
+    }
+
+    #[test]
+    fn a_branch_goes_by_its_first_message_until_it_is_named() {
+        let mut thread = summary("Fix the login");
+        assert_eq!(thread.label(), "Fix the login");
+        thread.forked_from = Some(verre_proto::ThreadFork {
+            thread_id: "source".into(),
+            title: "Fix the login".into(),
+            first_message: None,
+        });
+        assert_eq!(thread.label(), "Fix the login");
+        thread.forked_from.as_mut().unwrap().first_message = Some("Try OAuth".into());
+        assert_eq!(thread.label(), "Try OAuth");
+        thread.title = "OAuth login".into();
+        assert_eq!(thread.label(), "OAuth login");
     }
 
     #[test]

@@ -13,6 +13,7 @@ import { errorMessage, toast } from "~/state/toast";
 import { AgentIcon } from "../AgentIcon";
 import { Button } from "../ui/button";
 import { HostTag } from "../HostSwitcher";
+import { PathLabel } from "../PathLabel";
 import { ProjectMonogram } from "../ProjectMonogram";
 import { SignInMethods } from "../SignIn";
 import { FolderBrowser } from "../FolderBrowser";
@@ -614,13 +615,13 @@ function WorktreePicker({
           {list.map((wt) => (
             <MenuRadioItem key={wt.path} value={wt.path} className="items-start py-1.5">
               <span className="flex min-w-0 flex-col">
-                <span className="flex items-center gap-1.5">
+                <span className="flex min-w-0 items-center gap-1.5">
                   <span className="truncate font-mono text-xs">{label(wt)}</span>
                   {wt.isMain ? <span className="shrink-0 text-2xs text-muted-foreground">{t("worktree.main")}</span> : null}
                   {wt.detached ? <span className="shrink-0 text-2xs text-muted-foreground">{t("worktree.detached")}</span> : null}
                 </span>
-                <span className="truncate font-mono text-[11px] text-muted-foreground" title={wt.path}>
-                  {tildePath(wt.path, home)}
+                <span className="flex min-w-0" title={wt.path}>
+                  <PathLabel path={tildePath(wt.path, home)} className="text-[11px]" />
                 </span>
               </span>
             </MenuRadioItem>

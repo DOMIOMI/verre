@@ -218,6 +218,7 @@ impl SidebarView {
                 id,
                 in_project,
                 context,
+                branch,
                 children_open,
                 parent,
                 slot,
@@ -226,11 +227,13 @@ impl SidebarView {
             } => {
                 let place = Place {
                     in_project,
+                    context,
+                    branch,
                     slot,
                     echo,
                     in_pinned,
                 };
-                self.thread_row(&id, key.clone(), place, context, children_open, parent, cx)
+                self.thread_row(&id, key.clone(), place, children_open, parent, cx)
             }
             Row::Hint(hint) => self.hint(hint, cx),
             Row::More {
@@ -564,13 +567,11 @@ impl SidebarView {
             .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn thread_row(
         &mut self,
         id: &str,
         key: SharedString,
         place: Place,
-        context: Option<String>,
         children_open: bool,
         parent: Option<String>,
         cx: &mut Context<Self>,
@@ -582,6 +583,8 @@ impl SidebarView {
         let store = &model.store;
         let Place {
             in_project,
+            context,
+            branch,
             slot,
             echo,
             in_pinned,
@@ -607,8 +610,8 @@ impl SidebarView {
             Attention::Error => ("status.error", "circle-alert", "errorForeground"),
         });
         let padding = match (in_project, parent.is_some()) {
-            (true, true) => 24.,
-            (true, false) => 18.,
+            (true, true) => IN_PROJECT + 6.,
+            (true, false) => IN_PROJECT,
             (false, true) => 16.,
             (false, false) => 10.,
         };
@@ -621,17 +624,33 @@ impl SidebarView {
         } else {
             "thread.archive"
         });
-        let mut tooltip = thread.title.clone();
-        if let Some(context) = &context {
-            let folder = thread.cwd.as_deref().unwrap_or(context);
-            tooltip = format!("{tooltip} · {folder}");
-        }
-        if thread.updated_at > 0 {
+        let title = thread.label().to_owned();
+        let forked = thread.forked_from.as_ref().map(|fork| {
+            let source = store
+                .threads
+                .get(&fork.thread_id)
+                .map_or(fork.title.as_str(), |source| source.label());
+            store.trv("thread.forkedFrom", &[("title", source)])
+        });
+        let folder = (!in_project || branch.is_some())
+            .then(|| thread.cwd.clone())
+            .flatten()
+            .filter(|cwd| !cwd.is_empty());
+        let when = (thread.updated_at > 0).then(|| {
             let chinese = store.language().starts_with("zh");
-            let when = super::turn_footer::start_time(thread.updated_at, chinese);
-            tooltip = format!("{tooltip} · {when}");
-        }
-        let title = thread.title.clone();
+            super::turn_footer::start_time(thread.updated_at, chinese)
+        });
+        let tooltip = [
+            Some(title.clone()),
+            forked.clone(),
+            branch.clone(),
+            folder,
+            when,
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
         let spoken_title = match status {
             Some((word, ..)) => format!("{title}, {}", store.tr(word)),
             None => title.clone(),
@@ -725,6 +744,14 @@ impl SidebarView {
                         .child(context),
                 )
             })
+            // What tells the row apart is in its title; the marks say what it is and the tooltip
+            // names them.
+            .when(forked.is_some(), |d| {
+                d.child(widgets::icon("git-fork", 12., muted.opacity(0.8)))
+            })
+            .when(branch.is_some(), |d| {
+                d.child(widgets::icon("git-branch", 12., muted.opacity(0.8)))
+            })
             // Under the Pinned heading the pin mark would only repeat it.
             .when(pinned && !in_pinned, |d| {
                 d.child(widgets::icon("pin", 12., muted.opacity(0.8)))
@@ -742,7 +769,7 @@ impl SidebarView {
                     .h(dp(20.))
                     .rounded(dp(4.))
                     .text_size(rems(11. / 16.))
-                    .text_color(muted.opacity(0.8))
+                    .text_color(muted)
                     .hover(|s| s.bg(selected))
                     .child(widgets::icon(
                         if children_open {
@@ -902,7 +929,7 @@ impl SidebarView {
             .flex()
             .items_center()
             .gap(dp(6.))
-            .pl(dp(if flat { 10. } else { 18. }))
+            .pl(dp(if flat { 10. } else { IN_PROJECT }))
             .rounded(dp(6.))
             .text_xs()
             .text_color(muted)
@@ -1047,9 +1074,9 @@ impl SidebarView {
             .flex()
             .items_center()
             .pl(dp(match (in_project, nested) {
-                (true, true) => 40.,
-                (true, false) => 18.,
-                (false, true) => 32.,
+                (true, true) => IN_PROJECT + 30.,
+                (true, false) => IN_PROJECT,
+                (false, true) => 40.,
                 (false, false) => 10.,
             }))
             .text_xs()
@@ -1084,9 +1111,14 @@ impl SidebarView {
     }
 }
 
+/// Where the rows of a project start: under its name.
+const IN_PROJECT: f32 = 36.;
+
 /// Where a thread row is listed.
 struct Place {
     in_project: bool,
+    context: Option<String>,
+    branch: Option<String>,
     slot: Option<usize>,
     echo: bool,
     in_pinned: bool,

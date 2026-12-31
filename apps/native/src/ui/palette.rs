@@ -244,7 +244,7 @@ impl PaletteView {
         Entry {
             key: thread.id.clone(),
             mark: Mark::Agent(thread.agent_id.clone()),
-            title: thread.title.clone(),
+            title: thread.label().to_owned(),
             context: Some(context),
             snippet,
             meta: Some(sidebar::ago(model, thread.updated_at)),

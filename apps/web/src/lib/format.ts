@@ -1,4 +1,4 @@
-import type { TokenUsage } from "~/api/types";
+import type { ThreadSummary, TokenUsage } from "~/api/types";
 import type { Translate } from "~/i18n";
 
 function activeLocale(locale?: string): string | undefined {
@@ -151,4 +151,21 @@ export function contextLevel(usage: TokenUsage | null | undefined): ContextLevel
   const { contextUsed: used, contextWindow: window, contextPercent } = usage ?? {};
   if (used != null && window) return { percent: Math.min(100, Math.round((used / window) * 100)), tokens: { used, window } };
   return contextPercent === undefined ? null : { percent: contextPercent };
+}
+
+/** The heading over a request's `detail`: what its title says besides that detail, which is shown whole below. Null when the title says nothing else. */
+export function requestHeading(title: string, detail: string | null | undefined) {
+  const whole = title.trim();
+  const shown = detail?.trim();
+  if (!shown) return whole;
+  const bare = whole.replace(/[`"'”」]+$/, "");
+  const before = [whole, bare].find((text) => text.endsWith(shown))?.slice(0, -shown.length);
+  if (before === undefined || /[\p{L}\p{N}]$/u.test(before)) return whole;
+  return before.replace(/[\s`"'“「:：]+$/, "") || null;
+}
+
+/** What to list a thread as: a branch still called what its source is goes by its first message. */
+export function threadLabel(thread: Pick<ThreadSummary, "title" | "forkedFrom">) {
+  const fork = thread.forkedFrom;
+  return (fork && fork.title === thread.title && fork.firstMessage) || thread.title;
 }

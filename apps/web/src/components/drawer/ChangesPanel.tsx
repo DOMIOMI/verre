@@ -18,7 +18,7 @@ import { LazyRows } from "../ui/LazyRows";
 import { Tip } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
 import { DrawerCloseButton, DrawerHeader } from "./DrawerHeader";
-import { splitName } from "./splitName";
+import { PathLabel } from "../PathLabel";
 
 const MAX_DIFF_CONCURRENCY = 4;
 const SLOW_MS = 5000;
@@ -125,33 +125,6 @@ function StatusLetter({ status }: { status: string }) {
   );
 }
 
-/** A path whose folder gives way entirely before the name does. */
-function PathLabel({ path, oldPath }: { path: string; oldPath?: string }) {
-  const folder = path.endsWith("/");
-  const { dir, name } = splitPath(folder ? path.slice(0, -1) : path);
-  const { stem, tail } = splitName(name);
-  return (
-    <span className="flex min-w-0 flex-1 items-center font-mono text-xs">
-      <span className="shrink-[9999] overflow-hidden text-ellipsis whitespace-pre text-muted-foreground">
-        {oldPath ? `${oldPath} → ` : null}
-        {dir}
-      </span>
-      <span className="flex min-w-0 whitespace-pre text-foreground">
-        <span className="min-w-0 overflow-hidden text-ellipsis">{stem}</span>
-        <span className="shrink-0">
-          {tail}
-          {folder ? "/" : null}
-        </span>
-      </span>
-    </span>
-  );
-}
-
-function splitPath(path: string) {
-  const index = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-  return index < 0 ? { dir: "", name: path } : { dir: path.slice(0, index + 1), name: path.slice(index + 1) };
-}
-
 function Counts({ additions, deletions }: { additions: number | null; deletions: number | null }) {
   if (!additions && !deletions) return null;
   return (
@@ -200,7 +173,7 @@ function FileRow({
     >
       <ChevronRightIcon className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
       {file ? <StatusLetter status={file.status} /> : null}
-      <PathLabel path={path} oldPath={file?.oldPath} />
+      <PathLabel path={path} oldPath={file?.oldPath} className="flex-1 text-xs" nameClassName="text-foreground" />
       {file?.files ? <span className="shrink-0 text-xs text-muted-foreground">{t("changes.folderFiles", { n: file.files })}</span> : null}
       <Counts additions={additions} deletions={deletions} />
       <div
@@ -313,7 +286,7 @@ function Inside({ files, total }: GitInside) {
             return (
               <div key={file.path} title={file.path} className="flex h-6 items-center gap-2 px-3 text-sm">
                 <StatusLetter status={file.status} />
-                <PathLabel path={file.path} oldPath={file.oldPath} />
+                <PathLabel path={file.path} oldPath={file.oldPath} className="flex-1 text-xs" nameClassName="text-foreground" />
                 <Counts additions={file.additions} deletions={file.deletions} />
               </div>
             );

@@ -1806,6 +1806,7 @@ impl Core {
                 }
             }
             thread.auto_deny = overlay.auto_deny;
+            thread.forked_from.clone_from(&overlay.forked_from);
             if let Some(pinned) = overlay.pinned {
                 thread.pinned = pinned;
             }
@@ -1813,13 +1814,49 @@ impl Core {
         thread
     }
 
-    pub(crate) fn remember_created_here(&self, id: &str) {
+    pub(crate) fn remember_branch(&self, id: &str, source: &ThreadSummary) {
         if let Err(error) = self.home.change_state(|state| {
-            state.threads.entry(id.to_owned()).or_default().created_here = true;
+            let overlay = state.threads.entry(id.to_owned()).or_default();
+            overlay.created_here = true;
+            overlay.forked_from = Some(ThreadFork {
+                thread_id: source.id.clone(),
+                title: source.title.clone(),
+                first_message: None,
+            });
         }) {
-            self.home.log(&format!(
-                "Could not remember {id} as created in Verre: {error}"
-            ));
+            self.home
+                .log(&format!("Could not remember where {id} came from: {error}"));
+        }
+    }
+
+    /// Notes what a branch was first sent.
+    pub(crate) fn note_branch_message(&self, id: &str, content: &[ContentBlock]) {
+        let waiting = |overlay: &crate::home::ThreadOverlay| {
+            overlay
+                .forked_from
+                .as_ref()
+                .is_some_and(|fork| fork.first_message.is_none())
+        };
+        if !self
+            .home
+            .read_state(|state| state.threads.get(id).is_some_and(waiting))
+        {
+            return;
+        }
+        let Some(message) = opening_line(content) else {
+            return;
+        };
+        if let Err(error) = self.home.change_state(|state| {
+            if let Some(fork) = state
+                .threads
+                .get_mut(id)
+                .and_then(|overlay| overlay.forked_from.as_mut())
+            {
+                fork.first_message = Some(message);
+            }
+        }) {
+            self.home
+                .log(&format!("Could not name the branch {id}: {error}"));
         }
     }
 
@@ -2766,6 +2803,21 @@ fn option_key(
     serde_json::to_string(&(agent, version, cwd, selected)).map_err(internal)
 }
 
+/// The first line of a message, short enough to list a thread by.
+fn opening_line(content: &[ContentBlock]) -> Option<String> {
+    const KEPT: usize = 120;
+    let line = content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.lines()),
+            _ => None,
+        })
+        .flatten()
+        .map(str::trim)
+        .find(|line| !line.is_empty())?;
+    Some(line.chars().take(KEPT).collect())
+}
+
 pub(crate) fn summary(agent_id: &str, record: SessionRecord) -> ThreadSummary {
     let record = record.classify(agent_id);
     ThreadSummary {
@@ -2794,6 +2846,7 @@ pub(crate) fn summary(agent_id: &str, record: SessionRecord) -> ThreadSummary {
         archived: false,
         pinned: false,
         internal: record.internal,
+        forked_from: None,
     }
 }
 

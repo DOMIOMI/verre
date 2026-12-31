@@ -1224,7 +1224,7 @@ impl Store {
             Some(name) => format!("{text} · {name}"),
             None => text.to_owned(),
         };
-        let mut params = json!({"title": thread.title, "body": body, "threadId": thread.id});
+        let mut params = json!({"title": thread.label(), "body": body, "threadId": thread.id});
         if let Some(host) = host {
             params["hostId"] = host.into();
         }

@@ -394,6 +394,38 @@ pub struct ThreadSummary {
     /// thread stays idle, its session is released or the host quits.
     #[serde(default)]
     pub auto_allow: bool,
+    /// Set on a branch made in Verre.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub forked_from: Option<ThreadFork>,
+}
+
+/// The thread a branch was made from. A branch keeps its source's title until its agent or the
+/// user gives it another.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ThreadFork {
+    pub thread_id: String,
+    /// The source's title when the branch was made, for when the source is not listed.
+    pub title: String,
+    /// The start of the first message sent in the branch, which tells branches of one thread
+    /// apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub first_message: Option<String>,
+}
+
+impl ThreadSummary {
+    /// What to list the thread as: a branch still called what its source is goes by its first
+    /// message.
+    pub fn label(&self) -> &str {
+        self.forked_from
+            .as_ref()
+            .filter(|fork| fork.title == self.title)
+            .and_then(|fork| fork.first_message.as_deref())
+            .unwrap_or(&self.title)
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

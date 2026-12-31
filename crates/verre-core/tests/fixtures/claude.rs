@@ -193,6 +193,8 @@ pub async fn exercise() {
     assert_ne!(fork_native_id, NATIVE_ID);
     assert_eq!(fork["source"], "verre");
     assert_eq!(fork["internal"], false);
+    assert_eq!(fork["forkedFrom"]["threadId"], THREAD_ID);
+    assert_eq!(fork["forkedFrom"]["title"], fork["title"]);
     assert_eq!(fork["model"], "default");
     let opened = client
         .call("threads.open", json!({"threadId": fork_thread_id}))
@@ -230,6 +232,7 @@ pub async fn exercise() {
         .expect("Verre fork remains in the default root list after reindexing");
     assert_eq!(indexed["source"], "verre");
     assert_eq!(indexed["internal"], false);
+    assert_eq!(indexed["forkedFrom"]["threadId"], THREAD_ID);
     let reopened = client
         .call("threads.open", json!({"threadId": fork_thread_id}))
         .await;

@@ -205,6 +205,7 @@ export const de: Record<MessageKey, string> = {
   "item.copyAnswer": "Antwort kopieren",
   "item.forkFromHere": "Ab hier verzweigen",
   "thread.fork": "Thread verzweigen",
+  "thread.forkedFrom": "Abgezweigt von „{title}“",
   "thread.forkReady": "Die Abzweigung ist fertig.",
   "thread.forkOpen": "Öffnen",
   "item.stop.cancelled": "Gestoppt",

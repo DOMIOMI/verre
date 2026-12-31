@@ -478,11 +478,22 @@ impl ThreadView {
         let quick = cwd
             .as_deref()
             .is_some_and(|c| is_quick_chat_folder(c, &store.projects, store.app.as_ref()));
+        let worktrees = cwd
+            .as_deref()
+            .filter(|_| !quick)
+            .and_then(|c| store.worktrees.get(c))
+            .filter(|w| w.is_repo);
+        let worktree = worktrees.and_then(|w| {
+            w.worktrees
+                .iter()
+                .find(|tree| tree.is_current && !tree.is_main)
+        });
+        let main_root = worktree.and(worktrees).and_then(|w| w.main_root.as_deref());
         let project_label = cwd.as_deref().map(|cwd| {
             if quick {
                 store.tr("sidebar.quickChats").to_owned()
             } else {
-                project_label(&store.projects, cwd)
+                project_label(&store.projects, main_root.unwrap_or(cwd))
             }
         });
         let branch = cwd
@@ -501,19 +512,7 @@ impl ThreadView {
             .filter(|value| !value.is_empty())
             .or(summary.model.as_deref())
             .map(|value| recorded_label(option, value, locale));
-        let worktrees = cwd
-            .as_deref()
-            .filter(|_| !quick)
-            .and_then(|c| store.worktrees.get(c))
-            .filter(|w| w.is_repo);
-        let worktree = worktrees.and_then(|w| {
-            w.worktrees
-                .iter()
-                .find(|tree| tree.is_current && !tree.is_main)
-        });
-        let main_root = worktree
-            .and(worktrees)
-            .and_then(|w| w.main_root.as_deref())
+        let main_root = main_root
             .map(|root| store.trv("worktree.mainRepo", &[("path", &tilde_path(root, &home))]));
         let source = (summary.source != ThreadSource::Verre).then(|| {
             let source = source_label(
@@ -525,6 +524,7 @@ impl ThreadView {
             );
             store.trv("thread.from", &[("source", &source)])
         });
+        let tree_branch = worktree.and(branch.clone());
         let place = Place {
             agent: agent.map_or_else(|| summary.agent_id.clone(), |a| a.name.clone()),
             model: chosen,
@@ -581,6 +581,11 @@ impl ThreadView {
                 })
                 .when_some(project_label.clone(), |d, label| {
                     d.child(div().max_w(dp(144.)).truncate().child(label))
+                })
+                // A worktree is a branch of its project; its folder is in the tooltip.
+                .when_some(tree_branch, |d, branch| {
+                    d.child("·")
+                        .child(div().max_w(dp(144.)).truncate().child(branch))
                 }),
         );
         if project_label.is_some() {
@@ -590,7 +595,7 @@ impl ThreadView {
             let model = self.model.clone();
             let label = parent
                 .as_ref()
-                .map_or_else(|| parent_label.to_owned(), |p| p.title.clone());
+                .map_or_else(|| parent_label.to_owned(), |p| p.label().to_owned());
             left = left
                 .child(
                     div()
@@ -626,7 +631,7 @@ impl ThreadView {
                 .child(Input::new(input).small())
                 .into_any_element(),
             None => {
-                let title = summary.title.clone();
+                let title = summary.label().to_owned();
                 div()
                     .id("title")
                     .min_w_0()
@@ -653,7 +658,8 @@ impl ThreadView {
                 .child(title)
                 .when(summary.pinned, |d| {
                     d.child(widgets::icon("pin", 12., muted.opacity(0.7)))
-                }),
+                })
+                .children(self.source_link(&summary, cx)),
         );
 
         let mut right = div().flex_none().flex().items_center().gap(dp(4.));
@@ -724,6 +730,38 @@ impl ThreadView {
         .child(left)
         .child(right.occlude())
         .into_any_element()
+    }
+
+    /// On a branch, the way back to the thread it was made from.
+    fn source_link(&self, summary: &ThreadSummary, cx: &Context<Self>) -> Option<AnyElement> {
+        let fork = summary.forked_from.as_ref()?;
+        let store = &self.model.read(cx).store;
+        let source = store.threads.get(&fork.thread_id);
+        let title = source.map_or(fork.title.as_str(), |source| source.label());
+        let label = SharedString::from(store.trv("thread.forkedFrom", &[("title", title)]));
+        let muted = theme::color(cx, "mutedForeground");
+        let foreground = theme::color(cx, "foreground");
+        let (model, id) = (self.model.clone(), fork.thread_id.clone());
+        let link = div()
+            .id("fork-source")
+            .role(Role::Link)
+            .aria_label(label.clone())
+            .tab_index(0)
+            .flex()
+            .flex_shrink(2.)
+            .min_w(dp(16.))
+            .items_center()
+            .gap(dp(4.))
+            .max_w(dp(224.))
+            .occlude()
+            .text_xs()
+            .text_color(muted)
+            .cursor_pointer()
+            .hover(move |style| style.text_color(foreground))
+            .child(widgets::icon("git-fork", 12., muted))
+            .child(div().min_w_0().truncate().child(label.clone()))
+            .on_click(move |_, _, cx| app_actions::navigate(&model, Route::Thread(id.clone()), cx));
+        Some(widgets::with_tooltip(link, label).into_any_element())
     }
 
     fn start_rename(&mut self, title: String, window: &mut Window, cx: &mut Context<Self>) {

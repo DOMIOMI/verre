@@ -118,7 +118,7 @@ pub fn save_markdown(model: Entity<Model>, id: &str, _: &mut Window, cx: &mut Ap
     let Some(source) = source(&model, id, cx) else {
         return;
     };
-    let name = export::file_name(&source.summary.title);
+    let name = export::file_name(source.summary.label());
     let folder = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(std::path::PathBuf::from)

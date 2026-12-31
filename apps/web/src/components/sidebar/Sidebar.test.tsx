@@ -74,7 +74,7 @@ it("keeps the chats of a removed worktree with their repository", () => {
   const html = sidebar();
   expect(html).toContain('title="/app"');
   expect(html).not.toContain('title="/app-fix"');
-  expect(html).toContain(">fix<");
+  expect(html).toContain('aria-label="fix"');
 });
 
 it("still says there are no projects when there are none", () => {

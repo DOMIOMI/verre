@@ -67,7 +67,7 @@ pub fn toggle_archive(model: &Entity<Model>, id: &str, cx: &mut App) {
             return;
         };
         let archived = !thread.archived;
-        let title = thread.title.clone();
+        let title = thread.label().to_owned();
         let unread = model.store.unread.contains_key(&id);
         model.act(cx, |store| {
             let target = id.clone();

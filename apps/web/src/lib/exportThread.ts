@@ -3,7 +3,7 @@ import type { Item, ThreadSummary, ToolContent } from "~/api/types";
 import { answerMarkdown } from "~/components/chat/math";
 import { isNarration, splitTurns } from "~/components/chat/turnFold";
 import { saveBlob } from "./download";
-import { linkMarkdown } from "./format";
+import { linkMarkdown, threadLabel } from "./format";
 import { copyText } from "./utils";
 import { useStore } from "~/state/store";
 
@@ -61,7 +61,7 @@ function contentMarkdown(block: ToolContent): string {
 
 export function formatThreadMarkdown(summary: ThreadSummary, items: Item[], agentName: string): string {
   const skipped = skippedNarration(items);
-  const lines: string[] = [`# ${summary.title}`, ""];
+  const lines: string[] = [`# ${threadLabel(summary)}`, ""];
   const meta = [agentName, summary.cwd].filter(Boolean).join(" · ");
   if (meta) {
     lines.push(`> ${meta}`, "");
@@ -120,5 +120,5 @@ export async function copyThreadAsMarkdown(summary: ThreadSummary, agentName: st
 export async function exportThreadAsMarkdown(summary: ThreadSummary, agentName: string): Promise<void> {
   const items = await loadAllThreadItems(summary.id);
   const md = formatThreadMarkdown(summary, items, agentName);
-  await saveBlob(safeMarkdownFilename(summary.title), new Blob([md], { type: "text/markdown;charset=utf-8" }));
+  await saveBlob(safeMarkdownFilename(threadLabel(summary)), new Blob([md], { type: "text/markdown;charset=utf-8" }));
 }

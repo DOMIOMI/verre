@@ -25,7 +25,7 @@ import {
 import { type SyntheticEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ItemOf, ThreadSummary } from "~/api/types";
 import { useT } from "~/i18n";
-import { tildePath } from "~/lib/format";
+import { threadLabel, tildePath } from "~/lib/format";
 import { projectLabel } from "~/lib/projects";
 import { exportThreadAsMarkdown } from "~/lib/exportThread";
 import { digitOf } from "~/lib/digit";
@@ -458,7 +458,12 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
     (modelOption && prepare(modelOption, t).find((choice) => choice.value === modelOption.currentValue)?.label) ??
     (summary.model && recordedLabel(modelOption, summary.model, t));
   const source = summary.source !== "verre" ? t("thread.from", { source: sourceLabel(summary, agent?.name, t) }) : null;
-  const place = cwd ? (quickChat ? t("sidebar.quickChats") : projectLabel(projects, cwd)) : null;
+  const place = cwd ? (quickChat ? t("sidebar.quickChats") : projectLabel(projects, (currentWorktree && worktrees?.mainRoot) || cwd)) : null;
+  const fork = summary.forkedFrom;
+  const forkSource = useStore((s) => {
+    const source = fork && s.threads[fork.threadId];
+    return source ? threadLabel(source) : fork?.title;
+  });
 
   useEffect(() => {
     if (cwd && !quickChat && idle) {
@@ -508,6 +513,8 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
               <span className="size-1.5 shrink-0 rounded-full bg-success" aria-label={t("thread.live")} />
             ) : null}
             {place ? <span className="max-w-36 truncate" title={place}>{place}</span> : null}
+            {/* A worktree is a branch of its project; its folder is in the tooltip. */}
+            {currentWorktree && branch ? <span className="max-w-36 truncate max-sm:hidden">· {branch}</span> : null}
           </button>
         </Tip>
         {place ? <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/45" /> : null}
@@ -520,14 +527,26 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
               title={t("thread.openParent")}
             >
               {parent ? <AgentIcon agentId={parent.agentId} className="size-3.5 shrink-0" /> : <CornerLeftUpIcon className="size-3.5 shrink-0" />}
-              <span className="truncate">{parent?.title ?? t("thread.parent")}</span>
+              <span className="truncate">{parent ? threadLabel(parent) : t("thread.parent")}</span>
             </button>
             <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/45" />
           </>
         ) : null}
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <InlineTitle threadId={threadId} title={summary.title} editing={editing} onEditingChange={setEditing} />
+          <InlineTitle threadId={threadId} title={threadLabel(summary)} editing={editing} onEditingChange={setEditing} />
           {summary.pinned && !editing ? <PinIcon className="size-3 shrink-0 text-muted-foreground/70" aria-label={t("thread.pinned")} /> : null}
+          {fork && forkSource !== undefined && !editing ? (
+            <button
+              type="button"
+              data-no-drag
+              onClick={() => actions.navigate({ view: "thread", threadId: fork.threadId })}
+              title={t("thread.forkedFrom", { title: forkSource })}
+              className="inline-flex min-w-4 max-w-56 shrink-2 cursor-pointer items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <GitForkIcon className="size-3 shrink-0" />
+              <span className="truncate">{t("thread.forkedFrom", { title: forkSource })}</span>
+            </button>
+          ) : null}
         </div>
       </div>
       {grip ? <div aria-hidden className="w-16 min-w-0 shrink self-stretch" /> : null}

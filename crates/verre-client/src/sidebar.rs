@@ -173,8 +173,10 @@ pub enum Row {
     Thread {
         id: String,
         in_project: bool,
-        /// Folder or branch shown beside the title.
+        /// Project named beside the title.
         context: Option<String>,
+        /// Branch of the worktree the thread runs in.
+        branch: Option<String>,
         children_open: bool,
         /// Set for a linked child listed under its parent.
         parent: Option<String>,
@@ -292,6 +294,11 @@ impl<'a> Builder<'a> {
         self.listed_thread(thread, in_project, context, None, false);
     }
 
+    fn worktree(&self, thread: &ThreadSummary) -> Option<&(String, String)> {
+        self.worktree_parent
+            .get(&path_key(thread.cwd.as_deref().unwrap_or_default()))
+    }
+
     fn listed_thread(
         &mut self,
         thread: &ThreadSummary,
@@ -305,6 +312,7 @@ impl<'a> Builder<'a> {
             id: thread.id.clone(),
             in_project,
             context,
+            branch: self.worktree(thread).map(|(_, branch)| branch.clone()),
             children_open: open,
             parent: None,
             slot,
@@ -322,6 +330,7 @@ impl<'a> Builder<'a> {
                         id: child.id.clone(),
                         in_project,
                         context: None,
+                        branch: None,
                         children_open: false,
                         parent: Some(thread.id.clone()),
                         slot: None,
@@ -342,16 +351,38 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// The project a listed thread belongs to. A quick chat has none, and naming the section
-    /// instead would only squeeze its title.
-    fn folder_label(&self, thread: &ThreadSummary) -> Option<String> {
+    /// The project each listed thread belongs to, when they come from more than one: naming the
+    /// same project on every row would only squeeze the titles. A quick chat has none.
+    fn folder_labels(&self, threads: &[&ThreadSummary]) -> Vec<Option<String>> {
+        let labels: Vec<_> = threads
+            .iter()
+            .map(|thread| self.folder_label(thread))
+            .collect();
+        if labels.windows(2).all(|pair| pair[0] == pair[1]) {
+            return vec![None; labels.len()];
+        }
+        labels
+            .into_iter()
+            .map(|label| label.map(|(_, name)| name))
+            .collect()
+    }
+
+    /// The folder key and name of a thread's project.
+    fn folder_label(&self, thread: &ThreadSummary) -> Option<(String, String)> {
         let cwd = thread.cwd.as_deref().unwrap_or_default();
-        if is_quick_chat_folder(cwd, &self.store.projects, self.store.app.as_ref()) {
+        let projects = &self.store.projects;
+        if is_quick_chat_folder(cwd, projects, self.store.app.as_ref()) {
             return None;
         }
-        Some(basename(cwd))
+        let main = self.worktree(thread).and_then(|(main, _)| {
+            projects
+                .iter()
+                .find(|project| path_key(&project.path) == *main)
+        });
+        let folder = main.map_or(cwd, |project| &project.path);
+        Some(basename(folder))
             .filter(|name| !name.is_empty())
-            .map(str::to_owned)
+            .map(|name| (path_key(folder), name.to_owned()))
     }
 }
 
@@ -718,8 +749,8 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
             heading,
             count: list.len(),
         });
-        for (at, thread) in list.iter().enumerate() {
-            let context = builder.folder_label(thread);
+        let contexts = builder.folder_labels(list);
+        for (at, (thread, context)) in list.iter().zip(contexts).enumerate() {
             let slot = (heading == Heading::Active).then_some(at);
             builder.listed_thread(thread, false, context, slot, heading == Heading::Pinned);
         }
@@ -906,12 +937,7 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
                 PAGE.max(active_at.map_or(0, |at| at + 1))
             };
             for thread in normal.iter().take(limit) {
-                let key = path_key(thread.cwd.as_deref().unwrap_or_default());
-                let branch = builder
-                    .worktree_parent
-                    .get(&key)
-                    .map(|(_, label)| label.clone());
-                builder.thread(thread, true, branch);
+                builder.thread(thread, true, None);
             }
             let hidden = normal.len().saturating_sub(limit);
             if hidden > 0 || remote > 0 || expanded {
@@ -1074,8 +1100,8 @@ pub fn rows(store: &Store, view: &ViewState, now: i64) -> Vec<Row> {
             } else {
                 (PAGE * 2).max(active_at.map_or(0, |at| at + 1))
             };
-            for thread in archived.iter().take(limit) {
-                let context = builder.folder_label(thread);
+            let contexts = builder.folder_labels(&archived);
+            for (thread, context) in archived.iter().zip(contexts).take(limit) {
                 builder.thread(thread, false, context);
             }
             let hidden = archived.len().saturating_sub(limit);
@@ -1361,7 +1387,7 @@ mod tests {
         assert_eq!(projects, ["/code/app", "/code/emptied"]);
         assert!(rows.iter().any(|row| matches!(
             row,
-            Row::Thread { id, context, .. } if id == "side" && context.as_deref() == Some("fix")
+            Row::Thread { id, branch, .. } if id == "side" && branch.as_deref() == Some("fix")
         )));
     }
 

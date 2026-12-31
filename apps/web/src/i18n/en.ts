@@ -203,6 +203,7 @@ export const en = {
   "item.copyAnswer": "Copy response",
   "item.forkFromHere": "Fork from here",
   "thread.fork": "Fork thread",
+  "thread.forkedFrom": "Branched from “{title}”",
   "thread.forkReady": "The branch is ready.",
   "thread.forkOpen": "Open",
   "item.stop.cancelled": "Stopped",

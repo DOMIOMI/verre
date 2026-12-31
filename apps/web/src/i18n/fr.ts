@@ -205,6 +205,7 @@ export const fr: Record<MessageKey, string> = {
   "item.copyAnswer": "Copier la réponse",
   "item.forkFromHere": "Bifurquer ici",
   "thread.fork": "Bifurquer le fil",
+  "thread.forkedFrom": "Bifurqué depuis « {title} »",
   "thread.forkReady": "La bifurcation est prête.",
   "thread.forkOpen": "Ouvrir",
   "item.stop.cancelled": "Arrêté",

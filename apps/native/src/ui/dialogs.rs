@@ -157,11 +157,11 @@ pub fn rename(model: Entity<Model>, id: &str, window: &mut Window, cx: &mut App)
         store.tr("common.cancel"),
         store.tr("common.save"),
     );
-    let input = cx.new(|cx| InputState::new(window, cx).default_value(thread.title.clone()));
+    let input = cx.new(|cx| InputState::new(window, cx).default_value(thread.label().to_owned()));
     let commit = {
         let model = model.clone();
         let input = input.clone();
-        let old = thread.title.clone();
+        let old = thread.label().to_owned();
         std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
             let value = input.read(cx).value().trim().to_string();
             window.close_dialog(cx);
@@ -341,7 +341,7 @@ impl Render for DeleteDialog {
             .gap(dp(8.))
             .text_sm()
             .text_color(muted)
-            .child(line(format!("“{}”", self.thread.title)))
+            .child(line(format!("“{}”", self.thread.label())))
             .child(line(body))
             .children(children.map(line))
             .children(self.error.clone().map(line))

@@ -1746,6 +1746,7 @@ mod tests {
                 archived: false,
                 pinned: false,
                 internal: false,
+                forked_from: None,
             };
             let encoded = serde_json::to_string(&summary).unwrap();
             conn.execute(

@@ -205,6 +205,7 @@ export const ja: Record<MessageKey, string> = {
   "item.copyAnswer": "回答をコピー",
   "item.forkFromHere": "ここから分岐",
   "thread.fork": "スレッドを分岐",
+  "thread.forkedFrom": "「{title}」から分岐",
   "thread.forkReady": "分岐ができました。",
   "thread.forkOpen": "開く",
   "item.stop.cancelled": "停止済み",

@@ -33,7 +33,7 @@ import type { SearchHit, ThreadSummary } from "~/api/types";
 import { ensureLocale, loadedTranslations, useT } from "~/i18n";
 import { exportThreadAsMarkdown } from "~/lib/exportThread";
 import { canAttach, copyThreadMarkdown } from "./ThreadMenuActions";
-import { relativeTime } from "~/lib/format";
+import { relativeTime, threadLabel } from "~/lib/format";
 import { binding, formatShortcut } from "~/lib/keyboard";
 import { projectLabel } from "~/lib/projects";
 import { cn } from "~/lib/utils";
@@ -203,7 +203,7 @@ export function CommandPalette() {
     const threadEntry = (thread: ThreadSummary, detail?: ReactNode, itemId?: string): Entry => ({
       key: thread.id,
       icon: <AgentIcon agentId={thread.agentId} />,
-      title: thread.title,
+      title: threadLabel(thread),
       detail,
       context: where(thread),
       meta: relativeTime(thread.updatedAt, t),
@@ -347,7 +347,7 @@ export function CommandPalette() {
                 const next = !activeSummary.archived;
                 void actions.updateThread(activeThreadId, { archived: next }).then((ok) => {
                   if (ok && next) {
-                    toast.info(t("thread.archivedToast", { title: activeSummary.title }), {
+                    toast.info(t("thread.archivedToast", { title: threadLabel(activeSummary) }), {
                       label: t("common.undo"),
                       onClick: () => void actions.updateThread(activeThreadId, { archived: false }),
                     });

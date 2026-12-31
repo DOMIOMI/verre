@@ -946,6 +946,7 @@ mod tests {
             archived: false,
             pinned: false,
             internal: true,
+            forked_from: None,
         }
     }
 
@@ -1591,6 +1592,7 @@ session_id={}",
             auto_deny: false,
             auto_allow: false,
             open_question: false,
+            forked_from: None,
         };
         let items = [
             (
@@ -1717,6 +1719,7 @@ session_id={}",
             auto_deny: false,
             auto_allow: false,
             open_question: false,
+            forked_from: None,
         };
         let items = [
             (

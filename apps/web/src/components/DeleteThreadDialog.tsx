@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { client } from "~/api/client";
 import type { ThreadSummary } from "~/api/types";
 import { useT } from "~/i18n";
+import { threadLabel } from "~/lib/format";
 import { actions, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { Button } from "./ui/button";
@@ -41,7 +42,7 @@ export function DeleteThreadDialog({ thread, onOpenChange }: { thread: ThreadSum
         <div className="flex flex-col gap-4 p-5">
           <div className="flex flex-col gap-1.5 pe-8">
             <DialogTitle>{t("thread.deleteTitle")}</DialogTitle>
-            <DialogDescription className="[overflow-wrap:anywhere]">“{thread.title}”</DialogDescription>
+            <DialogDescription className="[overflow-wrap:anywhere]">“{threadLabel(thread)}”</DialogDescription>
             <DialogDescription>{t("thread.deleteBody", { agent })}</DialogDescription>
             {children?.length ? <DialogDescription>{t("thread.deleteChildren", { count: children.length })}</DialogDescription> : null}
             {error ? <DialogDescription role="alert">{error}</DialogDescription> : null}

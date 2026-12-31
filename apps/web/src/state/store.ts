@@ -33,7 +33,7 @@ import type {
 import type { SettingsProblem } from "~/api/bindings/SettingsProblem";
 import { type Translate, translate } from "~/i18n";
 import { getDesktopChrome, subscribeDesktopChrome } from "~/lib/desktopChrome";
-import { basename, normalizePathKey } from "~/lib/format";
+import { basename, normalizePathKey, threadLabel } from "~/lib/format";
 import { syncPush } from "~/lib/push";
 import { insertBlock } from "~/lib/quote";
 import { copyText, randomId } from "~/lib/utils";
@@ -624,11 +624,11 @@ function alertThread(thread: ThreadSummary, kind: NotificationKind, host: string
   const name = hostName(host);
   const body = name ? `${text} · ${name}` : text;
   if (!device.popups) {
-    browserPopup(thread.title, body, `${host ?? ""}|${thread.id}`, () => openOnHost(host, thread.id));
+    browserPopup(threadLabel(thread), body, `${host ?? ""}|${thread.id}`, () => openOnHost(host, thread.id));
     return;
   }
   void client()
-    .request("app.notify", { title: thread.title, body, threadId: thread.id, ...(host ? { hostId: host } : {}) })
+    .request("app.notify", { title: threadLabel(thread), body, threadId: thread.id, ...(host ? { hostId: host } : {}) })
     .catch(() => undefined);
 }
 

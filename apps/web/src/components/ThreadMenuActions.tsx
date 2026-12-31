@@ -3,6 +3,7 @@ import type { ThreadSummary } from "~/api/types";
 import { useT } from "~/i18n";
 import { copyThreadAsMarkdown } from "~/lib/exportThread";
 import { managementOf, resumeCommand } from "~/lib/sessionManagement";
+import { threadLabel } from "~/lib/format";
 import { copyText } from "~/lib/utils";
 import { actions, useCanManageHost, useIsLocalDesktop, useStore } from "~/state/store";
 import { dismiss, errorMessage, toast } from "~/state/toast";
@@ -55,7 +56,7 @@ export function toggleThreadArchive(thread: ThreadSummary, t: ReturnType<typeof 
   const wasUnread = next && !!useStore.getState().unreadCompleted[thread.id];
   void actions.updateThread(thread.id, { archived: next }).then((ok) => {
     if (ok && next) {
-      const notice = toast.info(t("thread.archivedToast", { title: thread.title }), {
+      const notice = toast.info(t("thread.archivedToast", { title: threadLabel(thread) }), {
         label: t("common.undo"),
         onClick: () =>
           void actions.updateThread(thread.id, { archived: false }).then((restored) => {

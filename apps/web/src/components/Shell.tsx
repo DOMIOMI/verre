@@ -6,7 +6,7 @@ import { hostId } from "~/api/hosts";
 import { useT } from "~/i18n";
 import { getDesktopChrome } from "~/lib/desktopChrome";
 import { digitOf } from "~/lib/digit";
-import { samePath } from "~/lib/format";
+import { samePath, threadLabel } from "~/lib/format";
 import { binding, type CommandId, formatShortcut, isBareShortcut, matchesShortcut, useBinding } from "~/lib/keyboard";
 import { cn, isMac, overlayOpen } from "~/lib/utils";
 import { clampSidebarWidth, SIDEBAR_DEFAULT, SIDEBAR_MIN, setSidebarCollapsed, setSidebarWidth, setUiZoom, usePrefs } from "~/state/prefs";
@@ -217,7 +217,7 @@ function usePageTitle() {
   const thread = useStore((s) => (route.view === "thread" ? (s.open[route.threadId]?.summary ?? s.threads[route.threadId]) : undefined));
   const asks = thread && threadAttention(thread) === "input";
   const page =
-    route.view === "thread" ? thread?.title : route.view === "new" ? t("sidebar.newThread") : route.view === "settings" ? t(`settings.${route.section}`) : null;
+    route.view === "thread" ? thread && threadLabel(thread) : route.view === "new" ? t("sidebar.newThread") : route.view === "settings" ? t(`settings.${route.section}`) : null;
   const name = asks ? [t("status.awaiting_input"), page].filter(Boolean).join(" · ") : page;
   return asks || waiting ? `● ${name ?? t("status.awaiting_input")}` : name;
 }

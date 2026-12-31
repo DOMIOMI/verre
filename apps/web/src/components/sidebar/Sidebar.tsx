@@ -14,6 +14,8 @@ import {
   FolderOpenIcon,
   FolderPlusIcon,
   FolderXIcon,
+  GitBranchIcon,
+  GitForkIcon,
   ListFilterIcon,
   LoaderCircleIcon,
   MessageCircleQuestionIcon,
@@ -32,7 +34,7 @@ import {
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { Project, ThreadSummary } from "~/api/types";
 import { useT } from "~/i18n";
-import { normalizePathKey as normalize, relativeTime, startTime } from "~/lib/format";
+import { normalizePathKey as normalize, relativeTime, startTime, threadLabel } from "~/lib/format";
 import { projectPlaces } from "~/lib/projects";
 import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
 import { ariaShortcut, formatShortcut, useBinding } from "~/lib/keyboard";
@@ -120,7 +122,7 @@ type Heading = "active" | "pinned" | "quick" | "projects";
 
 type SidebarRow =
   | { kind: "project"; key: string; project: Pick<Project, "path" | "name" | "exists" | "pinned" | "hidden">; suffix?: string; count: number; archivable: number; nothingToArchive: boolean; collapsed: boolean; attention: string | null }
-  | { kind: "thread"; key: string; thread: ThreadSummary; inProject: boolean; context?: string; childrenOpen?: boolean; parentId?: string; slot?: number; echo?: boolean; inPinned?: boolean }
+  | { kind: "thread"; key: string; thread: ThreadSummary; inProject: boolean; context?: string; branch?: string; childrenOpen?: boolean; parentId?: string; slot?: number; echo?: boolean; inPinned?: boolean }
   | { kind: "more"; key: string; path: string; hidden: number; remote: number; expanded: boolean; flat?: boolean }
   | { kind: "hint"; key: string; text: string; action: string; onAction: () => void }
   | { kind: "section"; key: string; group: SectionGroup; count: number; open: boolean }
@@ -231,6 +233,7 @@ const ThreadRow = memo(function ThreadRow({
   now,
   inProject,
   context,
+  branch,
   childrenOpen,
   onToggleChildren,
   parentId,
@@ -247,7 +250,10 @@ const ThreadRow = memo(function ThreadRow({
   inPinned?: boolean;
   now: number;
   inProject: boolean;
+  /** Project named beside the title. */
   context?: string;
+  /** Branch of the worktree the thread runs in. */
+  branch?: string;
   childrenOpen?: boolean;
   onToggleChildren?: (threadId: string) => void;
   /** Set for a linked child listed under its parent: opening it shows the parent with the child in the drawer. */
@@ -257,6 +263,13 @@ const ThreadRow = memo(function ThreadRow({
   const busy = needsThreadAttention(thread);
   const unread = useStore((s) => !!s.unreadCompleted[thread.id]);
   const attaching = useStore((s) => !!s.attaching[thread.id]);
+  const label = threadLabel(thread);
+  const forkSource = useStore((s) => {
+    const fork = thread.forkedFrom;
+    const source = fork && s.threads[fork.threadId];
+    return source ? threadLabel(source) : fork?.title;
+  });
+  const forked = forkSource === undefined ? null : t("thread.forkedFrom", { title: forkSource });
   const toggle = (event: React.SyntheticEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -276,12 +289,12 @@ const ThreadRow = memo(function ThreadRow({
           actions.navigate({ view: "thread", threadId: parentId });
           actions.openChildDrawer(thread.id, parentId);
         }}
-        title={[thread.title, context && (thread.cwd ?? context), thread.updatedAt && startTime(thread.updatedAt)].filter(Boolean).join(" · ")}
+        title={[label, forked, branch, (!inProject || branch) && thread.cwd, thread.updatedAt && startTime(thread.updatedAt)].filter(Boolean).join(" · ")}
         className={cn(
           rowBase,
           "@container h-9 pe-2.5",
           parentId ? "ps-4" : "ps-2.5",
-          inProject && (parentId ? "ps-6" : "ps-4.5"),
+          inProject && (parentId ? "ps-10.5" : "ps-9"),
           active
             ? "bg-sidebar-row-active text-sidebar-foreground light:not-focus-visible:ring-1 light:not-focus-visible:ring-inset light:not-focus-visible:ring-sidebar-border/70"
             : "text-sidebar-foreground hover:bg-sidebar-row-hover data-popup-open:bg-sidebar-row-hover",
@@ -303,9 +316,12 @@ const ThreadRow = memo(function ThreadRow({
             thread.archived && "italic",
           )}
         >
-          {thread.title}
+          {label}
         </span>
         {context ? <span className="max-w-[35%] shrink truncate text-xs text-sidebar-muted-foreground">{context}</span> : null}
+        {/* What tells the row apart is in its title; the marks say what it is and the tooltip names them. */}
+        {forked ? <GitForkIcon className="size-3 shrink-0 text-sidebar-muted-foreground/80" aria-label={forked} /> : null}
+        {branch ? <GitBranchIcon className="size-3 shrink-0 text-sidebar-muted-foreground/80" aria-label={branch} /> : null}
         {thread.pinned && !inPinned ? <PinIcon className="size-3 shrink-0 text-sidebar-muted-foreground/80" aria-label={t("thread.pinned")} /> : null}
         {thread.childCount > 0 && onToggleChildren ? (
           <span
@@ -317,7 +333,7 @@ const ThreadRow = memo(function ThreadRow({
             onClick={toggle}
             onKeyDown={(event) => (event.key === "Enter" || event.key === " ") && toggle(event)}
             className={cn(
-              "inline-flex h-5 shrink-0 items-center gap-0.5 rounded px-1 text-[11px] tabular-nums text-sidebar-muted-foreground/80 outline-none transition-opacity hover:bg-sidebar-row-active hover:text-sidebar-foreground focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-ring",
+              "inline-flex h-5 shrink-0 items-center gap-0.5 rounded px-1 text-[11px] tabular-nums text-sidebar-muted-foreground outline-none transition-opacity hover:bg-sidebar-row-active hover:text-sidebar-foreground focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-ring",
               !childrenOpen && "hidden group-focus-within/sidebar-row:inline-flex group-hover/sidebar-row:inline-flex pointer-coarse:inline-flex",
             )}
           >
@@ -326,14 +342,14 @@ const ThreadRow = memo(function ThreadRow({
           </span>
         ) : thread.childCount > 0 ? (
           <span
-            className="inline-flex shrink-0 items-center gap-0.5 text-[11px] tabular-nums text-sidebar-muted-foreground/80"
+            className="inline-flex shrink-0 items-center gap-0.5 text-[11px] tabular-nums text-sidebar-muted-foreground"
             title={t("sidebar.children", { n: thread.childCount })}
           >
             <CornerDownRightIcon className="size-3" />
             {thread.childCount}
           </span>
         ) : null}
-        <span className="ml-auto flex h-6 shrink-0 items-center justify-end gap-1.5 tabular-nums text-secondary-label text-xs">
+        <span className="ml-auto flex h-6 shrink-0 items-center justify-end gap-1.5 text-xs tabular-nums text-sidebar-muted-foreground">
           {attaching ? (
             <Spinner className="size-3.5 text-muted-foreground" aria-label={t("thread.attaching")} />
           ) : busy ? (
@@ -786,6 +802,7 @@ function VirtualRows({
                   now={now}
                   inProject={row.inProject}
                   context={row.context}
+                  branch={row.branch}
                   childrenOpen={row.childrenOpen}
                   onToggleChildren={row.parentId ? undefined : onToggleChildren}
                   parentId={row.parentId}
@@ -806,7 +823,7 @@ function VirtualRows({
                 <div className={cn(
                   "flex h-full items-center text-xs text-sidebar-muted-foreground",
                   row.nested ? "ps-10" : "ps-9",
-                  row.inProject && (row.nested ? "ps-12" : "ps-11"),
+                  row.inProject && row.nested && "ps-16.5",
                 )}>{row.text}</div>
               )}
             </div>
@@ -857,7 +874,7 @@ function MoreRow({ row, onToggle }: { row: Extract<SidebarRow, { kind: "more" }>
       }}
       className={cn(
         "h-7 w-full rounded-md text-left text-xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-        row.flat ? "ps-3" : "ps-11",
+        row.flat ? "ps-2.5" : "ps-9",
       )}
     >
       {!row.expanded && row.hidden > 0
@@ -1281,10 +1298,17 @@ export function SidebarContent() {
 
   const rows = useMemo(() => {
     const out: SidebarRow[] = [];
-    // The project a listed thread belongs to. A quick chat has none, and naming the section instead
-    // would only squeeze its title.
-    const contextOf = (thread: ThreadSummary) =>
-      isQuickChatFolder(thread.cwd, projects, app) ? undefined : basename(thread.cwd) || undefined;
+    // The project each listed thread belongs to, when they come from more than one: naming the same
+    // project on every row would only squeeze the titles. A quick chat has none.
+    const contextsOf = (list: ThreadSummary[]) => {
+      const folders = list.map((thread) => {
+        if (isQuickChatFolder(thread.cwd, projects, app)) return undefined;
+        const mainKey = groups.worktreeParent.get(normalize(thread.cwd))?.mainKey;
+        return projects.find((project) => normalize(project.path) === mainKey)?.path ?? thread.cwd ?? undefined;
+      });
+      const several = new Set(folders.map((folder) => folder && normalize(folder))).size > 1;
+      return folders.map((folder) => (several && folder ? basename(folder) || undefined : undefined));
+    };
     const explicit = (path: string): boolean | undefined => projectExpanded[path] ?? projectExpanded[normalize(path)];
     const activeThread = activeId ? (threads[activeId] ?? openSummary) : undefined;
 
@@ -1293,7 +1317,8 @@ export function SidebarContent() {
       const open = thread.childCount > 0 && !!childrenOpen[thread.id];
       // A thread already listed as Active is highlighted there only.
       const echo = section !== "active" && groups.attentionIds.has(thread.id);
-      out.push({ kind: "thread", key: `${section}:${thread.id}`, thread, inProject, context, childrenOpen: open, slot, echo, inPinned: section === "pinned" });
+      const branch = groups.worktreeParent.get(normalize(thread.cwd))?.label;
+      out.push({ kind: "thread", key: `${section}:${thread.id}`, thread, inProject, context, branch, childrenOpen: open, slot, echo, inPinned: section === "pinned" });
       if (!open) return;
       const children = childrenOf.get(thread.id) ?? [];
       if (children.length === 0) {
@@ -1304,15 +1329,17 @@ export function SidebarContent() {
 
     if (groups.attention.length > 0) {
       out.push({ kind: "heading", key: "h:active", heading: "active", count: groups.attention.length });
+      const contexts = contextsOf(groups.attention);
       for (const [slot, thread] of groups.attention.entries()) {
-        pushThread(thread, "active", contextOf(thread), slot);
+        pushThread(thread, "active", contexts[slot], slot);
       }
     }
 
     if (groups.pinnedThreads.length > 0) {
       out.push({ kind: "heading", key: "h:pinned", heading: "pinned", count: groups.pinnedThreads.length });
-      for (const thread of groups.pinnedThreads) {
-        pushThread(thread, "pinned", contextOf(thread));
+      const contexts = contextsOf(groups.pinnedThreads);
+      for (const [index, thread] of groups.pinnedThreads.entries()) {
+        pushThread(thread, "pinned", contexts[index]);
       }
     }
 
@@ -1374,8 +1401,7 @@ export function SidebarContent() {
       const activeIndex = normal.findIndex((thread) => thread.id === activeId || thread.id === activeThread?.parent?.threadId);
       const limit = expanded ? normal.length : Math.max(PAGE, activeIndex + 1);
       for (const thread of normal.slice(0, limit)) {
-        const wtInfo = groups.worktreeParent.get(normalize(thread.cwd));
-        pushThread(thread, "project", wtInfo?.label);
+        pushThread(thread, "project");
       }
       const hidden = normal.length - Math.min(limit, normal.length);
       if (hidden > 0 || remote > 0 || expanded) out.push({ kind: "more", key: `m:${project.path}`, path: project.path, hidden, remote, expanded });
@@ -1461,8 +1487,9 @@ export function SidebarContent() {
       if (open) {
         const expanded = !!expandedMore["\u0000archived"];
         const limit = expanded ? groups.archivedShelf.length : Math.max(PAGE * 2, groups.archivedShelf.findIndex((th) => th.id === activeId) + 1);
-        for (const thread of groups.archivedShelf.slice(0, limit)) {
-          pushThread(thread, "archived", contextOf(thread));
+        const contexts = contextsOf(groups.archivedShelf);
+        for (const [index, thread] of groups.archivedShelf.slice(0, limit).entries()) {
+          pushThread(thread, "archived", contexts[index]);
         }
         const hidden = groups.archivedShelf.length - Math.min(limit, groups.archivedShelf.length);
         if (hidden > 0 || expanded) out.push({ kind: "more", key: "m:archived", path: "\u0000archived", hidden, remote: 0, expanded, flat: true });
@@ -1620,7 +1647,7 @@ export function SidebarContent() {
           onOpenChange={(open) => !open && setRenaming(null)}
           threadId={renaming.id}
           agentId={renaming.agentId}
-          title={renaming.title}
+          title={threadLabel(renaming)}
         />
       ) : null}
       {deleting ? <DeleteThreadDialog thread={deleting} onOpenChange={(open) => !open && setDeleting(null)} /> : null}

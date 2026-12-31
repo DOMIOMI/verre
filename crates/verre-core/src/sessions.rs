@@ -819,7 +819,7 @@ impl Core {
         summary.model.clone_from(&source_summary.model);
         summary.live = true;
         summary.status = ThreadStatus::Idle;
-        self.remember_created_here(&summary.id);
+        self.remember_branch(&summary.id, &source_summary);
         let native_items = self
             .read_history_items(&agent, &summary)
             .await
@@ -1883,6 +1883,8 @@ impl Thread {
         }
         let session = gate.unless_cancelled(self.attach_to_send()).await?;
         gate.commit()?;
+        let id = self.state.lock().unwrap().summary.id.clone();
+        core.note_branch_message(&id, &content);
         self.send_now(&core, session, content).await?;
         self.state.lock().unwrap().record_send(attempt);
         Ok(true)
@@ -4335,6 +4337,7 @@ fn new_summary(
         archived: false,
         pinned: false,
         internal: false,
+        forked_from: None,
     };
     summary.internal = crate::storage::classified(&summary);
     summary

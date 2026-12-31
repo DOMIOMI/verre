@@ -324,7 +324,7 @@ fn status_letter(status: &str, cx: &App) -> Div {
 }
 
 /// A path whose folder gives way entirely before the name does.
-fn path_label(path: &str, old: Option<&str>, cx: &App) -> Div {
+pub(super) fn path_label(path: &str, old: Option<&str>, cx: &App) -> Div {
     let folder = path.ends_with('/');
     let whole = path.trim_end_matches('/');
     let name = basename(whole);
@@ -339,7 +339,6 @@ fn path_label(path: &str, old: Option<&str>, cx: &App) -> Div {
         tail.to_owned()
     };
     div()
-        .flex_1()
         .min_w_0()
         .flex()
         .overflow_hidden()
@@ -395,7 +394,9 @@ fn inside_list(path: &str, inside: &GitInside, store: &Store, cx: &App) -> AnyEl
                                 .gap(dp(8.))
                                 .text_xs()
                                 .child(status_letter(&file.status, cx))
-                                .child(path_label(&file.path, file.old_path.as_deref(), cx))
+                                .child(
+                                    path_label(&file.path, file.old_path.as_deref(), cx).flex_1(),
+                                )
                                 .child(rows::file_counts(
                                     file.additions.map(u64::from),
                                     file.deletions.map(u64::from),
@@ -1342,7 +1343,7 @@ impl Drawer {
                 muted,
             ))
             .children(file.map(|file| status_letter(&file.status, cx)))
-            .child(path_label(path, old, cx))
+            .child(path_label(path, old, cx).flex_1())
             .children(count.map(|count| div().flex_none().text_color(muted).child(count)))
             .child(rows::file_counts(added, removed, cx))
             .child(
@@ -1700,7 +1701,7 @@ impl Drawer {
                             .min_w_0()
                             .truncate()
                             .text_sm()
-                            .child(child.title.clone()),
+                            .child(child.label().to_owned()),
                     )
                     .when_some(confidence, |d, c| {
                         d.child(div().text_xs().text_color(muted).child(c))
@@ -1793,7 +1794,7 @@ impl Drawer {
                 div().min_w_0().flex_1().truncate().child(
                     summary
                         .as_ref()
-                        .map_or_else(|| fallback.to_owned(), |s| s.title.clone()),
+                        .map_or_else(|| fallback.to_owned(), |s| s.label().to_owned()),
                 ),
             )
             .when(
