@@ -14,6 +14,7 @@ export type CommandId =
   | "nextTurn"
   | "previousThread"
   | "nextThread"
+  | "nextWaiting"
   | "navBack"
   | "navForward"
   | "changes"
@@ -33,6 +34,7 @@ export const COMMANDS: readonly Command[] = [
   { id: "sidebar", label: "keys.sidebar", group: "app" },
   { id: "previousThread", label: "keys.previousThread", group: "app" },
   { id: "nextThread", label: "keys.nextThread", group: "app" },
+  { id: "nextWaiting", label: "keys.nextWaiting", group: "app" },
   { id: "navBack", label: "keys.navBack", group: "app" },
   { id: "navForward", label: "keys.navForward", group: "app" },
   { id: "find", label: "keys.find", group: "thread" },
@@ -67,6 +69,8 @@ export function defaultBinding(id: CommandId): string {
       return "alt+arrowup";
     case "nextThread":
       return "alt+arrowdown";
+    case "nextWaiting":
+      return "mod+j";
     case "navBack":
       return "alt+arrowleft";
     case "navForward":

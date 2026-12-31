@@ -533,6 +533,7 @@ export const zh: Record<MessageKey, string> = {
   "keys.sidebar": "显示或隐藏侧栏",
   "keys.previousThread": "上一个会话",
   "keys.nextThread": "下一个会话",
+  "keys.nextWaiting": "下一个待处理的会话",
   "keys.find": "在会话中查找",
   "keys.changes": "查看改动",
   "keys.rawLog": "查看原始日志",

@@ -10,6 +10,7 @@ pub enum Command {
     Sidebar,
     PreviousThread,
     NextThread,
+    NextWaiting,
     NavBack,
     NavForward,
     Find,
@@ -31,12 +32,13 @@ pub enum Group {
 }
 
 /// Every command, in the order settings list them.
-pub const COMMANDS: [Command; 16] = [
+pub const COMMANDS: [Command; 17] = [
     Command::Palette,
     Command::NewThread,
     Command::Sidebar,
     Command::PreviousThread,
     Command::NextThread,
+    Command::NextWaiting,
     Command::NavBack,
     Command::NavForward,
     Command::Find,
@@ -59,6 +61,7 @@ impl Command {
             Command::Sidebar => "sidebar",
             Command::PreviousThread => "previousThread",
             Command::NextThread => "nextThread",
+            Command::NextWaiting => "nextWaiting",
             Command::NavBack => "navBack",
             Command::NavForward => "navForward",
             Command::Find => "find",
@@ -81,6 +84,7 @@ impl Command {
             Command::Sidebar => "keys.sidebar",
             Command::PreviousThread => "keys.previousThread",
             Command::NextThread => "keys.nextThread",
+            Command::NextWaiting => "keys.nextWaiting",
             Command::NavBack => "keys.navBack",
             Command::NavForward => "keys.navForward",
             Command::Find => "keys.find",
@@ -119,6 +123,7 @@ impl Command {
             Command::NextTurn => "alt+shift+arrowdown",
             Command::PreviousThread => "alt+arrowup",
             Command::NextThread => "alt+arrowdown",
+            Command::NextWaiting => "mod+j",
             Command::NavBack => "alt+arrowleft",
             Command::NavForward => "alt+arrowright",
             Command::Changes => "mod+shift+d",

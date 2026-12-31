@@ -531,6 +531,7 @@ export const en = {
   "keys.sidebar": "Show or hide the sidebar",
   "keys.previousThread": "Previous thread",
   "keys.nextThread": "Next thread",
+  "keys.nextWaiting": "Next thread that needs you",
   "keys.find": "Find in thread",
   "keys.changes": "Show changes",
   "keys.rawLog": "Show raw log",

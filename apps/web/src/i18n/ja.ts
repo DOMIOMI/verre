@@ -533,6 +533,7 @@ export const ja: Record<MessageKey, string> = {
   "keys.sidebar": "サイドバーの表示切り替え",
   "keys.previousThread": "前のスレッド",
   "keys.nextThread": "次のスレッド",
+  "keys.nextWaiting": "次の対応待ちスレッド",
   "keys.find": "スレッド内を検索",
   "keys.changes": "変更を表示",
   "keys.rawLog": "生ログを表示",

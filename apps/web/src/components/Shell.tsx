@@ -306,6 +306,7 @@ export function Shell() {
         run("nextTurn", () => stepTurn(1), !!threadId && quiet) ||
         run("previousThread", () => actions.cycleThread(-1), quiet && !(event.target instanceof HTMLSelectElement)) ||
         run("nextThread", () => actions.cycleThread(1), quiet && !(event.target instanceof HTMLSelectElement)) ||
+        run("nextWaiting", () => actions.openNextWaiting()) ||
         run("navBack", () => void actions.goBack(), quiet && !(event.target instanceof HTMLSelectElement)) ||
         run("navForward", () => void actions.goForward(), quiet && !(event.target instanceof HTMLSelectElement)) ||
         run("focusComposer", () => document.querySelector<HTMLTextAreaElement>("textarea[data-composer]")?.focus(), quiet) ||

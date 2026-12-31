@@ -533,6 +533,7 @@ export const zhHant: Record<MessageKey, string> = {
   "keys.sidebar": "顯示或隱藏側欄",
   "keys.previousThread": "上一個對話",
   "keys.nextThread": "下一個對話",
+  "keys.nextWaiting": "下一個待處理的對話",
   "keys.find": "在對話中尋找",
   "keys.changes": "查看變更",
   "keys.rawLog": "查看原始紀錄",

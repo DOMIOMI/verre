@@ -533,6 +533,7 @@ export const fr: Record<MessageKey, string> = {
   "keys.sidebar": "Afficher ou masquer la barre latérale",
   "keys.previousThread": "Fil précédent",
   "keys.nextThread": "Fil suivant",
+  "keys.nextWaiting": "Fil suivant qui vous attend",
   "keys.find": "Rechercher dans le fil",
   "keys.changes": "Afficher les modifications",
   "keys.rawLog": "Afficher le journal brut",

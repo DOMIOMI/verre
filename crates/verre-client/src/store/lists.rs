@@ -1455,6 +1455,25 @@ impl Store {
         }
     }
 
+    /// The next thread with something for the user: a question, an error or an unread reply, in
+    /// the order the Active list has them. Pressing again goes round.
+    pub fn open_next_waiting(&mut self) {
+        let waiting: Vec<String> = self
+            .active_threads()
+            .into_iter()
+            .filter(|thread| thread_state::attention(thread) != Some(Attention::Running))
+            .map(|thread| thread.id.clone())
+            .collect();
+        let current = self
+            .route
+            .thread()
+            .and_then(|id| waiting.iter().position(|waiting| waiting == id));
+        let next = current.map_or(0, |at| (at + 1) % waiting.len());
+        if let Some(id) = waiting.get(next).filter(|_| current != Some(next)) {
+            self.navigate(super::Route::Thread(id.clone()), false);
+        }
+    }
+
     /// Alt+1..9.
     pub fn jump_to_active(&mut self, index: usize) {
         if let Some(id) = self.active_threads().get(index).map(|t| t.id.clone()) {

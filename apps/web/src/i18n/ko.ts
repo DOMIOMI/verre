@@ -533,6 +533,7 @@ export const ko: Record<MessageKey, string> = {
   "keys.sidebar": "사이드바 표시/숨기기",
   "keys.previousThread": "이전 스레드",
   "keys.nextThread": "다음 스레드",
+  "keys.nextWaiting": "다음 확인이 필요한 스레드",
   "keys.find": "스레드에서 찾기",
   "keys.changes": "변경 사항 보기",
   "keys.rawLog": "원시 로그 보기",

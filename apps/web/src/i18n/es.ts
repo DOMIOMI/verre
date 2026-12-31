@@ -533,6 +533,7 @@ export const es: Record<MessageKey, string> = {
   "keys.sidebar": "Mostrar u ocultar la barra lateral",
   "keys.previousThread": "Hilo anterior",
   "keys.nextThread": "Hilo siguiente",
+  "keys.nextWaiting": "Siguiente hilo que te necesita",
   "keys.find": "Buscar en el hilo",
   "keys.changes": "Ver cambios",
   "keys.rawLog": "Ver registro sin procesar",

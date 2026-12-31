@@ -1019,6 +1019,7 @@ impl Shell {
             }
             Command::PreviousThread if quiet => self.act(cx, |store| store.cycle_thread(-1)),
             Command::NextThread if quiet => self.act(cx, |store| store.cycle_thread(1)),
+            Command::NextWaiting => self.act(cx, |store| store.open_next_waiting()),
             Command::NavBack if quiet => {
                 self.act(cx, |store| store.go_back());
             }

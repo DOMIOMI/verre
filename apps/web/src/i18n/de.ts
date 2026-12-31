@@ -533,6 +533,7 @@ export const de: Record<MessageKey, string> = {
   "keys.sidebar": "Seitenleiste ein- oder ausblenden",
   "keys.previousThread": "Vorheriger Thread",
   "keys.nextThread": "Nächster Thread",
+  "keys.nextWaiting": "Nächster Thread, der dich braucht",
   "keys.find": "Im Thread suchen",
   "keys.changes": "Änderungen anzeigen",
   "keys.rawLog": "Rohprotokoll anzeigen",
