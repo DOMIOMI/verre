@@ -81,7 +81,7 @@ Download desktop installers or the headless `verre` CLI from [Releases](https://
 
 - **Windows:** NSIS installer (`*-setup.exe`) and portable `verre` CLI.
 - **macOS:** Apple Silicon & Intel `.dmg` / `.app`, plus `verre` CLI. The desktop app needs macOS 10.15.7 or newer.
-- **Linux:** `.deb` and `.AppImage` (x86_64), plus a static `verre` CLI for x86_64 and ARM64 that also runs on Alpine and other musl systems. The desktop app needs a working Vulkan driver.
+- **Linux:** `.deb` and `.AppImage` (x86_64), plus a static `verre` CLI for x86_64 and ARM64 that also runs on Alpine and other musl systems. The desktop app needs a Vulkan or OpenGL graphics driver.
 
 Verre keeps its data in `~/.verre`. Quick chats and voice models can move to another drive in **Settings → Storage**. To move the rest, or to remove it when uninstalling on Windows, see [Data folder](docs/desktop.md#data-folder).
 

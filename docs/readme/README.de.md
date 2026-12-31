@@ -81,7 +81,7 @@ Desktop-Installer oder das fensterlose `verre`-CLI gibt es unter [Releases](http
 
 - **Windows:** NSIS-Installer (`*-setup.exe`) und portables `verre`-CLI.
 - **macOS:** `.dmg` / `.app` für Apple Silicon & Intel sowie `verre`-CLI. Die Desktop-App benötigt macOS 10.15.7 oder neuer.
-- **Linux:** `.deb` und `.AppImage` (x86_64) sowie eine statische `verre`-CLI für x86_64 und ARM64, die auch auf Alpine und anderen musl-Systemen läuft. Die Desktop-App benötigt einen funktionierenden Vulkan-Treiber.
+- **Linux:** `.deb` und `.AppImage` (x86_64) sowie eine statische `verre`-CLI für x86_64 und ARM64, die auch auf Alpine und anderen musl-Systemen läuft. Die Desktop-App benötigt einen Vulkan- oder OpenGL-Grafiktreiber.
 
 Verre speichert seine Daten in `~/.verre`. Schnellchats und Sprachmodelle lassen sich unter **Einstellungen → Speicher** auf ein anderes Laufwerk verlegen. Wie Sie auch den Rest verlegen oder beim Deinstallieren unter Windows mitlöschen, steht unter [Datenordner](../desktop.md#data-folder).
 

@@ -81,7 +81,7 @@ Téléchargez les installeurs de bureau ou le binaire `verre` CLI depuis [Releas
 
 - **Windows :** installeur NSIS (`*-setup.exe`) et CLI portable `verre`.
 - **macOS :** `.dmg` / `.app` Apple Silicon et Intel, plus CLI `verre`. L’application de bureau nécessite macOS 10.15.7 ou plus récent.
-- **Linux :** `.deb` et `.AppImage` (x86_64), plus une CLI `verre` statique pour x86_64 et ARM64 qui fonctionne aussi sur Alpine et les autres systèmes musl. L’application de bureau nécessite un pilote Vulkan fonctionnel.
+- **Linux :** `.deb` et `.AppImage` (x86_64), plus une CLI `verre` statique pour x86_64 et ARM64 qui fonctionne aussi sur Alpine et les autres systèmes musl. L’application de bureau nécessite un pilote graphique Vulkan ou OpenGL.
 
 Verre stocke ses données dans `~/.verre`. Les chats rapides et les modèles vocaux peuvent aller sur un autre disque depuis **Paramètres → Stockage**. Pour déplacer le reste ou le supprimer lors de la désinstallation sous Windows, voir [Dossier de données](../desktop.md#data-folder).
 

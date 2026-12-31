@@ -81,7 +81,7 @@ Descarga los instaladores de escritorio o el binario `verre` CLI desde [Releases
 
 - **Windows:** instalador NSIS (`*-setup.exe`) y CLI portable `verre`.
 - **macOS:** `.dmg` / `.app` para Apple Silicon e Intel, más CLI `verre`. La app de escritorio requiere macOS 10.15.7 o posterior.
-- **Linux:** `.deb` y `.AppImage` (x86_64), más una CLI `verre` estática para x86_64 y ARM64 que también funciona en Alpine y otros sistemas musl. La app de escritorio necesita un controlador Vulkan funcional.
+- **Linux:** `.deb` y `.AppImage` (x86_64), más una CLI `verre` estática para x86_64 y ARM64 que también funciona en Alpine y otros sistemas musl. La app de escritorio necesita un controlador gráfico Vulkan u OpenGL.
 
 Verre guarda sus datos en `~/.verre`. Los chats rápidos y los modelos de voz se pueden llevar a otra unidad en **Ajustes → Almacenamiento**. Para mover el resto o borrarlo al desinstalar en Windows, consulta [Carpeta de datos](../desktop.md#data-folder).
 

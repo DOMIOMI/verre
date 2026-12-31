@@ -141,7 +141,7 @@ sudo apt install -y \
   libxcb1-dev libvulkan-dev libzstd-dev patchelf desktop-file-utils
 ```
 
-The app draws with Vulkan, so running it needs a working Vulkan driver. With
+The app draws with Vulkan and falls back to OpenGL. With
 [linuxdeploy](https://github.com/linuxdeploy/linuxdeploy) downloaded,
 `LINUXDEPLOY=/path/to/linuxdeploy bash apps/native/packaging/linux/package.sh
 target/native/verre-native <out>` writes the AppImage and the `.deb`. The release

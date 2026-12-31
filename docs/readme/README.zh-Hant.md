@@ -81,7 +81,7 @@ Verre 直接透過各家官方協定啟動代理，完整保留你既有的設�
 
 - **Windows：** NSIS 安裝檔（`*-setup.exe`）與可攜式 `verre` CLI。
 - **macOS：** Apple Silicon 與 Intel 版 `.dmg` / `.app` 及 `verre` CLI。桌面端需要 macOS 10.15.7 或更新版本。
-- **Linux：** `.deb` 與 `.AppImage`（x86_64），以及靜態連結的 `verre` CLI（x86_64 與 ARM64，Alpine 等 musl 系統也能直接執行）。桌面端需要可用的 Vulkan 驅動程式。
+- **Linux：** `.deb` 與 `.AppImage`（x86_64），以及靜態連結的 `verre` CLI（x86_64 與 ARM64，Alpine 等 musl 系統也能直接執行）。桌面端需要可用的 Vulkan 或 OpenGL 顯示卡驅動程式。
 
 Verre 的資料都在 `~/.verre`。快速對話和語音模型可以在**設定 → 儲存空間**換到其他磁碟；想把其餘資料也搬走，或在 Windows 解除安裝時一併刪除，請見[資料目錄](../desktop.md#data-folder)。
 

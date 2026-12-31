@@ -81,7 +81,7 @@ Verre는 각 에이전트의 공식 CLI 인터페이스를 기존 설정과 로�
 
 - **Windows:** NSIS 설치 프로그램(`*-setup.exe`) 및 포터블 `verre` CLI.
 - **macOS:** Apple Silicon·Intel용 `.dmg` / `.app` 및 `verre` CLI. 데스크톱 앱은 macOS 10.15.7 이상이 필요합니다.
-- **Linux:** `.deb` 및 `.AppImage`(x86_64), 그리고 정적 링크된 `verre` CLI(x86_64·ARM64, Alpine 등 musl 시스템에서도 실행). 데스크톱 앱에는 Vulkan 드라이버가 필요합니다.
+- **Linux:** `.deb` 및 `.AppImage`(x86_64), 그리고 정적 링크된 `verre` CLI(x86_64·ARM64, Alpine 등 musl 시스템에서도 실행). 데스크톱 앱에는 Vulkan 또는 OpenGL 그래픽 드라이버가 필요합니다.
 
 Verre의 데이터는 `~/.verre`에 있습니다. 빠른 대화와 음성 모델은 **설정 → 저장 공간**에서 다른 드라이브로 옮길 수 있습니다. 나머지도 옮기거나 Windows에서 제거할 때 함께 삭제하려면 [데이터 폴더](../desktop.md#data-folder)를 참고하세요.
 

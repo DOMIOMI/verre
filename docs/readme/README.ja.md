@@ -81,7 +81,7 @@ Verre は各エージェントの公式プロトコルを既存の設定・認�
 
 - **Windows:** NSIS インストーラー（`*-setup.exe`）および単体 `verre` CLI。
 - **macOS:** Apple Silicon / Intel 向け `.dmg`・`.app` および `verre` CLI。デスクトップ版は macOS 10.15.7 以降が必要です。
-- **Linux:** `.deb`・`.AppImage`（x86_64）と、静的リンクの `verre` CLI（x86_64・ARM64。Alpine などの musl 環境でもそのまま動きます）。デスクトップ版の動作には Vulkan ドライバーが必要です。
+- **Linux:** `.deb`・`.AppImage`（x86_64）と、静的リンクの `verre` CLI（x86_64・ARM64。Alpine などの musl 環境でもそのまま動きます）。デスクトップ版の動作には Vulkan または OpenGL の GPU ドライバーが必要です。
 
 Verre のデータは `~/.verre` にあります。クイックチャットと音声モデルは**設定 → ストレージ**で別のドライブに移せます。残りも移す方法や、Windows でアンインストール時に一緒に削除する方法は[データフォルダー](../desktop.md#data-folder)を参照してください。
 
