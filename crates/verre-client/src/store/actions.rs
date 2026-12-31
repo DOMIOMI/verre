@@ -632,7 +632,7 @@ impl Store {
         };
         self.call::<Value>("workspace.openExternal", params, move |store, result| {
             let Err(error) = result else { return };
-            if error.is(ErrorCode::NoOpener) {
+            if error.is(ErrorCode::NoOpener) || error.is(ErrorCode::NoTerminal) {
                 let copy = Undo::Copy { text: copy, label };
                 store.toast_action(ToastKind::Error, error.message, copy);
             } else {

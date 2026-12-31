@@ -195,13 +195,16 @@ function ThreadNews({ thread }: { thread: OpenThread }) {
   const agent = useStore((s) => s.agents.find((info) => info.id === thread.summary.agentId)?.name) ?? thread.summary.agentId;
   const asked = useMemo(() => thread.items.findLast(isPendingRequest), [thread.items]);
   const ended = useMemo(() => thread.items.findLast((item): item is ItemOf<"turn_end"> => item.type === "turn_end"), [thread.items]);
-  const endedBefore = useRef(ended?.id);
+  const busy = isBusy(thread.summary);
+  // Where the last turn had ended when this one began. Undoing turns leaves an earlier one last, which is no news.
+  const [turn, setTurn] = useState({ busy, after: busy ? (ended?.ordinal ?? -1) : Infinity });
+  if (turn.busy !== busy) setTurn({ busy, after: busy ? (ended?.ordinal ?? -1) : turn.after });
   let news = "";
   if (asked) {
     const questions = asked.body.type === "questions" ? asked.body.questions.map((question) => question.text) : [];
     const detail = asked.detail && asked.detail !== asked.title ? [asked.detail] : [];
     news = [t("request.waiting"), asked.title, ...detail, ...questions].map(revealHidden).join(". ");
-  } else if (ended && ended.id !== endedBefore.current && !isBusy(thread.summary)) {
+  } else if (ended && !busy && ended.ordinal > turn.after) {
     news = t("item.said", { who: agent, text: t(turnEndKey(ended.stopReason)) });
   }
   // Only a change to a region that is already there is read out.

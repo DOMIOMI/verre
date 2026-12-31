@@ -1440,7 +1440,12 @@ pub(crate) fn open_external(params: OpenExternalParams, editor: Option<&str>) ->
     };
     match params.target {
         OpenTarget::Folder => match path.as_deref() {
-            Some(target) if target.is_file() => reveal_file(target, &cwd).map_err(no_opener),
+            // A folder such as a macOS app would start instead of showing what is in it.
+            Some(target)
+                if target.is_file() || verre_proto::files::runs(&target.to_string_lossy()) =>
+            {
+                reveal_file(target, &cwd).map_err(no_opener)
+            }
             Some(target) if target.is_dir() => open_folder(target).map_err(no_opener),
             _ => open_folder(&cwd).map_err(no_opener),
         },

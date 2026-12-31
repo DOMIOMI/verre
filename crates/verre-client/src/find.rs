@@ -106,12 +106,12 @@ pub fn ranges(text: &str, query: &str) -> Vec<Range<usize>> {
     found
 }
 
-/// Source ranges of the formulas and diagrams in a message's Markdown, which are drawn rather
+/// Source ranges of the formulas, diagrams and pictures in a message's Markdown, which are drawn rather
 /// than written. The core does not count matches in them.
 pub fn drawn(source: &str) -> Vec<Range<usize>> {
     fn walk(node: &Node, out: &mut Vec<Range<usize>>) {
         let drawn = match node {
-            Node::InlineMath(_) | Node::Math(_) => true,
+            Node::InlineMath(_) | Node::Math(_) | Node::Image(_) | Node::ImageReference(_) => true,
             Node::InlineCode(code) => crate::outline::list_mark(&code.value).is_some(),
             Node::Code(code) => code.lang.as_deref().is_some_and(|lang| {
                 math::is_math_lang(lang) || lang.eq_ignore_ascii_case("mermaid")

@@ -452,6 +452,7 @@ impl RequestDock {
                         &Links::new(&self.model, cwd.clone()),
                         false,
                         None,
+                        &|_| Vec::new(),
                         cx,
                     )),
                     ToolContent::Text { text }

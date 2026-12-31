@@ -336,13 +336,18 @@ fn copy_whole(key: &str, whole: impl FnOnce() -> String, truncated: bool) -> Opt
         .then(|| Clipboard::new(SharedString::from(format!("copy-whole:{key}"))).value(whole()))
 }
 
+/// Finds what to highlight in a text.
+pub type Mark<'a> = &'a dyn Fn(&str) -> Vec<(Range<usize>, HighlightStyle)>;
+
 /// A diff with its file header; `bare` leaves the header to the caller.
+#[allow(clippy::too_many_arguments)]
 pub fn diff_block(
     key: &str,
     content: &ToolContent,
     links: &Links,
     bare: bool,
     select: Option<Slot>,
+    mark: Mark,
     cx: &App,
 ) -> AnyElement {
     let ToolContent::Diff {
@@ -365,6 +370,7 @@ pub fn diff_block(
         let group = SharedString::from(format!("diff-head:{key}"));
         let new_file = old_text.is_none() && unified.as_deref().is_none_or(str::is_empty);
         let relative = reveal_hidden(&relative_to_cwd(path, cwd.unwrap_or_default())).into_owned();
+        let marks = mark(&relative);
         let new_label = model.read(cx).store.tr("item.newFile");
         let (menu, named) = (links.clone(), path.clone());
         header(cx)
@@ -380,7 +386,7 @@ pub fn diff_block(
                         .id(ElementId::Name(format!("diff-path:{key}").into()))
                         .truncate()
                         .font_family(super::rows::mono(cx))
-                        .child(relative),
+                        .child(StyledText::new(relative).with_highlights(marks)),
                     path.clone(),
                 )),
             )
@@ -703,7 +709,7 @@ pub fn terminal_block(
     running: bool,
     model: &Entity<Model>,
     select: Option<Slot>,
-    mark: &dyn Fn(&str) -> Vec<(Range<usize>, HighlightStyle)>,
+    mark: Mark,
     cx: &App,
 ) -> AnyElement {
     let muted = theme::color(cx, "mutedForeground");

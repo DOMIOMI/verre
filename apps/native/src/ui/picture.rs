@@ -13,10 +13,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use verre_client::{
-    markdown::{FileTarget, LinkTarget, Picture, is_network_path},
-    outline,
-};
+use verre_client::markdown::{FileTarget, LinkTarget, Picture, is_network_path};
 use verre_proto::rpc::{FilePreviewContent, WorkspaceFileResult};
 
 use super::{
@@ -149,10 +146,7 @@ pub struct Place<'a> {
 pub fn picture(place: &Place, named: &Named, window: &mut Window, cx: &mut App) -> AnyElement {
     let links = place.links;
     let source = match &links.document {
-        Some(document) => match outline::picture_path(document, &named.url) {
-            Some(path) => Picture::File(FileTarget { path, line: None }),
-            None => Picture::of(&named.url, false),
-        },
+        Some(document) => Picture::beside(document, &named.url),
         None => Picture::of(&named.url, links.cwd.is_some()),
     };
     let file = match source {

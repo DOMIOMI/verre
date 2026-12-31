@@ -40,7 +40,7 @@ vi.mock("~/api/client", () => {
   return { client: () => api, connection: () => api, isMock: false };
 });
 
-const { useStore } = await import("./store");
+const { actions, useStore } = await import("./store");
 const { getPrefs, savePrefs, usePrefs } = await import("./prefs");
 
 const KEY = "verre:prefs";
@@ -70,6 +70,14 @@ it("does not undo what another window changed when it saves something else", () 
   savePrefs({ sendKey: "mod+enter" as never });
   expect(kept()).toMatchObject({ unreadCompleted: { a: true }, theme: "dark" });
   expect(usePrefs.getState().theme).toBe("dark");
+});
+
+it("folds projects and filters as another window did, and keeps that when folding more", () => {
+  otherWindow({ projectExpanded: { "/a": false }, filters: { showInternal: true } as never });
+  expect(useStore.getState().filters.showInternal).toBe(true);
+  actions.toggleProject("/b", false);
+  expect(kept().projectExpanded).toEqual({ "/a": false, "/b": false });
+  expect(useStore.getState().projectExpanded).toEqual({ "/a": false, "/b": false });
 });
 
 it("keeps its own layout", () => {

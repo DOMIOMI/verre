@@ -432,7 +432,8 @@ pub fn previewable(path: &str) -> bool {
 
 /// A network share, which is only touched from the menu.
 pub fn is_network_path(path: &str) -> bool {
-    path.starts_with("\\\\") || path.starts_with("//")
+    // Windows takes either slash, also one of each.
+    path.starts_with(is_separator) && path[1..].starts_with(is_separator)
 }
 
 /// The rest of `path` below `folder`.
@@ -471,6 +472,16 @@ impl Picture {
             return Self::Web(host.rsplit('@').next().unwrap_or_default().to_owned());
         }
         link_path(url, has_cwd).map_or(Self::Unknown, Self::File)
+    }
+
+    /// The picture a document names. One on a server other than the document's own is only named.
+    pub fn beside(document: &str, url: &str) -> Self {
+        match Self::of(url, true) {
+            elsewhere @ (Self::Web(_) | Self::Data) => elsewhere,
+            _ => crate::outline::picture_path(document, url).map_or(Self::Unknown, |path| {
+                Self::File(FileTarget { path, line: None })
+            }),
+        }
     }
 }
 
@@ -1490,6 +1501,27 @@ mod tests {
         let page = "<!-- note -->\n<h1 align=\"center\">T</h1>\n<p align=\"center\">\n<img src=\"a.png\">\n</p>";
         assert_eq!(blocks(&document(page)), ["# T", "![](<a.png>)"]);
         assert_eq!(shown("<!-- note -->"), "<!-- note -->");
+        assert_eq!(
+            blocks(&document("<h1><img src=\"l.png\"> <b>Name</b></h1>")),
+            ["# ![](<l.png>) Name"]
+        );
+    }
+
+    #[test]
+    fn a_document_reads_no_picture_from_another_server() {
+        let of = |url| Picture::beside("C:/docs/a.md", url);
+        assert_eq!(of("https://x.test/a.svg"), Picture::Web("x.test".into()));
+        assert_eq!(of("data:image/png;base64,AA=="), Picture::Data);
+        for url in [
+            "%5C%5Cevil%5Cs%5Cx.png",
+            "\\\\evil\\s\\x.png",
+            "/\\evil/s/x.png",
+        ] {
+            assert_eq!(of(url), Picture::Unknown, "{url}");
+        }
+        assert!(matches!(of("img/a.png"), Picture::File(file) if file.path == "C:/docs/img/a.png"));
+        assert!(is_network_path("/\\evil\\s\\a.png"));
+        assert!(!is_network_path("/a/b"));
     }
 
     #[test]

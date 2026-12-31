@@ -6,6 +6,6 @@
 export type ThreadFindParams = { threadId: string, 
 /**
  * Literal, case-insensitive text. User and agent messages are searched, and of a tool call
- * its title, command, address and the files it changed.
+ * its title, command and the files it changed.
  */
 query: string, };

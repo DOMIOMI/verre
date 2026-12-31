@@ -276,11 +276,11 @@ export function connectPrefs(remote: PrefsData | null, push: (prefs: PrefsData) 
   return data;
 }
 
-let onUnreadElsewhere: ((unread: Record<string, boolean>) => void) | null = null;
+let onOtherWindow: ((prefs: PrefsData) => void) | null = null;
 
-/** Hears the unread marks another window of this browser set or cleared. */
-export function followUnread(heard: (unread: Record<string, boolean>) => void) {
-  onUnreadElsewhere = heard;
+/** Hears what another window of this browser saved, for the parts the store keeps. */
+export function followOtherWindow(heard: (prefs: PrefsData) => void) {
+  onOtherWindow = heard;
 }
 
 /** Another window of this browser saved. Every save writes all preferences, so what it changed is
@@ -290,7 +290,6 @@ function followWindow(event: StorageEvent) {
   const next = readCache();
   // An emptied store is no choice the user made about any of them.
   if (Object.keys(next).length === 0) return;
-  const unread = JSON.stringify(next.unreadCompleted ?? {}) !== JSON.stringify(data.unreadCompleted ?? {});
   data = next;
   for (const key of Object.keys(pending) as (keyof PrefsData)[]) pending = { ...pending, [key]: next[key] };
   // How a window is laid out stays its own until it is opened again.
@@ -298,7 +297,7 @@ function followWindow(event: StorageEvent) {
   usePrefs.setState({ ...derived(data), sidebarCollapsed, sidebarWidth, drawerWidth, uiZoom });
   applyTheme();
   applyLanguage();
-  if (unread) onUnreadElsewhere?.(getStoredUnreadCompleted());
+  onOtherWindow?.(data);
 }
 
 window.addEventListener("storage", followWindow);

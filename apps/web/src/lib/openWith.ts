@@ -6,10 +6,11 @@ import type { MessageKey } from "~/i18n";
 /** Kinds the system runs, installs or follows somewhere else when it opens them, as in
  * `crates/verre-proto/src/files.rs`. */
 export const RUN = new Set([
-  "action", "ahk", "app", "appimage", "application", "appref-ms", "bat", "chm", "cmd", "com", "command", "cpl", "deb", "desktop", "dll", "dmg",
-  "dylib", "exe", "gadget", "hta", "inf", "iso", "jar", "jnlp", "js", "jse", "lnk", "mobileconfig", "msc", "msi", "msix", "msp", "pif", "pkg", "ps1",
-  "psm1", "py", "pyc", "pyw", "pyz", "rb", "pl", "reg", "rpm", "run", "scf", "scpt", "scr", "sct", "settingcontent-ms", "sh", "so", "terminal",
-  "tool", "url", "vb", "vbe", "vbs", "webloc", "workflow", "ws", "wsf", "wsh",
+  "action", "ahk", "apk", "app", "appimage", "appinstaller", "application", "appref-ms", "appx", "appxbundle", "bat", "chm", "cmd", "com", "command",
+  "cpl", "crx", "deb", "desktop", "dll", "dmg", "dylib", "exe", "gadget", "hta", "inf", "ipa", "iso", "jar", "jnlp", "js", "jse", "lnk",
+  "mobileconfig", "mpkg", "msc", "msi", "msix", "msixbundle", "msp", "msu", "pif", "pkg", "pl", "ppkg", "prefpane", "ps1", "psm1", "py", "pyc", "pyw",
+  "pyz", "rb", "reg", "rpm", "run", "saver", "scf", "scpt", "scr", "sct", "settingcontent-ms", "sh", "so", "terminal", "tool", "url", "vb", "vbe",
+  "vbs", "vsix", "webloc", "workflow", "ws", "wsf", "wsh", "xll", "xpi",
 ]);
 
 /** Kinds a program of their own shows, as in the same place. */

@@ -1,20 +1,25 @@
 //! What a file is by its name, the same for the core, which opens it, and the clients, which offer
-//! to. `apps/web/src/lib/fileKinds.ts` holds the same lists, and a test there compares them.
+//! to. `apps/web/src/lib/openWith.ts` holds the same lists, and a test there compares them.
 
 /// Kinds the system runs, installs or follows somewhere else when it opens them.
 const RUN: &[&str] = &[
     "action",
     "ahk",
+    "apk",
     "app",
     "appimage",
+    "appinstaller",
     "application",
     "appref-ms",
+    "appx",
+    "appxbundle",
     "bat",
     "chm",
     "cmd",
     "com",
     "command",
     "cpl",
+    "crx",
     "deb",
     "desktop",
     "dll",
@@ -24,6 +29,7 @@ const RUN: &[&str] = &[
     "gadget",
     "hta",
     "inf",
+    "ipa",
     "iso",
     "jar",
     "jnlp",
@@ -31,12 +37,18 @@ const RUN: &[&str] = &[
     "jse",
     "lnk",
     "mobileconfig",
+    "mpkg",
     "msc",
     "msi",
     "msix",
+    "msixbundle",
     "msp",
+    "msu",
     "pif",
     "pkg",
+    "pl",
+    "ppkg",
+    "prefpane",
     "ps1",
     "psm1",
     "py",
@@ -44,10 +56,10 @@ const RUN: &[&str] = &[
     "pyw",
     "pyz",
     "rb",
-    "pl",
     "reg",
     "rpm",
     "run",
+    "saver",
     "scf",
     "scpt",
     "scr",
@@ -61,11 +73,14 @@ const RUN: &[&str] = &[
     "vb",
     "vbe",
     "vbs",
+    "vsix",
     "webloc",
     "workflow",
     "ws",
     "wsf",
     "wsh",
+    "xll",
+    "xpi",
 ];
 
 /// Kinds a program of their own shows, which a preview here could not.
@@ -100,6 +115,23 @@ pub fn opens_outside(path: &str) -> bool {
 /// Whether the file is a page a browser shows.
 pub fn is_page(path: &str) -> bool {
     matches!(extension(path).as_str(), "html" | "htm" | "xhtml")
+}
+
+pub fn relative_to_cwd(path: &str, cwd: &str) -> String {
+    if cwd.is_empty() {
+        return path.to_owned();
+    }
+    let normalized = path.replace('\\', "/");
+    let root = cwd.replace('\\', "/");
+    let root = root.strip_suffix('/').unwrap_or(&root);
+    let prefix = format!("{}/", root.to_lowercase());
+    if normalized.to_lowercase().starts_with(&prefix) {
+        normalized
+            .get(root.len() + 1..)
+            .map_or_else(|| normalized.clone(), str::to_owned)
+    } else {
+        normalized
+    }
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
 
 use std::{borrow::Cow, collections::HashMap, fmt::Write as _};
 
+pub use verre_proto::files::relative_to_cwd;
 use verre_proto::{Project, ThreadSource};
 
 use crate::i18n;
@@ -318,23 +319,6 @@ pub fn tilde_path(path: &str, home: &str) -> String {
         format!("~{}", &path[root.len()..])
     } else {
         path.to_owned()
-    }
-}
-
-pub fn relative_to_cwd(path: &str, cwd: &str) -> String {
-    if cwd.is_empty() {
-        return path.to_owned();
-    }
-    let normalized = path.replace('\\', "/");
-    let root = cwd.replace('\\', "/");
-    let root = root.strip_suffix('/').unwrap_or(&root);
-    let prefix = format!("{}/", root.to_lowercase());
-    if normalized.to_lowercase().starts_with(&prefix) {
-        normalized
-            .get(root.len() + 1..)
-            .map_or_else(|| normalized.clone(), str::to_owned)
-    } else {
-        normalized
     }
 }
 

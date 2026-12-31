@@ -44,6 +44,32 @@ fn words(text: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The words of a heading with its pictures and links, on one line.
+fn heading(text: &str, files: Files) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let len = match tag(rest) {
+            Some((name, _, len)) => match name.as_str() {
+                "img" | "a" => markdown(rest, files).map_or(len, |(len, inner)| {
+                    out.push_str(&inner);
+                    len
+                }),
+                _ => len,
+            },
+            None => {
+                out.push('<');
+                1
+            }
+        };
+        rest = &rest[len..];
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn address(value: &str) -> Option<String> {
     let value = decode_entities(value.trim());
     (!value.is_empty() && !value.contains(['<', '>', '\n'])).then_some(value)
@@ -103,11 +129,10 @@ pub(crate) fn markdown(text: &str, files: Files) -> Option<(usize, String)> {
         "h1" | "h2" | "h3" | "h4" | "h5" | "h6" if document => {
             let (inner, end) = inside(rest, &name)?;
             let marks = "#".repeat(usize::from(name.as_bytes()[1] - b'0'));
-            let inner = match inner.trim() {
-                picture if picture.starts_with('<') => markdown(picture, files)?.1,
-                inner => words(inner),
-            };
-            Some((len + end, format!("\n\n{marks} {}\n\n", inner.trim())))
+            Some((
+                len + end,
+                format!("\n\n{marks} {}\n\n", heading(inner, files)),
+            ))
         }
         _ => None,
     }

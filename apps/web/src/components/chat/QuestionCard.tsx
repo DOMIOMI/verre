@@ -299,7 +299,7 @@ export const QuestionCard = memo(function QuestionCard({
                             ) : null}
                           </span>
                           {index < 9 ? (
-                            <span className="hidden h-5 shrink-0 items-center group-has-focus-visible/question-card:sm:inline-flex group-has-[input:focus]/question-card:sm:hidden">
+                            <span className="hidden h-5 shrink-0 items-center group-focus-visible/question-card:sm:inline-flex group-has-focus-visible/question-card:sm:inline-flex group-has-[input:focus]/question-card:sm:hidden">
                               <Kbd className="h-4.5 min-w-4.5 px-1 text-[11px]">{index + 1}</Kbd>
                             </span>
                           ) : null}

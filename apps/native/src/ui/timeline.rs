@@ -1908,7 +1908,10 @@ impl TimelineView {
                     }
                     ToolContent::Diff { .. } => {
                         let select = slot(format!("c{index}"));
-                        code::diff_block(&key, content, &links, false, select, cx)
+                        {
+                            let mark = |text: &str| self.mark_text(&item.id, text, cx);
+                            code::diff_block(&key, content, &links, false, select, &mark, cx)
+                        }
                     }
                     ToolContent::Terminal {
                         command,

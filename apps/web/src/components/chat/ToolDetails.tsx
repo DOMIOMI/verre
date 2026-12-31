@@ -151,7 +151,7 @@ export function DiffBlock({ block, bare }: { block: Extract<ToolContent, { type:
       {bare ? null : (
       <ThreadFileMenu file={{ path: block.path }}>
       <div className="group/diff-header flex items-center gap-2 border-b px-3 py-1.5 text-xs">
-        <span className="min-w-0 flex-1 truncate font-mono text-foreground" title={block.path}>
+        <span data-find-text className="min-w-0 flex-1 truncate font-mono text-foreground" title={block.path}>
           {revealHidden(relativeToCwd(block.path, cwd))}
         </span>
         <OpenFileButton cwd={cwd} path={block.path} className="opacity-0 group-hover/diff-header:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100" />

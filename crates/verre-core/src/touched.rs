@@ -49,7 +49,8 @@ pub(crate) fn matching(items: &[Item], cwd: Option<&str>, path: &str) -> Vec<Tou
         let edited = matches!(call.kind, ToolKind::Edit | ToolKind::Move);
         for location in &call.locations {
             // Looking at a path on a server signs in to it on Windows.
-            if location.path.starts_with("\\\\") || location.path.starts_with("//") {
+            if location.path.starts_with(['/', '\\']) && location.path[1..].starts_with(['/', '\\'])
+            {
                 continue;
             }
             let mut ends = location.path.rsplit(['/', '\\']);
@@ -73,9 +74,18 @@ pub(crate) fn matching(items: &[Item], cwd: Option<&str>, path: &str) -> Vec<Tou
     found
 }
 
+/// Whether `file` is the copy of `names` in another checkout than the one at `cwd`, rather than a
+/// file of a package inside it that has the same names.
+fn in_other_checkout(file: &Path, names: &[&str], cwd: Option<&Path>) -> bool {
+    let Some(root) = file.ancestors().nth(names.len()) else {
+        return false;
+    };
+    cwd.is_none_or(|cwd| !root.starts_with(cwd)) || root.join(".git").exists()
+}
+
 /// The touched file `path` means, or `None` when it is the one in `cwd`. A file that is there
-/// gives way only to another copy the agent changed, and a bare name never does: every folder may
-/// have a README.
+/// gives way only to the copy the agent changed in another checkout, and a bare name never does:
+/// every folder may have a README.
 pub(crate) fn meant(cwd: Option<&Path>, path: &str, touched: &[Touched]) -> Option<PathBuf> {
     let names = names(path)?;
     let real = |path: &Path| {
@@ -87,11 +97,11 @@ pub(crate) fn meant(cwd: Option<&Path>, path: &str, touched: &[Touched]) -> Opti
         .filter_map(|file| Some((real(&file.path)?, file.edited)))
         .collect();
     let named = cwd.and_then(|cwd| real(&cwd.join(path)));
-    let edited = files.iter().find(|(_, edited)| *edited);
+    let mut edited = files.iter().filter(|(_, edited)| *edited);
     let chosen = match &named {
-        None => edited.or(files.first()),
+        None => edited.next().or(files.first()),
         Some(named) if names.len() < 2 || files.contains(&(named.clone(), true)) => None,
-        Some(_) => edited,
+        Some(_) => edited.find(|(file, _)| in_other_checkout(file, &names, cwd)),
     };
     chosen.map(|(path, _)| path.clone())
 }
@@ -153,6 +163,22 @@ mod tests {
             call(2, "edit", "completed", &tree.join("src/a.rs")),
         ];
         assert_eq!(find(&both, "src/a.rs"), None);
+
+        // A package in the project has the same names inside; a checkout in it is another copy.
+        for (folder, checkout) in [("packages/app", false), (".agent/worktrees/x", true)] {
+            let copy = main.join(folder);
+            fs::create_dir_all(copy.join("src")).unwrap();
+            fs::write(copy.join("src/a.rs"), "").unwrap();
+            if checkout {
+                fs::write(copy.join(".git"), "gitdir: x").unwrap();
+            }
+            let inner = [call(1, "edit", "completed", &copy.join("src/a.rs"))];
+            assert_eq!(
+                find(&inner, "src/a.rs"),
+                checkout.then(|| copy.join("src/a.rs"))
+            );
+        }
+
         let readme = [call(1, "edit", "completed", &tree.join("README.md"))];
         assert_eq!(find(&readme, "README.md"), None);
         let failed = [call(1, "edit", "failed", &tree.join("src/a.rs"))];

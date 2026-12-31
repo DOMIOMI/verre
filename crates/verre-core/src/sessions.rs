@@ -14,7 +14,7 @@ use tokio::sync::{mpsc, Mutex as AsyncMutex};
 use verre_agent_api::{
     AgentError, ItemDraft, Result, SendGate, Session, SessionEvent, StartRequest, Transcript,
 };
-use verre_proto::{rpc::*, *};
+use verre_proto::{files::relative_to_cwd, rpc::*, shell::unwrap_shell, *};
 
 use crate::{
     bad_request,
@@ -1241,6 +1241,7 @@ impl Thread {
         }
         let messages: Vec<_> = {
             let state = self.state.lock().unwrap();
+            let cwd = state.summary.cwd.as_deref().unwrap_or_default();
             state
                 .items
                 .iter()
@@ -1258,8 +1259,8 @@ impl Thread {
                         ItemKind::ToolCall(call) => {
                             // One hit for a step, however often it holds the words: its row shows
                             // them once and its command another time.
-                            let found =
-                                step_texts(call).any(|text| text.to_lowercase().contains(&needle));
+                            let found = step_texts(call, cwd)
+                                .any(|text| text.to_lowercase().contains(&needle));
                             return found
                                 .then(|| (item.id.clone(), item.ordinal, needle.clone(), false));
                         }
@@ -4226,33 +4227,38 @@ fn rollback_reload_error(error: AgentError) -> AgentError {
     )
 }
 
-/// What names a step: its title, the command or address it was given and the files it changed.
-/// Output is left out.
-fn step_texts(call: &ToolCall) -> impl Iterator<Item = Cow<'_, str>> {
-    let input = ["command", "cmd", "url"].into_iter().filter_map(|key| {
-        match call.input.as_ref()?.get(key)? {
-            Value::String(text) => Some(Cow::Borrowed(text.as_str())),
-            Value::Array(words) => Some(Cow::Owned(
-                words
+/// What a step shows of what it was asked: its title, its command and the files it changed. Its
+/// output is left out.
+fn step_texts<'a>(call: &'a ToolCall, cwd: &'a str) -> impl Iterator<Item = Cow<'a, str>> {
+    let title = match call.kind {
+        ToolKind::Execute => Cow::Owned(unwrap_shell(&call.title)),
+        _ => Cow::Borrowed(call.title.as_str()),
+    };
+    let command = ["command", "cmd"].into_iter().filter_map(|key| {
+        let command = match call.input.as_ref()?.get(key)? {
+            Value::String(text) => unwrap_shell(text),
+            Value::Array(words) => unwrap_shell(
+                &words
                     .iter()
                     .filter_map(Value::as_str)
                     .collect::<Vec<_>>()
                     .join(" "),
-            )),
-            _ => None,
-        }
+            ),
+            _ => return None,
+        };
+        Some(Cow::Owned(command))
     });
-    let files = call.content.iter().flat_map(|content| match content {
-        ToolContent::Diff { path, .. } => vec![Cow::Borrowed(path.as_str())],
-        ToolContent::Omitted { files, .. } => files
-            .iter()
-            .map(|file| Cow::Borrowed(file.path.as_str()))
-            .collect(),
-        _ => Vec::new(),
+    let files = call.content.iter().flat_map(move |content| {
+        let paths: Vec<_> = match content {
+            ToolContent::Diff { path, .. } => vec![path],
+            ToolContent::Omitted { files, .. } => files.iter().map(|file| &file.path).collect(),
+            _ => Vec::new(),
+        };
+        paths
+            .into_iter()
+            .map(move |path| Cow::Owned(relative_to_cwd(path, cwd)))
     });
-    std::iter::once(Cow::Borrowed(call.title.as_str()))
-        .chain(input)
-        .chain(files)
+    std::iter::once(title).chain(command).chain(files)
 }
 
 /// The text a rendered message shows as selectable text, which is what find highlights. Formulas
@@ -4263,6 +4269,7 @@ fn searchable_markdown(text: &str) -> String {
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let text = without_math(text, options);
     let mut visible = String::with_capacity(text.len());
+    let mut lower = None;
     let mut drawn = false;
     for event in Parser::new_ext(&text, options) {
         match event {
@@ -4279,7 +4286,10 @@ fn searchable_markdown(text: &str) -> String {
             // The clients draw a picture, or name it beside an icon.
             Event::Start(Tag::Image { .. }) => drawn = true,
             Event::End(TagEnd::Image) => drawn = false,
-            Event::Html(s) | Event::InlineHtml(s) => push_shown_html(&s, &mut visible),
+            Event::Html(s) | Event::InlineHtml(s) => {
+                let source = lower.get_or_insert_with(|| text.to_ascii_lowercase());
+                push_shown_html(&s, source, &mut visible)
+            }
             Event::Text(s) | Event::Code(s) => {
                 if !drawn {
                     visible.push_str(&s)
@@ -4295,22 +4305,35 @@ fn searchable_markdown(text: &str) -> String {
     visible
 }
 
-/// Adds HTML as the clients show it: as text, but for the tags they read.
-fn push_shown_html(html: &str, visible: &mut String) {
-    const READ: [&str; 15] = [
-        "a", "b", "br", "del", "details", "em", "i", "img", "kbd", "s", "strong", "sub", "summary",
-        "sup", "u",
+/// Adds HTML as the clients show it: as text, but for the tags they read. `source` is all of the
+/// lowercase text, where a tag they read as a pair has its other half.
+fn push_shown_html(html: &str, source: &str, visible: &mut String) {
+    const PAIRS: [&str; 13] = [
+        "a", "b", "del", "details", "em", "i", "kbd", "s", "strong", "sub", "summary", "sup", "u",
     ];
     let mut rest = html;
     while let Some(at) = rest.find('<') {
         visible.push_str(&rest[..at]);
         rest = &rest[at..];
         let name = rest[1..].trim_start_matches('/');
-        let name = &name[..name
+        let name = name[..name
             .find(|c: char| !c.is_ascii_alphanumeric())
-            .unwrap_or(name.len())];
-        let read = READ.iter().any(|tag| tag.eq_ignore_ascii_case(name));
+            .unwrap_or(name.len())]
+            .to_ascii_lowercase();
         let end = rest.find('>').map_or(rest.len(), |end| end + 1);
+        let read = match name.as_str() {
+            "br" => true,
+            "img" => rest[..end].to_ascii_lowercase().contains("src"),
+            name => {
+                PAIRS.contains(&name)
+                    && source.contains(&format!("</{name}>"))
+                    && match name {
+                        "a" => source.contains("href"),
+                        "details" => source.contains("<summary"),
+                        _ => source.contains(&format!("<{name}")),
+                    }
+            }
+        };
         if !read {
             visible.push_str(&rest[..end]);
         }
@@ -5288,6 +5311,9 @@ mod tests {
         for shown in ["bold", "<nav>", "more", "rest"] {
             assert!(body.contains(shown), "{shown}: {body}");
         }
+        for alone in ["the <summary> element", "a <details> b", "<a> c", "<img> d"] {
+            assert!(searchable_markdown(alone).contains(alone), "{alone}");
+        }
     }
 
     fn step(id: &str, call: Value) -> ItemDraft {
@@ -5317,28 +5343,24 @@ mod tests {
             json!({"input": {"command": ["bash", "-lc", "cat needle"]}}),
         ));
         state.item(step(
-            "url",
-            json!({"kind": "fetch", "input": {"url": "https://needle.test"}}),
-        ));
-        state.item(step(
             "file",
             json!({"kind": "edit", "content": [
-                {"type": "diff", "path": "/w/needle.rs", "oldText": null, "newText": "x"}
+                {"type": "diff", "path": "/w/src/needle.rs", "oldText": null, "newText": "x"}
             ]}),
         ));
         state.item(step(
             "output",
             json!({"output": "needle", "content": [{"type": "text", "text": "needle"}]}),
         ));
-        let found = Thread::new(&core, state).find("needle").matches;
+        let thread = Thread::new(&core, state);
+        // Neither a shell wrapper nor the folder of a file is on screen.
+        assert!(thread.find("bash").matches.is_empty());
+        let found = thread.find("needle").matches;
         let found: Vec<_> = found
             .iter()
             .map(|found| (found.item_id.as_str(), found.count))
             .collect();
-        assert_eq!(
-            found,
-            [("title", 1), ("command", 1), ("url", 1), ("file", 1)]
-        );
+        assert_eq!(found, [("title", 1), ("command", 1), ("file", 1)]);
     }
 
     #[tokio::test]

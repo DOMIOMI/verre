@@ -24,14 +24,18 @@ describe("HTML among Markdown", () => {
       '```html\n<img src="a.png">\n```',
       '~~~\n<a href="x">y</a>',
       '> ```\n> <img src="a.png">\n> ```',
+      'code:\n\n    <img src="a.png">\n\ntext',
+      '1. ```html\n   <img src="a.png">\n\n   <a href="x">y</a>\n   ```',
     ]) {
       expect(htmlAsMarkdown(text), text).toBe(text);
     }
     expect(htmlAsMarkdown('```\nx\n```\n<img src="a.png">')).toBe("```\nx\n```\n![](<a.png>)");
+    expect(htmlAsMarkdown('- a\n\n    <img src="a.png">')).toBe("- a\n\n    ![](<a.png>)");
   });
 
   it("leaves out the layout of a document", () => {
     const page = '<!-- note -->\n<h1 align="center">T</h1>\n<p align="center">\n<img src="a.png">\n</p>';
     expect(lines(htmlAsMarkdown(page, true))).toEqual(["# T", "![](<a.png>)"]);
+    expect(lines(htmlAsMarkdown('<h1><img src="l.png"> Name</h1>', true))).toEqual(["# ![](<l.png>) Name"]);
   });
 });

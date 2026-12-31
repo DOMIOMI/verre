@@ -436,7 +436,7 @@ export function PreviewPanel({ threadId, target }: { threadId: string; target: P
             {isPage(path) && local ? <div className="border-b px-3 py-2">{openButton("default")}</div> : null}
             {isMarkdown && mode === "preview" ? (
               <div className="px-5 py-4 text-sm leading-relaxed">
-                <MarkdownDocument text={content.text} cwd={cwd} path={path} />
+                <MarkdownDocument text={content.text} cwd={target.cwd} path={path} />
               </div>
             ) : isSvg && mode === "preview" ? (
               <SvgPreview text={content.text} name={name} />

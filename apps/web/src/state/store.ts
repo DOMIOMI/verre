@@ -49,7 +49,7 @@ import {
   setBrowserBadge,
   unlockNotificationAudio,
 } from "~/lib/notifications";
-import { connectPrefs, type Filters, flushPrefs, followUnread, getPrefs, getStoredUnreadCompleted, type PrefsData, resolvedLanguage, sanitizeFilters, savePrefs, saveUnreadCompleted, splitPrefs, setSidebarCollapsed, usePrefs } from "./prefs";
+import { connectPrefs, type Filters, flushPrefs, followOtherWindow, getPrefs, getStoredUnreadCompleted, type PrefsData, resolvedLanguage, sanitizeFilters, savePrefs, saveUnreadCompleted, splitPrefs, setSidebarCollapsed, usePrefs } from "./prefs";
 import { type DraftAttachment, joinDrafts, keepRecentDrafts, MAX_LOCAL_DRAFT_BYTES, MAX_LOCAL_DRAFTS, MAX_LOCAL_DRAFTS_TOTAL_BYTES, mentionsPath, readStoredDraft, storeDraft, type StoredDraft as DraftRecord, storedEntryBytes } from "./draftStorage";
 import { corePrefs, corePrefsSettled } from "./corePrefs";
 import { checkShownHost, hostName, setHosts, shownHostAnswers, useHosts, watchHosts } from "./hosts";
@@ -680,7 +680,15 @@ function clearUnread(threadId: string) {
   saveUnreadCompleted(unreadCompleted);
 }
 
-followUnread((unread) => {
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+followOtherWindow((prefs) => {
+  const filters = sanitizeFilters(prefs.filters);
+  if (!same(filters, get().filters)) actions.setFilters(filters, false);
+  const projectExpanded = prefs.projectExpanded ?? {};
+  if (!same(projectExpanded, get().projectExpanded)) set({ projectExpanded });
+  const unread = getStoredUnreadCompleted();
+  if (same(unread, get().unreadCompleted)) return;
   if (Object.keys(unread).some((id) => !get().unreadCompleted[id])) badgeClearedOnFocus = false;
   set({ unreadCompleted: unread });
   // A reply on screen here has been read, whatever a window that does not show it recorded.
@@ -2851,7 +2859,7 @@ export const actions = {
           label: translate(resolvedLanguage(usePrefs.getState().language), path ? "common.copy" : "open.copyPath"),
           onClick: () => void copyText(path ?? cwd),
         };
-        toast.error(errorMessage(error), error instanceof RpcFailure && error.code === "no_opener" ? copyPath : undefined);
+        toast.error(errorMessage(error), error instanceof RpcFailure && (error.code === "no_opener" || error.code === "no_terminal") ? copyPath : undefined);
       });
   },
 
@@ -3044,10 +3052,11 @@ export const actions = {
     return storageRead;
   },
 
-  setFilters(patch: Partial<Filters>) {
+  /** `save` is off for filters another window has saved already. */
+  setFilters(patch: Partial<Filters>, save = true) {
     const previous = get().filters;
     const filters = { ...previous, ...patch };
-    savePrefs({ filters }, true);
+    if (save) savePrefs({ filters }, true);
     set({ filters });
     if ((prefsLoaded || get().threadsLoaded) && (filters.showInternal !== previous.showInternal || filters.sources.join(",") !== previous.sources.join(","))) {
       void loadThreads().catch((error) => toast.error(errorMessage(error)));

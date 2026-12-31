@@ -14,6 +14,7 @@ pub mod excerpt;
 pub mod files;
 pub mod math;
 pub mod rpc;
+pub mod shell;
 
 pub const PROTOCOL_VERSION: u32 = 1;
 

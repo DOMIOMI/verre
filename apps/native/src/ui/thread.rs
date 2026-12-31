@@ -46,8 +46,8 @@ pub struct ThreadView {
     requests: Entity<RequestDock>,
     composer: Entity<Composer>,
     idle_seen: bool,
-    /// The turn that had ended when the thread was opened, none when none had.
-    ended_before: Option<Option<String>>,
+    /// Where the last turn had ended when the one running or run last here began.
+    began_after: BeganAfter,
     sign_in: Option<(Entity<SignIn>, Subscription)>,
     /// Automatic reopens after the connection dropped while loading.
     retries: u8,
@@ -162,14 +162,27 @@ pub(super) fn agent_name<'a>(store: &'a Store, id: &'a str) -> &'a str {
     agent.map_or(id, |agent| agent.name.as_str())
 }
 
+#[derive(Default)]
+struct BeganAfter {
+    busy: bool,
+    /// None before a turn ran here.
+    ordinal: Option<Option<u64>>,
+}
+
 /// Tells a screen reader what others see: the turn has ended. Drawn nowhere.
-fn said_end(store: &Store, id: &str, before: &mut Option<Option<String>>) -> LiveRegion {
+fn said_end(store: &Store, id: &str, began: &mut BeganAfter) -> LiveRegion {
     let mut said = String::new();
     if let Some(thread) = store.open.get(id) {
         let last = last_end(&thread.items);
-        let before = before.get_or_insert_with(|| last.map(|(id, _)| id.to_owned()));
-        if let Some((_, reason)) = last.filter(|(id, _)| before.as_deref() != Some(*id))
-            && !is_busy(thread.summary.status)
+        let busy = is_busy(thread.summary.status);
+        if busy && !began.busy {
+            began.ordinal = Some(last.map(|(at, _)| at));
+        }
+        began.busy = busy;
+        // Undoing turns leaves an earlier one last, which is no news.
+        if let (Some((at, reason)), Some(after)) = (last, began.ordinal)
+            && !busy
+            && after.is_none_or(|after| at > after)
         {
             let who = agent_name(store, &thread.summary.agent_id);
             let text = store.tr(end_label(reason));
@@ -229,7 +242,7 @@ impl ThreadView {
             requests,
             composer,
             idle_seen: false,
-            ended_before: None,
+            began_after: BeganAfter::default(),
             sign_in: None,
             retries: 0,
             renaming: None,
@@ -1167,7 +1180,7 @@ impl Render for ThreadView {
         let gone = self.agent_gone(cx);
         let card = self.sign_in_card(cx).filter(|_| gone.is_none());
         let store = &self.model.read(cx).store;
-        let ended = said_end(store, &self.thread_id, &mut self.ended_before);
+        let ended = said_end(store, &self.thread_id, &mut self.began_after);
         let model = self.model.read(cx);
         let dock = rows::column(
             model,

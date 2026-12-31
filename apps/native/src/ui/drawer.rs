@@ -1505,6 +1505,7 @@ impl Drawer {
                     &Links::new(&self.model, None),
                     true,
                     None,
+                    &|_| Vec::new(),
                     cx,
                 ))
             })
@@ -1537,6 +1538,7 @@ impl Drawer {
                     &Links::new(&self.model, None),
                     true,
                     None,
+                    &|_| Vec::new(),
                     cx,
                 ))
         });
