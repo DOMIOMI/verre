@@ -5370,7 +5370,7 @@ mod tests {
         let (main, tree) = (root.join("main"), root.join("tree"));
         for (dir, text) in [(&main, "old"), (&tree, "new")] {
             std::fs::create_dir_all(dir.join("src")).unwrap();
-            std::fs::write(dir.join("src/a.txt"), text).unwrap();
+            std::fs::write(dir.join("src").join("a.txt"), text).unwrap();
         }
         let cwd = main.to_string_lossy().into_owned();
         let mut state = Timeline::new(new_summary(
@@ -5379,7 +5379,7 @@ mod tests {
             "tree".into(),
             Some(cwd.clone()),
         ));
-        let path = tree.join("src/a.txt");
+        let path = tree.join("src").join("a.txt");
         state.item(step(
             "edit",
             json!({"kind": "edit", "locations": [{"path": path, "line": null}]}),
@@ -5403,7 +5403,7 @@ mod tests {
         let plain = read(None, false).await.unwrap();
         assert_eq!(
             plain.resolved_path,
-            main.join("src/a.txt").to_string_lossy()
+            main.join("src").join("a.txt").to_string_lossy()
         );
     }
 
