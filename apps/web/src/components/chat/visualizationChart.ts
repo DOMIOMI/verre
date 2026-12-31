@@ -7,6 +7,8 @@ export type Chart = {
   series: { name: string; values: (number | null)[] }[];
   min: number;
   max: number;
+  /** The values a line is drawn at, evenly apart. */
+  ticks: number[];
   format: Intl.NumberFormat;
 };
 
@@ -37,7 +39,43 @@ function numberFormat(spec: Record<string, unknown>, min: number, max: number) {
   });
 }
 
-function chart(data: unknown): Chart | null {
+/** Ticks 1, 2 or 5 times a power of ten apart, three to seven of them, and the domain they span. A
+ * domain the chart `named` stays as it is, and a chart of `whole` numbers has no tick between two of them. */
+function scale(min: number, max: number, named: boolean, whole: boolean) {
+  const raw = (max - min) / 4;
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const lead = raw / power;
+  let step = power * (lead < 1.5 ? 1 : lead < 3 ? 2 : lead < 7 ? 5 : 10);
+  if (whole) step = Math.max(1, step);
+  const first = named ? Math.ceil(min / step - 1e-9) : Math.floor(min / step + 1e-9);
+  const last = named ? Math.floor(max / step + 1e-9) : Math.ceil(max / step - 1e-9);
+  const count = last - first;
+  const [bottom, top] = [first * step, last * step];
+  if (!(count >= 1 && count <= 10) || !Number.isFinite(top - bottom) || top <= bottom) return { min, max, ticks: [min, max] };
+  const ticks = Array.from({ length: count + 1 }, (_, at) => (first + at) * step + 0);
+  return named ? { min, max, ticks } : { min: bottom, max: top, ticks };
+}
+
+/** What stands beside each tick: only the digits that tell them apart, and large numbers in short
+ * units. The values themselves are read out in full elsewhere. */
+export function tickLabels({ ticks, format }: Pick<Chart, "ticks" | "format">, locale?: string) {
+  const percent = format.resolvedOptions().style === "percent";
+  const step = ticks[1]! - ticks[0]!;
+  const largest = Math.max(...ticks.map(Math.abs));
+  const digits = Math.min(12, Math.max(0, Math.ceil(-Math.log10(step * (percent ? 100 : 1)) - 1e-9)));
+  const short = !percent && largest >= 1e4 && step >= largest / 100;
+  const written = new Intl.NumberFormat(locale, short
+    ? { notation: "compact", maximumFractionDigits: 3 }
+    : { style: percent ? "percent" : "decimal", minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return ticks.map((value) => written.format(value));
+}
+
+/** About how wide the longest tick label is drawn. */
+export function tickWidth(labels: string[]) {
+  return Math.max(...labels.map((label) => [...label].reduce((sum, c) => sum + (c > "\u2fff" ? 11 : 7), 0)));
+}
+
+export function readChart(data: unknown): Chart | null {
   if (!record(data) || !record(data.spec) || !Array.isArray(data.rows)) return null;
   const { spec, rows, columns } = data;
   const { type, x: axis, y: measures, yDomain } = spec;
@@ -69,8 +107,10 @@ function chart(data: unknown): Chart | null {
     min = Math.min(0, min);
     max = Math.max(0, max);
   }
+  let named = false;
   if (Array.isArray(yDomain) && finite(yDomain[0]) && finite(yDomain[1]) && yDomain[0] <= min && yDomain[1] >= max) {
     [min, max] = [yDomain[0], yDomain[1]];
+    named = true;
   }
   if (min === max) {
     const margin = Math.abs(min) * 0.1 || 1;
@@ -78,10 +118,12 @@ function chart(data: unknown): Chart | null {
     max += margin;
   }
   if (!Number.isFinite(max - min) || max <= min) return null;
+  const format = numberFormat(spec, min, max);
+  const whole = format.resolvedOptions().style !== "percent" && points.every(Number.isInteger);
   return {
     title: typeof data.title === "string" ? data.title : names.join(" · "),
     description: typeof data.description === "string" ? data.description : "",
-    type, axis, labels: labels.map(String), series, min, max, format: numberFormat(spec, min, max),
+    type, axis, labels: labels.map(String), series, ...scale(min, max, named, whole), format,
   };
 }
 
@@ -149,7 +191,7 @@ export function readCharts(html: string): Chart[] | null {
     const entries = record(data) && Array.isArray(data.charts) ? data.charts : [data];
     if (entries.length + charts.length > 8) return null;
     for (const entry of entries) {
-      const parsed = chart(entry);
+      const parsed = readChart(entry);
       if (!parsed) return null;
       charts.push(parsed);
     }

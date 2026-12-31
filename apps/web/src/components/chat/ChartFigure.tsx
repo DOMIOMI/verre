@@ -1,5 +1,5 @@
 import { type PointerEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { axisLabels, type Chart } from "./visualizationChart";
+import { axisLabels, type Chart, tickLabels, tickWidth } from "./visualizationChart";
 
 const colors = [
   "text-blue-600 dark:text-blue-400", "text-orange-600 dark:text-orange-400",
@@ -12,7 +12,7 @@ const AXIS_FONT = 11;
 let ruler: CanvasRenderingContext2D | null = null;
 
 export function ChartFigure({ chart }: { chart: Chart }) {
-  const { labels, series, min, max, format } = chart;
+  const { labels, series, min, max, ticks, format } = chart;
   const host = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(0);
   const [selected, setSelected] = useState(labels.length - 1);
@@ -29,9 +29,8 @@ export function ChartFigure({ chart }: { chart: Chart }) {
 
   const bars = chart.type === "bar";
   const height = width < 400 ? 162 : 196;
-  const ticks = Array.from({ length: 5 }, (_, index) => min + (max - min) * (index / 4));
-  const tickText = ticks.map((value) => format.format(value));
-  const left = Math.min(width * 0.32, 12 + Math.max(...tickText.map((text) => text.length)) * 7);
+  const tickText = useMemo(() => tickLabels(chart), [chart]);
+  const left = Math.min(width * 0.32, 12 + tickWidth(tickText));
   const span = Math.max(1, width - left - 10);
   const step = span / (bars || labels.length === 1 ? labels.length : labels.length - 1);
   const start = left + (bars || labels.length === 1 ? step / 2 : 0);
@@ -86,7 +85,7 @@ export function ChartFigure({ chart }: { chart: Chart }) {
       >
         {ticks.map((value, index) => (
           <g key={index} transform={`translate(0 ${level(value)})`}>
-            <line x1={left} x2={left + span} stroke="currentColor" strokeOpacity={0.21} />
+            <line x1={left} x2={left + span} stroke="currentColor" strokeOpacity={value === 0 && min < 0 && max > 0 ? 0.65 : 0.21} />
             <text x={left - 8} dy="0.35em" textAnchor="end">{tickText[index]}</text>
           </g>
         ))}

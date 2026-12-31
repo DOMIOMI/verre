@@ -112,6 +112,63 @@ impl NumberFormat {
     }
 }
 
+/// The short units of a language, largest first: from which value, divided by what, and written
+/// how (CLDR's short forms, as the browser writes them). Languages without a translation of the
+/// app get the English ones.
+fn units(locale: &str) -> &'static [(f64, f64, &'static str)] {
+    let mut parts = locale.split(['-', '_']);
+    match parts.next().unwrap_or_default() {
+        "zh" if parts.any(|part| matches!(part, "Hant" | "TW" | "HK" | "MO")) => {
+            &[(1e12, 1e12, "兆"), (1e8, 1e8, "億"), (1e4, 1e4, "萬")]
+        }
+        "zh" => &[(1e12, 1e12, "万亿"), (1e8, 1e8, "亿"), (1e4, 1e4, "万")],
+        "ja" => &[(1e12, 1e12, "兆"), (1e8, 1e8, "億"), (1e4, 1e4, "万")],
+        "ko" => &[
+            (1e12, 1e12, "조"),
+            (1e8, 1e8, "억"),
+            (1e4, 1e4, "만"),
+            (1e3, 1e3, "천"),
+        ],
+        "es" => &[
+            (1e12, 1e12, "\u{a0}B"),
+            (1e10, 1e9, "\u{a0}mil\u{a0}M"),
+            (1e6, 1e6, "\u{a0}M"),
+            (1e3, 1e3, "\u{a0}mil"),
+        ],
+        "de" => &[
+            (1e12, 1e12, "\u{a0}Bio."),
+            (1e9, 1e9, "\u{a0}Mrd."),
+            (1e6, 1e6, "\u{a0}Mio."),
+        ],
+        "fr" => &[
+            (1e12, 1e12, "\u{a0}Bn"),
+            (1e9, 1e9, "\u{a0}Md"),
+            (1e6, 1e6, "\u{a0}M"),
+            (1e3, 1e3, "\u{a0}k"),
+        ],
+        _ => &[
+            (1e12, 1e12, "T"),
+            (1e9, 1e9, "B"),
+            (1e6, 1e6, "M"),
+            (1e3, 1e3, "K"),
+        ],
+    }
+}
+
+/// `value` in the short unit it reaches: 1.5M, 150万.
+fn compact(value: f64, locale: &str) -> String {
+    let unit = units(locale)
+        .iter()
+        .find(|(from, ..)| value.abs() >= *from * (1. - 1e-9));
+    let (by, name) = unit.map_or((1., ""), |&(_, by, name)| (by, name));
+    let plain = NumberFormat {
+        percent: false,
+        minimum: 0,
+        maximum: 3,
+    };
+    format!("{}{name}", plain.format(value / by, locale))
+}
+
 /// The digits of `value` with `places` after the point. The shortest decimal form is rounded,
 /// halves up, as the browser rounds it: 1.005 gives 1.01.
 fn rounded(value: f64, places: usize) -> (String, String) {
@@ -155,7 +212,82 @@ pub struct Chart {
     pub series: Vec<Series>,
     pub min: f64,
     pub max: f64,
+    /// The values a line is drawn at, evenly apart.
+    pub ticks: Vec<f64>,
     pub format: NumberFormat,
+}
+
+impl Chart {
+    /// What stands beside each tick: only the digits that tell them apart, and large numbers in
+    /// short units. The values themselves are read out in full elsewhere.
+    pub fn tick_labels(&self, locale: &str) -> Vec<String> {
+        let step = self.ticks[1] - self.ticks[0];
+        let largest = self
+            .ticks
+            .iter()
+            .fold(0f64, |top, tick| top.max(tick.abs()));
+        if !self.format.percent && largest >= 1e4 && step >= largest / 100. {
+            return self
+                .ticks
+                .iter()
+                .map(|&tick| compact(tick, locale))
+                .collect();
+        }
+        let shown = step * if self.format.percent { 100. } else { 1. };
+        let digits = (-shown.log10() - 1e-9).ceil().clamp(0., 12.) as usize;
+        let format = NumberFormat {
+            minimum: digits,
+            maximum: digits,
+            ..self.format
+        };
+        self.ticks
+            .iter()
+            .map(|&tick| format.format(tick, locale))
+            .collect()
+    }
+
+    /// Whether values lie on both sides of zero, so its line is the one to read from.
+    pub fn crosses_zero(&self) -> bool {
+        self.min < 0. && self.max > 0.
+    }
+}
+
+/// Ticks 1, 2 or 5 times a power of ten apart, three to seven of them, and the domain they
+/// span. A domain the chart `named` stays as it is, and a chart of `whole` numbers has no tick
+/// between two of them.
+fn scale(min: f64, max: f64, named: bool, whole: bool) -> (f64, f64, Vec<f64>) {
+    let raw = (max - min) / 4.;
+    let power = 10f64.powf(raw.log10().floor());
+    let lead = raw / power;
+    let mut step = power
+        * match lead {
+            _ if lead < 1.5 => 1.,
+            _ if lead < 3. => 2.,
+            _ if lead < 7. => 5.,
+            _ => 10.,
+        };
+    if whole {
+        step = step.max(1.);
+    }
+    let (low, high) = (min / step, max / step);
+    let (first, last) = if named {
+        ((low - 1e-9).ceil(), (high + 1e-9).floor())
+    } else {
+        ((low + 1e-9).floor(), (high - 1e-9).ceil())
+    };
+    let count = last - first;
+    let (bottom, top) = (first * step, last * step);
+    if !(1. ..=10.).contains(&count) || !(top - bottom).is_finite() || top <= bottom {
+        return (min, max, vec![min, max]);
+    }
+    let ticks = (0..=count as usize)
+        .map(|at| (first + at as f64) * step)
+        .collect();
+    if named {
+        (min, max, ticks)
+    } else {
+        (bottom, top, ticks)
+    }
 }
 
 fn truthy(value: Option<&Value>) -> bool {
@@ -280,10 +412,13 @@ fn chart(data: &Value) -> Option<Chart> {
         (min, max) = (min.min(0.), max.max(0.));
     }
     let bound = |at: usize| spec["yDomain"].get(at).and_then(Value::as_f64);
-    match (bound(0), bound(1)) {
-        (Some(low), Some(high)) if low <= min && high >= max => (min, max) = (low, high),
-        _ => {}
-    }
+    let named = match (bound(0), bound(1)) {
+        (Some(low), Some(high)) if low <= min && high >= max => {
+            (min, max) = (low, high);
+            true
+        }
+        _ => false,
+    };
     if min == max {
         let margin = match min.abs() * 0.1 {
             0. => 1.,
@@ -294,6 +429,9 @@ fn chart(data: &Value) -> Option<Chart> {
     if !(max - min).is_finite() || max <= min {
         return None;
     }
+    let format = number_format(spec, min, max);
+    let whole = !format.percent && points().all(|value| value.fract() == 0.);
+    let (min, max, ticks) = scale(min, max, named, whole);
     let title = data["title"].as_str().map(str::to_owned);
     Some(Chart {
         title: title.unwrap_or_else(|| {
@@ -310,7 +448,8 @@ fn chart(data: &Value) -> Option<Chart> {
         series,
         min,
         max,
-        format: number_format(spec, min, max),
+        ticks,
+        format,
     })
 }
 
@@ -449,6 +588,13 @@ pub const PLOT_TOP: f32 = 12.;
 /// Height of the drawing below the plot, for the x labels.
 pub const PLOT_EXTRA: f32 = 42.;
 
+/// About how wide the longest tick label is drawn.
+pub fn tick_width(labels: &[String]) -> f32 {
+    let wide = |c: char| if c > '\u{2fff}' { 11. } else { 7. };
+    let widths = labels.iter().map(|label| label.chars().map(wide).sum());
+    widths.fold(0., f32::max)
+}
+
 /// Where a chart's marks go at one width, in design pixels.
 #[derive(Debug, Clone, Copy)]
 pub struct Geometry {
@@ -463,11 +609,10 @@ pub struct Geometry {
 }
 
 impl Geometry {
-    /// `tick_chars` is the length of the longest y tick label.
-    pub fn new(chart: &Chart, width: f32, tick_chars: usize) -> Self {
+    pub fn new(chart: &Chart, width: f32, tick_width: f32) -> Self {
         let count = chart.labels.len();
         let banded = chart.kind == Kind::Bar || count == 1;
-        let left = (width * 0.32).min(12. + tick_chars as f32 * 7.);
+        let left = (width * 0.32).min(12. + tick_width);
         let span = (width - left - 10.).max(1.);
         let step = span / (if banded { count } else { count - 1 }) as f32;
         Self {
@@ -480,10 +625,6 @@ impl Geometry {
             min: chart.min,
             max: chart.max,
         }
-    }
-
-    pub fn ticks(chart: &Chart) -> [f64; 5] {
-        std::array::from_fn(|at| chart.min + (chart.max - chart.min) * (at as f64 / 4.))
     }
 
     pub fn x(&self, index: usize) -> f32 {
@@ -638,12 +779,16 @@ mod tests {
     fn widens_domains_and_formats_numbers() {
         let flat = r#"{"columns":["m","v"],"spec":{"type":"line","x":"m","y":"v","startAtZero":false,"yDomain":[6,7],"valueFormat":{"style":"percent","maximumFractionDigits":1}},"rows":[["a",5]]}"#;
         let chart = &read_charts(&block(flat)).unwrap()[0];
-        assert_eq!((chart.min, chart.max), (4.5, 5.5));
+        assert_eq!(chart.tick_labels("en")[0], "440%");
+        assert!((chart.max - 5.6).abs() < 1e-9);
         assert_eq!(chart.format.format(0.12345, "en-US"), "12.3%");
         let small = r#"{"spec":{"type":"line","x":"m","y":"v"},"rows":[{"m":"a","v":0.0011},{"m":"b","v":0.0049}]}"#;
         let chart = &read_charts(&block(small)).unwrap()[0];
-        let ticks = Geometry::ticks(chart).map(|value| chart.format.format(value, "en"));
-        assert_eq!(ticks, ["0", "0.0012", "0.0025", "0.0037", "0.0049"]);
+        assert_eq!(
+            chart.tick_labels("en"),
+            ["0.000", "0.001", "0.002", "0.003", "0.004", "0.005"]
+        );
+        assert_eq!(chart.format.format(0.0049, "en"), "0.0049");
         let plain = NumberFormat {
             percent: false,
             minimum: 0,
@@ -654,6 +799,43 @@ mod tests {
         assert_eq!(plain.format(-0.001, "zh-CN"), "0");
     }
 
+    /// The cases `visualizationChart.test.ts` reads too.
+    #[test]
+    fn places_ticks_at_round_values() {
+        let cases: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../apps/web/src/components/chat/ticks.cases.json"
+        ))
+        .unwrap();
+        for case in cases {
+            let rows: Vec<Value> = case["values"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .enumerate()
+                .map(|(at, value)| serde_json::json!({ "m": at, "v": value }))
+                .collect();
+            let mut spec = case["spec"].clone();
+            spec["x"] = "m".into();
+            spec["y"] = "v".into();
+            let data = serde_json::json!({ "spec": spec, "rows": rows }).to_string();
+            let chart = &read_charts(&block(&data)).unwrap()[0];
+            for (locale, labels) in case["ticks"].as_object().unwrap() {
+                let labels: Vec<&str> = labels
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|label| label.as_str().unwrap())
+                    .collect();
+                assert_eq!(
+                    chart.tick_labels(locale),
+                    labels,
+                    "{} in {locale}",
+                    case["name"]
+                );
+            }
+        }
+    }
+
     #[test]
     fn thins_labels_and_picks_the_nearest_point() {
         let rows = (0..40)
@@ -662,7 +844,7 @@ mod tests {
             .join(",");
         let json = format!(r#"{{"spec":{{"type":"line","x":"m","y":"v"}},"rows":[{rows}]}}"#);
         let chart = &read_charts(&block(&json)).unwrap()[0];
-        let geometry = Geometry::new(chart, 600., 2);
+        let geometry = Geometry::new(chart, 600., 14.);
         assert_eq!(geometry.pick(-5.), 0);
         assert_eq!(geometry.pick(geometry.x(7) + 1.), 7);
         assert_eq!(geometry.pick(5000.), 39);
@@ -677,7 +859,7 @@ mod tests {
             (vec!["2026-01-01".to_owned(); 40], 360.),
             (vec!["\u{5317}\u{4eac}".repeat(5); 40], 600.),
         ] {
-            let labels = Geometry::new(chart, width, 2).labels(&names, measure);
+            let labels = Geometry::new(chart, width, 14.).labels(&names, measure);
             assert!(labels.len() > 2);
             assert!(labels
                 .windows(2)

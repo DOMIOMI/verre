@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { axisLabels } from "./visualizationChart";
+import cases from "./ticks.cases.json";
+import { axisLabels, readChart, tickLabels } from "./visualizationChart";
 
 const measure = (text: string) => [...text].reduce((sum, c) => sum + (c > "\u2fff" ? 11 : 6), 0);
 
@@ -16,4 +17,15 @@ describe("axisLabels", () => {
       expect(label.x + label.width).toBeLessThanOrEqual(30 + width);
     }
   });
+});
+
+describe("tickLabels", () => {
+  it.each(cases as unknown as { name: string; spec: object; values: number[]; ticks: Record<string, string[]> }[])(
+    "writes $name",
+    ({ spec, values, ticks }) => {
+      const data = { spec: { ...spec, x: "m", y: "v" }, rows: values.map((v, m) => ({ m, v })) };
+      const chart = readChart(data)!;
+      for (const [locale, labels] of Object.entries(ticks)) expect(tickLabels(chart, locale)).toEqual(labels);
+    },
+  );
 });

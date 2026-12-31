@@ -282,12 +282,8 @@ fn figure(chart: Rc<Chart>, id: SharedString, window: &mut Window, cx: &mut App)
     let zoom = f32::from(window.rem_size()) / 16.;
     let width = f32::from(bounds.size.width) / zoom;
     let locale = sys_locale::get_locale().unwrap_or_else(|| "en-US".into());
-    let ticks: Vec<String> = Geometry::ticks(&chart)
-        .iter()
-        .map(|&v| chart.format.format(v, &locale))
-        .collect();
-    let tick_chars = ticks.iter().map(|t| t.chars().count()).max().unwrap_or(0);
-    let geometry = Geometry::new(&chart, width, tick_chars);
+    let ticks = chart.tick_labels(&locale);
+    let geometry = Geometry::new(&chart, width, chart::tick_width(&ticks));
     let muted = theme::color(cx, "mutedForeground");
     let foreground = theme::color(cx, "foreground");
     let background = theme::color(cx, "background");
@@ -505,11 +501,12 @@ fn paint(
         let _ = line.paint(origin, height, TextAlign::Left, None, window, cx);
     };
 
-    for (value, label) in Geometry::ticks(chart).into_iter().zip(ticks) {
+    for (&value, label) in chart.ticks.iter().zip(ticks) {
         let y = geometry.y(value);
+        let zero = value == 0. && chart.crosses_zero();
         window.paint_quad(fill(
             area(geometry.left, y, geometry.span, 1.),
-            style.muted.opacity(0.21),
+            style.muted.opacity(if zero { 0.65 } else { 0.21 }),
         ));
         text(label, geometry.left - 8., y + 4., 1., window, cx);
     }
