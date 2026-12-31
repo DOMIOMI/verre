@@ -235,7 +235,11 @@ impl TimelineView {
         cx: &mut Context<Self>,
     ) -> Self {
         let observe = cx.observe_in(&model, window, |this, _, window, cx| {
-            this.refresh(cx);
+            // Wheel handlers use the last painted row indices. Splice pages only
+            // during render, when those handlers are replaced in the same frame.
+            if this.stamp(cx) != this.seen {
+                cx.notify();
+            }
             this.sync_find(window, cx);
         });
         // Aligned to the top, as the web shows a short thread, and so that rows have known
@@ -489,10 +493,10 @@ impl TimelineView {
         buttons
     }
 
-    pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
+    fn stamp(&self, cx: &App) -> (u64, u64, usize) {
         let model = self.model.read(cx);
         let outgoing = model.store.shown_outgoing(&self.thread_id);
-        let stamp = (
+        (
             model
                 .store
                 .open
@@ -502,7 +506,11 @@ impl TimelineView {
                 o.since as u64 + o.stage as u64 + 8 * u64::from(o.slow(now_ms()))
             }),
             model.store.outgoing.len(),
-        );
+        )
+    }
+
+    pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
+        let stamp = self.stamp(cx);
         if stamp == self.seen {
             return;
         }

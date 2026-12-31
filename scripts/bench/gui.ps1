@@ -285,6 +285,7 @@ function Measure-Session($Build) {
         $scroll = [ordered]@{}
         foreach ($direction in @(@('up', 120), @('down', -120))) {
             $before = Get-TreeSample $root
+            if ($direction[0] -eq 'down') { [void](Send 'mark') }
             $frames = Send "wheel $($ScrollAt -join ' ') $($direction[1]) $WheelNotches 16"
             $rate = Get-Rate $before (Get-TreeSample $root)
             $frames | Add-Member cpuSeconds $rate.cpuSeconds
@@ -293,6 +294,9 @@ function Measure-Session($Build) {
             $scroll[$direction[0]] = $frames
             [void](Send 'settle 2000 30000')
         }
+        # Frame counts alone miss jumps when older pages are inserted above the viewport.
+        $returned = Send 'await-ref 1000 100' -AllowError
+        if ($null -eq $returned.ms) { throw "Scrolling back never reached the latest messages ($($returned.offReference))" }
         $result.scroll = $scroll
         Start-Sleep -Seconds 10
         $result.scrolledMemory = Get-Memory (Get-TreeSample $root)
