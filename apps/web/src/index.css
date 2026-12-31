@@ -932,3 +932,47 @@ html[data-code-wrap="true"] .code-wrap-line {
   background-color: color-mix(in srgb, var(--warning) 70%, transparent);
   color: var(--foreground);
 }
+
+/* High contrast themes drop backgrounds and shadows, which is all that marks what is focused,
+   chosen or switched on elsewhere. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  [data-highlighted],
+  [data-selected],
+  [data-pressed],
+  [aria-current]:not([aria-current="false"]),
+  [aria-selected="true"],
+  [aria-pressed="true"] {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+  [data-highlighted]:focus-visible,
+  [aria-current]:focus-visible,
+  [aria-pressed="true"]:focus-visible {
+    outline-width: 3px;
+  }
+  .chat-markdown .chat-file-ref {
+    text-decoration: underline;
+  }
+  [role="switch"] {
+    outline: 1px solid ButtonText;
+  }
+  [role="switch"] > * {
+    forced-color-adjust: none;
+    background: ButtonText;
+  }
+  [role="switch"][data-checked] {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  [role="switch"][data-checked] > * {
+    background: HighlightText;
+  }
+  /* Dots and marks that say something by their colour alone keep it. */
+  .rounded-full:is(.size-1\.5, .size-2) {
+    forced-color-adjust: none;
+  }
+}
