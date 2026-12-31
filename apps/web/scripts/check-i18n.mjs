@@ -129,6 +129,14 @@ for (const file of files) {
   }
 }
 
+// One word for one thing in Simplified Chinese: a thread is 会话 (快速对话 is a name of its own)
+// and an agent 代理.
+for (const [key, value] of readLocale(join(dir, "zh.ts")).map) {
+  const words = value.replaceAll("快速对话", "").replaceAll("Agent Client Protocol", "").replace(/\{\w+\}/g, "");
+  const odd = /对话|线程|聊天(?!接口)|\bagents?\b/i.exec(words);
+  if (odd) errors.push(`zh.ts: "${key}" says ${odd[0]}; a thread is 会话 and an agent is 代理`);
+}
+
 if (errors.length) {
   for (const err of errors) console.error(err);
   process.exit(1);
