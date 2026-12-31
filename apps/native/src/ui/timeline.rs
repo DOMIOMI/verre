@@ -13,6 +13,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     menu::PopupMenuItem,
     scroll::Scrollbar,
+    text::TextViewState,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -110,6 +111,51 @@ pub enum TimelineEvent {
 
 impl EventEmitter<TimelineEvent> for TimelineView {}
 
+/// What the texts of the rows still wait for. Until a row is settled its height is not final: a
+/// long text shows nothing before it is parsed, and a diagram is a stub until it is drawn. The
+/// list asks, so a reader scrolling up does not skip a reply it took for an empty line.
+#[derive(Default)]
+struct Settling {
+    /// The texts of the row being drawn.
+    drawn: Vec<Entity<TextViewState>>,
+    /// The texts of each row drawn so far, by row key.
+    texts: HashMap<String, Vec<WeakEntity<TextViewState>>>,
+    /// Watches over the texts being parsed.
+    parsing: HashMap<EntityId, Subscription>,
+}
+
+/// The height of a typical row before any is measured, in pixels at 100%, so the scrollbar is
+/// about right from the start.
+fn guessed_height(items: &[Item], segments: &[Segment]) -> f32 {
+    const COLUMN: f32 = 736.;
+    const LINE: f32 = 24.;
+    const STEP: f32 = 32.;
+    // Three bytes make a wide character of 14 pixels, one makes a narrow one of about 7.
+    const BYTE: f32 = 5.5;
+    let height = |text: &str| {
+        let lines = text.lines().filter(|line| !line.is_empty());
+        lines
+            .map(|line| (line.len() as f32 * BYTE / COLUMN).ceil() * LINE)
+            .sum::<f32>()
+    };
+    let total: f32 = segments
+        .iter()
+        .map(|segment| match segment {
+            Segment::Item { at, .. } => match &items[*at].kind {
+                ItemKind::AgentMessage { text, .. } => STEP + height(text),
+                ItemKind::UserMessage { .. } => 3. * STEP,
+                _ => STEP,
+            },
+            Segment::Steps {
+                items: group,
+                limit,
+            } => STEP * limit.map_or(group.len(), |limit| limit.min(group.len())) as f32,
+            Segment::Fold { .. } => STEP,
+        })
+        .sum();
+    total / segments.len().max(1) as f32
+}
+
 /// The exit code a call ended with, when a command reported one.
 fn exit_code(call: &ToolCall) -> Option<i32> {
     call.content.iter().find_map(|content| match content {
@@ -147,6 +193,7 @@ pub struct TimelineView {
     entries: Vec<Entry>,
     pub timeline: Timeline,
     pub markdown: MarkdownCache,
+    settling: Settling,
     /// Expanded rows and folds, by item or fold id.
     pub expanded: HashSet<String>,
     /// A fold closed: follow again if that left the reader at the end.
@@ -212,6 +259,14 @@ impl TimelineView {
                 });
             });
         }
+        {
+            let entity = cx.weak_entity();
+            list.set_item_measurement_readiness(move |row, cx| {
+                entity
+                    .read_with(cx, |this, cx| this.is_settled(row, cx))
+                    .unwrap_or(true)
+            });
+        }
         let clock = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -237,6 +292,7 @@ impl TimelineView {
             entries: Vec::new(),
             timeline: Timeline::default(),
             markdown: MarkdownCache::default(),
+            settling: Settling::default(),
             expanded,
             refollow: false,
             seen: (u64::MAX, 0, 0),
@@ -517,6 +573,11 @@ impl TimelineView {
             .take_while(|(a, b)| a == b)
             .count();
         let old = self.keys.len() - suffix;
+        if self.keys.is_empty() {
+            let guess = guessed_height(items, &built.segments) * self.scroll.zoom;
+            let height = self.remembered_height(cx).unwrap_or(px(guess));
+            self.list = self.list.clone().with_uniform_item_height(height);
+        }
         self.list.splice(prefix..old, keys.len() - suffix - prefix);
         let jump = thread.scroll_signal != self.scroll_signal;
         self.scroll_signal = thread.scroll_signal;
@@ -660,6 +721,45 @@ impl TimelineView {
         cx.notify();
     }
 
+    /// Notes the texts just drawn in `row`, and draws again when the ones being parsed are done.
+    fn watch_texts(&mut self, row: usize, cx: &mut Context<Self>) {
+        let drawn = std::mem::take(&mut self.settling.drawn);
+        for state in &drawn {
+            let id = state.entity_id();
+            if state.read(cx).is_parsing() && !self.settling.parsing.contains_key(&id) {
+                let watch = cx.observe(state, |this, state, cx| {
+                    if !state.read(cx).is_parsing() {
+                        this.settling.parsing.remove(&state.entity_id());
+                        cx.notify();
+                    }
+                });
+                self.settling.parsing.insert(id, watch);
+            }
+        }
+        let Some(key) = self.keys.get(row) else {
+            return;
+        };
+        if drawn.is_empty() {
+            self.settling.texts.remove(key);
+        } else {
+            let texts = drawn.iter().map(Entity::downgrade).collect();
+            self.settling.texts.insert(key.clone(), texts);
+        }
+    }
+
+    /// Whether the height `row` was last drawn at is the one it will keep.
+    fn is_settled(&self, row: usize, cx: &App) -> bool {
+        let texts = self
+            .keys
+            .get(row)
+            .and_then(|key| self.settling.texts.get(key));
+        texts.into_iter().flatten().all(|text| {
+            text.upgrade().is_none_or(|text| {
+                !text.read(cx).is_parsing() && super::rich::is_settled(text.entity_id(), cx)
+            })
+        })
+    }
+
     fn render_row(
         &mut self,
         row: usize,
@@ -670,6 +770,7 @@ impl TimelineView {
             return div().into_any_element();
         };
         self.paint_row(row, cx);
+        self.settling.drawn.clear();
         let older = (row == 0).then(|| self.older_button(cx)).flatten();
         let element = match entry {
             Entry::Segment(at) => self.segment(row, at, window, cx),
@@ -677,6 +778,7 @@ impl TimelineView {
             Entry::Working => self.working_row(cx),
             Entry::Newer => self.newer_row(cx),
         };
+        self.watch_texts(row, cx);
         let last = row + 1 == self.entries.len();
         let element = match older {
             Some(older) => div()
@@ -1248,7 +1350,9 @@ impl TimelineView {
                 Files::Absolute
             },
         };
-        (self.markdown.parsed(key, text, source, cx), links)
+        let parsed = self.markdown.parsed(key, text, source, cx);
+        self.settling.drawn.push(parsed.state.clone());
+        (parsed, links)
     }
 
     pub(super) fn cwd(&self, cx: &App) -> Option<String> {

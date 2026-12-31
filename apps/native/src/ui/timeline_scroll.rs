@@ -61,6 +61,8 @@ struct Position {
     anchor: Option<String>,
     offset: Pixels,
     row: usize,
+    /// The height of a row on average, which sizes the scrollbar when the thread is opened again.
+    row_height: Pixels,
 }
 
 #[derive(Default)]
@@ -469,6 +471,17 @@ impl TimelineView {
         }
     }
 
+    fn average_height(&self) -> Pixels {
+        let content =
+            self.list.max_offset_for_scrollbar().y + self.list.viewport_bounds().size.height;
+        content / self.rows().max(1) as f32
+    }
+
+    pub(super) fn remembered_height(&self, cx: &App) -> Option<Pixels> {
+        let position = cx.try_global::<Positions>()?.0.get(&self.thread_id)?;
+        Some(position.row_height).filter(|height| *height > px(0.))
+    }
+
     /// Notes where the reader is, for when the thread is opened again.
     pub(super) fn remember(&self, cx: &mut App) {
         if !self.scroll.restored {
@@ -484,6 +497,7 @@ impl TimelineView {
                 .map(str::to_owned),
             offset: top.offset_in_item,
             row: top.item_ix,
+            row_height: self.average_height(),
         };
         let positions = &mut cx.default_global::<Positions>().0;
         if positions.get(&self.thread_id) != Some(&position) {
