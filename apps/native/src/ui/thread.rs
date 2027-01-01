@@ -772,10 +772,21 @@ impl ThreadView {
                         });
                     }),
             );
+            let browser_model = self.model.clone();
             right = right.child(
                 widgets::icon_button("thread-browser", "globe", "Browser", cx).on_click(
                     move |_, _, cx| {
-                        open_browser_app("https://google.com", cx);
+                        browser_model.update(cx, |model, cx| {
+                            model.act(cx, |store| {
+                                if matches!(store.right_drawer, Some(RightDrawer::Browser { .. })) {
+                                    store.close_drawer();
+                                } else {
+                                    store.open_drawer(RightDrawer::Browser {
+                                        url: "https://google.com".into(),
+                                    });
+                                }
+                            });
+                        });
                     },
                 ),
             );
@@ -1148,24 +1159,6 @@ impl ThreadView {
 
 fn store_is_local(model: &Model) -> bool {
     model.store.host.is_none()
-}
-
-fn open_browser_app(url: &str, cx: &mut App) {
-    #[cfg(target_os = "windows")]
-    {
-        let edge_paths = [
-            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-        ];
-        if let Some(edge) = edge_paths.into_iter().find(|p| std::path::Path::new(p).is_file()) {
-            let _ = std::process::Command::new(edge)
-                .arg(format!("--app={url}"))
-                .arg("--window-size=960,720")
-                .spawn();
-            return;
-        }
-    }
-    cx.open_url(url);
 }
 
 fn badge(icon: &str, label: &str, role: &str, cx: &App) -> Div {

@@ -1,6 +1,7 @@
 //! The windows and views of the app.
 
 mod actions;
+mod browser;
 mod chart;
 mod chrome;
 mod code;

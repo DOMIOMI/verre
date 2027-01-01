@@ -36,7 +36,9 @@ use verre_proto::{
 
 use super::widgets::dp;
 use super::{
-    actions as app_actions, chrome, code, lightbox,
+    actions as app_actions,
+    browser::BrowserView,
+    chrome, code, lightbox,
     markdown::{Links, MarkdownCache, Scroller, Source},
     requests::RequestDock,
     rows,
@@ -522,6 +524,7 @@ pub struct Drawer {
     side_input: Option<(String, Entity<TextareaState>, Subscription)>,
     side_scroll: ScrollHandle,
     terminal: Option<Entity<TerminalView>>,
+    browser: Option<Entity<BrowserView>>,
     markdown: MarkdownCache,
     drawer: Option<RightDrawer>,
     _observe: Subscription,
@@ -548,6 +551,7 @@ impl Drawer {
             side_input: None,
             side_scroll: ScrollHandle::new(),
             terminal: None,
+            browser: None,
             markdown: MarkdownCache::default(),
             drawer: None,
             _observe: observe,
@@ -572,6 +576,9 @@ impl Drawer {
             if !matches!(next, Some(RightDrawer::Terminal { .. })) {
                 self.terminal = None;
             }
+            if !matches!(next, Some(RightDrawer::Browser { .. })) {
+                self.browser = None;
+            }
             self.drawer = next.clone();
             match &next {
                 Some(RightDrawer::Child { thread, .. }) => {
@@ -595,6 +602,17 @@ impl Drawer {
                     if !keep {
                         let cwd = cwd.clone();
                         self.terminal = Some(cx.new(|cx| TerminalView::new(cwd, window, cx)));
+                    }
+                }
+                Some(RightDrawer::Browser { url }) => {
+                    if let Some(browser) = &self.browser {
+                        if browser.read(cx).url() != url.as_str() {
+                            let url = url.clone();
+                            browser.update(cx, |b, cx| b.navigate(url, window, cx));
+                        }
+                    } else {
+                        let url = url.clone();
+                        self.browser = Some(cx.new(|cx| BrowserView::new(url, window, cx)));
                     }
                 }
                 _ => {}
@@ -2728,8 +2746,20 @@ impl Drawer {
                 self.preview_view(line, controls, window, cx)
             }
             Some(RightDrawer::Terminal { cwd }) => self.terminal_view(&cwd, controls, cx),
+            Some(RightDrawer::Browser { .. }) => self.browser_view(controls, cx),
             None => div().into_any_element(),
         }
+    }
+
+    fn browser_view(&mut self, controls: f32, cx: &mut Context<Self>) -> AnyElement {
+        let title = heading("globe", "Browser", cx).into_any_element();
+        let body = match &self.browser {
+            Some(browser) => browser.clone().into_any_element(),
+            None => div().into_any_element(),
+        };
+        self.frame(title, Vec::new(), controls, cx)
+            .child(body)
+            .into_any_element()
     }
 
     fn terminal_view(&mut self, cwd: &str, controls: f32, cx: &mut Context<Self>) -> AnyElement {

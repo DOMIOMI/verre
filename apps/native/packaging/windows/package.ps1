@@ -45,7 +45,7 @@ $OutDir = (Resolve-Path $OutDir).Path
 $stage = Join-Path $OutDir "$binary.exe"
 
 if (-not $SkipBuild) {
-    $cargoArgs = @("build", "--locked", "--profile", "native", "-p", "verre-native", "--manifest-path", (Join-Path $repo "Cargo.toml"))
+    $cargoArgs = @("build", "--profile", "native", "-p", "verre-native", "--manifest-path", (Join-Path $repo "Cargo.toml"))
     if ($Target) { $cargoArgs += @("--target", $Target) }
     if ($Features) { $cargoArgs += @("--features", $Features) }
     $previous = $env:VERRE_PACKAGE_IDENTITY

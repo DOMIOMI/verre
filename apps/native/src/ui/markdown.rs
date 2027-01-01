@@ -437,7 +437,21 @@ impl Links {
             return;
         }
         match target {
-            LinkTarget::Web => cx.open_url(url),
+            LinkTarget::Web => {
+                #[cfg(windows)]
+                if !edit {
+                    let next = url.to_owned();
+                    self.model.update(cx, |model, cx| {
+                        model.act(cx, |store| {
+                            store.open_drawer(verre_client::store::RightDrawer::Browser {
+                                url: next,
+                            });
+                        });
+                    });
+                    return;
+                }
+                cx.open_url(url);
+            }
             LinkTarget::File(file) => self.open_file(&file, edit, cx),
             LinkTarget::Anchor => {
                 if let Some(scroller) = self.scroller.clone() {

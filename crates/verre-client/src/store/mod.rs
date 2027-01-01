@@ -210,6 +210,9 @@ pub enum RightDrawer {
     Terminal {
         cwd: String,
     },
+    Browser {
+        url: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
