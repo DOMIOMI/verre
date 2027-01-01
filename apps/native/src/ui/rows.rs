@@ -220,7 +220,11 @@ pub fn inline_image(key: &str, mime: &str, data: &str, model: &Entity<Model>) ->
             .child(expandable(
                 format!("image:{key}"),
                 image.clone(),
-                img(image).max_h(dp(256.)).max_w_full().rounded(dp(8.)),
+                img(image)
+                    .max_h(dp(320.))
+                    .max_w_full()
+                    .object_fit(ObjectFit::Contain)
+                    .rounded(dp(8.)),
                 model,
             ))
             .into_any_element(),

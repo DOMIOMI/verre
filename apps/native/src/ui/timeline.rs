@@ -1643,14 +1643,73 @@ impl TimelineView {
                 d.on_prepaint(move |bounds, _, _| line.set(Some(bounds)))
             });
         let body = open.then(|| self.tool_body(row, item, call, nested, window, cx));
+        let inline_images = (!open).then(|| self.tool_inline_images(item, call, window, cx)).flatten();
         let children = self.delegations(&item.id, call, cx);
         div()
             .flex()
             .flex_col()
             .child(header)
+            .children(inline_images)
             .children(body)
             .children(children)
             .into_any_element()
+    }
+
+    /// Shows generated images directly below a collapsed tool call row so users never have to expand it.
+    fn tool_inline_images(
+        &mut self,
+        item: &Item,
+        call: &ToolCall,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let mut previews: Vec<AnyElement> = Vec::new();
+        for (index, block) in call.content.iter().enumerate() {
+            if let ToolContent::Image { mime_type, data } = block {
+                let key = format!("inline:{}:{index}", item.id);
+                previews.push(rows::inline_image(&key, mime_type, data, &self.model));
+            }
+        }
+        if previews.is_empty() && call.name.as_deref() == Some("imageGeneration") {
+            let links = self.links(cx);
+            let view = cx.entity_id();
+            for (index, loc) in call.locations.iter().enumerate() {
+                let ext = loc
+                    .path
+                    .rsplit('.')
+                    .next()
+                    .map(str::to_ascii_lowercase)
+                    .unwrap_or_default();
+                if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif") {
+                    let place = super::picture::Place {
+                        view,
+                        links: &links,
+                        streaming: false,
+                        at: (item.ordinal as usize).saturating_mul(16) + index,
+                        in_line: false,
+                    };
+                    let named = super::picture::Named {
+                        url: loc.path.clone(),
+                        alt: String::new(),
+                    };
+                    previews.push(super::picture::picture(&place, &named, window, cx));
+                }
+            }
+        }
+        if previews.is_empty() {
+            return None;
+        }
+        Some(
+            div()
+                .ml(dp(32.))
+                .mt(dp(4.))
+                .mb(dp(4.))
+                .flex()
+                .flex_wrap()
+                .gap(dp(8.))
+                .children(previews)
+                .into_any_element(),
+        )
     }
 
     /// Whether the call is still shown as running: not once nothing watches its thread and

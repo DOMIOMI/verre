@@ -524,20 +524,66 @@ fn tool(item_type: &str, id: &str, raw: &Value, streaming: bool) -> Option<ToolC
             tool.title = "Generate image".into();
             tool.input =
                 non_null(&raw["revisedPrompt"]).map(|prompt| json!({"revisedPrompt": prompt}));
-            // Keep multi-megabyte base64 PNGs in `result` out of timeline JSON payloads.
             tool.output = non_null(&raw["failure"]);
-            tool.locations = string(raw, "savedPath")
-                .map(|path| {
-                    vec![ToolLocation {
-                        path: display_path(&path),
-                        line: None,
-                    }]
-                })
+            let saved_path = string(raw, "savedPath").map(|path| display_path(&path));
+            if let Some(image) = generated_image_content(raw, saved_path.as_deref()) {
+                tool.content.push(image);
+            }
+            tool.locations = saved_path
+                .map(|path| vec![ToolLocation { path, line: None }])
                 .unwrap_or_default();
         }
         _ => return None,
     }
     Some(tool)
+}
+
+fn generated_image_content(raw: &Value, saved_path: Option<&str>) -> Option<ToolContent> {
+    if let Some(result) = string(raw, "result") {
+        let trimmed = result.trim();
+        if !trimmed.is_empty() {
+            let (mime_type, data) = if let Some((head, body)) = trimmed
+                .strip_prefix("data:")
+                .and_then(|rest| rest.split_once(";base64,"))
+            {
+                (head.to_owned(), body.to_owned())
+            } else {
+                let mime = if trimmed.starts_with("/9j/") {
+                    "image/jpeg"
+                } else if trimmed.starts_with("UklGR") {
+                    "image/webp"
+                } else if trimmed.starts_with("R0lGOD") {
+                    "image/gif"
+                } else {
+                    "image/png"
+                };
+                (mime.to_owned(), trimmed.to_owned())
+            };
+            return Some(ToolContent::Image { mime_type, data });
+        }
+    }
+    let path = saved_path?;
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.is_empty() || bytes.len() > 16 * 1024 * 1024 {
+        return None;
+    }
+    let mime_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        "image/jpeg"
+    } else if bytes.starts_with(b"RIFF") {
+        "image/webp"
+    } else if bytes.starts_with(b"GIF") {
+        "image/gif"
+    } else {
+        return None;
+    };
+    use base64::Engine as _;
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Some(ToolContent::Image {
+        mime_type: mime_type.to_owned(),
+        data,
+    })
 }
 
 fn mcp_content(raw: &Value) -> Option<ToolContent> {

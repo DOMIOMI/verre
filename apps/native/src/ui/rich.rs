@@ -885,7 +885,7 @@ fn plain_text(nodes: &[mdast::Node], out: &mut String) {
 
 fn file_icon_name(path: &str) -> &'static str {
     if path.ends_with('/') || path.ends_with('\\') {
-        return "folder";
+        return "folder-open";
     }
     let ext = path
         .rsplit('.')
@@ -894,11 +894,11 @@ fn file_icon_name(path: &str) -> &'static str {
         .unwrap_or_default();
     match ext.as_str() {
         "pdf" | "doc" | "docx" | "odt" | "rtf" | "txt" | "md" | "mdx" | "csv" | "xls" | "xlsx"
-        | "ppt" | "pptx" => "file-text",
+        | "ppt" | "pptx" => "scroll-text",
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" => "image",
         "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "rs" | "py" | "go" | "java" | "kt"
         | "c" | "cpp" | "h" | "hpp" | "cs" | "rb" | "php" | "sh" | "ps1" | "sql" | "json"
-        | "yml" | "yaml" | "toml" | "xml" | "html" | "css" | "scss" => "file-code",
+        | "yml" | "yaml" | "toml" | "xml" | "html" | "css" | "scss" => "code",
         _ => "file",
     }
 }
