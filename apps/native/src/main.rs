@@ -20,6 +20,26 @@ mod theme;
 mod ui;
 mod update;
 
+fn start_local_voice_proxy() {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let home = std::env::var_os("VERRE_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("USERPROFILE").map(|u| std::path::PathBuf::from(u).join(".verre")));
+        if let Some(script) = home.map(|dir| dir.join("voice").join("groq-proxy").join("server.mjs"))
+            && script.is_file()
+        {
+            let _ = std::process::Command::new("node.exe")
+                .arg(&script)
+                .arg("--watch-verre")
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn();
+        }
+    }
+}
+
 fn main() {
     verre_core::run_voice_worker_if_requested();
     let autostart = std::env::args_os()
@@ -35,6 +55,7 @@ fn main() {
         single::Claim::Primary(launches) => launches,
         single::Claim::Forwarded => return,
     };
+    start_local_voice_proxy();
     let backend = match backend::Backend::start() {
         Ok(backend) => backend,
         Err(error) => return ui::startup_error(format!("{error:#}")),

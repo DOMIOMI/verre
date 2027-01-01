@@ -29,7 +29,7 @@ use open::that_detached as open_in_system;
 use system_open::open_in_system;
 
 const TEXT_LIMIT: usize = 256 * 1024;
-const IMAGE_LIMIT: usize = 4 * 1024 * 1024;
+const IMAGE_LIMIT: usize = 20 * 1024 * 1024;
 pub(crate) const PDF_LIMIT: usize = 16 * 1024 * 1024;
 /// Long enough for a large repository on a slow or remote disk; the clients say it is still busy.
 const GIT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -794,7 +794,7 @@ pub(crate) fn read_file(
         if size_bytes > IMAGE_LIMIT as u64 {
             unsupported(
                 PreviewProblem::ImageTooLarge,
-                "Image exceeds 4 MB preview limit",
+                "Image exceeds 20 MB preview limit",
             )
         } else if data.starts_with(magic)
             && match extension.as_str() {
@@ -1950,7 +1950,7 @@ mod tests {
                 .content,
             unsupported(
                 PreviewProblem::ImageTooLarge,
-                "Image exceeds 4 MB preview limit",
+                "Image exceeds 20 MB preview limit",
             ),
         );
 

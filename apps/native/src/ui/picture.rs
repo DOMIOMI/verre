@@ -203,9 +203,7 @@ fn drawn(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let Some((width, height)) = lightbox::natural(&image, window, cx) else {
-        return chip(place, named, file.map(named_file), cx);
-    };
+    let (width, height) = lightbox::natural(&image, window, cx).unwrap_or((HEIGHT, HEIGHT));
     // Icons keep a size that can be hit; a document shows its pictures whole.
     let scale = if place.in_line {
         (IN_LINE.width / width).min(IN_LINE.height / height).min(1.)

@@ -19,10 +19,14 @@ use gpui_kit::component::{
         InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode, MarkdownParseContext,
         MarkdownPlugin, markdown_ast as mdast,
     },
+    tooltip::Tooltip,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use verre_client::{markdown::VISUALIZATION, math, outline};
+use verre_client::{
+    markdown::{FileTarget, LinkTarget, VISUALIZATION},
+    math, outline,
+};
 
 use super::{
     chart, lightbox,
@@ -858,6 +862,145 @@ impl Blocks {
     }
 }
 
+#[derive(Clone)]
+struct FileLinkData {
+    file: FileTarget,
+    url: String,
+    label: String,
+}
+
+fn plain_text(nodes: &[mdast::Node], out: &mut String) {
+    for node in nodes {
+        match node {
+            mdast::Node::Text(text) => out.push_str(&text.value),
+            mdast::Node::InlineCode(code) => out.push_str(&code.value),
+            _ => {
+                if let Some(children) = node.children() {
+                    plain_text(children, out);
+                }
+            }
+        }
+    }
+}
+
+fn file_icon_name(path: &str) -> &'static str {
+    if path.ends_with('/') || path.ends_with('\\') {
+        return "folder";
+    }
+    let ext = path
+        .rsplit('.')
+        .next()
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    match ext.as_str() {
+        "pdf" | "doc" | "docx" | "odt" | "rtf" | "txt" | "md" | "mdx" | "csv" | "xls" | "xlsx"
+        | "ppt" | "pptx" => "file-text",
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" => "image",
+        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "rs" | "py" | "go" | "java" | "kt"
+        | "c" | "cpp" | "h" | "hpp" | "cs" | "rb" | "php" | "sh" | "ps1" | "sql" | "json"
+        | "yml" | "yaml" | "toml" | "xml" | "html" | "css" | "scss" => "file-code",
+        _ => "file",
+    }
+}
+
+struct FileLinks {
+    view: EntityId,
+    links: Links,
+}
+
+impl MarkdownPlugin for FileLinks {
+    fn name(&self) -> &str {
+        "verre-file-link"
+    }
+
+    fn parse(&self, node: &mdast::Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
+        let mdast::Node::Link(link) = node else {
+            return None;
+        };
+        let LinkTarget::File(file) = self.links.target(&link.url) else {
+            return None;
+        };
+        let mut label = String::new();
+        plain_text(&link.children, &mut label);
+        if label.trim().is_empty() {
+            label = file.label();
+        }
+        let written = cx.node_source(node).unwrap_or_default().to_owned();
+        Some(
+            MarkdownNode::new(
+                "verre-file-link",
+                FileLinkData {
+                    file,
+                    url: link.url.clone(),
+                    label: label.clone(),
+                },
+            )
+            .text(label)
+            .markdown(written),
+        )
+    }
+
+    fn render_inline(
+        &self,
+        node: &MarkdownNode,
+        _: &InlineRenderContext,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Option<InlineElement> {
+        let data = node.data::<FileLinkData>()?;
+        let at = node.source_range().map_or(0, |range| range.start);
+        let id = ElementId::Name(format!("file-chip:{}:{at}", self.view.as_u64()).into());
+        let icon = file_icon_name(&data.file.path);
+        let fg = theme::color(cx, "foreground");
+        let muted = theme::color(cx, "mutedForeground");
+        let border = theme::color(cx, "border").opacity(0.85);
+        let bg = theme::color(cx, "muted").opacity(0.55);
+        let hover_bg = theme::color(cx, "accent").opacity(0.85);
+        let hover_border = theme::color(cx, "ring").opacity(0.45);
+        let tip = data.file.label();
+        let links_click = self.links.clone();
+        let links_menu = self.links.clone();
+        let file_click = data.file.clone();
+        let file_menu = data.file.clone();
+        let url_menu = data.url.clone();
+        let chip = div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap(dp(5.))
+            .max_w(dp(280.))
+            .px(dp(6.))
+            .py(dp(1.))
+            .rounded(dp(6.))
+            .border_1()
+            .border_color(border)
+            .bg(bg)
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(fg)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg).border_color(hover_border))
+            .child(widgets::icon(icon, 12., muted))
+            .child(div().min_w_0().truncate().child(SharedString::from(data.label.clone())))
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                cx.stop_propagation();
+                window.prevent_default();
+                links_menu.menu(
+                    event.position,
+                    LinkTarget::File(file_menu.clone()),
+                    url_menu.clone(),
+                    cx,
+                );
+            })
+            .on_click(move |event, _, cx| {
+                let held = event.modifiers();
+                links_click.open_file(&file_click, held.control || held.platform, cx);
+            })
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
+        Some(InlineElement::new(div().flex().child(chip)))
+    }
+}
+
 /// Adds formulas, diagrams and charts to the Markdown view drawing `view`.
 pub fn extensions(
     base: MarkdownExtensions,
@@ -870,6 +1013,10 @@ pub fn extensions(
         links: links.clone(),
     })
     .plugin(ListMarks)
+    .plugin(FileLinks {
+        view,
+        links: links.clone(),
+    })
     .plugin(picture::InLine {
         view,
         links: links.clone(),
