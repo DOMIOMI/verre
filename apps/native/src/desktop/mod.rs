@@ -8,7 +8,7 @@ pub mod microphone;
 mod repaint;
 mod taskbar;
 mod tray;
-mod window;
+pub(crate) mod window;
 
 use std::sync::{
     Arc,
