@@ -619,8 +619,9 @@ impl Composer {
     fn can_send(&self, cx: &App) -> bool {
         let store = &self.model.read(cx).store;
         let draft = store.drafts.get(&self.spec.key);
-        let has_content =
-            draft.is_some_and(|d| !d.text.trim().is_empty() || !d.attachments.is_empty());
+        let has_content = draft.is_some_and(|d| {
+            !d.text.trim().is_empty() || !d.attachments.is_empty() || !d.files.is_empty()
+        });
         let leaving =
             draft.is_some_and(|d| leaving_command(&d.text, &self.spec.commands).is_some());
         has_content
@@ -662,7 +663,7 @@ impl Composer {
                     .store
                     .drafts
                     .get(&key)
-                    .is_some_and(|d| !d.attachments.is_empty());
+                    .is_some_and(|d| !d.attachments.is_empty() || !d.files.is_empty());
                 self.model.update(cx, |model, cx| {
                     model.act(cx, |store| {
                         if has_images {
@@ -1319,9 +1320,11 @@ impl Composer {
                     &[("command", &format!("/{command}"))],
                 );
                 warnings.push(line("leaving", text).into_any_element());
-            } else if let Some(command) =
-                unlisted_command(&draft.text, &self.spec.commands, draft.attachments.len())
-            {
+            } else if let Some(command) = unlisted_command(
+                &draft.text,
+                &self.spec.commands,
+                draft.attachments.len() + draft.files.len(),
+            ) {
                 let offered = self.menu.as_ref().is_some_and(|m| {
                     !m.mention
                         && !m.rows.is_empty()
@@ -1465,20 +1468,24 @@ impl Composer {
         )
     }
     fn thumbnails(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let attachments = self
+        let (attachments, files) = self
             .model
             .read(cx)
             .store
             .drafts
             .get(&self.spec.key)
-            .map(|d| d.attachments.clone())
+            .map(|d| (d.attachments.clone(), d.files.clone()))
             .unwrap_or_default();
-        if attachments.is_empty() {
+        if attachments.is_empty() && files.is_empty() {
             return None;
         }
         let remove = self.model.read(cx).store.tr("composer.removeAttachment");
         let edge = theme::color(cx, "border").opacity(0.8);
-        let children: Vec<AnyElement> = attachments
+        let fg = theme::color(cx, "foreground");
+        let muted = theme::color(cx, "mutedForeground");
+        let accent = theme::color(cx, "accent");
+        let bg = theme::color(cx, "background");
+        let mut children: Vec<AnyElement> = attachments
             .iter()
             .map(|attachment| {
                 let image = self.preview(attachment.id, &attachment.mime_type, cx);
@@ -1492,7 +1499,7 @@ impl Composer {
                     .rounded(dp(8.))
                     .border_1()
                     .border_color(edge)
-                    .bg(theme::color(cx, "background"))
+                    .bg(bg)
                     .when(uploading, |d| d.opacity(0.6))
                     .when_some(image, |d, image| {
                         let (model, shown) = (self.model.clone(), image.clone());
@@ -1539,10 +1546,95 @@ impl Composer {
                     .into_any_element()
             })
             .collect();
+        for (index, path) in files.iter().enumerate() {
+            let name = basename(path);
+            let label = if name.is_empty() {
+                path.clone()
+            } else {
+                name.to_owned()
+            };
+            let preview_path = path.clone();
+            let remove_path = path.clone();
+            let key = self.spec.key.clone();
+            let cwd = self.spec.cwd.clone().unwrap_or_default();
+            let model_open = self.model.clone();
+            let model_remove = self.model.clone();
+            let chip = div()
+                .flex()
+                .items_center()
+                .gap(dp(6.))
+                .max_w(dp(220.))
+                .px(dp(8.))
+                .py(dp(5.))
+                .rounded(dp(8.))
+                .border_1()
+                .border_color(edge)
+                .bg(bg.opacity(0.85))
+                .text_xs()
+                .text_color(fg)
+                .child(
+                    div()
+                        .id(("open-attached-file", index))
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(dp(6.))
+                        .cursor_pointer()
+                        .child(widgets::icon("file", 14., muted))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(label),
+                        )
+                        .on_click(move |_, _, cx| {
+                            let open_cwd =
+                                if verre_client::markdown::is_absolute_path(&preview_path) {
+                                    String::new()
+                                } else {
+                                    cwd.clone()
+                                };
+                            let path = preview_path.clone();
+                            model_open.update(cx, |model, cx| {
+                                model.act(cx, |store| {
+                                    store.open_preview(open_cwd, path, None, None, false)
+                                })
+                            });
+                        }),
+                )
+                .child(
+                    div()
+                        .id(("remove-attached-file", index))
+                        .flex_none()
+                        .size(dp(18.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(dp(4.))
+                        .cursor_pointer()
+                        .hover(move |d| d.bg(accent))
+                        .child(widgets::icon("x", 12., muted))
+                        .on_click(move |_, _, cx| {
+                            let key = key.clone();
+                            let target = remove_path.clone();
+                            model_remove.update(cx, |model, cx| {
+                                model.act(cx, |store| {
+                                    store.update_draft(&key, |draft| {
+                                        draft.files.retain(|item| item != &target);
+                                    });
+                                })
+                            });
+                        }),
+                )
+                .into_any_element();
+            children.push(chip);
+        }
         Some(
             div()
                 .flex()
                 .flex_wrap()
+                .items_center()
                 .gap(dp(8.))
                 .px(dp(12.))
                 .pt(dp(12.))
@@ -1711,14 +1803,8 @@ fn attach_paths(
             store.update_draft(&target.key, |draft| {
                 for path in mentions {
                     let path = relative_to_cwd(&path, &target.cwd);
-                    if !draft.text.is_empty() && !draft.text.ends_with(char::is_whitespace) {
-                        draft.text.push(' ');
-                    }
-                    draft.text.push('@');
-                    draft.text.push_str(&path);
-                    draft.text.push(' ');
-                    if !draft.mentioned.contains(&path) {
-                        draft.mentioned.push(path);
+                    if !draft.files.contains(&path) {
+                        draft.files.push(path);
                     }
                 }
             })
@@ -2019,10 +2105,9 @@ impl Render for Composer {
         let cancellable = store.outgoing.get(&self.spec.key).is_some_and(|o| {
             o.stage != Stage::Delivered && store.connection == verre_client::store::Status::Open
         });
-        let has_content = store
-            .drafts
-            .get(&self.spec.key)
-            .is_some_and(|d| !d.text.trim().is_empty() || !d.attachments.is_empty());
+        let has_content = store.drafts.get(&self.spec.key).is_some_and(|d| {
+            !d.text.trim().is_empty() || !d.attachments.is_empty() || !d.files.is_empty()
+        });
         let can_send = self.can_send(cx);
 
         let entity = cx.entity();

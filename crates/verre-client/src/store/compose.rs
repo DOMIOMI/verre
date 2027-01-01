@@ -412,6 +412,7 @@ impl Store {
                 Draft {
                     text: stored.text,
                     mentioned: stored.mentioned,
+                    files: stored.files,
                     attachments,
                 },
             );
@@ -644,6 +645,7 @@ impl Store {
                 Draft {
                     text: saved.text,
                     mentioned: saved.mentioned,
+                    files: saved.files,
                     attachments,
                 },
             );
@@ -694,10 +696,15 @@ impl Store {
             }
         }
         let complete = attachments.len() == images;
+        let text = text.join("\n");
+        let (mentioned, files): (Vec<_>, Vec<_>) = mentioned
+            .into_iter()
+            .partition(|path| drafts::mentions_path(&text, path));
         let restored = Draft {
-            text: text.join("\n"),
+            text,
             attachments: attachments.clone(),
             mentioned,
+            files,
         };
         self.update_draft(key, |current| *current = drafts::join(&restored, current));
         for attachment in attachments {
@@ -1027,10 +1034,21 @@ impl Store {
 
     fn content(draft: &Draft) -> Vec<ContentBlock> {
         let mut content = Vec::new();
-        if !draft.text.trim().is_empty() {
-            content.push(ContentBlock::Text {
-                text: draft.text.clone(),
-            });
+        let extra_mentions: Vec<String> = draft
+            .files
+            .iter()
+            .filter(|path| !drafts::mentions_path(&draft.text, path))
+            .map(|path| format!("@{path}"))
+            .collect();
+        let mut text = draft.text.trim().to_owned();
+        if !extra_mentions.is_empty() {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&extra_mentions.join(" "));
+        }
+        if !text.is_empty() {
+            content.push(ContentBlock::Text { text });
         }
         content.extend(draft.attachments.iter().filter_map(|attachment| {
             Some(ContentBlock::Image {
@@ -1042,16 +1060,20 @@ impl Store {
                 )),
             })
         }));
-        content.extend(
-            draft
-                .mentioned
-                .iter()
-                .filter(|path| drafts::mentions_path(&draft.text, path))
-                .map(|path| ContentBlock::File {
+        let mut seen = HashSet::new();
+        for path in draft
+            .mentioned
+            .iter()
+            .filter(|path| drafts::mentions_path(&draft.text, path))
+            .chain(draft.files.iter())
+        {
+            if seen.insert(path.as_str()) {
+                content.push(ContentBlock::File {
                     path: path.clone(),
                     name: Some(basename(path).to_owned()),
-                }),
-        );
+                });
+            }
+        }
         content
     }
 

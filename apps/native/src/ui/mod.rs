@@ -30,6 +30,7 @@ mod shell;
 mod sidebar;
 mod sign_in;
 mod table_copy;
+mod terminal;
 mod thread;
 mod timeline;
 mod timeline_find;

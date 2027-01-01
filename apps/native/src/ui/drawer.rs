@@ -40,6 +40,7 @@ use super::{
     markdown::{Links, MarkdownCache, Scroller, Source},
     requests::RequestDock,
     rows,
+    terminal::TerminalView,
     timeline::TimelineView,
     widgets,
 };
@@ -520,6 +521,7 @@ pub struct Drawer {
     child_requests: Option<Entity<RequestDock>>,
     side_input: Option<(String, Entity<TextareaState>, Subscription)>,
     side_scroll: ScrollHandle,
+    terminal: Option<Entity<TerminalView>>,
     markdown: MarkdownCache,
     drawer: Option<RightDrawer>,
     _observe: Subscription,
@@ -545,6 +547,7 @@ impl Drawer {
             child_requests: None,
             side_input: None,
             side_scroll: ScrollHandle::new(),
+            terminal: None,
             markdown: MarkdownCache::default(),
             drawer: None,
             _observe: observe,
@@ -566,6 +569,9 @@ impl Drawer {
                 self.child = None;
                 self.child_requests = None;
             }
+            if !matches!(next, Some(RightDrawer::Terminal { .. })) {
+                self.terminal = None;
+            }
             self.drawer = next.clone();
             match &next {
                 Some(RightDrawer::Child { thread, .. }) => {
@@ -580,6 +586,16 @@ impl Drawer {
                 }
                 Some(RightDrawer::Changes) => {
                     self.changes = Changes::default();
+                }
+                Some(RightDrawer::Terminal { cwd }) => {
+                    let keep = self
+                        .terminal
+                        .as_ref()
+                        .is_some_and(|term| term.read(cx).cwd() == cwd.as_str());
+                    if !keep {
+                        let cwd = cwd.clone();
+                        self.terminal = Some(cx.new(|cx| TerminalView::new(cwd, window, cx)));
+                    }
                 }
                 _ => {}
             }
@@ -2711,8 +2727,47 @@ impl Drawer {
             Some(RightDrawer::Preview { line, .. }) => {
                 self.preview_view(line, controls, window, cx)
             }
+            Some(RightDrawer::Terminal { cwd }) => self.terminal_view(&cwd, controls, cx),
             None => div().into_any_element(),
         }
+    }
+
+    fn terminal_view(&mut self, cwd: &str, controls: f32, cx: &mut Context<Self>) -> AnyElement {
+        let name = basename(cwd);
+        let label = if name.is_empty() {
+            "Terminal".to_owned()
+        } else {
+            name.to_owned()
+        };
+        let title = heading("square-terminal", label, cx).into_any_element();
+        let mut actions = Vec::new();
+        if let Some(term) = self.terminal.clone() {
+            let term_clear = term.clone();
+            actions.push(
+                widgets::icon_button("terminal-clear", "trash-2", "Clear", cx)
+                    .on_click(move |_, _, cx| {
+                        term_clear.update(cx, |t, cx| t.clear(cx));
+                    })
+                    .into_any_element(),
+            );
+            actions.push(
+                widgets::icon_button("terminal-restart", "refresh-cw", "Restart", cx)
+                    .on_click(move |_, _, cx| {
+                        term.update(cx, |t, cx| {
+                            t.restart();
+                            cx.notify();
+                        });
+                    })
+                    .into_any_element(),
+            );
+        }
+        let body = match &self.terminal {
+            Some(term) => term.clone().into_any_element(),
+            None => div().into_any_element(),
+        };
+        self.frame(title, actions, controls, cx)
+            .child(body)
+            .into_any_element()
     }
 }
 

@@ -26,6 +26,33 @@ fn span(store: &Store, span: Span) -> String {
     store.trv(span.key, &[("n", &span.n.to_string())])
 }
 
+fn short_reset_span(limit: &RateLimit, now: i64) -> Option<String> {
+    let resets_at = limit.resets_at?;
+    if resets_at <= now {
+        return None;
+    }
+    let total_minutes = (((resets_at - now) as f64) / 60_000.0).round().max(1.0) as i64;
+    if total_minutes < 60 {
+        return Some(format!("{total_minutes}m"));
+    }
+    if total_minutes < 24 * 60 {
+        let hours = total_minutes / 60;
+        let minutes = total_minutes % 60;
+        return Some(if minutes > 0 && hours < 10 {
+            format!("{hours}h {minutes}m")
+        } else {
+            format!("{hours}h")
+        });
+    }
+    let days = total_minutes / (24 * 60);
+    let hours = (total_minutes % (24 * 60)) / 60;
+    Some(if hours > 0 && days < 7 {
+        format!("{days}d {hours}h")
+    } else {
+        format!("{days}d")
+    })
+}
+
 fn reset_text(store: &Store, limit: &RateLimit, now: i64) -> Option<String> {
     Some(match limits::reset(limit, now)? {
         Reset::Done => store.tr("usage.reset").to_owned(),
@@ -134,6 +161,7 @@ fn limits_chip(store: &Store, source: &Source<'_>, cx: &App) -> Option<AnyElemen
         .map(|(_, limit)| {
             let percent = limits::percent(limit, used);
             let level = limits::level(limit);
+            let reset = short_reset_span(limit, now);
             div()
                 .flex()
                 .items_center()
@@ -146,6 +174,9 @@ fn limits_chip(store: &Store, source: &Source<'_>, cx: &App) -> Option<AnyElemen
                         .text_color(value_color(level, cx))
                         .child(format!("{percent}%")),
                 )
+                .when_some(reset, |d, text| {
+                    d.child(div().text_color(muted.opacity(0.8)).child(format!("· {text}")))
+                })
                 .into_any_element()
         })
         .collect();

@@ -748,6 +748,31 @@ impl ThreadView {
         right = right.children(self.side_pill(cx));
         right = right.children(self.children_pill(&summary, cx));
         right = right.children(self.changes_pill(cwd.as_deref(), split, cx));
+        if store_is_local(self.model.read(cx)) {
+            let term_cwd = cwd.clone().unwrap_or_default();
+            let term_model = self.model.clone();
+            let term_open = matches!(
+                self.model.read(cx).store.right_drawer,
+                Some(RightDrawer::Terminal { .. })
+            );
+            right = right.child(
+                widgets::icon_button("thread-terminal", "square-terminal", "Terminal", cx)
+                    .selected(term_open)
+                    .on_click(move |_, _, cx| {
+                        let cwd = term_cwd.clone();
+                        term_model.update(cx, |model, cx| {
+                            model.act(cx, |store| {
+                                if matches!(store.right_drawer, Some(RightDrawer::Terminal { .. }))
+                                {
+                                    store.close_drawer();
+                                } else {
+                                    store.open_drawer(RightDrawer::Terminal { cwd });
+                                }
+                            });
+                        });
+                    }),
+            );
+        }
         if let Some(cwd) = cwd.clone().filter(|_| store_is_local(self.model.read(cx))) {
             right = right.child(self.open_menu(cwd, cx));
         }

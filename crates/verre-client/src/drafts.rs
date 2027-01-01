@@ -24,11 +24,16 @@ pub struct Draft {
     pub attachments: Vec<Attachment>,
     /// Paths picked from the `@` menu; only those still in the text are sent.
     pub mentioned: Vec<String>,
+    /// Attached files shown as chips above the composer.
+    pub files: Vec<String>,
 }
 
 impl Draft {
     pub fn is_empty(&self) -> bool {
-        self.text.is_empty() && self.attachments.is_empty() && self.mentioned.is_empty()
+        self.text.is_empty()
+            && self.attachments.is_empty()
+            && self.mentioned.is_empty()
+            && self.files.is_empty()
     }
 }
 
@@ -46,6 +51,12 @@ pub fn join(first: &Draft, second: &Draft) -> Draft {
             mentioned.push(path.clone());
         }
     }
+    let mut files = first.files.clone();
+    for path in &second.files {
+        if !files.contains(path) {
+            files.push(path.clone());
+        }
+    }
     Draft {
         text,
         attachments: first
@@ -55,6 +66,7 @@ pub fn join(first: &Draft, second: &Draft) -> Draft {
             .cloned()
             .collect(),
         mentioned,
+        files,
     }
 }
 
@@ -95,6 +107,8 @@ pub struct SendAttempt {
 pub struct StoredDraft {
     pub text: String,
     pub mentioned: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending: Option<SendAttempt>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -125,12 +139,19 @@ pub fn store(draft: Option<&Draft>, pending: Option<&SendAttempt>) -> Option<Sto
             })
         })
         .collect();
-    if draft.text.is_empty() && attachments.is_empty() {
+    let files: Vec<String> = draft
+        .files
+        .iter()
+        .filter(|path| !path.is_empty())
+        .cloned()
+        .collect();
+    if draft.text.is_empty() && attachments.is_empty() && files.is_empty() {
         return None;
     }
     Some(StoredDraft {
         text: draft.text.clone(),
         mentioned: draft.mentioned.clone(),
+        files,
         pending: pending.cloned(),
         images: draft.attachments.len() - attachments.len(),
         attachments,
@@ -152,7 +173,17 @@ pub fn read(entry: &Value) -> Option<StoredDraft> {
                 .collect()
         })
         .unwrap_or_default();
-    if text.is_empty() && attachments.is_empty() {
+    let files: Vec<String> = entry
+        .get("files")
+        .and_then(Value::as_array)
+        .map(|paths| {
+            paths
+                .iter()
+                .filter_map(|path| path.as_str().filter(|s| !s.is_empty()).map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    if text.is_empty() && attachments.is_empty() && files.is_empty() {
         return None;
     }
     let mentioned = entry
@@ -175,6 +206,7 @@ pub fn read(entry: &Value) -> Option<StoredDraft> {
     Some(StoredDraft {
         text,
         mentioned,
+        files,
         pending,
         attachments,
         images,
@@ -284,6 +316,7 @@ mod tests {
                 },
             ],
             mentioned: Vec::new(),
+            files: Vec::new(),
         };
         let stored = store(Some(&draft), None).unwrap();
         assert_eq!(stored.images, 1);

@@ -207,6 +207,9 @@ pub enum RightDrawer {
         from: Option<Box<RightDrawer>>,
     },
     Side,
+    Terminal {
+        cwd: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
